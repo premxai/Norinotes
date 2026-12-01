@@ -209,5 +209,6 @@ before submit. Results: docs/eval/apply-run1.md. Workday has its own pair: `scri
 US postings from the seeded tenants, and `scripts/eval/workday-live.mts` dry-fills them (stopping at the tenant's sign-in,
 which no eval creates an account for) and reports what the wizard would ask. `packages/apply/src/workday-formats.e2e.test.ts`
 replays three tenants' wizards locally: six steps with an address block and disclosures, five steps with no disclosures and
-different required fields, and seven steps with two question pages and a Self Identify page. Spend for all of it is capped at $0.30 by
+different required fields, and seven steps with two question pages and a Self Identify page. Results of run 1 (18 fresh US
+postings): docs/eval/workday-run1.md. Spend for all of it is capped at $0.30 by
 `scripts/eval/results/apply-spend-ledger.json`.
