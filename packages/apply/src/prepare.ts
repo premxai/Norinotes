@@ -61,7 +61,10 @@ export async function loadFormSchema(applyUrl: string, deps: PrepareFormDeps): P
   // A form behind a sign-in (Workday) cannot be read before the click: its pages are filled as they appear.
   if (driver.readable === false) return null;
   const formUrl = driver.formUrl(applyUrl) ?? applyUrl;
-  const fields = await readFormFromPage(deps.pool, formUrl, parsed?.ats ?? "form");
+  // A driver that reads its own form (Rippling's form sits behind its Apply button) replaces the shared reader.
+  const fields = driver.readForm
+    ? schemaFieldsFromDom(await (await deps.pool.run(`read-${parsed?.ats ?? "form"}`, (page) => driver.readForm!(page, formUrl), { timeoutMs: 60_000 })).value)
+    : await readFormFromPage(deps.pool, formUrl, parsed?.ats ?? "form");
   if (!fields.length) return null;
   return { ats: parsed?.ats ?? "unknown", companyToken: parsed?.token ?? new URL(applyUrl).hostname, jobId: parsed?.jobId ?? "", formUrl, source: "dom", fields };
 }
@@ -70,12 +73,12 @@ export async function loadFormSchema(applyUrl: string, deps: PrepareFormDeps): P
  * Why Nori will not fill this form at all, decided from the apply URL alone: a job system it does not send through yet,
  * or a form with no driver. Null when the form is one Nori fills. `createPreparer` asks before it tailors, so a resume is
  * not tailored for a job Nori will only ever hand to the person. Workday is filled now: its form cannot be read ahead of
- * the click, but the driver fills the tenant's wizard after the person signs in.
+ * the click, but the driver fills the tenant's wizard after the person signs in. Workable is filled in the browser too.
  */
 export function applyYourselfReason(applyUrl: string): string | null {
   const driver = detectDriver(applyUrl);
-  if (driver && ["smartrecruiters", "workable", "icims"].includes(driver.name)) {
-    return NOT_YET_REASON(driver.name === "icims" ? "iCIMS" : driver.name === "smartrecruiters" ? "SmartRecruiters" : "Workable");
+  if (driver && ["smartrecruiters", "icims"].includes(driver.name)) {
+    return NOT_YET_REASON(driver.name === "icims" ? "iCIMS" : "SmartRecruiters");
   }
   if (!driver) return "This form type is not supported yet: open the posting and apply yourself.";
   return null;
