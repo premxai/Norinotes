@@ -5,6 +5,7 @@ import { withCareerSites } from "./career-site.js";
 import { greenhouseHostedDriver } from "./greenhouse.js";
 import { leverDriver } from "./lever.js";
 import { icimsDriver, smartRecruitersDriver } from "./stubs.js";
+import { ripplingDriver } from "./rippling.js";
 import { workableDriver } from "./workable.js";
 import { workdayDriver } from "./workday.js";
 
@@ -14,6 +15,7 @@ export { leverDriver, leverFormUrl } from "./lever.js";
 export { ashbyDriver, ashbyFormUrl } from "./ashby.js";
 export { smartRecruitersDriver, icimsDriver, NOT_YET_REASON } from "./stubs.js";
 export { workableDriver, workableFormUrl, workableSite } from "./workable.js";
+export { ripplingDriver, ripplingFormUrl, ripplingSite, ripplingFields } from "./rippling.js";
 export { workdayDriver, workdaySite, workdayApplyUrl, readWorkdayStep, workdayFields, WORKDAY_REASON, WORKDAY_SIGN_IN_REASON } from "./workday.js";
 
 const PARKED: readonly Driver[] = [smartRecruitersDriver, icimsDriver];
@@ -21,7 +23,7 @@ const PARKED: readonly Driver[] = [smartRecruitersDriver, icimsDriver];
 export const greenhouseDriver: Driver = withCareerSites(greenhouseHostedDriver, [leverDriver, ashbyDriver, workdayDriver, ...PARKED]);
 
 /** Drivers that fill forms (Workday fills its wizard and parks its sign-in page as one step left), then the typed stubs. */
-export const DRIVERS: readonly Driver[] = [greenhouseDriver, leverDriver, ashbyDriver, workdayDriver, workableDriver, ...PARKED];
+export const DRIVERS: readonly Driver[] = [greenhouseDriver, leverDriver, ashbyDriver, workdayDriver, workableDriver, ripplingDriver, ...PARKED];
 
 /** The driver for an apply URL, or null when no driver recognises it. */
 export function detectDriver(url: string, drivers: readonly Driver[] = DRIVERS): Driver | null {

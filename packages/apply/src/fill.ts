@@ -461,7 +461,9 @@ async function location(page: Page, f: DiscoveredField, value: string): Promise<
     const texts = (await suggestions.allInnerTexts()).map(clean);
     let i = pickLocation(texts, value);
     if (i < 0) i = pickOption(texts, value);
-    if (i < 0) i = 0;
+    // No suggestion names the value: picking one blind would put the wrong place in the field (a state for a city), so
+    // try the next query, and the typed value after the loop, instead.
+    if (i < 0) { lastError = `no suggestion matching "${value}" among ${texts.length}`; await input.fill("").catch(() => {}); continue; }
     const picked = texts[i]!;
     await suggestions.nth(i).click({ timeout: 3000 }).catch(() => {});
     if (await isReactSelect(input)) {

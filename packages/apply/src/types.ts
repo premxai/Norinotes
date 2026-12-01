@@ -135,7 +135,7 @@ export interface Driver {
   submit(page: Page, ctx: DriverContext): Promise<SubmitResult>;
 }
 
-export type DriverName = "greenhouse" | "lever" | "ashby" | "workday" | "smartrecruiters" | "workable" | "icims";
+export type DriverName = "greenhouse" | "lever" | "ashby" | "workday" | "smartrecruiters" | "workable" | "icims" | "rippling";
 
 /** Fallback for a form no driver recognises: a future AI browser agent plugs in here. */
 export interface UnknownFormHandler {
