@@ -151,8 +151,8 @@ async function readSite(token: string, http?: HttpOptions): Promise<ListResult> 
       const name = companyOf(ld);
       company.name = company.name ?? name;
       // A posting's own `url` may be relative ("/careers/x"): resolve it against the page before identifying it.
-      const postingUrl = safeUrl(new URL(ld.applyUrl, pageUrl).toString())?.toString() ?? null;
-      const id = canonicalUrl(postingUrl ?? "");
+      const postingUrl = new URL(ld.applyUrl, pageUrl).toString();
+      const id = canonicalUrl(postingUrl);
       if (!id) continue; // no posting URL: the job cannot be identified or re-read later
       jobsById.set(id, toJob(token, name ?? company.name ?? companyFallback, ld, postingUrl));
     }
