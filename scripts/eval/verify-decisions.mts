@@ -29,7 +29,7 @@ if (!SYSTEM || !targetsFile) { console.error("Pass --system and --targets"); pro
 const outJson = path.resolve(opt("out", `verify-decisions-${SYSTEM}.json`)!);
 const ATS: Record<string, string> = { careers: "careers-site" };
 const atsType = ATS[SYSTEM] ?? SYSTEM;
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 
 type Target = { company: string; token: string; id: string; title: string; location: string; createdAt?: string; url: string };
 const targets = JSON.parse(readFileSync(targetsFile, "utf8")) as Target[];
@@ -86,10 +86,12 @@ async function main() {
     byKey.set(`${t.token}|${t.id}`, t);
   }
   // Specs first (heuristic without a key), then the descriptions where the public API has them, then a re-read for those.
+  const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
   for (const t of targets) {
     const [job] = await db.select().from(jobs).where(and(eq(jobs.atsType, atsType as never), eq(jobs.externalId, t.id)));
     const text = SYSTEM === "workday" || SYSTEM === "careers" ? null : await description(t);
     if (text) await db.update(jobs).set({ descriptionText: text }).where(eq(jobs.id, job!.id));
+    await sleep(1500);
   }
   const specMs0 = Date.now();
   const specResults: { id: string; spec: string; descriptionChars: number; ms: number }[] = [];
