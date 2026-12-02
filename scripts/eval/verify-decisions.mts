@@ -103,8 +103,16 @@ async function main() {
   const matchMs0 = Date.now();
   const matched = await matchNewJobs(db, jobIds, { now });
   const matchMs = Date.now() - matchMs0;
-  const savedRows = await db.select({ jobId: shortlist.jobId }).from(shortlist).where(and(eq(shortlist.userId, userId), inArray(shortlist.jobId, jobIds)));
+  const savedRows = await db.select({ jobId: shortlist.jobId, fit: shortlist.fit }).from(shortlist).where(and(eq(shortlist.userId, userId), inArray(shortlist.jobId, jobIds)));
+  const savedFit = new Map(savedRows.map((r) => [r.jobId, r.fit]));
   const matchedIds = new Set(savedRows.map((r) => r.jobId));
+  // Why a job has no shortlist row: the matcher's own gates (years) or the lane/fit floor.
+  const gateReason = new Map<string, string>();
+  const scoredFit = new Map<string, number>();
+  for (const stats of Object.values(matched.perUser)) {
+    for (const g of stats.gated ?? []) if (g.jobId) gateReason.set(g.jobId, g.reasons?.[0] ?? "gated");
+    for (const it of stats.items ?? []) if (it.jobId) scoredFit.set(it.jobId, it.fit);
+  }
   const decideMs0 = Date.now();
   const decision = await decideApplies(db, userId, { now });
   const decideMs = Date.now() - decideMs0;
@@ -112,13 +120,17 @@ async function main() {
   const out = targets.map((t, i) => {
     const d = byJob.get(jobIds[i]!);
     const spec = specResults[i]!;
+    const reason = d?.reasons?.[0]
+      ?? gateReason.get(jobIds[i]!)
+      ?? (scoredFit.has(jobIds[i]!) ? `fit ${scoredFit.get(jobIds[i]!)!.toFixed(2)} below the lane's minimum 0.6` : null)
+      ?? (matchedIds.has(jobIds[i]!) ? [] : ["no shortlist row: lane or fit floor"]);
     return {
       id: `${t.token}-${t.id}`, company: t.company, title: t.title, location: t.location,
       matched: matchedIds.has(jobIds[i]!),
-      fit: d?.fit ?? null,
-      action: d?.action ?? (matchedIds.has(jobIds[i]!) ? "unknown" : "no_match"),
+      fit: d?.fit ?? savedFit.get(jobIds[i]!) ?? scoredFit.get(jobIds[i]!) ?? null,
+      action: d?.action ?? (matchedIds.has(jobIds[i]!) ? "unknown" : (gateReason.has(jobIds[i]!) ? "skip_gated" : "no_match")),
       group: d?.group ?? null,
-      reasons: d?.reasons ?? (matchedIds.has(jobIds[i]!) ? [] : ["no shortlist row: lane or minimum fit"]),
+      reasons: reason,
       spec: spec.spec, descriptionChars: spec.descriptionChars, specMs: spec.ms,
     };
   });
