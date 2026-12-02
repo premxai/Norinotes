@@ -1,10 +1,10 @@
 /**
- * The apply decision over a targets file (scripts/eval/*-targets.mts output), through the real pipeline and with no model
+ * The apply decision over a targets file (scripts/verify/*-targets.mts output), through the real pipeline and with no model
  * key: heuristic specs (the rule-based fallback while the AI is down), a lane for the fictional applicant, matchNewJobs,
  * then decideApplies. This is the same decision autopilot and the batches use; the live fill evals do not run it, so the
  * two outputs are joined by target id.
  *
- *   npx tsx scripts/eval/verify-decisions.mts --system greenhouse|lever|ashby|workday|careers --targets t.json --out d.json
+ *   npx tsx scripts/verify/verify-decisions.mts --system greenhouse|lever|ashby|workday|careers --targets t.json --out d.json
  *
  * Greenhouse, Lever and Ashby postings get their real description text from the same public APIs the target pickers read
  * (polite gaps); Workday and careers-site targets have titles and locations only, so their specs are thinner on purpose.
@@ -16,10 +16,14 @@ import { and, eq, inArray } from "drizzle-orm";
 import { companies, connect, jobs, lanes, loadDotEnv, migrate, shortlist } from "@norinote/db";
 import { decideApplies, matchNewJobs, understandJob } from "@norinote/match";
 import { getJson } from "@norinote/ingest";
-import { seedApplicant } from "./lib/applicant.js";
+import { seedApplicant } from "../eval/lib/applicant.js";
 
 loadDotEnv(path.resolve(import.meta.dirname, "../../.env"));
-delete process.env.ALLOW_REAL_SUBMIT;
+// This harness is dry-run only: it refuses to run with a real submission allowed, rather than switching it off.
+if (process.env.ALLOW_REAL_SUBMIT) {
+  console.error("Refusing to run: ALLOW_REAL_SUBMIT is set, and the verify harness never submits.");
+  process.exit(2);
+}
 process.env.AI_DAILY_TOKEN_BUDGET = "0";
 const args = process.argv.slice(2);
 const opt = (n: string, d?: string) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : d; };
@@ -40,7 +44,7 @@ async function description(t: Target): Promise<string | null> {
   try {
     if (SYSTEM === "greenhouse") {
       const body = await getJson<{ content?: string }>(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(t.token)}/jobs/${t.id}?questions=false&content=true`);
-      return body.content ? strip(body.content).slice(0, 6000) : null;
+      return body?.content ? strip(body.content).slice(0, 6000) : null;
     }
     if (SYSTEM === "lever") {
       const list = await getJson<Array<{ id: string; descriptionPlain?: string }>>(`https://api.lever.co/v0/postings/${encodeURIComponent(t.token)}?mode=json`);
@@ -49,7 +53,7 @@ async function description(t: Target): Promise<string | null> {
     }
     if (SYSTEM === "ashby") {
       const body = await getJson<{ jobs?: Array<{ id: string; descriptionPlain?: string; descriptionHtml?: string }> }>(`https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(t.token)}`);
-      const p = body.jobs?.find((x) => x.id === t.id);
+      const p = body?.jobs?.find((x) => x.id === t.id);
       return p ? (p.descriptionPlain ?? (p.descriptionHtml ? strip(p.descriptionHtml) : "")).slice(0, 6000) || null : null;
     }
   } catch { return null; }

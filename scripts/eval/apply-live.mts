@@ -24,7 +24,11 @@ import { seedApplicant, APPLICANT_PROFILE } from "./lib/applicant.js";
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "../..");
 loadDotEnv(path.join(root, ".env"));
-delete process.env.ALLOW_REAL_SUBMIT; // never a real submission from this script
+// This harness is dry-run only: it refuses to run with a real submission allowed, rather than switching it off.
+if (process.env.ALLOW_REAL_SUBMIT) {
+  console.error("Refusing to run: ALLOW_REAL_SUBMIT is set, and the verify harness never submits.");
+  process.exit(2);
+}
 process.env.AI_DAILY_TOKEN_BUDGET = "0";
 const args = process.argv.slice(2);
 const opt = (n: string, d?: string) => { const i = args.indexOf(`--${n}`); return i >= 0 ? args[i + 1] : d; };
@@ -50,7 +54,7 @@ const PICK: Record<Target["ats"], string[]> = {
 };
 const DRIVER = { greenhouse: greenhouseDriver, lever: leverDriver, ashby: ashbyDriver };
 
-// Fresh postings from a targets file (scripts/eval/*-targets.mts) instead of the fixture manifest.
+// Fresh postings from a targets file (scripts/verify/*-targets.mts) instead of the fixture manifest.
 type FreshTarget = { ats?: Target["ats"]; company: string; token: string; id: string; title: string; url: string };
 const targetsFile = opt("targets");
 const freshTargets: Target[] = targetsFile

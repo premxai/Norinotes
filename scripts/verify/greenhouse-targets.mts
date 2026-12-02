@@ -1,14 +1,20 @@
 /**
- * Fresh US Greenhouse postings for scripts/eval/apply-live.mts: the Greenhouse boards in BOARD_REGISTRY first, then the
+ * Fresh US Greenhouse postings for scripts/eval/apply-live.mts --targets: the Greenhouse boards in BOARD_REGISTRY first, then the
  * open-ats-feed seed list in random order, read one at a time through the public boards API
  * (boards-api.greenhouse.io/v1/boards, getJson: our User-Agent, robots.txt and Crawl-delay obeyed) with 1.5 s between
  * boards. Keeps postings published in the last 7 days whose location is US, at most 2 per company.
  *
- *   npx tsx scripts/eval/greenhouse-targets.mts [count=34] [out=greenhouse-targets.json] [--shuffle]
+ *   npx tsx scripts/verify/greenhouse-targets.mts [count=34] [out=greenhouse-targets.json] [--shuffle]
  */
 import { writeFileSync } from "node:fs";
 import { BOARD_REGISTRY, getJson, parseOpenAtsFeed, USER_AGENT } from "@norinote/ingest";
 import { isUsPlace } from "@norinote/shared";
+
+// This harness is dry-run only: it refuses to run with a real submission allowed, rather than switching it off.
+if (process.env.ALLOW_REAL_SUBMIT) {
+  console.error("Refusing to run: ALLOW_REAL_SUBMIT is set, and the verify harness never submits.");
+  process.exit(2);
+}
 
 const FEED_URL = "https://raw.githubusercontent.com/veresk06/open-ats-feed/main/actor/data/companies.json";
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
