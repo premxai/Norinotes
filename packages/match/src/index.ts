@@ -67,6 +67,14 @@ export {
 } from "./outcomes.js";
 export type { BoardSize, FitBand, OutcomeHistoryRow, OutcomeKind, OutcomeRow, OutcomeState, OutcomeStats, OutcomeSummary, Resolution, SyncResult } from "./outcomes.js";
 export {
+  OUTCOME_EVENT_KINDS, OUTCOME_EVENT_SOURCES, applicationJobId, listApplicationEvents, personActionForShortlistChange,
+  pipelineEventsForTransition, recordOutcomeEvent, shortlistStatuses,
+} from "./outcome-events.js";
+export type { OutcomeEventKind, OutcomeEventRow, OutcomeEventSource, RecordEvent } from "./outcome-events.js";
+export {
+  fixtureMailSource, noMailSource, syncMailSignals, type MailSignal, type MailSource, type MailSyncResult,
+} from "./mail-source.js";
+export {
   OUTCOME_DIMENSIONS, OUTCOME_LEARNING, applyOutcomeLearning, jobFeatures, learnFromOutcomes, loadOutcomeLearning, outcomeNudge, refreshOutcomeLearning,
 } from "./outcome-learning.js";
 export type { JobFeatures, OutcomeDimension, OutcomeLearning, OutcomeNudge } from "./outcome-learning.js";
