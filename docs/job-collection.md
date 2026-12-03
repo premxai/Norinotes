@@ -12,6 +12,10 @@ there is no per-user web search.
 - Polite by default: our User-Agent, robots.txt obeyed on every request, per-host concurrency limits, Retry-After
   respected, conditional requests (ETag) where supported. No residential proxies, no captcha or Cloudflare challenge solving, no logged-in endpoints, no
   LinkedIn/Indeed/Glassdoor scraping.
+- Workable throttles by user agent: it 429ed the shared one for about 40 minutes mid-run while a browser UA kept
+  working, and production ingest reads the same widget API. Its requests — board reads, and fills once its form driver
+  lands — carry their own honest string, `WORKABLE_USER_AGENT` = `NorinoteBot/1.0 (+https://norinote.xyz/bot)`, so a
+  throttle on Workable cannot take down reads of every other board (and the reverse).
 
 ## Live and parked job systems
 
@@ -83,7 +87,7 @@ posting date, so a few fresh Lever jobs leave the 7-day window early.
 | Workday | `POST https://{tenant}.{wdN}.myworkdayjobs.com/wday/cxs/{tenant}/{site}/jobs` body `{"appliedFacets":{},"limit":20,"offset":0,"searchText":""}`; detail `GET /wday/cxs/{tenant}/{site}{externalPath}` | `limit` max 20; `total` capped at 2,000 and only reliable on page 1; offsets can wrap. Split large tenants by facets in `appliedFacets` (jobFamilyGroup, locations, timeType, workerSubType; recursion depth up to 4). About 10 concurrent requests per host at most. A wrong wdN returns 422; some tenants answer 401/403 to servers: skip them. |
 | Oracle | `GET https://{host}.fa.{region}.oraclecloud.com/hcmRestApi/resources/latest/recruitingCEJobRequisitions?onlyData=true&expand=requisitionList.workLocation,requisitionList.secondaryLocations&finder=findReqs;siteNumber={site},limit=200,offset={n},sortBy=POSTING_DATES_DESC`; detail `recruitingCEJobRequisitionDetails?finder=ById;Id="{id}",siteNumber={site}` | Without `expand` the requisition list is empty. `TotalJobsCount` in `items[0]`. Field names vary by version. |
 | SmartRecruiters | `GET https://api.smartrecruiters.com/v1/companies/{id}/postings?limit=100&offset=n` | 10 requests/second documented. |
-| Workable | `GET https://apply.workable.com/api/v1/widget/accounts/{slug}?details=true` | Strict: 429 above 2 to 4 concurrent. |
+| Workable | `GET https://apply.workable.com/api/v1/widget/accounts/{slug}?details=true` | Strict: 429 above 2 to 4 concurrent. Sends its own User-Agent (`WORKABLE_USER_AGENT`). |
 | Recruitee | `GET https://{slug}.recruitee.com/api/offers/` | One response with descriptions. |
 | Teamtailor | `GET https://{slug}.teamtailor.com/jobs.rss` | Documented public RSS. |
 | Personio | `GET https://{slug}.jobs.personio.de/xml` (also `.com`) | XML. |
@@ -125,8 +129,10 @@ Early applicants get far more interviews, so the boards where people's jobs appe
   6 h — a careers site is a whole listing crawl with a detail page per job —, Workable
   3 h, SmartRecruiters 2 h, the rest 30 minutes), whatever its demand. Per-host limits (`HOST_BOARDS_PER_RUN`,
   `POLLS_PER_HOST`, Workable 2), robots.txt and Crawl-delay (http.ts), Retry-After and the host back-off apply to every
-  read. Greenhouse, Lever, Ashby, Breezy, Pinpoint, Teamtailor and Personio are read with If-None-Match, so an hourly
-  read of an unchanged board is a 304 with no body.
+  read. A host that keeps refusing us is backed off: its boards are skipped for the rest of the poll cycle, and a
+  Retry-After it named is honoured as a cooldown across cycles (up to an hour; ten minutes when it names none), so a
+  long refusal is not probed again the moment a cycle turns. Greenhouse, Lever, Ashby, Breezy, Pinpoint, Teamtailor and
+  Personio are read with If-None-Match, so an hourly read of an unchanged board is a 304 with no body.
 - A user waiting on a company (signup, a lane change) still boosts it for 24 hours (`boost_until`), which puts it first
   in the queue.
 - Each `ingest.poll-board` log line carries `demand`, `matching7d` and `nextPollMinutes`.
@@ -174,7 +180,8 @@ A person names a company, by name or by link, and Nori adds its public job board
 
 ## Board discovery (`packages/ingest/src/discovery/`)
 
-Discovery finds boards on allowed systems (Greenhouse, Lever, Ashby, Workable, Rippling: `DISCOVERY_ATS`) and keeps
+Discovery finds boards on allowed systems (Greenhouse, Lever, Ashby, Workable, Rippling, and careers-site for
+companies' own careers pages: `DISCOVERY_ATS`) and keeps
 them in `board_candidates`, apart from `companies`, so the poller never reads a board nobody has verified.
 
 Candidate sources (`CandidateSource` in sources.ts: an id, a licence, `disabledReason`, `list`):
@@ -187,6 +194,7 @@ Candidate sources (`CandidateSource` in sources.ts: an id, a licence, `disabledR
 | `seed:ats-company-slugs` | `datakit457/ats-company-slugs` `data/boards.csv`, rows with `board_ok`. | CC0 (README) |
 | `seed:open-jobs` | `elliottdehn/open-jobs` `slugs.json`, boards its crawler runs (not those marked gone). | CC0 1.0 |
 | `seed:ats-scrapers` | `kalil0321/ats-scrapers` `ats-companies/{system}.csv`. | MIT (repository licence) |
+| `seed:career-ops` | `career-ops-hq/career-ops` `employers/boards/<ats>/<initial>.ndjson`, one row per employer: ats, board, careers_url, name, website, countries, source, contribution, added. The source of careers-site candidates: rows whose system we have no live connector for and whose board sits on the employer's own domain (the registrable domain of `careers_url` equals `website`; Phenom, SuccessFactors and PeopleSoft rows carry an `own_domain_mark` for exactly this). Files are downloaded one at a time, per ats folder and board initial. | code MIT, `employers/` data CC BY 4.0 |
 | `aggregator:treg` | Paid aggregator (Treg/MobiusEngine). A stub: off without `TREG_API_KEY`, and not built until Prem decides on paid sources. | paid |
 
 Excluded: `Riley-Dorrington/job-board-aggregator` (CC BY-NC), lists with no licence, Common Crawl (its terms), and
@@ -203,6 +211,15 @@ parked systems.
   gave up on. The board is scored on its open US
   jobs (`isUsPlace`) dated in the last 7 days whose title is in a target role family (`targetFamilyOf` in
   packages/match: ai_ml, data, product, software, design). Undated jobs never count.
+- Careers-site candidates are verified through the careers-site connector's `listJobs`: one live read of the listing
+  page (with its pagination and detail pages), which answers "does this site publish live JobPosting JSON-LD" and
+  scores the postings like every other board. The reads are slow, so they go slower than the slug feeds: at most
+  `CAREERS_SITE_VERIFY_PER_RUN` (10) sites per run, one at a time with a `CAREERS_SITE_VERIFY_GAP_MS` (5 s) gap,
+  regardless of host. A site that reads as empty, or yields no JSON-LD postings, is `empty` and never promoted.
+- On load, a careers-site candidate is skipped when `careersSiteDomainTaken` finds the employer's domain already
+  carried by any `companies` row (`domain`, or the host inside `ats_token`): a company covered by an ATS board is
+  never also read as a careers site. The existing seed lists (`seed:ats-scrapers`, `seed:open-ats-feed`) hold no
+  such rows — every board there sits on the vendor's own host — so `seed:career-ops` is the one careers-site source.
 - Promotion: a score of at least `PROMOTE_BAR` (2) puts the board into `companies` as `active` with
   `discovered_via` = the first source that listed it and priority 50 (`PRIORITY.discovered`, between seeds and the
   curated registry). From then on the poller reads it at the adaptive cadence above. Below the bar the board is
