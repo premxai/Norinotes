@@ -4,6 +4,23 @@ How `@norinote/match` decides how well a job fits a person. This page covers the
 imported ontologies (ESCO v1.2.0, O*NET 31.0, the official ESCO ↔ O*NET-SOC crosswalk — sources and
 licences in docs/data-sources.md) now back the hand-written tables. Scoring weights did not change.
 
+## Two profile vectors: rank recent, fit full
+
+The person is represented by two vectors (the two-vector pattern):
+
+- **Rank vector** — `recentProfileVector` (match/src/profile.ts): a weighted mean of the career-point
+  embeddings weighted by recency (halves every `RECENT_HALF_LIFE_YEARS` = 2 years since the point
+  ended, undated points at 0.25, floored at `RECENT_MIN_RECENCY`) times lane relevance
+  (`RECENT_LANE_BOOST` on full lane-title overlap). It tracks what the person does now and what
+  their enabled lanes name, so the shortlist's vector rank finds today's work, not a career average.
+  The shortlist's rank stage and `BuildShortlistOptions.rankProfileEmbedding` use it.
+- **Full vector** — graph's `profileEmbedding`: the weighted mean of the most recent and substantial
+  points. It feeds the detailed fit's similarity component, the reasons, and new-job matching; the
+  rank order can drift from it, the fit number does not.
+
+Widening ranks on the full vector, and a user with no embedded points has no rank vector, so
+everything falls back to the full vector exactly as before.
+
 ## Skills: alias table first, ontology second
 
 The hand skill table (`packages/shared/src/skills.ts`: about 150 canonical skills with synonyms and

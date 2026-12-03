@@ -1,7 +1,7 @@
 import { and, asc, careerPointEmbeddings, careerPoints, eq, lanes, profiles, type Db } from "@norinote/db";
 import { companyKey, normalizeCountry, parseWorkAuthMap, readSkipCompanies, type CountryAuth } from "@norinote/shared";
 import { canonicalSkills, type SkillMap, DEFAULT_SKILL_MAP } from "./skills.js";
-import type { LaneLike } from "./lanes.js";
+import { normalizeTitle, significantTitleWords, type LaneLike } from "./lanes.js";
 import { countryOf, parseLocation } from "./location.js";
 
 // ---- work authorisation ---------------------------------------------------------------------------------------------
@@ -176,4 +176,75 @@ export function meanVector(vectors: readonly number[][]): number[] | null {
   for (const v of vectors) for (let i = 0; i < sum.length; i++) sum[i]! += v[i] ?? 0;
   const norm = Math.hypot(...sum);
   return norm === 0 ? null : sum.map((x) => x / norm);
+}
+
+// ---- the rank-stage profile vector (the recent-weighted second vector) ------------------------------------------------
+
+/** Recency decay of the rank-stage vector: a point's weight halves every this many years. Sharper than graph's profile vector (4). */
+export const RECENT_HALF_LIFE_YEARS = 2;
+/** What an undated point counts as in the rank-stage vector: newer than ancient, well behind a current role. */
+export const RECENT_UNDATED_WEIGHT = 0.25;
+/** Floor for very old points, so nothing quite counts as nothing. */
+export const RECENT_MIN_RECENCY = 0.05;
+/** At full lane-title overlap a point's weight gains this multiplier on top of its recency; 0 turns the lane tilt off. */
+export const RECENT_LANE_BOOST = 1.5;
+
+/**
+ * Recency part of the rank-stage weight: halves every `halfLifeYears` since the point's end (ongoing points have none),
+ * floored so a long-ago point never weighs nothing. Undated points sit at `RECENT_UNDATED_WEIGHT`.
+ */
+export function recentRecency(p: Pick<EvidencePoint, "startDate" | "endDate">, now: Date, halfLifeYears = RECENT_HALF_LIFE_YEARS): number {
+  const nowYear = now.getUTCFullYear() + now.getUTCMonth() / 12;
+  const end = p.endDate ? dateToYear(p.endDate, now) : (p.startDate ? nowYear : null);
+  if (end == null) return RECENT_UNDATED_WEIGHT;
+  const yearsAgo = Math.max(0, nowYear - end);
+  return Math.max(RECENT_MIN_RECENCY, 0.5 ** (yearsAgo / halfLifeYears));
+}
+
+/**
+ * Lane tilt of the rank-stage vector: how much of a lane title's significant words the point's own words cover, as a
+ * multiplier between 1 (no overlap) and 1 + RECENT_LANE_BOOST. A point's words are its title words plus the words of its
+ * canonical skills.
+ */
+export function laneRelevance(
+  p: Pick<EvidencePoint, "title" | "skills">,
+  lanes: ReadonlyArray<Pick<LaneLike, "titles">>,
+  skills: SkillMap = DEFAULT_SKILL_MAP,
+): number {
+  if (lanes.length === 0) return 1;
+  const words = new Set<string>(significantTitleWords(p.title));
+  for (const s of canonicalSkills(p.skills, skills)) for (const w of normalizeTitle(s).split(" ")) if (w) words.add(w);
+  let best = 0;
+  for (const lane of lanes) for (const t of lane.titles) {
+    const laneWords = significantTitleWords(t);
+    if (laneWords.length === 0) continue;
+    best = Math.max(best, laneWords.filter((w) => words.has(w)).length / laneWords.length);
+  }
+  return 1 + RECENT_LANE_BOOST * Math.min(1, best);
+}
+
+/**
+ * The vector the shortlist ranks with (the two-vector pattern): a weighted mean of the career-point embeddings where the
+ * weight is recency (steep decay) times lane relevance, so it tracks what the person does now and what their enabled
+ * lanes name — not their career average, which graph's `profileEmbedding` keeps for the detailed fit and its similarity.
+ * Null when no point has an embedding or every weight is zero.
+ */
+export function recentProfileVector(
+  points: readonly EvidencePoint[],
+  lanes: ReadonlyArray<Pick<LaneLike, "titles">>,
+  now: Date,
+  skills: SkillMap = DEFAULT_SKILL_MAP,
+): number[] | null {
+  const weighted = points
+    .filter((p) => p.embedding != null)
+    .map((p) => ({ w: recentRecency(p, now) * laneRelevance(p, lanes, skills), v: p.embedding! }));
+  if (weighted.length === 0) return null;
+  const total = weighted.reduce((s, x) => s + x.w, 0);
+  if (!(total > 0)) return null;
+  const dims = weighted[0]!.v.length;
+  const mean = new Array<number>(dims).fill(0);
+  for (const { w, v } of weighted) for (let i = 0; i < dims; i++) mean[i]! += (v[i] ?? 0) * (w / total);
+  const norm = Math.hypot(...mean);
+  if (norm === 0) return null;
+  return mean.map((x) => x / norm);
 }

@@ -22,7 +22,7 @@ import { applyGhostPenalty } from "./ghost.js";
 import { applyOutcomeLearning } from "./outcome-learning.js";
 import { placeFactor } from "./location.js";
 import { applySkipFeedback } from "./skip-feedback.js";
-import { loadMatchProfile, type MatchProfile } from "./profile.js";
+import { loadMatchProfile, recentProfileVector, type MatchProfile } from "./profile.js";
 import { rolePool } from "./roles.js";
 import { DEFAULT_SKILL_MAP, type SkillMap } from "./skills.js";
 import { SPEC_VERSION, type StoredJobSpec } from "./understand.js";
@@ -66,6 +66,12 @@ export type BuildShortlistOptions = MatchOptions & {
    * service was unavailable): every job is then ranked by skill overlap instead of vector similarity.
    */
   profileEmbedding: number[] | null;
+  /**
+   * The vector the rank stage uses, when different from `profileEmbedding`: by default the recent-weighted, lane-tilted
+   * second profile vector (`recentProfileVector`); pass `null` to rank on `profileEmbedding` itself. The detailed fit's
+   * similarity always reads `profileEmbedding`.
+   */
+  rankProfileEmbedding?: number[] | null;
   /** How many vector-ranked jobs get the detailed fit. Default 200. Up to the same number of lexically ranked jobs (spec, no embedding) may be added. */
   candidates?: number;
   /** Widen the shortlist (adjacent titles, remote, role pool) when the lanes give fewer than 20 candidates. Default true. */
@@ -495,6 +501,12 @@ export async function buildShortlist(db: Db, userId: string, opts: BuildShortlis
   if (profile.lanes.length === 0 || (opts.profileEmbedding === null && profile.points.length === 0)) return emptyStats(0);
   const limit = opts.candidates ?? 200;
   const engine = engineJobSql(opts.engineAts);
+  // The rank stage reads the recent-weighted second profile vector; the detailed fit keeps the full one. With no embedded
+  // points (or an explicit null) both collapse to graph's profile embedding.
+  const rankVector = opts.profileEmbedding == null ? null
+    : ("rankProfileEmbedding" in opts
+      ? opts.rankProfileEmbedding
+      : (recentProfileVector(profile.points, profile.lanes, opts.now, opts.skills) ?? opts.profileEmbedding));
   // Engine scope: the person's places decide, not title words; closeness to their graph ranks and evidence scores.
   const laneFilter = temporary
     ? inlineLanesFitSql(profile.lanes)
@@ -502,12 +514,15 @@ export async function buildShortlist(db: Db, userId: string, opts: BuildShortlis
   const fitsUser = and(openAndFreshSql(opts.now), laneFilter, engine, notActedOnSql(userId));
 
   const vectorPage = async (offset: number, count = limit): Promise<CandidateJob[]> => {
-    if (!opts.profileEmbedding) return [];
-    const distance = cosineDistance(jobEmbeddings.embedding, opts.profileEmbedding);
+    if (!rankVector) return [];
+    const distance = cosineDistance(jobEmbeddings.embedding, rankVector);
+    // Candidate similarity for the detailed fit stays the full profile vector's cosine; it equals the rank distance only
+    // when the two vectors are the same.
+    const fullDistance = rankVector === opts.profileEmbedding ? null : cosineDistance(jobEmbeddings.embedding, opts.profileEmbedding!);
     const rows = await db
       .select({
         jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, distance,
-        descriptionChars: descriptionCharsSql(), recency: recencySql(),
+        ...(fullDistance ? { fullDistance } : {}), descriptionChars: descriptionCharsSql(), recency: recencySql(),
       })
       .from(jobs)
       .innerJoin(jobEmbeddings, eq(jobEmbeddings.jobId, jobs.id))
@@ -517,7 +532,8 @@ export async function buildShortlist(db: Db, userId: string, opts: BuildShortlis
       .limit(count)
       .offset(offset);
     return rows.map((r) => ({
-      jobId: r.jobId, title: r.title, location: r.location, remote: r.remote, companyName: r.companyName, similarity: 1 - Number(r.distance),
+      jobId: r.jobId, title: r.title, location: r.location, remote: r.remote, companyName: r.companyName,
+      similarity: 1 - Number(r.fullDistance ?? r.distance),
       descriptionChars: r.descriptionChars, recency: r.recency,
     }));
   };
@@ -637,11 +653,13 @@ async function widenShortlist(db: Db, userId: string, profile: MatchProfile, opt
     const candidates = step.pool
       ? await poolCandidates(db, userId, step, opts, st.seen)
       : await laneCandidates(db, userId, step, opts, st.seen);
+    console.log("DBG step", step.by, "candidates", candidates.length, JSON.stringify(step));
     if (candidates.length === 0) continue;
 
     const gateLanes: SimpleLane[] = step.pool ? [{ titles: [], locations: step.pool.metro ? [step.pool.metro] : [], remote: step.pool.remote }] : step.lanes;
     const gateProfile: MatchProfile = { ...profile, lanes: gateLanes.map((l, i) => ({ id: `widen-${i}`, name: profile.lanes[0]?.name ?? "widened", minFit: 0, ...l, enabled: true })) };
     const r = await scoreCandidates(db, profile, candidates, opts, { gateProfile, widened: true, heuristic: true });
+    console.log("DBG scored", r.scored.map((x) => `${x.title}:${x.fit.toFixed(2)}`), "gated", r.gated.length, "below", r.belowMinFitIds.length, r.belowMinFitIds);
     for (const g of r.gated) { st.seen.add(g.jobId); st.gated.push(g); }
     for (const id of r.belowMinFitIds) st.seen.add(id);
     for (const s of r.scored) {
