@@ -1,9 +1,9 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import {
-  OUTCOME_KINDS, addManualOutcome, conversionSegments, listOutcomes, loadOutcomeHistory, refreshOutcomeLearning, removeOutcome,
-  removeOutcomesOfKind, resolveApplication, summarizeOutcomes, syncInboxOutcomes, listOutcomeLedger,
-  type OutcomeLearning, type OutcomeRow,
+  OUTCOME_KINDS, addManualOutcome, conversionSegments, listOutcomeLedger, listOutcomes, loadOutcomeHistory,
+  pooledConversionCounts, refreshOutcomeLearning, removeOutcome, removeOutcomesOfKind, resolveApplication, summarizeOutcomes,
+  syncInboxOutcomes, type OutcomeLearning, type OutcomeRow,
 } from "@norinote/match";
 import { requireUser } from "../auth/session.js";
 import { HttpError, intParam, iso, notFound, parseBody, uuidParam } from "../http.js";
@@ -110,12 +110,15 @@ export function outcomeRoutes(ctx: Ctx): Hono<AppEnv> {
     return c.json(await listOutcomeLedger(db, c.get("user").id, { limit }));
   });
 
-  /** Conversion segments with a time window: `days` 7/30/90/365, or 0 for all time (default 90). Rates over settled applications. */
+  /** Conversion segments with a time window: `days` 7/30/90/365, or 0 for all time (default 90). Rates over settled
+   * applications, with beta-binomial posteriors (the cross-user pool only ever sets a prior - see docs/outcomes.md). */
   r.get("/conversion", auth, async (c) => {
     const days = intParam(c.req.query("days"), 90, 0, 365);
     const userId = c.get("user").id;
+    const now = ctx.now();
     await syncInboxOutcomes(db, { userId });
-    return c.json(await conversionSegments(db, userId, { now: ctx.now(), days }));
+    const pooled = await pooledConversionCounts(db, { now, days });
+    return c.json(await conversionSegments(db, userId, { now, days, pooled }));
   });
 
   return r;

@@ -140,6 +140,52 @@ render loop did, with the same stats the summary uses (settled denominator, coun
 carries sample-size counts (`applications`, `settled`, `pending`), the rates over settled
 applications, and `smallSample`.
 
+## Posteriors
+
+The segments' `posterior` field (packages/match/src/posterior.ts) turns a bucket's settled-application counts into a
+beta-binomial estimate that can be acted on without pretending small numbers are measurements. All of it is closed-form
+math, no model calls, unit-tested against hand-computed cases.
+
+**The exact shrinkage formula.** For a bucket with `k` settled applications (an outcome or 30 days of silence) and `i`
+interviews or offers among them, a prior rate `p0` and prior strength `κ = 4` pseudo-applications:
+
+```
+posterior = Beta(κ·p0 + i,  κ·(1 - p0) + k - i)
+mean      = (κ·p0 + i) / (κ + k)
+interval  = the 90% credible interval (5th and 95th percentiles of the posterior)
+```
+
+**When each term applies.**
+
+- `k = 0`: the posterior *is* the prior, `gate: "prior"`. The person's number is a base rate, and the response says so.
+  Cold-start numbers are never presented as measurements, here or anywhere else.
+- `k >= 1`: the person's own settled applications are the likelihood, one observation each, and the estimate shown is
+  always their own posterior. Pooled and published rates only ever move the prior `p0`; they are never mixed into the
+  person's likelihood and never override their posterior. At `κ = 4` the person's own observations hold the majority of
+  the posterior weight from `k = 5` on - the same threshold at which a pooled prior becomes available at all - and below
+  that the row is `gate: "provisional"`.
+- The prior itself: the pooled cross-user rate for the same bucket, but only when the pool has seen at least 5 settled
+  applications (`k_pool >= 5`, PRE-70's gate). A pooled prior is itself a shrunken mean - the same formula applied to
+  the pool's counts against cold start - so one heavy-tailed user cannot drag it. Below 5, prior = cold start.
+- **Confidence gate**: `gate: "measured"` when the person has `k >= 1` and the 90% interval is at most 0.10 wide
+  (±0.05 around the mean). Anything else is provisional and counts only. Downstream consumers of these estimates act on
+  measured buckets only.
+
+**The cold-start prior is published, cited data.** The published base rates for this kind of funnel:
+
+- 4.7% - the average applicant's callback rate, Kroft, Lange & Notowidigdo, "Long-Term Unemployment and the Great
+  Recession", Quarterly Journal of Economics 2013 (12,054 fictitious resumes; the study's base callback rate). Data
+  page: [korykroft.com/files/Kroft_Lange_Noto_Resume_Study.pdf](https://www.korykroft.com/files/Kroft_Lange_Noto_Resume_Study.pdf).
+- 8.0% - the interview rate per application of Huntr tracker users who sent 11-20 applications in Q3 2026, the best
+  band in the report (2.4% for 100+ applications; 84,753 logged applications). Volume makes it worse, which is exactly
+  the flywheel's thesis. Source: Huntr, "Q3 2026 Job Search Trends Report",
+  [huntr.co/research/job-search-trends-q3-2026](https://huntr.co/research/job-search-trends-q3-2026#number-of-applications)
+  (self-reported tracker data; fetched 2026-12-03).
+
+`p0 = (0.047 + 0.08) / 2 = 0.0635`. The band's width is deliberately kept out of the posterior: the two studies measure
+different things at different scales, so the midpoint is the prior and κ stays small enough that a handful of the
+person's own outcomes dominates it.
+
 ## Not done yet
 
 - No automatic change to tailoring from outcomes; the summary only makes it measurable.

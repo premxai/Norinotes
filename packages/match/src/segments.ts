@@ -10,6 +10,7 @@
  * stable: `kept`, `measured` (the loop ran and kept nothing), `off` (no loop).
  */
 import { applications, eq, inArray, resumes, sql, type Db } from "@norinote/db";
+import { posteriorFor, type Posterior } from "./posterior.js";
 import { CHUNK, loadOutcomeHistory, resolveApplication, statsOf, type OutcomeHistoryRow, type OutcomeStats } from "./outcomes.js";
 
 export type EmphasisGroup = "kept" | "measured" | "off";
@@ -38,12 +39,59 @@ export async function emphasisOfApplications(db: Db, applicationIds: readonly st
 export type ConversionReport = {
   /** The window the cohort was cut to, in days; null = all time. */
   windowDays: number | null;
-  overall: OutcomeStats;
-  bySource: OutcomeStats[];
-  byRoleFamily: OutcomeStats[];
-  byEmphasis: (OutcomeStats & { group: EmphasisGroup })[];
+  overall: SegmentRow;
+  bySource: SegmentRow[];
+  byRoleFamily: SegmentRow[];
+  byEmphasis: SegmentRow[];
   minSample: number;
   noResponseDays: number;
+};
+
+export type SegmentRow = OutcomeStats & { group?: EmphasisGroup; posterior?: Posterior };
+
+/** Cross-user settled/interview counts per bucket, the pool a pooled prior may be built from. Always labelled data:
+ * the pool only ever sets a prior, never a person's estimate. */
+export type PooledCounts = {
+  overall: { k: number; interviews: number };
+  bySource: Map<string, { k: number; interviews: number }>;
+  byRoleFamily: Map<string, { k: number; interviews: number }>;
+  byEmphasis: Map<EmphasisGroup, { k: number; interviews: number }>;
+};
+
+const bucket = () => ({ k: 0, interviews: 0 });
+const add = (m: Map<string, { k: number; interviews: number }>, key: string, settled: boolean, interviewed: boolean) => {
+  const b = m.get(key) ?? bucket();
+  if (settled) { b.k++; if (interviewed) b.interviews++; }
+  m.set(key, b);
+};
+
+/** The pool over every user, cut to the same window. Purely derived from `outcomes`; makes no model call. */
+export async function pooledConversionCounts(db: Db, opts: { now: Date; days?: number | null }): Promise<PooledCounts> {
+  const days = opts.days == null || opts.days === 0 ? null : opts.days;
+  const since = days == null ? undefined : new Date(opts.now.getTime() - days * 86_400_000);
+  const history = await loadOutcomeHistory(db, { since });
+  const emphasis = await emphasisOfApplications(db, history.map((h) => h.applicationId));
+  const out: PooledCounts = { overall: bucket(), bySource: new Map(), byRoleFamily: new Map(), byEmphasis: new Map() };
+  for (const h of history) {
+    const r = resolveApplication(h, opts.now);
+    if (!r.settled) continue;
+    out.overall.k++;
+    if (r.interviewed) out.overall.interviews++;
+    add(out.bySource, h.system, true, r.interviewed);
+    add(out.byRoleFamily, h.roleFamily, true, r.interviewed);
+    add(out.byEmphasis, emphasis.get(h.applicationId) ?? "off", true, r.interviewed);
+  }
+  return out;
+}
+
+type PooledDimension = "overall" | "source" | "roleFamily" | "emphasis";
+
+const withPosterior = (stats: OutcomeStats, pooled: PooledCounts, dim: PooledDimension, group?: EmphasisGroup): SegmentRow => {
+  const pool = dim === "overall" ? pooled.overall
+    : dim === "source" ? (pooled.bySource.get(stats.key) ?? pooled.overall)
+      : dim === "roleFamily" ? (pooled.byRoleFamily.get(stats.key) ?? pooled.overall)
+        : (pooled.byEmphasis.get(group ?? "off") ?? pooled.overall);
+  return { ...stats, ...(group ? { group } : {}), posterior: posteriorFor(stats.settled, stats.interviews, pool) };
 };
 
 const WINDOWS = new Set([7, 30, 90, 365]);
@@ -51,14 +99,16 @@ const WINDOWS = new Set([7, 30, 90, 365]);
 /**
  * The signed-in user's own conversion stats over submitted applications. `days` cuts the cohort by submission time
  * (rates still settle on their own: an application from the window can settle after it). Emphasis groups that never
- * happened are still listed, at zero, so a dashboard does not have to merge sets.
+ * happened are still listed, at zero, so a dashboard does not have to merge sets. Pass `pooled` (from
+ * `pooledConversionCounts` over all users) to attach the beta-binomial posteriors; without it the rows are raw counts.
  */
-export async function conversionSegments(db: Db, userId: string, opts: { now: Date; days?: number }): Promise<ConversionReport> {
+export async function conversionSegments(db: Db, userId: string, opts: { now: Date; days?: number; pooled?: PooledCounts }): Promise<ConversionReport> {
   const days = opts.days == null || opts.days === 0 ? null : opts.days;
   if (days != null && !WINDOWS.has(days)) throw new Error(`days: one of ${[...WINDOWS].join(", ")} or 0 for all time`);
   const since = days == null ? undefined : new Date(opts.now.getTime() - days * 86_400_000);
   const history = await loadOutcomeHistory(db, { userId, since });
   const emphasis = await emphasisOfApplications(db, history.map((h) => h.applicationId));
+  const pooled = opts.pooled;
 
   const rows = history.map((h) => ({ row: h as OutcomeHistoryRow, r: resolveApplication(h, opts.now) }));
   const group = (by: (h: OutcomeHistoryRow) => string) => {
@@ -69,12 +119,13 @@ export async function conversionSegments(db: Db, userId: string, opts: { now: Da
 
   return {
     windowDays: days,
-    overall: statsOf("all", rows),
-    bySource: group((h) => h.system).map((g) => g.stats),
-    byRoleFamily: group((h) => h.roleFamily).map((g) => g.stats),
+    overall: pooled ? withPosterior(statsOf("all", rows), pooled, "overall") : statsOf("all", rows),
+    bySource: group((h) => h.system).map((g) => (pooled ? withPosterior(g.stats, pooled, "source") : g.stats)),
+    byRoleFamily: group((h) => h.roleFamily).map((g) => (pooled ? withPosterior(g.stats, pooled, "roleFamily") : g.stats)),
     byEmphasis: EMPHASIS_GROUPS.map((group_) => {
       const inGroup = rows.filter((x) => (emphasis.get(x.row.applicationId) ?? "off") === group_);
-      return { group: group_, ...statsOf(group_, inGroup) };
+      const stats = statsOf(group_, inGroup);
+      return pooled ? withPosterior(stats, pooled, "emphasis", group_) : { ...stats, group: group_ };
     }),
     minSample: 5,
     noResponseDays: 30,
