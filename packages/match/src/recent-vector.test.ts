@@ -1,11 +1,11 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { jobEmbeddings } from "@norinote/db";
+import { inArray, jobEmbeddings } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { profileEmbedding } from "@norinote/graph";
-import { loadMatchProfile, laneRelevance, recentProfileVector, recentRecency, RECENT_LANE_BOOST, RECENT_MIN_RECENCY, RECENT_UNDATED_WEIGHT, type EvidencePoint } from "./profile.js";
+import { fakeEmbedding } from "@norinote/ai";
 import { buildShortlist, clearRequirementVectorCache } from "./shortlist.js";
 import { NOW, baseSpec, seedCompany, seedJob, seedLane, seedPoint, seedUser } from "./test-helpers.js";
-import { fakeEmbedding } from "@norinote/ai";
+import { loadMatchProfile, laneRelevance, recentProfileVector, recentRecency, RECENT_LANE_BOOST, RECENT_MIN_RECENCY, RECENT_UNDATED_WEIGHT, type EvidencePoint } from "./profile.js";
 
 let t: TestDb;
 let companyId: string;
@@ -77,52 +77,56 @@ describe("recentProfileVector", () => {
 });
 
 describe("buildShortlist: the rank stage vector", () => {
-  it("ranks by the rank vector but reports similarity to the full profile vector", async () => {
+  // One lane and two jobs whose spec documents are identical (same title, empty base spec), so the BM25 arm of the
+  // fused rank is constant across them and the candidate order reduces to the dense cosine order. The marker lane
+  // word keeps the other tests in this file (with other lanes and jobs) out of each other's fusion windows.
+  const seedPair = async (laneWord: string, aText: string, bText: string, points?: Array<{ title: string; text: string; start: string; end?: string }>) => {
     const userId = await seedUser(t.db);
-    await seedLane(t.db, userId, { titles: ["Zeta Engineer"], locations: [], remote: true });
-    await seedJob(t.db, { companyId, title: "Zeta Engineer", embedText: "alpha zeta scores", spec: baseSpec() });
-    await seedJob(t.db, { companyId, title: "Zeta Engineer, Platform", embedText: "beta zeta revenue", spec: baseSpec() });
+    await seedLane(t.db, userId, { titles: [`${laneWord} Engineer`], locations: [], remote: true });
+    const ids = [
+      await seedJob(t.db, { companyId, title: `${laneWord} Engineer`, embedText: aText, spec: baseSpec() }),
+      await seedJob(t.db, { companyId, title: `${laneWord} Engineer`, embedText: bText, spec: baseSpec() }),
+    ];
+    for (const p of points ?? []) await seedPoint(t.db, userId, { title: p.title, text: p.text, start: p.start, end: p.end });
+    return { userId, ids };
+  };
+  const cosine = (a: readonly number[], b: readonly number[]) => {
+    const dot = a.reduce((s, x, i) => s + x * (b[i] ?? 0), 0);
+    return dot / (Math.hypot(...a) * Math.hypot(...b));
+  };
+  const cosinesOf = async (ids: readonly string[]) => {
+    const vectors = await t.db.select({ jobId: jobEmbeddings.jobId, embedding: jobEmbeddings.embedding }).from(jobEmbeddings).where(inArray(jobEmbeddings.jobId, [...ids]));
+    return new Map(vectors.map((r) => [r.jobId, r.embedding] as const));
+  };
+  // SQL ranks by cosine distance ascending, ties broken by job id; mirror both.
+  const byCosine = (vec: readonly number[], jobOf: ReadonlyMap<string, number[]>) =>
+    [...jobOf.keys()].sort((a, b) => cosine(vec, jobOf.get(b)!) - cosine(vec, jobOf.get(a)!) || a.localeCompare(b));
 
-    const full = fakeEmbedding("alpha zeta scores");
-    const rank = fakeEmbedding("beta zeta revenue");
+  it("ranks by the rank vector but reports similarity to the full profile vector", async () => {
+    const { userId, ids } = await seedPair("Qubo", "quokka zeta scores", "manatee zeta revenue");
+
+    const full = fakeEmbedding("quokka zeta scores");
+    const rank = fakeEmbedding("manatee zeta revenue");
     const stats = await buildShortlist(t.db, userId, { now: NOW, profileEmbedding: full, rankProfileEmbedding: rank, widen: false });
 
-    const vectors = await t.db.select({ jobId: jobEmbeddings.jobId, embedding: jobEmbeddings.embedding }).from(jobEmbeddings);
-    const cosine = (a: readonly number[], b: readonly number[]) => {
-      const dot = a.reduce((s, x, i) => s + x * (b[i] ?? 0), 0);
-      return dot / (Math.hypot(...a) * Math.hypot(...b));
-    };
-    const jobOf = new Map(vectors.map((r) => [r.jobId, r.embedding] as const));
-    // SQL ranks by cosine distance ascending, ties broken by job id; mirror both.
-    const expectedOrder = [...jobOf.keys()].sort((a, b) => cosine(rank, jobOf.get(b)!) - cosine(rank, jobOf.get(a)!) || a.localeCompare(b));
-    expect(stats.candidateIds).toEqual(expectedOrder);
-    for (const item of stats.items) {
-      expect(item.similarity).toBeCloseTo(cosine(full, jobOf.get(item.jobId)!), 5);
-    }
+    const jobOf = await cosinesOf(ids);
+    expect(stats.candidateIds).toEqual(byCosine(rank, jobOf));
+    for (const item of stats.items) expect(item.similarity).toBeCloseTo(cosine(full, jobOf.get(item.jobId)!), 5);
   });
 
   it("defaults to the recent-weighted profile vector computed from the stored points", async () => {
-    const userId = await seedUser(t.db);
-    await seedLane(t.db, userId, { titles: ["Zeta Engineer"], locations: [], remote: true });
-    await seedJob(t.db, { companyId, title: "Zeta Engineer", embedText: "quokka zeta platform", spec: baseSpec() });
-    await seedJob(t.db, { companyId, title: "Zeta Engineer, Platform", embedText: "manatee zeta analytics", spec: baseSpec() });
-    await seedPoint(t.db, userId, { title: "Zeta Engineer", text: "quokka python pipeline", start: "2025-01" });
-    await seedPoint(t.db, userId, { title: "Zeta Engineer", text: "manatee terraform infra", start: "2018", end: "2020" });
+    const { userId, ids } = await seedPair("Fuga", "quokka python pipeline", "manatee terraform infra", [
+      { title: "Fuga Engineer", text: "quokka python pipeline", start: "2025-01" },
+      { title: "Fuga Engineer", text: "manatee terraform infra", start: "2018", end: "2020" },
+    ]);
 
     const profile = await loadMatchProfile(t.db, userId, NOW);
     const recent = recentProfileVector(profile.points, profile.lanes, NOW)!;
     const full = await profileEmbedding(t.db, userId, NOW);
-    const vectors = await t.db.select({ jobId: jobEmbeddings.jobId, embedding: jobEmbeddings.embedding }).from(jobEmbeddings);
-    const cosine = (a: readonly number[], b: readonly number[]) => {
-      const dot = a.reduce((s, x, i) => s + x * (b[i] ?? 0), 0);
-      return dot / (Math.hypot(...a) * Math.hypot(...b));
-    };
-    const jobOf = new Map(vectors.map((r) => [r.jobId, r.embedding] as const));
-    // SQL ranks by cosine distance ascending, ties broken by job id; mirror both.
-    const expectedOrder = [...jobOf.keys()].sort((a, b) => cosine(recent, jobOf.get(b)!) - cosine(recent, jobOf.get(a)!) || a.localeCompare(b));
 
     const stats = await buildShortlist(t.db, userId, { now: NOW, profileEmbedding: full!, widen: false });
-    expect(stats.candidateIds).toEqual(expectedOrder);
+    const jobOf = await cosinesOf(ids);
+    expect(stats.candidateIds).toEqual(byCosine(recent, jobOf));
     for (const item of stats.items) expect(item.similarity).toBeCloseTo(cosine(full!, jobOf.get(item.jobId)!), 5);
   });
 });

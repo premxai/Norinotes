@@ -127,6 +127,11 @@ type CandidateJob = {
   remote: boolean;
   companyName: string | null;
   similarity: number;
+  /**
+   * The cosine the rank stage actually ranks on: the rank-stage profile vector's similarity, null when the rank vector
+   * is the full one. The fusion's dense arm reads this, `similarity` keeps the detailed-fit cosine.
+   */
+  rankSimilarity?: number | null;
   /** True when `similarity` is a skill-overlap stand-in, not a cosine similarity. */
   lexical?: boolean;
   /** Widening only: the posting text (for a heuristic spec when the job has none) and whether similarity is still to be computed by skill overlap. */
@@ -431,7 +436,7 @@ async function fuseDenseWithBm25(
     return scoreBm25({ docTokens: requirementWords(doc), queryTokens, df: stats.df, corpusSize: stats.corpusSize, avgDocLength: stats.avgDocLength });
   });
   const lexN = normaliseScores(scores);
-  const fused = rows.map((r, i) => HYBRID_DENSE_ALPHA * r.similarity + (1 - HYBRID_DENSE_ALPHA) * lexN[i]!);
+  const fused = rows.map((r, i) => HYBRID_DENSE_ALPHA * (r.rankSimilarity ?? r.similarity) + (1 - HYBRID_DENSE_ALPHA) * lexN[i]!);
   return rows
     .map((r, i) => ({ r, fused: fused[i]! }))
     .sort((a, b) => b.fused - a.fused || (a.r.jobId < b.r.jobId ? -1 : 1))
@@ -533,7 +538,7 @@ export async function buildShortlist(db: Db, userId: string, opts: BuildShortlis
       .offset(offset);
     return rows.map((r) => ({
       jobId: r.jobId, title: r.title, location: r.location, remote: r.remote, companyName: r.companyName,
-      similarity: 1 - Number(r.fullDistance ?? r.distance),
+      similarity: 1 - Number(r.fullDistance ?? r.distance), rankSimilarity: 1 - Number(r.distance),
       descriptionChars: r.descriptionChars, recency: r.recency,
     }));
   };

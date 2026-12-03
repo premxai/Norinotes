@@ -210,6 +210,7 @@ export function laneRelevance(
   p: Pick<EvidencePoint, "title" | "skills">,
   lanes: ReadonlyArray<Pick<LaneLike, "titles">>,
   skills: SkillMap = DEFAULT_SKILL_MAP,
+  boost: number = RECENT_LANE_BOOST,
 ): number {
   if (lanes.length === 0) return 1;
   const words = new Set<string>(significantTitleWords(p.title));
@@ -220,7 +221,7 @@ export function laneRelevance(
     if (laneWords.length === 0) continue;
     best = Math.max(best, laneWords.filter((w) => words.has(w)).length / laneWords.length);
   }
-  return 1 + RECENT_LANE_BOOST * Math.min(1, best);
+  return 1 + boost * Math.min(1, best);
 }
 
 /**
