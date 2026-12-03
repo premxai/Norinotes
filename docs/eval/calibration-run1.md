@@ -69,6 +69,22 @@ Of the 23 strong candidates below 0.6, 19 are capped by a must-have the scorer c
 - The title family classifier reads domain words in a job title as the function: "Senior Product Manager, AI-Driven Sales Solutions" classified as sales against a product-management target scores alignment 0.1 (cal-124-strong: fit 0.035 despite full must-have coverage).
 - Phrase must-haves ("Bachelor's degree or equivalent experience", "Comfortable navigating and debugging large codebases") whose seeds sit outside the skill map score near zero even when the candidate's points name them, which sets the must-have cap low.
 
+## The lane floor re-expressed
+
+The Platt map (`packages/match/src/calibration.ts`, fitted by `scripts/eval/calibration-fit.mts` with 5-fold held-out
+checks — log loss per pool below) re-anchors the raw score as P(strong). The 0.6 lane floor now means "more likely
+than not a strong candidate"; the raw score that corresponds to P(strong) = 0.6:
+
+| pool | n | a | b | raw at P(strong)=0.6 | cv log loss | cv base-rate loss |
+|---|--:|--:|--:|--:|--:|--:|
+| software | 159 | 6.34 | -3.69 | 0.645 | 0.472 | 0.637 |
+| sales | 60 | 10.91 | -7.42 | 0.718 | 0.387 | 0.637 |
+| product_gtm | 96 | 7.02 | -4.84 | 0.747 | 0.438 | 0.637 |
+| global (fallback) | 318 | 6.51 | -4.14 | 0.698 | - | - |
+
+Every pool beats its base rate out of fold, so the map carries real signal; the floor lands where the old scale
+always pretended it was (0.6-0.75 raw), which is the honest version of "0.6 = plausible and better".
+
 ## What this measures
 
 - The raw scale compresses the labelled classes: strong (median 0.72) and plausible (median 0.44) overlap heavily, and 23 of 106 strong candidates land below the 0.6 floor — the NORI-27 finding (0.20-0.44 against the floor) reproduces here as a property of the scale, not of those particular postings. Weak is nearly clean (1 of 106 above the floor), so the floor mostly fails by holding good candidates out, not by letting bad ones in.
