@@ -47,7 +47,7 @@ const FactPoint = ModelPoint.omit({ source_quote: true }).extend({ kind: z.enum(
 export const FactSchema = z.object({ points: z.array(FactPoint) });
 
 /** Stable instructions: identical on every call so the vendor's prompt cache applies. */
-const RESUME_SYSTEM = `You turn a resume into a career graph for a job-matching system. Return JSON only.
+export const RESUME_SYSTEM = `You turn a resume into a career graph for a job-matching system. Return JSON only.
 
 Groups:
 - roles: each job or internship held (title, employer, dates). text = what they did, in the resume's own words, condensed.
@@ -67,7 +67,7 @@ Rules for every point:
 - metrics: every number that proves impact, with value, unit ("%", "USD", "x", "users", "ms"...) and measures (a few words: what the number measures).
 - Keep roles and achievements separate: a role summarises the job; an achievement is one quantified bullet.`;
 
-const FACT_SYSTEM = `You turn one free-text fact a person tells about their own career into one or more career points. Return JSON only.
+export const FACT_SYSTEM = `You turn one free-text fact a person tells about their own career into one or more career points. Return JSON only.
 
 - Use only what the person wrote. Never add employers, dates, numbers, tools or claims they did not state.
 - One point per distinct thing (a role, a project, a result, a degree, a skill group). Most facts are one point.
@@ -117,22 +117,32 @@ function toDraft(kind: PointKind, p: ModelPointT | z.infer<typeof FactPoint>, qu
 
 /**
  * Checks a model point against the resume. A quote found in the resume is kept as it is; a paraphrased one is replaced
- * by the resume line it most resembles; a point whose quote resembles nothing is dropped as invented.
+ * by the resume line it most resembles; a point whose quote resembles nothing is dropped as invented. A multi-line
+ * quote (a role header plus its bullets) is grounded by its first segment that verifies.
  */
 function verifiedQuote(quote: string, fullSquashed: string, lines: { raw: string; tokens: Set<string> }[]): string | null {
-  const q = squash(quote);
-  if (!q) return null;
-  if (fullSquashed.includes(q)) return quote.trim();
-  const qt = tokens(quote);
-  if (!qt.size) return null;
-  let best: { raw: string; score: number } | null = null;
-  for (const l of lines) {
-    let hit = 0;
-    for (const t of qt) if (l.tokens.has(t)) hit++;
-    const score = hit / qt.size;
-    if (!best || score > best.score) best = { raw: l.raw, score };
+  const verify = (candidate: string): string | null => {
+    const q = squash(candidate);
+    if (!q) return null;
+    if (fullSquashed.includes(q)) return candidate.trim();
+    const qt = tokens(candidate);
+    if (!qt.size) return null;
+    let best: { raw: string; score: number } | null = null;
+    for (const l of lines) {
+      let hit = 0;
+      for (const t of qt) if (l.tokens.has(t)) hit++;
+      const score = hit / qt.size;
+      if (!best || score > best.score) best = { raw: l.raw, score };
+    }
+    return best && best.score >= 0.6 ? best.raw : null;
+  };
+  const whole = verify(quote);
+  if (whole) return whole;
+  for (const seg of quote.split("\n")) {
+    const v = verify(seg);
+    if (v) return v;
   }
-  return best && best.score >= 0.6 ? best.raw : null;
+  return null;
 }
 
 /**
