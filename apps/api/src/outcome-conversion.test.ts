@@ -96,7 +96,8 @@ describe("GET /api/outcomes/conversion", () => {
 
     // A person with no outcomes at all gets exactly the prior, labelled as one.
     const empty = await api.signup("conv-empty@example.com");
-    const emptyReport = (await api.call("GET", "/api/outcomes/conversion", { cookie: empty.cookie })).json as typeof report;
+    type EmptyReport = { overall: { posterior?: { k: number; gate: string } } };
+    const emptyReport = (await api.call("GET", "/api/outcomes/conversion", { cookie: empty.cookie })).json as EmptyReport;
     expect(emptyReport.overall.posterior).toMatchObject({ k: 0, gate: "prior" });
   });
 

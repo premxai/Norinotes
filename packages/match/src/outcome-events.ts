@@ -147,5 +147,5 @@ export async function listOutcomeLedger(db: Db, userId: string, opts: { limit?: 
     ...events.map((e) => ({ ...e, at: e.at.toISOString(), source: e.source, data: e.data ?? {} })),
     ...mails.map((m) => ({ id: `o:${m.id}`, at: m.at.toISOString(), kind: m.kind, source: "mail" as const, applicationId: m.applicationId, jobId: m.jobId, jobTitle: m.jobTitle, companyName: m.companyName, data: {} })),
   ];
-  return merged.sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id)).slice(0, limit);
+  return merged.sort((a, b) => b.at.localeCompare(a.at) || a.kind.localeCompare(b.kind) || a.source.localeCompare(b.source) || a.id.localeCompare(b.id)).slice(0, limit);
 }
