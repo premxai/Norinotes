@@ -42,6 +42,13 @@ describe("requirement -> canonical skill: alias table first, ontology second", (
     expect(keys.some((k) => k.startsWith("onet:"))).toBe(true);
     expect(findSkillsInText("Experience with Apache Kafka and Red Hat OpenShift", PLAIN_SKILL_MAP)).toEqual(["kafka"]);
   });
+
+  it("role words never register as an O*NET product on their own", () => {
+    // "Oracle SQL Developer" is an O*NET hot technology; its bare word "developer" once made every
+    // "<X> Developer" title or sentence name a required skill nobody has.
+    expect(findSkillsInText("React Developer, Pool 1", DEFAULT_SKILL_MAP)).toEqual(["react"]);
+    expect(findSkillsInText("We hire developers across the stack", DEFAULT_SKILL_MAP)).toEqual([]);
+  });
 });
 
 describe("relations: hand ladders first, ESCO hierarchy second", () => {
