@@ -1,0 +1,74 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { applications, eq, jobs, resumes } from "@norinote/db";
+import { makeApi, seedApplication, seedJob, seedShortlist, type Api } from "./testkit.js";
+
+let api: Api;
+beforeAll(async () => { api = await makeApi(); });
+afterAll(() => api.close());
+
+const DAY = 86_400_000;
+const ago = (days: number) => new Date(Date.now() - days * DAY);
+type Ledger = { kind: string; source: string; at: string; jobId: string | null; applicationId: string | null }[];
+type Report = {
+  windowDays: number;
+  overall: { applications: number; settled: number; interviews: number; smallSample: boolean; responseRate: number | null };
+  bySource: { key: string; applications: number }[];
+  byRoleFamily: { key: string; applications: number }[];
+  byEmphasis: { group: string; applications: number; interviewRate: number | null }[];
+};
+
+describe("GET /api/outcomes/events", () => {
+  it("merges the ledger: person actions, pipeline events and mail outcomes, newest first", async () => {
+    const u = await api.signup("conv-ledger@example.com");
+    const { job } = await seedJob(api.db, { title: "Ledger Engineer" });
+    await seedShortlist(api.db, u.user.id, job.id, 0.45, { status: "maybe" });
+    await api.call("POST", `/api/shortlist/${job.id}/dismiss`, { cookie: u.cookie });
+    const app = await seedApplication(api.db, u.user.id, job.id, { status: "submitted", submittedAt: ago(10) });
+    await api.call("POST", `/api/applications/${app.id}/outcomes`, { cookie: u.cookie, body: { kind: "interview" } });
+
+    const events = (await api.call("GET", "/api/outcomes/events", { cookie: u.cookie })).json as Ledger;
+    expect(events.map((e) => `${e.source}:${e.kind}`)).toEqual(["mail:interview", "person:maybe_skipped"]);
+    expect(events[1]!.jobId).toBe(job.id);
+    expect(events[1]!.applicationId).toBeNull();
+    expect(events[0]!.applicationId).toBe(app.id);
+  });
+});
+
+describe("GET /api/outcomes/conversion", () => {
+  it("returns the window, per-source, per-family and per-emphasis segments with counts", async () => {
+    const u = await api.signup("conv-segments@example.com");
+    const mk = async (system: "greenhouse" | "lever", withLoop: boolean, withInterview: boolean) => {
+      const { job } = await seedJob(api.db, { title: "Software Engineer" });
+      await api.db.update(jobs).set({ atsType: system }).where(eq(jobs.id, job.id));
+      const app = await seedApplication(api.db, u.user.id, job.id, { status: "submitted", submittedAt: ago(40) });
+      if (withLoop) {
+        const [res] = await api.db.insert(resumes).values({
+          applicationId: app.id, content: {}, pages: 1,
+          atsChecks: { tailoring: { renderLoop: { rounds: [], stopReason: "below-target", added: ["Emphasis"] } } },
+        }).returning();
+        await api.db.update(applications).set({ resumeId: res!.id }).where(eq(applications.id, app.id));
+      }
+      if (withInterview) await api.call("POST", `/api/applications/${app.id}/outcomes`, { cookie: u.cookie, body: { kind: "interview" } });
+    };
+    await mk("greenhouse", true, true);
+    await mk("greenhouse", true, true);
+    await mk("greenhouse", false, false);
+    await mk("lever", false, false);
+
+    const report = (await api.call("GET", "/api/outcomes/conversion?days=90", { cookie: u.cookie })).json as Report;
+    expect(report.windowDays).toBe(90);
+    // Under 5 settled applications the rates are counts only.
+    expect(report.overall).toMatchObject({ applications: 4, settled: 4, interviews: 2, smallSample: true, responseRate: null });
+    expect(report.bySource.map((s) => `${s.key}:${s.applications}`).sort()).toEqual(["greenhouse:3", "lever:1"]);
+    expect(report.byRoleFamily.map((s) => s.key)).toEqual(["software_engineering"]);
+    expect(report.byEmphasis.map((e) => `${e.group}:${e.applications}`)).toEqual(["kept:2", "measured:0", "off:2"]);
+  });
+
+  it("rejects an off-list window and needs a session", async () => {
+    const u = await api.signup("conv-params@example.com");
+    expect((await api.call("GET", "/api/outcomes/conversion", { cookie: u.cookie })).status).toBe(200);
+    expect((await api.call("GET", "/api/outcomes/conversion?days=45", { cookie: u.cookie })).status).toBe(500);
+    expect((await api.call("GET", "/api/outcomes/conversion")).status).toBe(401);
+    expect((await api.call("GET", "/api/outcomes/events")).status).toBe(401);
+  });
+});

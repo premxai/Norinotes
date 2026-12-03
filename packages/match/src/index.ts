@@ -67,10 +67,12 @@ export {
 } from "./outcomes.js";
 export type { BoardSize, FitBand, OutcomeHistoryRow, OutcomeKind, OutcomeRow, OutcomeState, OutcomeStats, OutcomeSummary, Resolution, SyncResult } from "./outcomes.js";
 export {
-  OUTCOME_EVENT_KINDS, OUTCOME_EVENT_SOURCES, applicationJobId, listApplicationEvents, personActionForShortlistChange,
-  pipelineEventsForTransition, recordOutcomeEvent, shortlistStatuses,
+  OUTCOME_EVENT_KINDS, OUTCOME_EVENT_SOURCES, applicationJobId, listApplicationEvents, listOutcomeLedger,
+  personActionForShortlistChange, pipelineEventsForTransition, recordOutcomeEvent, shortlistStatuses,
 } from "./outcome-events.js";
-export type { OutcomeEventKind, OutcomeEventRow, OutcomeEventSource, RecordEvent } from "./outcome-events.js";
+export type { LedgerEntry, OutcomeEventKind, OutcomeEventRow, OutcomeEventSource, RecordEvent } from "./outcome-events.js";
+export { conversionSegments, emphasisOfApplications, EMPHASIS_GROUPS, CHUNK as OUTCOME_QUERY_CHUNK } from "./segments.js";
+export type { ConversionReport, EmphasisGroup } from "./segments.js";
 export {
   fixtureMailSource, noMailSource, syncMailSignals, type MailSignal, type MailSource, type MailSyncResult,
 } from "./mail-source.js";

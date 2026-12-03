@@ -81,9 +81,70 @@ system, role family and resume version (same rules: settled denominator, counts 
 not migrate or sync, so run `npm run db:migrate` first on an older database. `DATABASE_URL` selects Postgres, else the local
 PGlite.
 
+## The event ledger (flywheel Layer 3)
+
+`outcome_events` (migration 0022) is the append-only ledger of person-visible signals the mail loop never sees. Code:
+`packages/match/src/outcome-events.ts` (kinds, deciding, recording, the merged read), capture hooked at the source:
+`transitionApplication` and `createApplication` (packages/apply/src/store.ts) and `dismissShortlistJob`
+(apps/api/src/routes/shortlist.ts). Endpoints: `GET /api/outcomes/events` (the merged ledger) and
+`GET /api/outcomes/conversion` (the conversion segments below).
+
+| Kind | Source | What it records | Where it comes from |
+|---|---|---|---|
+| `maybe_applied` | person | An Apply on a maybe-queue row, with the application it created | `createApplication` (`by: "person"`) |
+| `maybe_skipped` | person | A Skip on a maybe-queue row | `dismissShortlistJob` |
+| `dismissed` | person | The person's dismissal of a shortlist row that was on Today | `dismissShortlistJob` |
+| `submitted` | pipeline | The state machine reached `submitted` (data: from, by, and `markedSent` on the person's word) | `transitionApplication` |
+| `sent` | pipeline | The send is trusted to have reached the employer: the submit step read the employer's own confirmation, or the person's marked-as-sent word | `transitionApplication` |
+| `captcha_needs_you` | pipeline | The form parked for the person at a captcha or an account wall (data: `captchaHeld`) | `transitionApplication` |
+| `cancelled` | pipeline | "Cancelled by you", a single cancel or a batch Stop | `transitionApplication` |
+
+- **Append-only, at the source.** Rows are written by the code performing the action, after its write succeeded: an
+  event never describes something that did not happen. Ledger rows are never updated or deleted - the shortlist and
+  application rows can be rewritten by later runs; the ledger remembers what the person did. The only failure mode is a
+  missing migration, which the gate catches; nothing in the pipeline branches on the ledger.
+- **Mail-derived signals are not ledger rows.** They keep living in `outcomes`, which owns one-active-outcome-per-kind,
+  corrections and removals. The merged read (`listOutcomeLedger`, the `/events` endpoint) shows both tables as one
+  timeline, mail rows under `"mail"`.
+- **"No reply yet" is never a stored event**, here or in `outcomes`: a submitted application with no outcome is derived
+  as "no response" 30 days after submission, on read, in both the summary and the conversion segments.
+- **Autopilot is not the person.** The strong-fit autopilot creates applications with `by: "system"` and records no
+  person action; a "Apply for me" batch is the person's approval and records theirs.
+
+## Mail sources (`MailSource`)
+
+Where mail-derived outcome signals would come from once a provider exists
+(`packages/match/src/mail-source.ts`). `syncMailSignals(db, userId, source)` records a provider's signals into
+`outcomes` with the same rules as every other writer (one active outcome per application and kind, submitted
+applications only, first of a kind wins). Two providers stand today:
+
+- `noMailSource`: the production seam - nothing extra is recorded beyond the owned inbox's own path.
+- `fixtureMailSource`: replays recorded signals, for tests and the smoke benchmark, through the exact function the real
+  provider will call.
+
+The real provider is the connected-Gmail employer-replies watcher (blocked on the person's Google OAuth client). When it
+lands it adapts to `MailSource` and the wiring is one call site.
+
+## Conversion segments: `GET /api/outcomes/conversion`
+
+`packages/match/src/segments.ts` groups the submitted applications of the signed-in user by where they went and what the
+render loop did, with the same stats the summary uses (settled denominator, counts only under 5):
+
+- `bySource`: the boarding source - the job system the posting was read from (`jobs.ats_type`).
+- `byRoleFamily`: the title classifier matching uses (the same `roleFamilyOf`).
+- `byEmphasis`: what the fit-tuned render loop did with the resume the employer read (`kept` - the loop's second look
+  scored higher and the added lines stayed; `measured` - it ran and kept nothing; `off` - no loop). Read from the
+  application's own resume's tailoring report (`resumes.atsChecks.tailoring.renderLoop`), never from the live loop.
+
+`days` cuts the cohort by submission time: 7, 30, 90 or 365, or `0` for all time; the default is 90. Every group
+carries sample-size counts (`applications`, `settled`, `pending`), the rates over settled
+applications, and `smallSample`.
+
 ## Not done yet
 
 - No automatic change to tailoring from outcomes; the summary only makes it measurable.
 - Outcome kinds are the inbox's; a "withdrawn by me" or "position closed" outcome would be a new kind.
 - Without a connected Gmail, replies that reach only the user's own mailbox are added by hand. With one, the employer
   replies watcher reads them (rules only; a mail the rules find ambiguous keeps the rules' reading).
+- The ledger has no retention policy; it is small (one row per person action and per machine transition) and holds no
+  personal data beyond job titles and companies.

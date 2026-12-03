@@ -1,11 +1,12 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import {
-  OUTCOME_KINDS, addManualOutcome, listOutcomes, loadOutcomeHistory, refreshOutcomeLearning, removeOutcome, removeOutcomesOfKind, resolveApplication,
-  summarizeOutcomes, syncInboxOutcomes, type OutcomeLearning, type OutcomeRow,
+  OUTCOME_KINDS, addManualOutcome, conversionSegments, listOutcomes, loadOutcomeHistory, refreshOutcomeLearning, removeOutcome,
+  removeOutcomesOfKind, resolveApplication, summarizeOutcomes, syncInboxOutcomes, listOutcomeLedger,
+  type OutcomeLearning, type OutcomeRow,
 } from "@norinote/match";
 import { requireUser } from "../auth/session.js";
-import { HttpError, iso, notFound, parseBody, uuidParam } from "../http.js";
+import { HttpError, intParam, iso, notFound, parseBody, uuidParam } from "../http.js";
 import type { AppEnv, Ctx } from "../types.js";
 import { ownedApplication } from "./applications.js";
 
@@ -101,6 +102,20 @@ export function outcomeRoutes(ctx: Ctx): Hono<AppEnv> {
     let learning: ReturnType<typeof learningView> | null = null;
     try { learning = learningView(await refreshOutcomeLearning(db, userId, now)); } catch { learning = null; }
     return c.json({ ...summary, learning });
+  });
+
+  /** The person-visible ledger: person actions and pipeline events (`outcome_events`) plus mail-derived outcomes, newest first. */
+  r.get("/events", auth, async (c) => {
+    const limit = intParam(c.req.query("limit"), 50, 1, 200);
+    return c.json(await listOutcomeLedger(db, c.get("user").id, { limit }));
+  });
+
+  /** Conversion segments with a time window: `days` 7/30/90/365, or 0 for all time (default 90). Rates over settled applications. */
+  r.get("/conversion", auth, async (c) => {
+    const days = intParam(c.req.query("days"), 90, 0, 365);
+    const userId = c.get("user").id;
+    await syncInboxOutcomes(db, { userId });
+    return c.json(await conversionSegments(db, userId, { now: ctx.now(), days }));
   });
 
   return r;

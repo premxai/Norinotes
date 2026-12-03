@@ -18,7 +18,7 @@
  * `recordOutcomeEvent` writes and every caller lets the insert fail loudly (tests cover the happy path; the only failure
  * mode left is a missing migration, which the gate catches).
  */
-import { and, applications, desc, eq, inArray, jobs, outcomeEvents, shortlist, type Db } from "@norinote/db";
+import { and, applications, companies, desc, eq, inArray, isNull, jobs, outcomeEvents, outcomes, shortlist, sql, type Db } from "@norinote/db";
 
 export const OUTCOME_EVENT_KINDS = [
   "maybe_applied", "maybe_skipped", "dismissed", "submitted", "sent", "captcha_needs_you", "cancelled",
@@ -106,4 +106,46 @@ export async function shortlistStatuses(db: Db, userId: string, jobId: string): 
 export async function applicationJobId(db: Db, applicationId: string): Promise<string | null> {
   const [row] = await db.select({ jobId: applications.jobId }).from(applications).where(eq(applications.id, applicationId)).limit(1);
   return row?.jobId ?? null;
+}
+
+/** One row of the merged person-visible ledger: the event tables' person and pipeline rows plus the mail-derived
+ * `outcomes` rows (which carry their own one-per-kind and correction rules). Sortable by time, newest first. */
+export type LedgerEntry = {
+  id: string;
+  /** `person` | `pipeline` | `mail`. */
+  source: OutcomeEventSource | "mail";
+  kind: OutcomeEventKind | "reply" | "interview" | "rejection" | "offer";
+  at: string;
+  applicationId: string | null;
+  jobId: string | null;
+  jobTitle: string | null;
+  companyName: string | null;
+  data: Record<string, unknown>;
+};
+
+/** The user's ledger, newest first. Mail rows carry their `outcomes` id prefixed `o:`, event rows their own id. */
+export async function listOutcomeLedger(db: Db, userId: string, opts: { limit?: number; since?: Date } = {}): Promise<LedgerEntry[]> {
+  const limit = Math.min(opts.limit ?? 50, 200);
+  const [events, mails] = await Promise.all([
+    db.select({
+      id: outcomeEvents.id, at: outcomeEvents.at, kind: outcomeEvents.kind, source: outcomeEvents.source,
+      applicationId: outcomeEvents.applicationId, jobId: jobs.id, jobTitle: jobs.title, companyName: companies.name, data: outcomeEvents.data,
+    }).from(outcomeEvents)
+      .innerJoin(jobs, eq(jobs.id, outcomeEvents.jobId))
+      .innerJoin(companies, eq(companies.id, jobs.companyId))
+      .where(eq(outcomeEvents.userId, userId)).orderBy(desc(outcomeEvents.at)).limit(limit),
+    db.select({
+      id: outcomes.id, at: outcomes.at, kind: outcomes.kind, source: sql`'mail'`.as("source"),
+      applicationId: applications.id, jobId: jobs.id, jobTitle: jobs.title, companyName: companies.name,
+    }).from(outcomes)
+      .innerJoin(applications, eq(applications.id, outcomes.applicationId))
+      .innerJoin(jobs, eq(jobs.id, applications.jobId))
+      .innerJoin(companies, eq(companies.id, jobs.companyId))
+      .where(and(eq(applications.userId, userId), isNull(outcomes.deletedAt))).orderBy(desc(outcomes.at)).limit(limit),
+  ]);
+  const merged: LedgerEntry[] = [
+    ...events.map((e) => ({ ...e, at: e.at.toISOString(), source: e.source, data: e.data ?? {} })),
+    ...mails.map((m) => ({ id: `o:${m.id}`, at: m.at.toISOString(), kind: m.kind, source: "mail" as const, applicationId: m.applicationId, jobId: m.jobId, jobTitle: m.jobTitle, companyName: m.companyName, data: {} })),
+  ];
+  return merged.sort((a, b) => b.at.localeCompare(a.at) || a.id.localeCompare(b.id)).slice(0, limit);
 }
