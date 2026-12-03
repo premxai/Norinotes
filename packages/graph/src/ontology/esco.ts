@@ -1,5 +1,5 @@
 /**
- * ESCO v1.2.0 (European Commission), imported as generated data under packages/graph/data/esco/ by
+ * ESCO v1.2.0 (European Commission), imported as generated data under packages/graph/src/ontology/generated/esco/ by
  * packages/graph/scripts/import-esco.mts. Free reuse under European Commission Decision 2011/833/EU;
  * the attribution every generated file carries is spelled out in docs/data-sources.md.
  *
@@ -42,7 +42,7 @@ export type EscoData = {
   ancestorsOf: (skillId: string) => string[];
 };
 
-export const dataUrl = (name: string): URL => new URL(`../../data/esco/${name}.json`, import.meta.url);
+export const dataUrl = (name: string): URL => new URL(`./generated/esco/${name}.json`, import.meta.url);
 
 /**
  * Lookup key for a label: lower case, whitespace collapsed, trailing punctuation dropped. A

@@ -10,7 +10,7 @@ each source has a generator script under `packages/graph/scripts/`, and the data
   broader/narrower hierarchy), the occupations pillar (3,039 occupations with ISCO grouping and ESCO
   codes), and each occupation's essential and optional skills (67,621 essential + 61,382 optional
   relations). English labels only.
-- **Files**: `packages/graph/data/esco/{skills,occupations,occupation-skills}.json`
+- **Files**: `packages/graph/src/ontology/generated/esco/{skills,occupations,occupation-skills}.json`
 - **Generator**: `packages/graph/scripts/import-esco.mts` (run `npx tsx packages/graph/scripts/import-esco.mts <dir with the CSVs>`; the CSVs are not committed)
 - **Source**: "ESCO dataset - v1.2.0 - classification - en - csv" from
   [esco.ec.europa.eu/en/use-esco/download](https://esco.ec.europa.eu/en/use-esco/download)

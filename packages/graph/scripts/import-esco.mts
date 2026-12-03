@@ -1,5 +1,5 @@
 /**
- * Generates packages/graph/data/esco/*.json from the ESCO v1.2.0 classification CSV pack (English).
+ * Generates packages/graph/src/ontology/generated/esco/*.json from the ESCO v1.2.0 classification CSV pack (English).
  *
  * Run once per ESCO version from a machine with the CSV pack on disk:
  *   npx tsx packages/graph/scripts/import-esco.mts <dir-with-csvs>
@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 
 type Row = Record<string, string>;
 
-const outDir = resolve(dirname(fileURLToPath(import.meta.url)), "../data/esco");
+const outDir = resolve(dirname(fileURLToPath(import.meta.url)), "../src/ontology/generated/esco");
 const csvDir = process.argv[2];
 if (!csvDir) {
   console.error("usage: npx tsx packages/graph/scripts/import-esco.mts <dir with ESCO v1.2.0 en CSVs>");
