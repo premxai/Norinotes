@@ -88,6 +88,7 @@ const vecOf = (key: string) => {
   const i = keyIndex.get(key);
   return i == null ? undefined : vectors[i];
 };
+const keyVectors = new Map<string, number[]>([...keyIndex.entries()].map(([key, i]) => [key, vectors[i]!]));
 
 function cosine(a: readonly number[], b: readonly number[]): number {
   let dot = 0, na = 0, nb = 0;
@@ -118,19 +119,14 @@ async function scoreShim(posting: FitPostingFixture, candidate: { id: string; la
   const points = candidate.points.map((p) => ({ ...p, embedding: vecOf(`point|${candidate.id}|${p.id}`) ?? null }));
   const profileVec = profileEmbeddingOf(points);
   const jobVec = vecOf(`job|${posting.id}`);
-  const vectorMap = new Map<string, number[]>();
-  for (const r of specRequirements(posting)) {
-    const v = vecOf(`req|${posting.id}|${r}`);
-    if (v) vectorMap.set(r, v);
-  }
   results.push(scoreFixturePair(posting, {
     id: candidate.id,
     label: candidate.label as FitLabel,
     laneTitles: candidate.laneTitles,
-    points: candidate.points,
+    points,
     tags: candidate.tags,
   }, {
-    vectors: vectorMap as unknown as ReadonlyMap<string, number[]>,
+    embeddings: keyVectors,
     similarity: profileVec && jobVec ? cosine(profileVec, jobVec) : null,
     source,
   }));
@@ -140,13 +136,8 @@ for (const p of FIT_FIXTURES) for (const c of p.candidates) {
   const points = c.points.map((pt) => ({ ...pt, embedding: vecOf(`point|${c.id}|${pt.id}`) ?? null }));
   const profileVec = profileEmbeddingOf(points);
   const jobVec = vecOf(`job|${p.id}`);
-  const vectorMap = new Map<string, number[]>();
-  for (const r of specRequirements(p)) {
-    const v = vecOf(`req|${p.id}|${r}`);
-    if (v) vectorMap.set(r, v);
-  }
-  results.push(scoreFixturePair(p, c, {
-    vectors: vectorMap,
+  results.push(scoreFixturePair(p, { ...c, points }, {
+    embeddings: keyVectors,
     similarity: profileVec && jobVec ? cosine(profileVec, jobVec) : null,
     source: "fit",
   }));
@@ -208,10 +199,10 @@ ${reportMarkdown({ title: "Fit benchmark", fixtureNote: "the hand-labelled fixtu
 
 Run \`${TAG}\` is the baseline of the CURRENT scorer, recorded before any change (PRE-66 Phase 1). Reading the tables:
 
-- The missed-evidence list is dominated by phrase must-haves - tenure and behaviour phrasings ("Strong written and verbal communication skills", "Comfortable partnering directly with engineering and design", "Deep experience with Go") whose only matchable tokens are ordinary words or a single skill word the finder will not resolve from prose. The scorer then sets the must-have cap from a near-zero evidence row even when the candidate's points carry the substance.
-- Every domain-words-in-title strong pair lands below the floor: the title family classifier reads the product line ("AI-Driven Sales Solutions") as the function and crushes a complete candidate.
-- The false-credit rows are dominated by years-phrases: an exact skill match plus the years-depth floor (0.55 when evidence years are unknown) lets a short-tenure candidate clear a "4+ years of X" must-have at 0.8 or better. The evidence audit counts these as over-credit, and they are the honest cost of fixing the misses naively.
-- The hand set is deliberately phrase-adversarial (the classes were chosen from the calibration diagnosis), so its strong recall is lower than the calibration set's; the calibration table above is the faithful-coverage check. A fix in Phase 2 has to move both, not just the hand set.
+- Phrase must-haves still lead the missed-evidence table: tenure phrasings, communication and behaviour phrases ("Comfortable partnering directly with engineering and design", "Strong written and verbal communication skills") whose substance the candidate's points carry in other words. Semantic overlap carries some of these but misses the rest, and every missed must-have sets the cap low.
+- Domain words in titles: most of the domain-words-in-title strong pairs land below the floor - the title family classifier reads the product line ("AI-Driven Sales Solutions") as the function and crushes a complete candidate.
+- The false-credit rows are the honest cost of the current acceptance floor: with semantic evidence carrying most rows, requirements the hand label says are absent score 0.35 or better on 41 rows, and years-phrases ("4+ years of X") clear at 0.8+ on a bare exact skill match because the years-depth floor is 0.55. Phase 2 has to raise the evidence bar for weak matches while raising the evidence reach for phrase requirements.
+- The hand set is deliberately phrase-adversarial (the classes were chosen from the calibration diagnosis), so its strong recall is lower than the calibration set's; the calibration table above is the faithful-coverage check. A Phase 2 fix has to move both, not just the hand set.
 
 ## Calibration set, re-scored (comparison)
 

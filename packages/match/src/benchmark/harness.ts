@@ -61,8 +61,8 @@ export type FitScoreCandidate = Pick<FitCandidateFixture, "id" | "label" | "lane
 export type ScorePairArgs = {
   now?: Date;
   skills?: SkillMap;
-  /** Vectors keyed as `fitEmbedTexts` keys them. */
-  vectors?: ReadonlyMap<string, number[]>;
+  /** Embeddings keyed as `fitEmbedTexts` keys them (job|, req|, point|). */
+  embeddings?: ReadonlyMap<string, number[]>;
   similarity?: number | null;
   source?: string;
 };
@@ -76,15 +76,15 @@ export function scoreFixturePair(
   const now = opts.now ?? NOW;
   const points = candidate.points.map((p) => ({
     ...p,
-    embedding: opts.vectors?.get(`point|${candidate.id}|${p.id}`) ?? null,
+    embedding: p.embedding ?? opts.embeddings?.get(`point|${candidate.id}|${p.id}`) ?? null,
   }));
   const spec = posting.spec;
   const target = matchTargetOf({ lanes: [{ titles: candidate.laneTitles }], points }, now);
   let vectorMap: Map<string, number[]> | undefined;
-  if (opts.vectors) {
+  if (opts.embeddings) {
     vectorMap = new Map();
     for (const r of specRequirements(posting)) {
-      const v = opts.vectors.get(`req|${posting.id}|${r}`);
+      const v = opts.embeddings.get(`req|${posting.id}|${r}`);
       if (v) vectorMap.set(r, v);
     }
   }
