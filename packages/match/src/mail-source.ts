@@ -15,7 +15,7 @@
  * "no reply yet" is never stored - it is derived 30 days after submission, on read.
  */
 import { and, applications, eq, inArray, or, outcomes, sql, type Db } from "@norinote/db";
-import { OUTCOME_KINDS, type OutcomeKind, type OutcomeRow } from "./outcomes.js";
+import { OUTCOME_KINDS, type OutcomeKind } from "./outcomes.js";
 
 export type MailSignal = {
   applicationId: string;

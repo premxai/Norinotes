@@ -1,7 +1,7 @@
 import type { ApplicationStatus } from "@norinote/shared";
 import { and, applications, companies, eq, gte, inArray, isNull, jobs, ne, or, profiles, runEvents, shortlist, sql, users } from "@norinote/db";
 import type { Db } from "@norinote/db";
-import { personActionForShortlistChange, pipelineEventsForTransition, recordOutcomeEvent, shortlistStatuses } from "@norinote/match";
+import { pipelineEventsForTransition, recordOutcomeEvent, shortlistStatuses } from "@norinote/match";
 import { capDayStart, effectiveDailyCap, readTimeZone } from "./day.js";
 import { checkTransition, submitMayHaveHappened, transitionPatch, type AppSnapshot, type TransitionOptions } from "./state.js";
 import { canonicalJobUrl } from "./schema.js";
