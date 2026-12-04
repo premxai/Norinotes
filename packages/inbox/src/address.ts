@@ -117,7 +117,8 @@ export async function getInboxSettings(db: Db, userId: string, opts: { inboundDo
   const [profile] = await db.select({ preferences: profiles.preferences, contact: profiles.contact }).from(profiles).where(eq(profiles.userId, userId)).limit(1);
   const [user] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
   const contact = recOf(profile?.contact);
-  const defaultForwardTo = validPersonalEmail(contact.email, opts.inboundDomain) ?? validPersonalEmail(user?.email, opts.inboundDomain);
+  // Prefer the user's actual account login email (verified) over contact.email, which may have been scraped from an old resume.
+  const defaultForwardTo = validPersonalEmail(user?.email, opts.inboundDomain) ?? validPersonalEmail(contact.email, opts.inboundDomain);
   return readInboxSettings(profile?.preferences, { defaultForwardTo, inboundDomain: opts.inboundDomain });
 }
 
