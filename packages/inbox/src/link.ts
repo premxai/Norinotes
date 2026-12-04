@@ -97,8 +97,21 @@ export function speaksForApplication(from: { address: string; name: string }, ap
   return senderSpeaksFor(from, app.companyName, app.companyDomain) || atsOfSender(from.address) === app.atsType;
 }
 
+/** Where each job system's mail comes from (for optional forwarding filters). */
+export const ATS_MAIL_DOMAINS: Partial<Record<AtsType, string[]>> = {
+  greenhouse: ["greenhouse-mail.io", "greenhouse.io"],
+  lever: ["hire.lever.co", "lever.co"],
+  ashby: ["ashbyhq.com"],
+  workday: ["myworkday.com", "myworkdayjobs.com", "myworkdaysite.com"],
+  workable: ["workablemail.com", "workable.com"],
+  rippling: ["rippling.com", "rippling-ats.com"],
+};
+
+/** Applications looked at for reply domains and linking (days). */
+export const REPLY_WINDOW_DAYS = 120;
+
 const WAITING: ApplicationStatus[] = ["awaiting_code", "applying"];
-const LINK_WINDOW_DAYS = 120;
+const LINK_WINDOW_DAYS = REPLY_WINDOW_DAYS;
 
 /** The user's recent applications with their company, for linking a message to one of them. */
 export async function loadCandidates(db: Db, userId: string, now: Date): Promise<AppCandidate[]> {

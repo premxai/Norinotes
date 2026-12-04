@@ -16,7 +16,7 @@ export type Reply<T = any> = { status: number; json: T; headers: Headers };
 type Opts = { body?: unknown; cookie?: string; headers?: Record<string, string>; form?: FormData };
 
 /** The API on an in-memory PGlite, a MemoryQueue that records what was enqueued, and a mailer that records mail. */
-export async function makeApi(over: { config?: Partial<ApiConfig>; addJob?: ApiDeps["addJob"]; discoverCompany?: ApiDeps["discoverCompany"]; now?: () => Date; telegram?: ApiDeps["telegram"]; files?: ApiDeps["files"]; gmail?: ApiDeps["gmail"]; previewFetch?: ApiDeps["previewFetch"] } = {}) {
+export async function makeApi(over: { config?: Partial<ApiConfig>; addJob?: ApiDeps["addJob"]; discoverCompany?: ApiDeps["discoverCompany"]; now?: () => Date; telegram?: ApiDeps["telegram"]; files?: ApiDeps["files"]; previewFetch?: ApiDeps["previewFetch"] } = {}) {
   const t = await createTestDb();
   const queue = new MemoryQueue();
   const queued: Called[] = [];
@@ -34,7 +34,6 @@ export async function makeApi(over: { config?: Partial<ApiConfig>; addJob?: ApiD
     mailer: { send: async (m) => { mails.push(m); } },
     log: () => undefined,
     files: over.files ?? null,
-    gmail: over.gmail ?? null,
     ...(over.previewFetch ? { previewFetch: over.previewFetch } : {}),
     ...(over.addJob ? { addJob: over.addJob } : {}),
     ...(over.discoverCompany ? { discoverCompany: over.discoverCompany } : {}),

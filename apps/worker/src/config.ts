@@ -4,8 +4,6 @@ export type WorkerConfig = {
   databaseUrl: string | undefined;
   /** Resend key and sender (MAIL_FROM, on a domain verified in Resend) for forwarding inbox mail. Both unset = not sent. */
   resendApiKey: string | undefined;
-  /** Composio project key: while a run waits for an emailed code, a connected Gmail is read for it. Unset = not read. */
-  composioApiKey: string | undefined;
   mailFrom: string | undefined;
   /** Parallel browser pages for apply.run (clamped 1 to 4 by the pool). Default 3. */
   browserPoolSize: number;
@@ -31,10 +29,8 @@ export type WorkerConfig = {
   engineAts: string[];
   /** How many jobs a person's daily list (Today) holds at most. Default 50. */
   shortlistSize: number;
-  /** How long a run waits on the page for an emailed code (from the person's mail filter, or typed in Norinote). Default 8 min. */
+  /** How long a run waits on the page for an emailed code (from the private Nori inbox or typed in Norinote). Default 8 min. */
   codeWaitMs: number;
-  /** How often connected Gmail is read for employer replies (GMAIL_REPLY_POLL_MINUTES, default 60). */
-  gmailRepliesEveryMs: number;
   /** Quiet time before understood jobs are matched as one batch, in ms (a batch is never held more than 5 s). Default 0.5 s. */
   matchBatchMs: number;
   /** One small-model sentence for the best matches of a rebuilt shortlist. Default on. */
@@ -84,7 +80,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
   return {
     databaseUrl: env.DATABASE_URL?.trim() || undefined,
     resendApiKey: env.RESEND_API_KEY?.trim() || undefined,
-    composioApiKey: env.COMPOSIO_API_KEY?.trim() || undefined,
     mailFrom: env.MAIL_FROM?.trim() || undefined,
     browserPoolSize: int(env.BROWSER_POOL_SIZE, 3, 1),
     scheduleEveryMs: int(env.SCHEDULE_EVERY_MINUTES, 3, 1) * 60_000,
@@ -95,7 +90,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     pollConcurrency: int(env.POLL_CONCURRENCY, 16, 1),
     understandConcurrency: int(env.UNDERSTAND_CONCURRENCY, 4, 1),
     codeWaitMs: int(env.CODE_WAIT_MINUTES, 8, 1) * 60_000,
-    gmailRepliesEveryMs: int(env.GMAIL_REPLY_POLL_MINUTES, 60, 5) * 60_000,
     shortlistSize: int(env.SHORTLIST_SIZE, 50, 1),
     batchDrainMs: int(env.BATCH_DRAIN_SECONDS, 30, 0) * 1000,
     batchAts: (env.BATCH_ATS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),

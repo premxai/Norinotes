@@ -299,7 +299,6 @@ export type BatchApplication = { id: string; jobId: string; title: string; compa
 export type BatchSkip = { jobId: string; reason: "not_found" | "skipped_company" | "same_company" | "already_applied" | "duplicate_recent" | string };
 /** `questions` is how many; the questions themselves come with the application (GET /applications/:id). */
 export type NeedsItem = { applicationId: string; jobId: string; title: string; company: string; applyUrl: string; needs: Needs; reason: string | null; questions: number; batchId: string | null; updatedAt: string };
-export type GmailState = { available: boolean; connected: boolean; status: string | null };
 /** Nori chat and schedule (api-contract.md): every change Nori made is listed, with an undoId when it can be undone. */
 export type NoriAction = { kind: string; summary: string; undoId: string | null };
 export type NoriMessage = { id: string; role: "user" | "nori"; text: string; actions: NoriAction[]; createdAt: string };
@@ -458,9 +457,6 @@ export const api = {
   applyRecommended: (limit?: number) => call<{ batch: Batch; added: number; skipped: BatchSkip[] }>("/nori/batches", { json: { recommended: true, ...(limit ? { limit } : {}) } }),
   /** Recommended: matches in the person's roles at or above the threshold (GET /jobs?view=best&minScore=). */
   recommended: (minScore: number) => call<JobListItem[]>(`/jobs?view=best&lanes=true&limit=200&minScore=${minScore}`),
-  gmail: () => call<GmailState>("/inbox/gmail"),
-  connectGmail: () => call<{ url: string }>("/inbox/gmail/connect", { json: {} }),
-  disconnectGmail: () => call<{ ok: true }>("/inbox/gmail", { method: "DELETE" }),
   saveTelegram: (settings: Partial<TelegramSettings>) => call<TelegramState>("/channels/telegram", { method: "PUT", json: settings }),
   linkTelegram: (timezone: string) => call<{ code: string; expiresAt: string; botUsername: string; link: string }>("/channels/telegram/link", { json: { timezone } }),
   unlinkTelegram: () => call<{ ok: true; linked: false }>("/channels/telegram", { method: "DELETE" }),

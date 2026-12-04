@@ -1,5 +1,4 @@
 import type { Context } from "hono";
-import type { ComposioGmail } from "@norinote/inbox";
 import type { Db } from "@norinote/db";
 import type { LiveInputBus } from "@norinote/apply";
 import type { addJobByUrl, discoverCompany } from "@norinote/ingest";
@@ -29,8 +28,6 @@ export type ApiDeps = {
   files?: FileStore | null;
   /** Telegram transport overrides (tests: a fake Bot API through `fetch`, no per-chat delay). */
   telegram?: TelegramOverrides;
-  /** Gmail through Composio, for connecting a mailbox that emailed codes are read from. Default: from COMPOSIO_API_KEY (none if unset). */
-  gmail?: ComposioGmail | null;
   /**
    * Where the person's clicks and keys go during Finish (POST /api/applications/:id/live/input), for the worker holding
    * the page. Default: the in-process bus (API and worker in one process); `startApi` passes Postgres LISTEN/NOTIFY.

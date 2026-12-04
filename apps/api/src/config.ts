@@ -31,8 +31,6 @@ export type ApiConfig = {
   maxResumeBytes: number;
   /** RESEND_API_KEY and MAIL_FROM: both set means account emails are really sent. */
   resendApiKey: string | undefined;
-  /** Composio project key, for reading emailed codes from a connected Gmail (docs/inbox.md). Unset = Gmail cannot be connected. */
-  composioApiKey: string | undefined;
   /** Job systems "Apply for me" batches may send through (BATCH_ATS, comma separated, e.g. "greenhouse"). Empty = all. */
   batchAts: string[];
   /** The engine scope (ENGINE_ATS, e.g. "greenhouse"): the job lists show only these systems' jobs with a form Nori can fill. Empty = all. */
@@ -66,7 +64,6 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     sessionSecret: clean(env.SESSION_SECRET) ?? (production ? undefined : DEV_SESSION_SECRET),
     maxResumeBytes: 10 * 1024 * 1024,
     resendApiKey: clean(env.RESEND_API_KEY),
-    composioApiKey: clean(env.COMPOSIO_API_KEY),
     batchAts: (clean(env.BATCH_ATS) ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),
     engineAts: (clean(env.ENGINE_ATS) ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),
     mailFrom: clean(env.MAIL_FROM),

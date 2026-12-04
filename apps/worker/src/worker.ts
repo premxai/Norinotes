@@ -5,7 +5,7 @@ import { JOBS } from "@norinote/queue";
 import { artifactsRoot, fileStoreFromEnv } from "@norinote/shared/files";
 import { setAiLogger } from "@norinote/ai";
 import { seedCompanies } from "@norinote/ingest";
-import { awaitVerificationWithGmail, createComposioGmail, startGmailReplyWatcher, startInboxRetention } from "@norinote/inbox";
+import { awaitVerification, startInboxRetention } from "@norinote/inbox";
 import { createQueue, type QueueAdapter } from "@norinote/queue";
 import { closeSharedBrowser } from "@norinote/tailor";
 import { createAiAlert } from "./ai-alert.js";
@@ -78,13 +78,11 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
   const pool = opts.pool ?? createBrowserPool({ size: config.browserPoolSize, ...(config.artifactsDir ? { artifactsDir: config.artifactsDir } : {}) });
   const ownsPool = !opts.pool;
 
-  const gmail = config.composioApiKey ? createComposioGmail({ apiKey: config.composioApiKey }) : null;
   const apply: ApplyDeps = {
     pool,
     preparer: opts.preparer ?? createPreparer(db, { artifactsDir: config.artifactsDir, pool, renderLoop: renderLoopDeps(db, config, now) }),
-    // A code reaches the waiting run from the person's connected Gmail (Composio, read only during the wait), their mail
-    // filter, or typed in Norinote (POST /api/applications/:id/code). A link, or no code in time, parks the application.
-    verification: (args) => awaitVerificationWithGmail({ ...args, db, gmail, log: (event, data) => log.info(event, data) }),
+    // A code reaches the waiting run from the person's private Nori inbox (or typed in Norinote). A link, or no code in time, parks the application.
+    verification: (args) => awaitVerification({ ...args, db }),
     codeTimeoutMs: config.codeWaitMs,
     // "Watch Nori apply": the latest picture of the employer's page, for the owner's dashboard (GET /api/applications/:id/live).
     liveFrames: createLiveFrameSink({ root: config.artifactsDir ?? artifactsRoot(), store: fileStoreFromEnv(), log: (line) => log.info("apply.live", { line }) }),
@@ -190,10 +188,6 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
 
   // Inbox retention: delete messages past INBOX_RETENTION_DAYS (default 90) or the user's own setting, every 6 hours.
   const stopRetention = opts.scheduler !== false ? startInboxRetention(db, { log: (event, fields) => log.info(event, fields) }) : () => undefined;
-  // Employer replies: every connected Gmail is read for mail from the companies the person applied to (with COMPOSIO_API_KEY).
-  const stopReplies = opts.scheduler !== false && gmail
-    ? startGmailReplyWatcher(db, gmail, { intervalMs: config.gmailRepliesEveryMs, log: (event, data) => log.info(event, data) })
-    : () => undefined;
   // Telegram: daily shortlist, questions and events for linked chats (only with TELEGRAM_BOT_TOKEN). See docs/telegram.md.
   const stopTelegram = opts.scheduler !== false ? startTelegram(db, queue, log) : () => undefined;
 
@@ -209,7 +203,6 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
     if (drainTimer) clearInterval(drainTimer);
     await consumers.stopSweep();
     stopRetention();
-    stopReplies();
     stopTelegram();
     if (catchUpTimer) clearInterval(catchUpTimer);
     // The match batch is handed on once running jobs have finished: an understand job ending during the wait adds to it.
