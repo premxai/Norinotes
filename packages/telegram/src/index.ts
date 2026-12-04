@@ -9,7 +9,7 @@ export type { Callback, CallbackOp } from "./signing.js";
 export { DEFAULT_SETTINGS, SettingsPatch, readTelegramSettings, mergeSettings, loadTelegramSettings, saveTelegramSettings, isTimeZone } from "./settings.js";
 export type { TelegramSettings } from "./settings.js";
 export { localClock, quietUntil, inWindow, toMinutes } from "./time.js";
-export { LINK_TTL_MS, createLinkToken, consumeLinkToken, deepLink, channelForChat, channelForUser, unlinkUser, unlinkChat } from "./link.js";
+export { LINK_TTL_MS, createLinkToken, consumeLinkToken, deepLink, channelForChat, channelForUser, unlinkUser, unlinkChat, pauseChat, resumeChat } from "./link.js";
 export type { LinkResult, LinkToken, LinkedChannel } from "./link.js";
 export { queueMessage, flushOutbox, markSkipped, hasMessage, messageRow, purgeOldMessages } from "./outbox.js";
 export type { MessagePayload, QueueMessage, TelegramDeps, Log } from "./outbox.js";

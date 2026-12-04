@@ -1,9 +1,9 @@
-import { and, channelMessages, eq } from "@norinote/db";
+import { and, channelMessages, eq, users } from "@norinote/db";
 import { SKIP_REASONS, SKIP_REASON_LABELS, type SkipReason } from "@norinote/shared";
 import type { InlineKeyboard, TgCallbackQuery, TgMessage, TgUpdate } from "./client.js";
 import { digestKeyboard, type DigestItem } from "./digest.js";
 import { clip, esc } from "./format.js";
-import { channelForChat, consumeLinkToken, unlinkChat, type LinkedChannel } from "./link.js";
+import { channelForChat, consumeLinkToken, pauseChat, resumeChat, type LinkedChannel } from "./link.js";
 import { messageRow, updatePayload, type TelegramDeps } from "./outbox.js";
 import { firstTextGroup, questionsKeyboard, type QuestionsPayload } from "./questions.js";
 import { loadTelegramSettings } from "./settings.js";
@@ -75,24 +75,47 @@ export function createUpdateHandler(deps: UpdateDeps): (update: TgUpdate) => Pro
     const name = command?.[1]?.toLowerCase();
     const arg = command?.[2]?.trim() ?? "";
 
+    async function userEmail(userId: string): Promise<string | null> {
+      const [u] = await deps.db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+      return u?.email ?? null;
+    }
+
     if (name === "start" && arg) {
       if (limited(chatId)) { await say(chatId, "Too many attempts. Wait a few minutes, then use a new link from Norinote."); return; }
       const res = await consumeLinkToken(deps.db, arg, chatId, now());
       if (!res.ok) { fail(chatId); await say(chatId, LINK_ERRORS[res.reason]); return; }
-      const s = await loadTelegramSettings(deps.db, res.userId);
-      await say(chatId, `<b>Connected.</b> Your daily shortlist comes at ${s.dailyTime} (${esc(s.timezone)}); quiet hours ${s.quietHours.enabled ? `${s.quietHours.start} to ${s.quietHours.end}` : "off"}. Change this in Norinote: Settings, Telegram.\n\n/stop disconnects this chat.`);
+      const [s, email] = await Promise.all([loadTelegramSettings(deps.db, res.userId), userEmail(res.userId)]);
+      const who = email ? ` (${esc(email)})` : "";
+      await say(chatId, `<b>Connected${who}.</b> Your daily shortlist comes at ${s.dailyTime} (${esc(s.timezone)}); quiet hours ${s.quietHours.enabled ? `${s.quietHours.start} to ${s.quietHours.end}` : "off"}. Change this in Norinote: Settings, Connections.\n\n/stop pauses messages here.`);
       return;
     }
 
     const channel = await channelForChat(deps.db, chatId);
-    if (!channel) { await say(chatId, CONNECT_HINT); return; }
-
-    if (name === "stop") {
-      await unlinkChat(deps.db, chatId);
-      await say(chatId, "Disconnected. Norinote will not message this chat again. Connect again any time from Settings in Norinote.");
+    if (!channel) {
+      if (name === "start") {
+        const resumed = await resumeChat(deps.db, chatId, now());
+        if (resumed) {
+          const [s, email] = await Promise.all([loadTelegramSettings(deps.db, resumed.userId), userEmail(resumed.userId)]);
+          const who = email ? ` (${esc(email)})` : "";
+          await say(chatId, `<b>Welcome back — reconnected${who}.</b> Your daily shortlist comes at ${s.dailyTime} (${esc(s.timezone)}); quiet hours ${s.quietHours.enabled ? `${s.quietHours.start} to ${s.quietHours.end}` : "off"}.\n\n/stop pauses messages here.`);
+          return;
+        }
+      }
+      await say(chatId, CONNECT_HINT);
       return;
     }
-    if (name === "start") { await say(chatId, "This chat is connected to Norinote. Your daily shortlist and updates come here."); return; }
+
+    if (name === "stop") {
+      await pauseChat(deps.db, chatId, now());
+      await say(chatId, "Disconnected. Norinote will not message this chat again. Tap /start any time to reconnect, or disconnect permanently from Settings in Norinote.");
+      return;
+    }
+    if (name === "start") {
+      const [s, email] = await Promise.all([loadTelegramSettings(deps.db, channel.userId), userEmail(channel.userId)]);
+      const who = email ? ` (${esc(email)})` : "";
+      await say(chatId, `<b>Welcome back${who}.</b> This chat is connected to Norinote — your daily shortlist comes at ${s.dailyTime} (${esc(s.timezone)}).`);
+      return;
+    }
     if (name === "help" || name) { await say(chatId, HELP); return; }
     if (m.reply_to_message && text) { await onReply(channel, m, text); return; }
     await say(chatId, HELP);

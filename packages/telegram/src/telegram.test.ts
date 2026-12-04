@@ -4,7 +4,7 @@ import { selectDigest } from "./digest.js";
 import { flushOutbox, queueMessage } from "./outbox.js";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { createBotClient, TelegramApiError } from "./client.js";
-import { consumeLinkToken, createLinkToken, channelForChat } from "./link.js";
+import { consumeLinkToken, createLinkToken, channelForChat, unlinkUser } from "./link.js";
 import { runTelegramTick, recordApplyIntent, type NotifierDeps } from "./notifier.js";
 import { SendQueue } from "./sender.js";
 import { DEFAULT_SETTINGS, saveTelegramSettings } from "./settings.js";
@@ -12,6 +12,7 @@ import { packId, signCallback, unpackId, verifyCallback, webhookSecret } from ".
 import { fakeBotApi, type FakeBotApi } from "./testing.js";
 import { localClock, quietUntil } from "./time.js";
 import { isLegalQuestion } from "./questions.js";
+import { CONNECT_HINT, createUpdateHandler } from "./updates.js";
 
 let t: TestDb;
 let db: Db;
@@ -310,7 +311,7 @@ describe("events and quiet hours", () => {
     expect(all[1]!.text).toContain("3 applications need one tap");
   });
 
-  it("unlinks a chat that blocked the bot", async () => {
+  it("pauses a chat that blocked/deleted the bot and remembers it when the user taps /start again", async () => {
     const u = await user();
     await link(u.id, "7201");
     await saveTelegramSettings(db, u.id, { quietHours: { enabled: false }, events: { digest: false, summary: false } });
@@ -319,7 +320,30 @@ describe("events and quiet hours", () => {
     const fake = fakeBotApi();
     fake.failNext("sendMessage", 403, "Forbidden: bot was blocked by the user");
     await runTelegramTick(deps(fake, () => new Date()));
+    // Active delivery stops right away
     expect(await channelForChat(db, "7201")).toBeNull();
+    // User reopens the bot in Telegram and taps /start: Norinote remembers and reconnects them automatically
+    const handle = createUpdateHandler({ ...deps(fake, () => new Date()), actions: { apply: async () => ({ ok: true, message: "" }), skip: async () => ({ ok: true, message: "" }), answer: async () => ({ ok: true }) } });
+    await handle({ update_id: 901, message: { message_id: 1, date: 1, chat: { id: 7201, type: "private" }, text: "/start" } });
+    expect((await channelForChat(db, "7201"))?.userId).toBe(u.id);
+    expect(fake.sent().at(-1)?.text).toMatch(/Welcome back — reconnected/i);
+  });
+
+  it("remembers the user after /stop in Telegram, but forgets them after explicit Disconnect in Settings", async () => {
+    const u = await user();
+    await link(u.id, "7202");
+    const fake = fakeBotApi();
+    const handle = createUpdateHandler({ ...deps(fake, () => new Date()), actions: { apply: async () => ({ ok: true, message: "" }), skip: async () => ({ ok: true, message: "" }), answer: async () => ({ ok: true }) } });
+    // /stop pauses delivery, /start reconnects
+    await handle({ update_id: 902, message: { message_id: 2, date: 2, chat: { id: 7202, type: "private" }, text: "/stop" } });
+    expect(await channelForChat(db, "7202")).toBeNull();
+    await handle({ update_id: 903, message: { message_id: 3, date: 3, chat: { id: 7202, type: "private" }, text: "/start" } });
+    expect((await channelForChat(db, "7202"))?.userId).toBe(u.id);
+    // Explicit web Settings disconnect revokes memory so /start cannot reconnect without a fresh QR code
+    await unlinkUser(db, u.id);
+    await handle({ update_id: 904, message: { message_id: 4, date: 4, chat: { id: 7202, type: "private" }, text: "/start" } });
+    expect(await channelForChat(db, "7202")).toBeNull();
+    expect(fake.sent().at(-1)?.text).toBe(CONNECT_HINT);
   });
 });
 

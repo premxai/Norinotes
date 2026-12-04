@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import QRCode from "qrcode";
 import { buttonClass } from "@/components/Button";
 import { Field } from "@/components/auth/fields";
 import { AttestationChoices, ChoiceGroup, Label, SelectField, attestationAnswers, attestationPatch } from "@/components/onboarding/controls";
@@ -443,16 +444,20 @@ const zones = () => {
 export function Telegram({ initial }: { initial: TelegramState | string }) {
   const [state, setState] = useState<TelegramState | null>(typeof initial === "string" ? null : initial);
   const error = typeof initial === "string" ? initial : null;
-  const [link, setLink] = useState<{ url: string; until: number } | null>(null);
+  const [link, setLink] = useState<{ url: string; qr: string; until: number } | null>(null);
   const [expired, setExpired] = useState(false);
+  const [askingDisconnect, setAskingDisconnect] = useState(false);
   const [msg, setMsg] = useState<{ text: string; tone: "ok" | "error" } | null>(null);
   const [v, setV] = useState<TelegramSettings | null>(typeof initial === "string" ? null : initial.settings);
   const [busy, setBusy] = useState(false);
+  const [connecting, setConnecting] = useState(false);
 
-  // Waiting for the person to press Start: every 3 s while the page is visible, for the link's 15 minutes.
+  // Waiting for the person to scan the QR / tap Start: poll every 2.5 s and immediately on tab focus.
   useEffect(() => {
     if (!link) return;
-    const t = window.setInterval(async () => {
+    let active = true;
+    const check = async () => {
+      if (!active) return;
       if (Date.now() > link.until) {
         setLink(null);
         setExpired(true);
@@ -460,36 +465,42 @@ export function Telegram({ initial }: { initial: TelegramState | string }) {
       }
       if (document.hidden) return;
       const r = await api.telegram();
+      if (!active) return;
       if (r.ok && r.data.linked) {
         setLink(null);
         setState(r.data);
         setV(r.data.settings);
+        setMsg({ text: "Connected. Your Telegram link stays saved across sessions.", tone: "ok" });
         void noriReact({ event: "hello", say: "Connected! See you in Telegram." });
       }
-    }, 3000);
-    return () => clearInterval(t);
+    };
+    const t = window.setInterval(() => void check(), 2500);
+    const onFocus = () => void check();
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onFocus);
+    return () => {
+      active = false;
+      clearInterval(t);
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onFocus);
+    };
   }, [link]);
 
-  // Once per click (a double-click made two link codes), and the tab is opened by the click itself: Safari blocks a
-  // window.open that comes after an await. The blank tab is pointed at the bot once the link is back.
+  // Once per click (a double-click made two link codes). Generates a local QR code so the one-time link never leaves the browser.
   const linking = useRef(false);
   async function connect() {
     if (linking.current) return;
     linking.current = true;
+    setConnecting(true);
     setMsg(null);
     setExpired(false);
-    const tab = window.open("", "_blank");
-    if (tab) tab.opener = null;
     const r = await api.linkTelegram(Intl.DateTimeFormat().resolvedOptions().timeZone).finally(() => {
       linking.current = false;
+      setConnecting(false);
     });
-    if (!r.ok) {
-      tab?.close();
-      return setMsg({ text: r.error, tone: "error" });
-    }
-    setLink({ url: r.data.link, until: Date.now() + WAIT_MS });
-    if (tab) tab.location.href = r.data.link;
-    // Popups blocked: the page shows the link to open by hand (the waiting state).
+    if (!r.ok) return setMsg({ text: r.error, tone: "error" });
+    const qr = await QRCode.toDataURL(r.data.link, { width: 208, margin: 2, color: { dark: "#111111", light: "#ffffff" } });
+    setLink({ url: r.data.link, qr, until: Date.now() + WAIT_MS });
   }
   async function save() {
     if (!v || busy) return;
@@ -502,9 +513,10 @@ export function Telegram({ initial }: { initial: TelegramState | string }) {
   }
   async function disconnect() {
     const r = await api.unlinkTelegram();
+    setAskingDisconnect(false);
     if (!r.ok) return setMsg({ text: r.error, tone: "error" });
     setState((s) => (s ? { ...s, linked: false, linkedAt: null } : s));
-    setMsg({ text: "Disconnected. Nori won’t message you in Telegram.", tone: "ok" });
+    setMsg({ text: "Disconnected. Scan a new QR code any time to connect again.", tone: "ok" });
   }
   const set = (p: Partial<TelegramSettings>) => (setV((x) => (x ? { ...x, ...p } : x)), setMsg(null));
   const time = "h-12 w-[156px] rounded-input border-[1.5px] border-line-strong bg-surface px-3 text-body text-ink";
@@ -522,26 +534,37 @@ export function Telegram({ initial }: { initial: TelegramState | string }) {
         <p className="text-[0.9375rem] text-ink-2">Telegram isn&rsquo;t switched on yet.</p>
       ) : !state.linked ? (
         link ? (
-          <>
-            <p role="status" className="font-semibold text-ink">
-              Waiting for you in Telegram…
-            </p>
-            <p className={`${HINT} text-[0.875rem]`}>Open the bot and press Start. The link works for 15 minutes.</p>
-            <div className="flex flex-wrap items-center gap-4">
-              <a href={link.url} target="_blank" rel="noopener noreferrer" className={TEXT_BUTTON + " inline-flex items-center"}>
-                Open Telegram again
-              </a>
-              <button type="button" onClick={() => setLink(null)} className={TEXT_BUTTON}>
-                Cancel
-              </button>
+          <div className="flex flex-col gap-4 tablet:flex-row tablet:items-center tablet:gap-6">
+            <div className="self-start rounded-[14px] border border-line bg-white p-2.5">
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img src={link.qr} alt="QR code to connect Telegram" width={192} height={192} className="block size-48 rounded-[6px]" />
             </div>
-          </>
+            <div className="flex min-w-0 flex-1 flex-col gap-3">
+              <p role="status" className="font-semibold text-ink">
+                Scan with your phone, or open Telegram directly
+              </p>
+              <p className={`${HINT} text-[0.875rem]`}>
+                Point your camera at the QR code and tap <b>Start</b> in {state.botUsername ? `@${state.botUsername}` : "Telegram"}. This page updates automatically once connected. Code expires in 15 minutes.
+              </p>
+              <div className="flex flex-wrap items-center gap-3">
+                <a href={link.url} target="_blank" rel="noopener noreferrer" className={buttonClass("primary", "min-h-11 inline-flex items-center no-underline")}>
+                  Open in Telegram
+                </a>
+                <button type="button" onClick={() => void connect()} aria-disabled={connecting || undefined} className={TEXT_BUTTON}>
+                  {connecting ? "Refreshing…" : "New QR code"}
+                </button>
+                <button type="button" onClick={() => setLink(null)} className={TEXT_BUTTON}>
+                  Cancel
+                </button>
+              </div>
+            </div>
+          </div>
         ) : (
           <>
             <p className="leading-[1.5] text-ink">Get the morning list, Nori&rsquo;s questions and what was sent in Telegram, and answer from there.</p>
-            {expired && <Status tone="error">The link ran out. Connect again for a new one.</Status>}
-            <button type="button" onClick={() => void connect()} className={buttonClass("primary", "min-h-11 self-start")}>
-              Connect Telegram
+            {expired && <Status tone="error">The QR code expired. Generate a new one to connect.</Status>}
+            <button type="button" onClick={() => void connect()} aria-disabled={connecting || undefined} className={buttonClass("primary", "min-h-11 self-start")}>
+              {connecting ? "Creating QR code…" : "Connect Telegram"}
             </button>
           </>
         )
@@ -549,7 +572,10 @@ export function Telegram({ initial }: { initial: TelegramState | string }) {
         v && (
           <>
             <p className="text-ink">
-              <b>Connected{state.linkedAt ? ` ${shortDate(state.linkedAt)}` : ""}</b>
+              <span className="inline-flex items-center gap-2 font-semibold text-accent">
+                <span aria-hidden="true" className="size-2 rounded-full bg-accent" />
+                Connected{state.linkedAt ? ` ${shortDate(state.linkedAt)}` : ""}
+              </span>
               {state.botUsername && <span className="text-ink-2"> · @{state.botUsername}</span>}
             </p>
             <div className="grid grid-cols-1 gap-4 tablet:grid-cols-2">
@@ -600,14 +626,28 @@ export function Telegram({ initial }: { initial: TelegramState | string }) {
                 ))}
               </div>
             </fieldset>
-            <div className="flex flex-wrap items-center gap-4">
-              <button type="button" onClick={() => void save()} aria-disabled={busy || undefined} className={buttonClass("primary", "min-h-11")}>
-                {busy ? "Saving…" : "Save"}
-              </button>
-              <button type="button" onClick={() => void disconnect()} className={DANGER_BUTTON}>
-                Disconnect
-              </button>
-            </div>
+            {askingDisconnect ? (
+              <div role="alertdialog" aria-labelledby="tg-ask" className="flex flex-wrap items-center gap-2.5 rounded-[12px] bg-tint p-3">
+                <p id="tg-ask" className="flex-[1_1_220px] font-semibold text-ink">
+                  Disconnect Telegram? You&rsquo;ll need to scan a new QR code to connect again.
+                </p>
+                <button type="button" onClick={() => void disconnect()} className={DANGER_BUTTON}>
+                  Yes, disconnect
+                </button>
+                <button type="button" onClick={() => setAskingDisconnect(false)} className={TEXT_BUTTON}>
+                  Keep connected
+                </button>
+              </div>
+            ) : (
+              <div className="flex flex-wrap items-center gap-4">
+                <button type="button" onClick={() => void save()} aria-disabled={busy || undefined} className={buttonClass("primary", "min-h-11")}>
+                  {busy ? "Saving…" : "Save"}
+                </button>
+                <button type="button" onClick={() => setAskingDisconnect(true)} className={DANGER_BUTTON}>
+                  Disconnect
+                </button>
+              </div>
+            )}
           </>
         )
       )}

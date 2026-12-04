@@ -1,6 +1,6 @@
 import { and, channelMessages, eq, inArray, isNull, lte, lt, ne, or, sql, type ChannelMessageKind, type Db } from "@norinote/db";
 import { TelegramApiError, type BotClient, type InlineKeyboard } from "./client.js";
-import { channelForUser, unlinkChat } from "./link.js";
+import { channelForUser, pauseChat } from "./link.js";
 import type { SendQueue } from "./sender.js";
 import type { TelegramSettings } from "./settings.js";
 import { quietUntil } from "./time.js";
@@ -98,10 +98,10 @@ export async function flushOutbox(deps: TelegramDeps, opts: { limit?: number } =
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       if (err instanceof TelegramApiError && err.chatGone) {
-        // Blocked or deleted: nothing will reach this chat again until the user links it anew.
-        await unlinkChat(db, channel.chatId);
+        // Blocked or deleted in Telegram: stop sending, but remember this chat so tapping /start reconnects automatically.
+        await pauseChat(db, channel.chatId, now);
         await db.update(channelMessages).set({ status: "failed", error: message, attempts: row.attempts + 1 }).where(eq(channelMessages.id, row.id));
-        deps.log?.("telegram.unlinked", { userId: row.userId, reason: err.description });
+        deps.log?.("telegram.paused", { userId: row.userId, reason: err.description });
         stats.failed++;
         return;
       }

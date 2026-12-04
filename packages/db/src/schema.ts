@@ -521,7 +521,7 @@ export const inboxMessages = pgTable("inbox_messages", {
 export const channels = pgTable("channels", {
   id: id(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  kind: text("kind").$type<"telegram">().notNull(),
+  kind: text("kind").$type<"telegram" | "telegram_paused">().notNull(),
   address: text("address").notNull(),
   createdAt: createdAt(),
 }, (t) => [uniqueIndex("channels_user_kind_uq").on(t.userId, t.kind)]);

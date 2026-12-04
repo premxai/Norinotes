@@ -1,5 +1,5 @@
 import { createHash, randomInt } from "node:crypto";
-import { and, authTokens, channels, eq, isNull, ne, type Db } from "@norinote/db";
+import { and, authTokens, channels, eq, inArray, isNull, ne, type Db } from "@norinote/db";
 
 /** A link token lives 15 minutes and works once. Only its SHA-256 is stored (in `auth_tokens`, kind `telegram_link`). */
 export const LINK_TTL_MS = 15 * 60_000;
@@ -38,7 +38,9 @@ export async function consumeLinkToken(db: Db, code: string, chatId: string, now
   // Two taps at once: only one update finds the row unused.
   const claimed = await db.update(authTokens).set({ usedAt: now }).where(and(eq(authTokens.id, row.id), isNull(authTokens.usedAt))).returning({ id: authTokens.id });
   if (claimed.length === 0) return { ok: false, reason: "used" };
-  await db.delete(channels).where(and(eq(channels.kind, "telegram"), eq(channels.address, chatId), ne(channels.userId, row.userId)));
+  const TG_KINDS = ["telegram", "telegram_paused"] as const;
+  await db.delete(channels).where(and(inArray(channels.kind, [...TG_KINDS]), eq(channels.address, chatId), ne(channels.userId, row.userId)));
+  await db.delete(channels).where(and(eq(channels.kind, "telegram_paused"), eq(channels.userId, row.userId)));
   await db.insert(channels).values({ userId: row.userId, kind: "telegram", address: chatId, createdAt: now })
     .onConflictDoUpdate({ target: [channels.userId, channels.kind], set: { address: chatId, createdAt: now } });
   return { ok: true, userId: row.userId };
@@ -56,13 +58,40 @@ export async function channelForUser(db: Db, userId: string): Promise<LinkedChan
   return row ? { userId: row.userId, chatId: row.address, linkedAt: row.createdAt } : null;
 }
 
-/** Removes the user's Telegram link. Returns the chat it was linked to, if any. */
+/** Removes the user's Telegram link and forgets any paused chat memory (explicit Disconnect in Settings). */
 export async function unlinkUser(db: Db, userId: string): Promise<string | null> {
-  const gone = await db.delete(channels).where(and(eq(channels.kind, "telegram"), eq(channels.userId, userId))).returning({ address: channels.address });
-  return gone[0]?.address ?? null;
+  const gone = await db.delete(channels)
+    .where(and(inArray(channels.kind, ["telegram", "telegram_paused"]), eq(channels.userId, userId)))
+    .returning({ kind: channels.kind, address: channels.address });
+  return gone.find((g) => g.kind === "telegram")?.address ?? null;
 }
 
 export async function unlinkChat(db: Db, chatId: string): Promise<boolean> {
-  const gone = await db.delete(channels).where(and(eq(channels.kind, "telegram"), eq(channels.address, chatId))).returning({ id: channels.id });
+  const gone = await db.delete(channels).where(and(inArray(channels.kind, ["telegram", "telegram_paused"]), eq(channels.address, chatId))).returning({ id: channels.id });
   return gone.length > 0;
+}
+
+/**
+ * Stops outbound delivery for a Telegram chat (e.g. user tapped /stop or deleted/blocked the bot in Telegram)
+ * while remembering which Norinote account owned `chatId` so tapping /start again reconnects automatically.
+ */
+export async function pauseChat(db: Db, chatId: string, now: Date = new Date()): Promise<boolean> {
+  const active = await channelForChat(db, chatId);
+  if (!active) return false;
+  await db.delete(channels).where(and(eq(channels.kind, "telegram"), eq(channels.address, chatId)));
+  await db.insert(channels).values({ userId: active.userId, kind: "telegram_paused", address: chatId, createdAt: now })
+    .onConflictDoUpdate({ target: [channels.userId, channels.kind], set: { address: chatId, createdAt: now } });
+  return true;
+}
+
+/** Reconnects a remembered Telegram chat when the user taps /start again (returns null if never linked or explicitly disconnected in Settings). */
+export async function resumeChat(db: Db, chatId: string, now: Date = new Date()): Promise<LinkedChannel | null> {
+  const [paused] = await db.select().from(channels)
+    .where(and(eq(channels.kind, "telegram_paused"), eq(channels.address, chatId)))
+    .limit(1);
+  if (!paused) return null;
+  await db.delete(channels).where(and(eq(channels.kind, "telegram_paused"), eq(channels.id, paused.id)));
+  await db.insert(channels).values({ userId: paused.userId, kind: "telegram", address: chatId, createdAt: now })
+    .onConflictDoUpdate({ target: [channels.userId, channels.kind], set: { address: chatId, createdAt: now } });
+  return { userId: paused.userId, chatId, linkedAt: now };
 }
