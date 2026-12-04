@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createFakeProvider, setAiLogger, setProvider, type ChatRequest } from "@norinote/ai";
-import { MAX_JOB_AGE_HOURS, careerPoints, companies, eq, graphSources, jobSpecs, jobs, lanes, profiles, shortlist, users, type Db } from "@norinote/db";
+import { MAX_JOB_AGE_HOURS, careerPointEmbeddings, careerPoints, companies, eq, graphSources, jobSpecs, jobs, lanes, profiles, shortlist, users, type Db } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import type { BrowserPool } from "@norinote/apply";
 import type { JobSpecModelOutput } from "@norinote/match";
@@ -292,6 +292,24 @@ describe("once the AI service is back", () => {
     expect(queue.stats(JOBS.matchUser).queued + queue.stats(JOBS.matchUser).active + queue.stats(JOBS.matchUser).completed).toBeGreaterThan(0);
     expect(queue.stats(JOBS.graphReadSource).queued + queue.stats(JOBS.graphReadSource).active + queue.stats(JOBS.graphReadSource).completed + queue.stats(JOBS.graphReadSource).failed).toBe(1);
     expect(old).toBeTruthy();
+  });
+
+  it("embeds career points saved without embeddings and queues match.user even when resumeReadBasic is not set", async () => {
+    setProvider(createFakeProvider());
+    const userId = await seedUser(t.db, { points: false });
+    await t.db.insert(careerPoints).values({
+      userId, kind: "role", title: "Staff Backend Engineer", org: "Initech", startDate: "2022-01", endDate: null,
+      skills: ["Python", "PostgreSQL"], text: "Built distributed Python backends.",
+      createdAt: new Date(NOW.getTime() - 10 * 60_000),
+    });
+    expect(await t.db.select().from(careerPointEmbeddings).where(eq(careerPointEmbeddings.userId, userId))).toHaveLength(0);
+    const queue = new MemoryQueue();
+    await start(queue);
+
+    const r = await worker!.consumers.catchUp();
+    expect(r).toMatchObject({ embedUsers: 1, pointsEmbedded: 1 });
+    expect(await t.db.select().from(careerPointEmbeddings).where(eq(careerPointEmbeddings.userId, userId))).toHaveLength(1);
+    expect(queue.stats(JOBS.matchUser).queued + queue.stats(JOBS.matchUser).active + queue.stats(JOBS.matchUser).completed).toBeGreaterThan(0);
   });
 });
 

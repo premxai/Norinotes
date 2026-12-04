@@ -5,9 +5,9 @@
  * are tried again a day later. Each part is bounded per run; nothing runs while the service is in a cooldown or off.
  * The first run per database in a process also repairs what the old no-key fake wrote (see repair-ai-stub.ts) first.
  */
-import { BudgetExceededError, aiAvailability } from "@norinote/ai";
-import { and, eq, graphSources, gt, isNotNull, lt, ne, profiles, sql, type Db } from "@norinote/db";
-import { RESUME_READ_BASIC, buildCareerPoints } from "@norinote/graph";
+import { AiUnavailableError, BudgetExceededError, aiAvailability } from "@norinote/ai";
+import { and, careerPointEmbeddings, careerPoints, eq, graphSources, gt, isNotNull, isNull, lt, ne, profiles, sql, type Db } from "@norinote/db";
+import { RESUME_READ_BASIC, buildCareerPoints, embedCareerPoints } from "@norinote/graph";
 import { reclassifyFallbackMessages, smallModel } from "@norinote/inbox";
 import { heuristicOnlyJobs } from "@norinote/match";
 import { JOBS, type QueueAdapter } from "@norinote/queue";
@@ -24,6 +24,10 @@ export type CatchUpDeps = {
 
 /** Resumes read again per run (one model call each, charged to the person). */
 const RESUMES_PER_RUN = 5;
+/** Users with unembedded career points caught up per run. */
+const EMBED_USERS_PER_RUN = 10;
+/** Grace period before catch-up embeds a point, so it does not race an in-flight resume upload or fact save. */
+const EMBED_GRACE_MS = 5 * 60_000;
 /** Failed graph sources queued again per run. */
 const SOURCES_PER_RUN = 20;
 const DAY_MS = 86_400_000;
@@ -47,6 +51,7 @@ export async function catchUp(deps: CatchUpDeps): Promise<Record<string, string 
   const heuristic = await heuristicOnlyJobs(db, { now, engineAts: deps.engineAts });
   const jobsQueued = await deps.enqueueUnderstand(heuristic);
   const resumes = await rereadBasicResumes(deps);
+  const embedded = await embedMissingPoints(deps);
   const inbox = await reclassifyFallbackMessages(db, { model: smallModel, now });
 
   const sources = await db.select({ id: graphSources.id }).from(graphSources).where(and(
@@ -58,7 +63,7 @@ export async function catchUp(deps: CatchUpDeps): Promise<Record<string, string 
     if (await queue.enqueue(JOBS.graphReadSource, { sourceId: s.id }, { dedupeKey: s.id, dedupeSeconds: 3600 })) sourcesQueued++;
   }
 
-  return { ...stub, heuristicJobs: heuristic.length, jobsQueued, resumes, inboxReread: inbox.reread, inboxOutcomes: inbox.outcomes, sourcesQueued };
+  return { ...stub, heuristicJobs: heuristic.length, jobsQueued, resumes, pointsEmbedded: embedded.points, embedUsers: embedded.users, inboxReread: inbox.reread, inboxOutcomes: inbox.outcomes, sourcesQueued };
 }
 
 /** Resumes read with the basic parser get the detailed reading; the shortlist is rebuilt for each one that got it. */
@@ -85,4 +90,34 @@ async function rereadBasicResumes(deps: CatchUpDeps): Promise<number> {
     done++;
   }
   return done;
+}
+
+/** Career points saved while the embedding service was down get embedded once AI is back, and the user's shortlist is rebuilt. */
+async function embedMissingPoints(deps: CatchUpDeps): Promise<{ users: number; points: number }> {
+  const { db, queue } = deps;
+  const cutoff = new Date(deps.now().getTime() - EMBED_GRACE_MS);
+  const rows = await db
+    .selectDistinct({ userId: careerPoints.userId })
+    .from(careerPoints)
+    .leftJoin(careerPointEmbeddings, eq(careerPointEmbeddings.careerPointId, careerPoints.id))
+    .where(and(isNull(careerPointEmbeddings.careerPointId), lt(careerPoints.createdAt, cutoff)))
+    .limit(EMBED_USERS_PER_RUN);
+  let users = 0;
+  let points = 0;
+  for (const r of rows) {
+    if (!aiAvailability().available) break;
+    try {
+      const res = await embedCareerPoints(db, r.userId);
+      if (res.embedded > 0) {
+        points += res.embedded;
+        users++;
+        await queue.enqueue(JOBS.matchUser, { userId: r.userId, reason: "profile" }, { dedupeKey: `embed-catchup:${r.userId}`, dedupeSeconds: 3600 });
+      }
+    } catch (err) {
+      if (err instanceof BudgetExceededError) continue;
+      if (err instanceof AiUnavailableError) break;
+      throw err;
+    }
+  }
+  return { users, points };
 }

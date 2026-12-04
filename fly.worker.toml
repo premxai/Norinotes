@@ -12,9 +12,10 @@ kill_timeout = "60s"
 [env]
   # Scheduled (autopilot) and chat batches send through Greenhouse only for now; empty = every job system.
   BATCH_ATS = "greenhouse"
-  # The engine: Greenhouse end to end (collect, read, match, send). Other job systems are left until this one is solid.
-  ENGINE_ATS = "greenhouse"
-  # With one system, read up to 60 Greenhouse boards every 3 minutes (about 7,200 boards revisited every ~6 hours).
+  # The engine: Greenhouse, Lever, and Ashby collected, read, and matched (~12.5k active boards).
+  ENGINE_ATS = "greenhouse,lever,ashby"
+  # Read up to 120 boards (at most 60 per ATS host) every 3 minutes (~12.5k boards revisited every ~5–6 hours).
+  BOARDS_PER_RUN = "120"
   HOST_BOARDS_PER_RUN = "60"
   NODE_ENV = "production"
   # The app is one site now: apps/landing serves the landing page, sign-in, onboarding and the dashboard.
