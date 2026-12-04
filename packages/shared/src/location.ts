@@ -50,7 +50,7 @@ const COUNTRIES: Record<string, string> = {
   germany: "DE", deutschland: "DE", france: "FR", spain: "ES", portugal: "PT", italy: "IT", netherlands: "NL", "the netherlands": "NL", holland: "NL",
   belgium: "BE", switzerland: "CH", austria: "AT", ireland: "IE", poland: "PL", sweden: "SE", norway: "NO", denmark: "DK", finland: "FI",
   "czech republic": "CZ", czechia: "CZ", romania: "RO", hungary: "HU", greece: "GR", ukraine: "UA", bulgaria: "BG", serbia: "RS", croatia: "HR",
-  estonia: "EE", latvia: "LV", lithuania: "LT", slovakia: "SK", slovenia: "SI", luxembourg: "LU", iceland: "IS", turkey: "TR", turkiye: "TR",
+  estonia: "EE", latvia: "LV", lithuania: "LT", slovakia: "SK", slovenia: "SI", luxembourg: "LU", iceland: "IS", cyprus: "CY", turkey: "TR", turkiye: "TR",
   israel: "IL", "united arab emirates": "AE", uae: "AE", "saudi arabia": "SA", qatar: "QA", egypt: "EG", jordan: "JO", morocco: "MA",
   "south africa": "ZA", nigeria: "NG", kenya: "KE", ghana: "GH",
   india: "IN", pakistan: "PK", bangladesh: "BD", "sri lanka": "LK", china: "CN", "hong kong": "HK", taiwan: "TW", japan: "JP",
@@ -61,7 +61,9 @@ const COUNTRIES: Record<string, string> = {
 /** Two-letter codes accepted as countries when written as a token on their own (US states win over countries). */
 const COUNTRY_CODE_TOKENS: Record<string, string> = {
   us: "US", usa: "US", uk: "GB", gb: "GB", uae: "AE", mx: "MX", br: "BR", fr: "FR", es: "ES", nl: "NL", ie: "IE", pl: "PL", se: "SE",
-  ch: "CH", at: "AT", au: "AU", nz: "NZ", jp: "JP", sg: "SG", kr: "KR", tw: "TW", ph: "PH", cn: "CN", hk: "HK", pt: "PT", it: "IT",
+  ch: "CH", at: "AT", au: "AU", nz: "NZ", jp: "JP", sg: "SG", kr: "KR", tw: "TW", ph: "PH", cn: "CN", hk: "HK", pt: "PT", it: "IT", cy: "CY",
+  // Unambiguous Canadian province abbreviations (none collide with US state codes).
+  on: "CA", bc: "CA", qc: "CA", ab: "CA", mb: "CA", sk: "CA", ns: "CA", nb: "CA", pe: "CA",
 };
 
 /** Supranational scopes. "americas" and "north america" include the US. */
@@ -103,12 +105,13 @@ const CITIES: Record<string, { country: string; state?: string }> = {
   "jersey city": { country: "US", state: "NJ" }, "las vegas": { country: "US", state: "NV" },
   london: { country: "GB" }, manchester: { country: "GB" }, edinburgh: { country: "GB" }, belfast: { country: "GB" },
   toronto: { country: "CA" }, vancouver: { country: "CA" }, montreal: { country: "CA" }, ottawa: { country: "CA" }, calgary: { country: "CA" },
-  berlin: { country: "DE" }, munich: { country: "DE" }, hamburg: { country: "DE" }, frankfurt: { country: "DE" }, paris: { country: "FR" },
+  waterloo: { country: "CA" }, kitchener: { country: "CA" }, "british columbia": { country: "CA" }, quebec: { country: "CA" }, alberta: { country: "CA" },
+  berlin: { country: "DE" }, munich: { country: "DE" }, hamburg: { country: "DE" }, frankfurt: { country: "DE" }, hannover: { country: "DE" }, stuttgart: { country: "DE" }, dusseldorf: { country: "DE" }, cologne: { country: "DE" }, paris: { country: "FR" },
   amsterdam: { country: "NL" }, dublin: { country: "IE" }, zurich: { country: "CH" }, geneva: { country: "CH" }, madrid: { country: "ES" },
   barcelona: { country: "ES" }, lisbon: { country: "PT" }, warsaw: { country: "PL" }, krakow: { country: "PL" }, prague: { country: "CZ" },
   stockholm: { country: "SE" }, copenhagen: { country: "DK" }, oslo: { country: "NO" }, helsinki: { country: "FI" }, vienna: { country: "AT" },
-  brussels: { country: "BE" }, budapest: { country: "HU" }, bucharest: { country: "RO" }, kyiv: { country: "UA" }, istanbul: { country: "TR" },
-  "tel aviv": { country: "IL" }, dubai: { country: "AE" }, "abu dhabi": { country: "AE" }, riyadh: { country: "SA" }, cairo: { country: "EG" }, amman: { country: "JO" },
+  brussels: { country: "BE" }, budapest: { country: "HU" }, bucharest: { country: "RO" }, kyiv: { country: "UA" }, istanbul: { country: "TR" }, nicosia: { country: "CY" },
+  "tel aviv": { country: "IL" }, jerusalem: { country: "IL" }, haifa: { country: "IL" }, dubai: { country: "AE" }, "abu dhabi": { country: "AE" }, riyadh: { country: "SA" }, cairo: { country: "EG" }, amman: { country: "JO" },
   bangalore: { country: "IN" }, bengaluru: { country: "IN" }, hyderabad: { country: "IN" }, mumbai: { country: "IN" }, pune: { country: "IN" },
   delhi: { country: "IN" }, "new delhi": { country: "IN" }, gurgaon: { country: "IN" }, gurugram: { country: "IN" }, chennai: { country: "IN" }, noida: { country: "IN" },
   tokyo: { country: "JP" }, osaka: { country: "JP" }, seoul: { country: "KR" }, taipei: { country: "TW" }, shanghai: { country: "CN" }, beijing: { country: "CN" },
@@ -209,17 +212,30 @@ function parseLocationUncached(raw: string | null | undefined, remoteFlag: boole
     text = strip(text, name);
   }
   // Short codes count only when written in capitals ("San Francisco, CA", "Remote, UK", "US-CA-...", "EMEA"), so the
-  // words "or", "in", "at" and "me" are never read as Oregon, India, Austria or Maine.
+  // words "or", "in", "at" and "me" are never read as Oregon, India, Austria or Maine. Split into location segments so an
+  // ISO country code attached to a non-US city/country ("Tel Aviv - IL", "Berlin, DE", "Bangalore, IN", "Toronto, CA")
+  // is not misread as the colliding US state (Illinois, Delaware, Indiana, California).
   const original = (raw ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\./g, "");
-  for (const token of original.split(/[\s,;|/()\-–—]+/).filter(Boolean)) {
-    const lower = token.toLowerCase();
-    if (lower === "usa" || lower === "uae") { add(out.countries, lower === "usa" ? "US" : "AE"); continue; }
-    if (!/^[A-Z]{2,4}$/.test(token)) continue;
-    if (token.length === 2 && STATE_CODES.has(token)) { add(out.states, token); add(out.countries, "US"); continue; }
-    const country = COUNTRY_CODE_TOKENS[lower];
-    if (country) { add(out.countries, country); continue; }
-    const region = REGIONS[lower];
-    if (region) add(out.regions, region);
+  for (const segment of original.split(/[|;]|\s+or\s+/i)) {
+    const segClean = clean(segment);
+    const segForeign = new Set<string>();
+    for (const name of CITY_NAMES) if (has(segClean, name) && CITIES[name]!.country !== "US") segForeign.add(CITIES[name]!.country);
+    for (const name of COUNTRY_NAMES) if (has(segClean, name) && COUNTRIES[name]! !== "US") segForeign.add(COUNTRIES[name]!);
+    for (const token of segment.split(/[\s,;|/()\-–—]+/).filter(Boolean)) {
+      const lower = token.toLowerCase();
+      if (lower === "usa" || lower === "uae") { add(out.countries, lower === "usa" ? "US" : "AE"); continue; }
+      if (!/^[A-Z]{2,4}$/.test(token)) continue;
+      if (token.length === 2 && STATE_CODES.has(token)) {
+        if (segForeign.has(token)) continue;
+        add(out.states, token);
+        add(out.countries, "US");
+        continue;
+      }
+      const country = COUNTRY_CODE_TOKENS[lower];
+      if (country) { add(out.countries, country); continue; }
+      const region = REGIONS[lower];
+      if (region) add(out.regions, region);
+    }
   }
   out.unknown = out.cities.length === 0 && out.states.length === 0 && out.countries.length === 0 && out.regions.length === 0;
   return out;

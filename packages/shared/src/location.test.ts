@@ -6,9 +6,17 @@ describe("isUsPlace", () => {
     for (const us of ["San Francisco, CA", "NYC - 1211 Ave of the Americas", "Remote - US", "Remote (United States)", "London, UK | New York, NY", "Remote", "2 Locations", null, "North America"]) {
       expect(isUsPlace(us, false), String(us)).toBe(true);
     }
-    for (const abroad of ["London, United Kingdom", "Bengaluru, India", "Remote - Philippines", "Europe Remote - Parking", "EMEA", "Berlin, Germany", "Toronto, Canada"]) {
+    for (const abroad of [
+      "London, United Kingdom", "Bengaluru, India", "Remote - Philippines", "Europe Remote - Parking", "EMEA", "Berlin, Germany", "Toronto, Canada",
+      "Tel Aviv - IL", "Berlin, DE", "Bangalore, IN", "Toronto, CA", "Buenos Aires, AR", "Kitchener-Waterloo, ON", "Hannover", "Nicosia",
+    ]) {
       expect(isUsPlace(abroad, false), abroad).toBe(false);
     }
+    expect(isUsPlace("Toronto, CA | San Francisco, CA", false)).toBe(true);
+    expect(parseLocation("Tel Aviv - IL")).toMatchObject({ countries: ["IL"], states: [] });
+    const mixed = parseLocation("Toronto, CA | San Francisco, CA");
+    expect(new Set(mixed.countries)).toEqual(new Set(["CA", "US"]));
+    expect(mixed.states).toEqual(["CA"]);
   });
 });
 
