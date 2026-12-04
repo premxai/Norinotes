@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import type { Context } from "hono";
 import { z } from "zod";
-import { and, applications, companies, desc, eq, gte, inboxMessages, jobs, or } from "@norinote/db";
+import { and, applications, companies, desc, eq, gte, inboxMessages, jobs, or, profiles } from "@norinote/db";
 import {
   ATS_MAIL_DOMAINS, assignInboxAddress, ENVELOPE_TO_HEADER, fromGeneric, fromPostmark, getGmailConnection, getInboxAddress, getInboxSettings, INBOUND_MAX_BYTES, INBOUND_PROVIDERS, REPLY_WINDOW_DAYS, saveGmailConnection,
   InboundTooLargeError, parseMime, receiveInbound, storeInbound, updateInboxSettings, verifyInboundSecret, verifyProviderRequest,
@@ -15,6 +15,7 @@ import { enqueueSoft, type AppEnv, type Ctx } from "../types.js";
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const Settings = z.object({
+  useInboxEmail: z.boolean().optional(),
   forwardTo: z.string().trim().max(320).nullable().optional(),
   forwardEnabled: z.boolean().optional(),
   retentionDays: z.number().int().min(1).max(365).nullable().optional(),
@@ -84,8 +85,17 @@ export function inboxRoutes(ctx: Ctx): Hono<AppEnv> {
   r.get("/address", auth, async (c) => {
     const userId = c.get("user").id;
     const domain = ctx.config.inboundEmailDomain;
-    const address = domain ? await assignInboxAddress(db, userId, domain) : await getInboxAddress(db, userId);
-    return c.json({ address, configured: !!domain, settings: await getInboxSettings(db, userId), replyDomains: await replyDomainsFor(userId) });
+    let address: string | null;
+    if (domain) {
+      const [profile] = await db.select({ contact: profiles.contact }).from(profiles).where(eq(profiles.userId, userId)).limit(1);
+      const contact = (profile?.contact ?? {}) as Record<string, unknown>;
+      const name = typeof contact.name === "string" ? contact.name : typeof contact.fullName === "string" ? contact.fullName : null;
+      address = await assignInboxAddress(db, userId, domain, name ? { name } : {});
+    } else {
+      address = await getInboxAddress(db, userId);
+    }
+    const settings = await getInboxSettings(db, userId, domain ? { inboundDomain: domain } : {});
+    return c.json({ address, configured: !!domain, settings, replyDomains: await replyDomainsFor(userId) });
   });
 
   /**

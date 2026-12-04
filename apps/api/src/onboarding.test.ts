@@ -99,7 +99,7 @@ describe("onboarding steps", () => {
     expect(made[0]).toMatchObject({ name: "Software Engineer", titles: ["Software Engineer"], locations: ["San Francisco, CA"], remote: true, minFit: 0.6, enabled: true });
     expect((await api.call("GET", "/api/nori/settings", { cookie })).json.settings.minFit).toBe(0.6);
     const [addr] = await api.db.select().from(inboxAddresses).where(eq(inboxAddresses.userId, user.id));
-    expect(addr?.address).toMatch(/^nori-[a-z0-9]+@inbox\.norinote\.local$/);
+    expect(addr?.address).toMatch(/^(?:ada\.king\.[a-z0-9]{6}|nori-[a-z0-9]+)@inbox\.norinote\.local$/);
     expect(api.queuedOf("match.user").length).toBeGreaterThan(before);
     expect((await api.call("GET", "/api/onboarding", { cookie })).json.step).toBe("done");
 
@@ -140,7 +140,7 @@ describe("onboarding steps", () => {
 
     // Finishing still sets the account up: the inbox address and a first match run, without any lane from preferences.
     const [addr] = await api.db.select().from(inboxAddresses).where(eq(inboxAddresses.userId, user.id));
-    expect(addr?.address).toMatch(/^nori-[a-z0-9]+@inbox\.norinote\.local$/);
+    expect(addr?.address).toMatch(/^(?:ada\.king\.[a-z0-9]{6}|nori-[a-z0-9]+)@inbox\.norinote\.local$/);
     expect(api.queuedOf("match.user").length).toBeGreaterThan(before);
     expect(await api.db.select().from(lanes).where(eq(lanes.userId, user.id))).toHaveLength(0);
 

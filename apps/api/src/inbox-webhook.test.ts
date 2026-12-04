@@ -35,15 +35,15 @@ describe("address and settings", () => {
   it("creates a stable address on first read and keeps forwarding settings", async () => {
     const first = await api.call("GET", "/api/inbox/address", { cookie: a.cookie });
     expect(first.status).toBe(200);
-    expect(first.json.address).toMatch(/^nori-[a-hj-km-np-z2-9]{10}@inbox\.norinote\.local$/);
-    expect(first.json).toMatchObject({ configured: true, settings: { forwardTo: null, forwardEnabled: false, retentionDays: null } });
+    expect(first.json.address).toMatch(/^(?:ada\.lovelace\.[a-hj-km-np-z2-9]{6}|nori-[a-hj-km-np-z2-9]{10})@inbox\.norinote\.local$/);
+    expect(first.json).toMatchObject({ configured: true, settings: { useInboxEmail: true, forwardTo: "inbox-a@example.com", forwardEnabled: true, retentionDays: null } });
     address = first.json.address;
     expect((await api.call("GET", "/api/inbox/address", { cookie: a.cookie })).json.address).toBe(address);
     expect((await api.call("GET", "/api/inbox/address", { cookie: b.cookie })).json.address).not.toBe(address);
     expect((await api.call("GET", "/api/inbox/address")).status).toBe(401);
 
     const put = await api.call("PUT", "/api/inbox/settings", { cookie: a.cookie, body: { forwardTo: "ada@example.com", forwardEnabled: true, retentionDays: 30 } });
-    expect(put.json).toEqual({ settings: { forwardTo: "ada@example.com", forwardEnabled: true, retentionDays: 30 } });
+    expect(put.json).toEqual({ settings: { useInboxEmail: true, forwardTo: "ada@example.com", forwardEnabled: true, retentionDays: 30 } });
     expect((await api.call("PUT", "/api/inbox/settings", { cookie: a.cookie, body: { forwardTo: address } })).status).toBe(400);
     expect((await api.call("PUT", "/api/inbox/settings", { cookie: a.cookie, body: { retentionDays: 0 } })).status).toBe(400);
     expect((await api.call("PUT", "/api/inbox/settings", { cookie: a.cookie, body: { nonsense: 1 } })).status).toBe(400);

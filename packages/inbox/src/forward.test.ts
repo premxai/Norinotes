@@ -2,10 +2,15 @@ import { describe, expect, it } from "vitest";
 import { createResendForwarder, readInboxSettings } from "./index.js";
 
 describe("inbox settings", () => {
-  it("forwards only when the user turned it on with an address", () => {
-    expect(readInboxSettings(undefined)).toEqual({ forwardTo: null, forwardEnabled: false, retentionDays: null });
-    expect(readInboxSettings({ inbox: { forwardTo: "Me@Work.example", forwardEnabled: true } })).toMatchObject({ forwardTo: "me@work.example", forwardEnabled: true });
-    expect(readInboxSettings({ inbox: { forwardTo: "me@work.example", forwardEnabled: false } })).toMatchObject({ forwardEnabled: false });
+  it("defaults to private inbox mode and forwards to the fallback personal email unless disabled", () => {
+    expect(readInboxSettings(undefined)).toEqual({ useInboxEmail: true, forwardTo: null, forwardEnabled: false, retentionDays: null });
+    expect(readInboxSettings(undefined, { defaultForwardTo: "Ada@Example.com", inboundDomain: "in.norinote.test" }))
+      .toEqual({ useInboxEmail: true, forwardTo: "ada@example.com", forwardEnabled: true, retentionDays: null });
+    expect(readInboxSettings(undefined, { defaultForwardTo: "nori-abc@in.norinote.test", inboundDomain: "in.norinote.test" }))
+      .toEqual({ useInboxEmail: true, forwardTo: null, forwardEnabled: false, retentionDays: null });
+    expect(readInboxSettings({ inbox: { forwardTo: "Me@Work.example", forwardEnabled: true } })).toMatchObject({ useInboxEmail: true, forwardTo: "me@work.example", forwardEnabled: true });
+    expect(readInboxSettings({ inbox: { forwardTo: "me@work.example", forwardEnabled: false } })).toMatchObject({ useInboxEmail: true, forwardEnabled: false });
+    expect(readInboxSettings({ inbox: { useInboxEmail: false } }, { defaultForwardTo: "ada@example.com" })).toMatchObject({ useInboxEmail: false, forwardEnabled: false });
   });
 });
 

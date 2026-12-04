@@ -273,14 +273,16 @@ describe("awaitVerification", () => {
 // ---- settings, forwarding, retention ------------------------------------------------------------------------------------
 
 describe("settings, forwarding and retention", () => {
-  it("stores forwarding settings in the profile and forwards once through the stub, never spam", async () => {
+  it("defaults forwarding to the user's account email, forwards once through the stub, never spam or codes or self-loops", async () => {
     const { userId, address } = await seedUser(t.db);
-    expect(await getInboxSettings(t.db, userId)).toEqual({ forwardTo: null, forwardEnabled: false, retentionDays: null });
+    const initial = await getInboxSettings(t.db, userId);
+    expect(initial).toMatchObject({ useInboxEmail: true, forwardEnabled: true, retentionDays: null });
+    expect(initial.forwardTo).toMatch(/@example\.test$/);
     await expect(updateInboxSettings(t.db, userId, { forwardTo: "not-an-email" })).rejects.toThrow(/valid email/);
     await expect(updateInboxSettings(t.db, userId, { forwardTo: address }, { inboundDomain: "inbox.example.test" })).rejects.toThrow(/Norinote inbox/);
-    expect(await updateInboxSettings(t.db, userId, { forwardTo: "Ada@Example.com", forwardEnabled: true, retentionDays: 30 })).toEqual({ forwardTo: "ada@example.com", forwardEnabled: true, retentionDays: 30 });
+    expect(await updateInboxSettings(t.db, userId, { forwardTo: "Ada@Example.com", forwardEnabled: true, retentionDays: 30 })).toEqual({ useInboxEmail: true, forwardTo: "ada@example.com", forwardEnabled: true, retentionDays: 30 });
     const [p] = await t.db.select().from(profiles).where(eq(profiles.userId, userId));
-    expect(p!.preferences).toMatchObject({ inbox: { forwardTo: "ada@example.com", forwardEnabled: true, retentionDays: 30 } });
+    expect(p!.preferences).toMatchObject({ inbox: { useInboxEmail: true, forwardTo: "ada@example.com", forwardEnabled: true, retentionDays: 30 } });
 
     const fwd = createStubForwarder();
     const r = await receiveInbound(t.db, withTo(CALENDLY_INTERVIEW, address));
@@ -292,11 +294,16 @@ describe("settings, forwarding and retention", () => {
     const spam = await receiveInbound(t.db, genericPayload(address, { from: "x@spam.example", subject: "Win", text: "Win", spam: true, messageId: "sp-2" }));
     if (!spam.stored) throw new Error("not stored");
     expect(await forwardMessage(t.db, spam.messageId, fwd)).toEqual({ forwarded: false, reason: "spam" });
-    // A code is never sent back out: it came through the person's own filter, and forwarding it could loop.
+    // A code is never sent back out to the user's personal inbox.
     const code = await receiveInbound(t.db, withTo(GREENHOUSE_CODE_HTML, address));
     if (!code.stored) throw new Error("not stored");
     expect(await forwardMessage(t.db, code.messageId, fwd)).toEqual({ forwarded: false, reason: "code" });
-    await updateInboxSettings(t.db, userId, { forwardEnabled: false });
+    // A message from the forwarding destination itself is never looped back.
+    const selfMsg = await receiveInbound(t.db, genericPayload(address, { from: "ada@example.com", subject: "Test", text: "Hello", messageId: "self-1" }));
+    if (!selfMsg.stored) throw new Error("not stored");
+    expect(await forwardMessage(t.db, selfMsg.messageId, fwd)).toEqual({ forwarded: false, reason: "loop" });
+    // Turning useInboxEmail off also pauses forwarding automatically so a personal filter cannot loop.
+    expect(await updateInboxSettings(t.db, userId, { useInboxEmail: false })).toMatchObject({ useInboxEmail: false, forwardEnabled: false });
     const later = await receiveInbound(t.db, withTo(NEWSLETTER, address));
     if (!later.stored) throw new Error("not stored");
     expect(await forwardMessage(t.db, later.messageId, fwd)).toEqual({ forwarded: false, reason: "disabled" });

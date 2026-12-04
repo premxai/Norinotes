@@ -1,4 +1,4 @@
-import { applications, companies, eq, jobs, profiles, resumes, users } from "@norinote/db";
+import { applications, companies, eq, inboxAddresses, jobs, profiles, resumes, users } from "@norinote/db";
 import { loadRecipe, type WidgetStrategy } from "./recipes.js";
 import type { Db } from "@norinote/db";
 import { parseWorkAuthMap } from "@norinote/shared";
@@ -91,8 +91,14 @@ export async function loadApplyInputs(db: Db, applicationId: string): Promise<Ap
   const [user] = await db.select().from(users).where(eq(users.id, row.app.userId)).limit(1);
   if (!user) throw new MissingInputError("user not found");
   const [profile] = await db.select().from(profiles).where(eq(profiles.userId, row.app.userId)).limit(1);
-  // Applications carry the person's own email, so employers reply to their real inbox. Emailed codes reach Norinote when
-  // the person forwards them to their inbox address (a mail filter, docs/inbox.md); otherwise a code prompt parks.
+  const [inbox] = await db.select({ address: inboxAddresses.address }).from(inboxAddresses)
+    .where(eq(inboxAddresses.userId, row.app.userId)).orderBy(inboxAddresses.createdAt).limit(1);
+  // By default (useInboxEmail !== false), applications use the person's dedicated private Nori inbox address so
+  // verification codes and employer replies arrive directly without needing Gmail OAuth (replies forward to their
+  // personal email). Users who explicitly opt out use their own email on applications instead.
+  const useInboxEmail = rec(rec(profile?.preferences).inbox).useInboxEmail !== false;
+  const applicant = profileFromRows(user, profile ?? null);
+  if (useInboxEmail && inbox?.address) applicant.email = inbox.address;
 
   if (!row.app.resumeId) throw new MissingInputError("no tailored resume is attached to this application");
   const [resume] = await db.select().from(resumes).where(eq(resumes.id, row.app.resumeId)).limit(1);
@@ -113,7 +119,7 @@ export async function loadApplyInputs(db: Db, applicationId: string): Promise<Ap
     ...(row.atsType ? { atsType: row.atsType } : {}),
     jobTitle: row.title,
     companyName: row.companyName,
-    profile: profileFromRows(user, profile ?? null),
+    profile: applicant,
     resumePdfPath: resume.pdfPath,
     answers: row.app.answers,
   };

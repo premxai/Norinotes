@@ -86,7 +86,9 @@ async function finishOnboarding(ctx: Ctx, userId: string, profile: typeof profil
   }
   if (ctx.config.inboundEmailDomain) {
     try {
-      await assignInboxAddress(db, userId, ctx.config.inboundEmailDomain);
+      const contact = (profile.contact ?? {}) as Record<string, unknown>;
+      const name = typeof contact.name === "string" ? contact.name : typeof contact.fullName === "string" ? contact.fullName : null;
+      await assignInboxAddress(db, userId, ctx.config.inboundEmailDomain, name ? { name } : {});
     } catch (err) {
       ctx.log(`[api] could not assign an inbox address: ${err instanceof Error ? err.message : String(err)}`);
     }

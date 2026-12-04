@@ -252,7 +252,7 @@ export type InboxMessage = {
   /** When an application run took this message's code or link; null when Nori never used it. */
   usedAt: string | null;
 };
-export type InboxSettings = { forwardTo: string | null; forwardEnabled: boolean; retentionDays: number | null };
+export type InboxSettings = { useInboxEmail?: boolean; forwardTo: string | null; forwardEnabled: boolean; retentionDays: number | null };
 
 // Part 4c: the answers Nori remembered, Telegram and the account (4c spec sections 5 and 6).
 export type BankAnswer = { id: string; questionText: string; answer: string; source: "user" | "default" | "model"; lastUsedAt: string | null };
@@ -426,7 +426,7 @@ export const api = {
     call<{ days: { date: string; sent: number }[]; total: number; timezone: string }>(`/applications/activity?days=${days}&tz=${encodeURIComponent(tz)}`),
   inbox: () => call<InboxMessage[]>("/inbox?limit=200"),
   message: (id: string) => call<InboxMessage>(`/inbox/${encodeURIComponent(id)}`),
-  inboxSettings: (settings: InboxSettings) => call<{ settings: InboxSettings }>("/inbox/settings", { method: "PUT", json: settings }),
+  inboxSettings: (settings: Partial<InboxSettings>) => call<{ settings: InboxSettings }>("/inbox/settings", { method: "PUT", json: settings }),
   // Part 4c.
   addFact: (text: string) => call<{ nodesCreated: number; note: string | null }>("/graph/facts", { json: { text } }),
   editNode: (id: string, patch: NodePatch) => call<{ node: GraphNode }>(`/graph/nodes/${encodeURIComponent(id)}`, { method: "PATCH", json: patch }),

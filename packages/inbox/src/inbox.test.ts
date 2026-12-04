@@ -85,6 +85,12 @@ describe("assignInboxAddress", () => {
     expect(x).toBe(y);
     await expect(assignInboxAddress(t.db, u!.id, "not a domain")).rejects.toThrow(/Invalid/);
   });
+  it("uses a clean human-readable local part when a name is provided", async () => {
+    const [u] = await t.db.insert(users).values({ email: `named${n++}@example.test`, passwordHash: "x" }).returning();
+    const addr = await assignInboxAddress(t.db, u!.id, "inbox.example.test", { name: "Alex Chen" });
+    expect(addr).toMatch(/^alex\.chen\.[a-hj-km-np-z2-9]{6}@inbox\.example\.test$/);
+    expect(await assignInboxAddress(t.db, u!.id, "inbox.example.test", { name: "Different Name" })).toBe(addr);
+  });
 });
 
 describe("receiveInbound: raw MIME", () => {

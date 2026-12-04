@@ -63,11 +63,12 @@ export function createResendForwarder(opts: { apiKey: string; from: string; fetc
   };
 }
 
-export type ForwardResult = { forwarded: boolean; reason?: "disabled" | "spam" | "code" | "already" | "missing" | "failed" };
+export type ForwardResult = { forwarded: boolean; reason?: "disabled" | "spam" | "code" | "loop" | "already" | "missing" | "failed" };
 
 /**
- * Forwards a stored message to the user's own address when they turned forwarding on. Once per message (the time is kept
- * in `meta.forwardedAt`), never spam. A failed send is recorded in `meta.forwardError` and thrown, so the queue retries.
+ * Forwards a stored message to the user's own address when forwarding is enabled (on by default when using the private
+ * Nori inbox). Once per message (kept in `meta.forwardedAt`), never spam, never verification codes, and never back to
+ * the message's own sender. A failed send is recorded in `meta.forwardError` and thrown, so the queue retries.
  */
 export async function forwardMessage(db: Db, messageId: string, forwarder: Forwarder, opts: { now?: Date } = {}): Promise<ForwardResult> {
   const [row] = await db.select().from(inboxMessages).where(eq(inboxMessages.id, messageId)).limit(1);
@@ -75,13 +76,14 @@ export async function forwardMessage(db: Db, messageId: string, forwarder: Forwa
   const meta = (row.meta ?? {}) as InboxMeta;
   if (meta.forwardedAt) return { forwarded: false, reason: "already" };
   if (meta.spam) return { forwarded: false, reason: "spam" };
-  // Codes are for Norinote to type in, and they usually arrive through the person's own mail filter: sending one back
-  // could match that filter again and loop.
+  // Codes are for Norinote to type in, never forwarded back out to the user's personal inbox.
   if (row.kind === "verification_code") return { forwarded: false, reason: "code" };
-  const settings = await getInboxSettings(db, row.userId);
-  if (!settings.forwardEnabled || !settings.forwardTo) return { forwarded: false, reason: "disabled" };
   const from = await getInboxAddress(db, row.userId);
   if (!from) return { forwarded: false, reason: "disabled" };
+  const inboundDomain = from.split("@")[1];
+  const settings = await getInboxSettings(db, row.userId, inboundDomain ? { inboundDomain } : {});
+  if (!settings.forwardEnabled || !settings.forwardTo) return { forwarded: false, reason: "disabled" };
+  if (row.fromAddress.trim().toLowerCase() === settings.forwardTo.trim().toLowerCase()) return { forwarded: false, reason: "loop" };
   const sender = meta.fromName ? `${meta.fromName} <${row.fromAddress}>` : row.fromAddress;
   const head = [`From: ${sender}`, `Subject: ${row.subject}`, `Received: ${row.receivedAt.toISOString()}`];
   if (row.code) head.push(`Verification code: ${row.code}`);

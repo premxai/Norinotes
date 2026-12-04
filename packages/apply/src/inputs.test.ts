@@ -35,7 +35,7 @@ describe("profileFromRows", () => {
 });
 
 describe("loadApplyInputs", () => {
-  it("fills forms with the person's own email, even when they have a Norinote inbox address", async () => {
+  it("uses the private Norinote inbox address by default when assigned, and falls back to personal email when opted out", async () => {
     const [u] = await t.db.insert(users).values({ email: "login@example.test", passwordHash: "x" }).returning();
     await t.db.insert(profiles).values({ userId: u!.id, contact: { name: "Ada Lovelace", email: "ada@own-mail.test" } });
     const [c] = await t.db.insert(companies).values({ atsType: "greenhouse", atsToken: "acme-inputs", name: "Acme" }).returning();
@@ -43,8 +43,13 @@ describe("loadApplyInputs", () => {
     const [a] = await t.db.insert(applications).values({ userId: u!.id, jobId: j!.id, status: "applying" }).returning();
     const [r] = await t.db.insert(resumes).values({ applicationId: a!.id, content: {}, pdfPath: "/tmp/resume.pdf" }).returning();
     await t.db.update(applications).set({ resumeId: r!.id }).where(eq(applications.id, a!.id));
+    // Without an inbox address yet, falls back to personal contact email.
     expect((await loadApplyInputs(t.db, a!.id)).profile.email).toBe("ada@own-mail.test");
-    await t.db.insert(inboxAddresses).values({ userId: u!.id, address: "nori-k3x9q2mhd4@in.norinote.test" });
+    // Once a private Nori inbox is assigned, applications use it by default (zero Gmail OAuth).
+    await t.db.insert(inboxAddresses).values({ userId: u!.id, address: "ada.lovelace.k3x9q2@in.norinote.test" });
+    expect((await loadApplyInputs(t.db, a!.id)).profile.email).toBe("ada.lovelace.k3x9q2@in.norinote.test");
+    // If the user explicitly opts out, applications use their personal email instead.
+    await t.db.update(profiles).set({ preferences: { inbox: { useInboxEmail: false } } }).where(eq(profiles.userId, u!.id));
     expect((await loadApplyInputs(t.db, a!.id)).profile.email).toBe("ada@own-mail.test");
   });
 });

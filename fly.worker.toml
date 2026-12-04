@@ -21,10 +21,11 @@ kill_timeout = "60s"
   # The app is one site now: apps/landing serves the landing page, sign-in, onboarding and the dashboard.
   WEB_URL = "https://norinote.xyz"
   API_URL = "https://api.norinote.xyz"
-  # Real submission, on since 2026-11-07 (owner's call): an application is sent only after the user approves it.
-  # Applications carry the user's own email; emailed codes are typed in Norinote or come through their mail filter.
-  # "false" makes every run a dry run that fills the form and stops before submit.
+  # Real submission: an application is sent only after the user approves it.
+  # By default, applications use the user's dedicated private Nori inbox address (@in.norinote.xyz) so verification
+  # codes and recruiter replies arrive with zero Gmail access, and replies forward to the user's personal email.
   ALLOW_REAL_SUBMIT = "true"
+  INBOUND_EMAIL_DOMAIN = "in.norinote.xyz"
   # Sender for forwarded inbox mail (Resend, domain verified); RESEND_API_KEY is a secret.
   MAIL_FROM = "Norinote <hello@norinote.xyz>"
   BROWSER_POOL_SIZE = "2"

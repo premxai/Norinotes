@@ -459,28 +459,9 @@ function HowNoriWorks({ settings, onSaved }: { settings: NoriSettings; onSaved: 
 // ---- Connections --------------------------------------------------------------------------------------------------------
 
 function Connections() {
-  const gmail = usePolling("nori-gmail", api.gmail, 60_000);
+  const inbox = usePolling("nori-inbox-address", api.inboxAddress, 300_000);
   const telegram = usePolling("nori-telegram", api.telegram, 300_000);
-  const [busy, setBusy] = useState(false);
-  const [asking, setAsking] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
-  const g = gmail.data;
-  async function connect() {
-    setBusy(true);
-    setFailure(null);
-    const r = await api.connectGmail();
-    setBusy(false);
-    if (!r.ok) return setFailure(r.error);
-    location.assign(r.data.url);
-  }
-  async function disconnect() {
-    setBusy(true);
-    const r = await api.disconnectGmail();
-    setBusy(false);
-    setAsking(false);
-    if (!r.ok) return setFailure(r.error);
-    void gmail.refresh();
-  }
+  const addr = inbox.data;
   const row = "flex flex-col gap-2 rounded-[14px] border-[1.5px] border-line p-4 tablet:flex-row tablet:items-center tablet:justify-between";
   return (
     <section aria-labelledby="connect-title" className={card}>
@@ -492,40 +473,20 @@ function Connections() {
       </div>
       <div className={row}>
         <div>
-          <p className="font-semibold text-ink">Gmail, for emailed codes</p>
+          <p className="font-semibold text-ink">Private Nori Inbox (zero Gmail access)</p>
           <p className="text-small text-ink-2">
-            {!g
-              ? (gmail.error ?? "Checking…")
-              : !g.available
-                ? "Not available here yet. You can still type a code when one is asked for."
-                : g.connected
-                  ? "Connected. Nori reads the code an employer emails you, and nothing else."
-                  : g.status === "EXPIRED"
-                    ? "The connection expired. Connect it again so codes keep arriving."
-                    : "Not connected. Without it, you type each code yourself."}
+            {!addr
+              ? (inbox.error ?? "Checking…")
+              : !addr.configured || !addr.address
+                ? "Not configured yet. You can type a code when one is asked for."
+                : addr.settings.useInboxEmail !== false
+                  ? `Active (${addr.address}). Nori auto-fills verification codes and forwards employer replies to your personal email.`
+                  : "Applications use your personal email. Turn on your private Nori inbox in Settings for automatic codes and reply tracking."}
           </p>
         </div>
-        {g?.available &&
-          (g.connected ? (
-            asking ? (
-              <div className="flex gap-2">
-                <button type="button" onClick={() => void disconnect()} aria-disabled={busy || undefined} className={buttonClass("outline", "min-h-11")}>
-                  {busy ? "Disconnecting…" : "Yes, disconnect"}
-                </button>
-                <button type="button" onClick={() => setAsking(false)} className="min-h-11 px-2 text-small font-semibold text-ink underline underline-offset-[3px]">
-                  Keep it
-                </button>
-              </div>
-            ) : (
-              <button type="button" onClick={() => setAsking(true)} className={buttonClass("outline", "min-h-11 self-start")}>
-                Disconnect
-              </button>
-            )
-          ) : (
-            <button type="button" onClick={() => void connect()} aria-disabled={busy || undefined} className={buttonClass("primary", "min-h-11 self-start")}>
-              {busy ? "Opening Google…" : "Connect Gmail"}
-            </button>
-          ))}
+        <Link href="/settings/connections" className={buttonClass("outline", "min-h-11 self-start")}>
+          Inbox settings
+        </Link>
       </div>
       <div className={row}>
         <div>
@@ -536,7 +497,6 @@ function Connections() {
           {telegram.data?.linked ? "Telegram settings" : "Set up Telegram"}
         </Link>
       </div>
-      {failure && <FormError>{failure}</FormError>}
     </section>
   );
 }

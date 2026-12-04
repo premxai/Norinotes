@@ -5,7 +5,7 @@ import type { Browser } from "playwright";
 import { z } from "zod";
 import { embed } from "@norinote/ai";
 import {
-  and, applications, careerPointEmbeddings, careerPoints, companies, desc, eq, jobSpecs, jobs, profiles, resumes, shortlist, users, type Db,
+  and, applications, careerPointEmbeddings, careerPoints, companies, desc, eq, inboxAddresses, jobSpecs, jobs, profiles, resumes, shortlist, users, type Db,
 } from "@norinote/db";
 import { CareerPoint, FitMapEntry, JobSpec, type CareerPoint as CareerPointT } from "@norinote/shared";
 import { artifactsRoot, fileStoreFromEnv, storageKey, type FileStore } from "@norinote/shared/files";
@@ -262,7 +262,12 @@ export async function tailorResume(db: Db, input: TailorInput): Promise<TailorRe
   const applicationId = await resolveApplication(db, input);
   const [profile] = await db.select().from(profiles).where(eq(profiles.userId, userId)).limit(1);
   const [user] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
+  const [inbox] = await db.select({ address: inboxAddresses.address }).from(inboxAddresses)
+    .where(eq(inboxAddresses.userId, userId)).orderBy(inboxAddresses.createdAt).limit(1);
   const contact = contactFrom(profile, user?.email ?? "");
+  const prefs = (profile?.preferences ?? {}) as Record<string, unknown>;
+  const inboxPref = (prefs.inbox && typeof prefs.inbox === "object" && !Array.isArray(prefs.inbox) ? prefs.inbox : {}) as Record<string, unknown>;
+  if (inboxPref.useInboxEmail !== false && inbox?.address) contact.email = inbox.address;
 
   // 1. Evidence.
   const descriptive = buildRequirements(spec, fitMap).filter((r) => r.terms.length === 0).map((r) => r.text);

@@ -79,6 +79,7 @@ function CopyButton({ text, label, className = "" }: { text: string; label: stri
 }
 
 function Settings({ initial, onSaved }: { initial: InboxSettings; onSaved: (s: InboxSettings) => void }) {
+  const [useInbox, setUseInbox] = useState(initial.useInboxEmail !== false);
   const [forward, setForward] = useState(initial.forwardEnabled);
   const [to, setTo] = useState(initial.forwardTo ?? "");
   const [keep, setKeep] = useState(String(initial.retentionDays ?? 90));
@@ -86,7 +87,8 @@ function Settings({ initial, onSaved }: { initial: InboxSettings; onSaved: (s: I
   const [failure, setFailure] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const days = initial.retentionDays;
-  const summary = `${initial.forwardEnabled && initial.forwardTo ? `Forwarding to ${initial.forwardTo}` : "Not forwarding"} · ${days === null ? "kept 90 days" : `kept ${days === 365 ? "a year" : `${days} days`}`}`;
+  const modeLabel = initial.useInboxEmail !== false ? "Used on applications" : "Using your personal email";
+  const summary = `${modeLabel} · ${initial.forwardEnabled && initial.forwardTo ? `Forwarding replies to ${initial.forwardTo}` : "Not forwarding"} · ${days === null ? "kept 90 days" : `kept ${days === 365 ? "a year" : `${days} days`}`}`;
   return (
     <details className="group rounded-[14px] border-[1.5px] border-line bg-surface">
       <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-2.5 [&::-webkit-details-marker]:hidden">
@@ -107,16 +109,33 @@ function Settings({ initial, onSaved }: { initial: InboxSettings; onSaved: (s: I
           // The API quietly turns forwarding off without an address, so say so here instead.
           if (forward && !to.trim()) return setFailure("Add the email to forward to.");
           setBusy(true);
-          const r = await api.inboxSettings({ forwardEnabled: forward, forwardTo: to.trim() || null, retentionDays: Number(keep) });
+          const r = await api.inboxSettings({ useInboxEmail: useInbox, forwardEnabled: forward, forwardTo: to.trim() || null, retentionDays: Number(keep) });
           setBusy(false);
           if (!r.ok) return setFailure(r.error);
+          setUseInbox(r.data.settings.useInboxEmail !== false);
+          setForward(r.data.settings.forwardEnabled);
+          setTo(r.data.settings.forwardTo ?? "");
           setSaved(true);
           onSaved(r.data.settings);
         }}
       >
         <label className="flex min-h-11 cursor-pointer items-center gap-3 text-ink">
+          <input
+            type="checkbox"
+            checked={useInbox}
+            onChange={(e) => {
+              const next = e.target.checked;
+              setUseInbox(next);
+              if (!next) setForward(false);
+              else if (to.trim()) setForward(true);
+            }}
+            className="size-5 accent-accent"
+          />
+          Use my private Nori inbox on applications (auto-fills codes &amp; tracks replies with zero Gmail access)
+        </label>
+        <label className="flex min-h-11 cursor-pointer items-center gap-3 text-ink">
           <input type="checkbox" checked={forward} onChange={(e) => setForward(e.target.checked)} className="size-5 accent-accent" />
-          Forward a copy to my email
+          Forward employer replies to my email (codes &amp; spam are never forwarded)
         </label>
         <div className="flex flex-col gap-1.5">
           <label htmlFor="forward-to" className="font-semibold text-ink">
@@ -402,7 +421,7 @@ export function Inbox() {
           </div>
         )}
         {address.data && configured && current && <Settings initial={current} onSaved={setSettings} />}
-        {address.data && configured && address.data.address && (
+        {address.data && configured && address.data.address && current?.useInboxEmail === false && (
           <RepliesSetup address={address.data.address} domains={address.data.replyDomains} />
         )}
       </div>
