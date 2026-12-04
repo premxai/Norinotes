@@ -62,3 +62,28 @@ describe("location slots: a compound location question is not the state field", 
     expect(value(f("Where are you currently located? (City, State/Province, & Country)", "text", []))).toMatchObject({ status: "ready", value: "Austin, TX" });
   });
 });
+
+describe("real Greenhouse form patterns", () => {
+  it("extracts country from profile.location so sponsorship answers work even without contact.country or jobCountry", () => {
+    const locOnly = factsFrom({
+      contact: { name: "Alex Rivera" },
+      location: "San Francisco, CA, United States",
+      workAuth: { US: { authorized: true, needsSponsorship: false } },
+      startDate: "2 weeks",
+      preferences: { attestations: { privacy: true } },
+    });
+    expect(locOnly.country).toBe("United States");
+    const q = f("Will you now or in the future require sponsorship for employment visa status?");
+    expect(slotValue(classifySlot(q), q, locOnly, career, { jobCountry: null })).toMatchObject({ status: "ready", value: "No" });
+    const fullName = f("What is your full legal name?", "text", []);
+    expect(slotValue(classifySlot(fullName), fullName, locOnly, career, { jobCountry: null })).toMatchObject({ status: "ready", value: "Alex Rivera" });
+    const start = f("When would be your availability to start?", "text", []);
+    expect(slotValue(classifySlot(start), start, locOnly, career, { jobCountry: null })).toMatchObject({ status: "ready", value: "2 weeks" });
+    const vet = f("VeteranStatus", "select", ["I don't wish to answer", "I am not a protected veteran"]);
+    expect(slotValue(classifySlot(vet), vet, locOnly, career, { jobCountry: null })).toMatchObject({ status: "ready", value: "I don't wish to answer" });
+    const priv1 = f("Privacy policy notice acknowledgement", "select", ["I confirm"]);
+    expect(slotValue(classifySlot(priv1), priv1, locOnly, career, { jobCountry: null })).toMatchObject({ status: "ready", value: "I confirm" });
+    const priv2 = f("Do you agree to the following personal data protection regulation?", "select", ["Confirm", "Deny"]);
+    expect(slotValue(classifySlot(priv2), priv2, locOnly, career, { jobCountry: null })).toMatchObject({ status: "ready", value: "Confirm" });
+  });
+});

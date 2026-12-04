@@ -30,6 +30,7 @@ export function factsFrom(profile: ProfileRowLike | undefined, userEmail = ""): 
   if (!last && full.includes(" ")) last = full.split(/\s+/).slice(1).join(" ");
   const location = str(profile?.location) || pick("location");
   const segs = location.split(",").map((s) => s.trim()).filter(Boolean);
+  const lastSegCountry = segs.length > 0 && countryCode(segs.at(-1)) ? segs.at(-1)! : "";
   const address1 = pick("address1", "addressLine1", "address_line_1", "address", "street");
   const address2raw = pick("address2", "addressLine2", "address_line_2", "apt", "apartment", "unit");
   return {
@@ -37,7 +38,7 @@ export function factsFrom(profile: ProfileRowLike | undefined, userEmail = ""): 
     email: pick("email") || userEmail, phone: pick("phone", "mobile"),
     linkedin: pick("linkedin"), github: pick("github"), website: pick("website", "portfolio"),
     location, city: pick("city") || (segs.length > 1 ? (segs[0] ?? "") : ""), state: pick("state", "province") || (segs.length > 2 ? (segs[1] ?? "") : ""),
-    country: pick("country"), zip: pick("zip", "postalCode", "postal_code"),
+    country: pick("country") || lastSegCountry, zip: pick("zip", "postalCode", "postal_code"),
     address1,
     // Address line 2 is its own value. Never a copy of line 1.
     address2: address2raw && normalizeQuestion(address2raw) !== normalizeQuestion(address1) ? address2raw : "",
@@ -179,11 +180,11 @@ function salaryAnswer(q: PendingQuestion, label: string, facts: Facts): string |
 
 const HEAR = /(hear|heard|learn(ed)?|find|found) (out )?about (us|this|the|our)|how did you (find|hear|learn|discover|come across)|where did you (first )?(hear|find|see|learn)|referral source|source of (this )?application/;
 const SALARY = /salary|compensation|pay (expectation|range|requirement)|desired (pay|rate)|expected (pay|rate)|rate expectation/;
-const START = /start date|when (can|could|would) you (start|begin|join)|earliest (possible )?(start|date|availab)|available to start|availability (to start|date)/;
+const START = /start date|when (can|could|would) you (start|begin|join)|earliest (possible )?(start|date|availab)|available to start|availability (to start|date)|when would be your availability|how soon .{0,25}(start|begin|join)/;
 const AUTH = /(authori[sz]ed|eligible|legally|right|permitted|legal right) to work|work authori[sz]ation|work permit|employment eligibility/;
 /** A question about citizenship or permanent residence ("Are you a US citizen?", "... or green card holder?", "a U.S. person?"). */
 export const CITIZENSHIP_QUESTION = /\bcitizen|permanent resident|green card|\bu\.? ?s\.? persons?\b/;
-const EEO = /\b(gender|sex|race|racial|ethnicity|ethnic|hispanic|latino|latina|latinx|veteran|disability|disabled|sexual orientation|lgbtq|transgender)\b/;
+const EEO = /\b(gender|sex|race|racial|ethnicity|ethnic|hispanic|latino|latina|latinx|veteran(?:status)?|disability|disabled|sexual orientation|lgbtq|transgender)\b/;
 
 /**
  * Answer from facts only, or null. Every choice is one of `q.options` exactly; when no option means the answer, null.

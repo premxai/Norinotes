@@ -93,7 +93,7 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   [/convicted|criminal|felony|misdemeanou?r|background check.*(pass|consent)|pass (a |the )?background check|arrest/, "criminal"],
   [/salary|compensation|pay (expectation|range|requirement)|desired (pay|rate)|expected (pay|rate)|rate expectation|\bote\b/, "salary"],
   [/relocat/, "relocation", (f) => notProse(f) && !/address from which|where (do|will) you|plan on working from|currently based within|commuting distance/.test(lc(f.label))],
-  [/start date|when (can|could|would) you (start|begin|join)|earliest (possible )?(start|date|availab)|earliest .{0,30}\bstart|available to (start|begin)|available for full[- ]time|notice period/, "start_date"],
+  [/start date|when (can|could|would) you (start|begin|join)|earliest (possible )?(start|date|availab)|earliest .{0,30}\bstart|available to (start|begin)|availability to start|when would be your availability|how soon .{0,25}(start|begin|join)|available for full[- ]time|notice period/, "start_date"],
   [/(18|eighteen)( years)?( of age| years old| or older)|\bover 18\b|at least 18|legal (working )?age/, "age"],
   [/\b(pronoun)/, "pronouns"],
   [/sms|text messages?|whatsapp/, "sms_consent", (f) => f.options.length > 0 || f.type === "checkbox" || f.type === "boolean"],
@@ -104,7 +104,7 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   [/sexual orientation|lgbtq|transgender/, "eeo_orientation"],
   [/\bgender\b|\bsex\b/, "eeo_gender"],
   [/\brace\b|ethnic/, "eeo_race"],
-  [/(i )?(consent|agree|acknowledge|certify|confirm|accept)\b.*(privacy|data|information|processing|terms|policy|retain|collect|store|accurate|true|notetaker|record|arbitration|artificial intelligence|\bai\b|future (roles|positions|openings|opportunities)|talent (pool|community))|privacy (policy|notice)|gdpr|consent to (contact|be contacted)|has my consent|^i (confirm|acknowledge) (that )?i have read/, "consent", (f) => f.type === "checkbox" || f.type === "boolean" || f.options.length <= 3],
+  [/(i )?(consent|agree|acknowledge|certify|confirm|accept)\b.*(privacy|data|information|processing|terms|policy|retain|collect|store|accurate|true|notetaker|record|arbitration|artificial intelligence|\bai\b|future (roles|positions|openings|opportunities)|talent (pool|community))|privacy (policy|notice)|personal data protection|gdpr|consent to (contact|be contacted)|has my consent|^i (confirm|acknowledge) (that )?i have read/, "consent", (f) => f.type === "checkbox" || f.type === "boolean" || f.options.length <= 3],
   [/(hear|heard|learn(ed)?|find|found) (out )?about (us|this|the|our|[a-z]+\?)|how did you (find|hear|learn|discover|come across)|where did you (first )?(hear|find|see|learn)|referral source|source of (this )?application/, "hear_about"],
   [/linkedin/, "linkedin"],
   [/github|samples of (your )?code|code samples/, "github", (f) => f.type !== "file"],
@@ -113,7 +113,7 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   [/preferred (first )?name|nickname|name you go by|name you('d| would)? prefer/, "preferred_name"],
   [/^(legal )?(first|given) name|^forename/, "first_name"],
   [/^(legal )?(last|family) name|^surname/, "last_name"],
-  [/^(your )?(full |legal |complete )?name$|^full name|^legal name|^name \(/, "full_name"],
+  [/^(your )?(full |legal |complete )?name$|^full name|^legal name|^name \(|what is your full legal name|\bfull legal (birth )?name\b/, "full_name"],
   [/^(phone|mobile|telephone|cell)( number)?$|^(your |best )?(phone|mobile)|phone number/, "phone", isText],
   [/website|portfolio|personal (site|url|page)|^url$|\bblog\b|^where can we (learn more about you|see your work)/, "website", isText],
   [/(current|most recent|present)\)? (company|employer|organi[sz]ation)|(current|most recent).{0,20}\b(company|employer)\b|^company( name)?$|^employer$/, "current_company", (f) => isText(f) && notProse(f)],
@@ -336,7 +336,7 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
       if (typeof said !== "boolean") {
         return f.required ? { status: "pending", reason: `The form asks you to agree to ${what}; Norinote only agrees where you said so` } : { status: "skip", reason: "optional attestation" };
       }
-      if (said) return ready(f.options.length ? (f.options.find((o) => isYes(o) || /agree|consent|accept|acknowledge|certify/i.test(o)) ?? null) : "Yes", what);
+      if (said) return ready(f.options.length ? (f.options.find((o) => isYes(o) || /agree|consent|accept|acknowledge|certify|\bconfirm\b/i.test(o)) ?? null) : "Yes", what);
       const no = f.options.find((o) => isNo(o) || /do not|don'?t|decline|disagree/i.test(o));
       if (no) return { status: "ready", value: no, source: "profile" };
       return f.required ? { status: "pending", reason: `You chose not to agree to ${what}, and the form requires it` } : { status: "skip", reason: "the person does not agree" };
@@ -354,7 +354,8 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
     case "work_auth": case "sponsorship": case "salary": case "relocation": case "start_date": {
       // Salary history, past sponsorship, visa details and office attendance are facts the profile does not hold: the
       // person answers them, whatever slot the label was read as.
-      const notHeld = NOT_IN_PROFILE.find(([re]) => re.test(lc(f.label)))?.[1];
+      const lower = lc(f.label);
+      const notHeld = NOT_IN_PROFILE.find(([re, , unless]) => re.test(lower) && !(unless && unless.test(lower)))?.[1];
       if (notHeld) return missing(f, notHeld);
       // The slot may come from a model's reading of an unusual label; the profile rules key on wording, so add the word.
       const hint = { work_auth: "authorized to work", sponsorship: "sponsorship", salary: "salary", relocation: "relocate", start_date: "start date" }[slot];
@@ -386,10 +387,12 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
  * never a rule reaching for a nearby fact. Salary history is not the expected salary, past sponsorship is not the
  * answer for the future, a visa is not the work authorisation, and office attendance is not the willingness to relocate.
  */
-const NOT_IN_PROFILE: [RegExp, string][] = [
+const NOT_IN_PROFILE: [RegExp, string, RegExp?][] = [
   [/\b(current|previous|prior|past|last)\b[^?]{0,30}\b(salary|compensation|pay)\b|\bsalary history\b/, "salary history"],
   [/\b(ever|previously|in the past|before|used to)\b[^?]{0,40}\bsponsor|\bsponsor\w*\b[^?]{0,30}\b(in the past|previously|before)\b/, "past sponsorship"],
-  [/\bvisa (status|type)\b|\bwhat visa\b|\bvalid visa\b|\bvisa\b[^?]{0,25}\b(hold|have|status|type)\b|h-?1b status/, "visa details"],
+  // Standard US sponsorship wording ("require sponsorship for employment visa status (e.g., H-1B visa status)") asks
+  // whether sponsorship is needed, not what visa the person currently holds.
+  [/\bvisa (status|type)\b|\bwhat visa\b|\bvalid visa\b|\bvisa\b[^?]{0,25}\b(hold|have|status|type)\b|h-?1b status/, "visa details", /\b(require|need|seeking)s?\b.{0,50}\bsponsor|\bsponsor\w*\s+(for|to)\b/],
   [/\b(\d+|one|two|three|four|five)\s+days?\s+(a|per|each)\s+week\b|\b(hybrid|onsite|on-site|in[- ]office|in[- ]person)\b|\bcommut\w*|\bwork(ing)? from (the|our|your) office\b/, "answer about being in the office"],
 ];
 

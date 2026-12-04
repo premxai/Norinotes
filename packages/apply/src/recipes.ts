@@ -17,7 +17,7 @@ export type WidgetStrategy =
   | "prompt";
 
 /** Bump when slot classification rules change so cached recipes re-classify stale fields while keeping widget strategies. */
-export const RECIPE_CLASSIFIER_VERSION = 2;
+export const RECIPE_CLASSIFIER_VERSION = 3;
 
 export type RecipeField = {
   /** Normalised label: the question this entry is about. */
