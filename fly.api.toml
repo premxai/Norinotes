@@ -24,6 +24,8 @@ kill_timeout = "30s"
   BATCH_ATS = "greenhouse"
   # The engine: show Greenhouse, Lever, and Ashby jobs.
   ENGINE_ATS = "greenhouse,lever,ashby"
+  # Mirrors fly.worker.toml so GET /api/agent/status reports liveSubmit accurately (the API itself never submits forms).
+  ALLOW_REAL_SUBMIT = "true"
   # Generated files: written here, copied to Supabase Storage (S3 API). Both apps must use the same ARTIFACTS_DIR so
   # the keys match. S3_ENDPOINT is https://<project-ref>.supabase.co/storage/v1/s3; the keys are secrets.
   # Database connections, over Supabase's direct connection (60 at most, shared by both apps; docs/deploy.md).

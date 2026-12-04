@@ -67,7 +67,7 @@ export function noriRoutes(ctx: Ctx): Hono<AppEnv> {
 
   r.put("/settings", auth, async (c) => {
     const patch = await parseBody(c, Settings);
-    const clean = Object.fromEntries(Object.entries(patch).filter(([, v]) => v !== undefined && v !== patch.paused));
+    const clean = Object.fromEntries(Object.entries(patch).filter(([k, v]) => k !== "paused" && v !== undefined));
     const userId = c.get("user").id;
     if (patch.paused !== undefined) {
       await setNoriPaused(db, userId, patch.paused);
