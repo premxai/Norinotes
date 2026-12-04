@@ -568,6 +568,20 @@ export const llmUsage = pgTable("llm_usage", {
   updatedAt: updatedAt(),
 }, (t) => [primaryKey({ columns: [t.userId, t.day] })]);
 
+/** Shared / unowned AI spend (e.g. `understand.job` spec extraction and job embeddings) aggregated per UTC day and model. */
+export const systemLlmUsage = pgTable("system_llm_usage", {
+  /** UTC day, YYYY-MM-DD. */
+  day: date("day", { mode: "string" }).notNull(),
+  model: text("model").notNull(),
+  promptTokens: bigint("prompt_tokens", { mode: "number" }).notNull().default(0),
+  completionTokens: bigint("completion_tokens", { mode: "number" }).notNull().default(0),
+  cachedTokens: bigint("cached_tokens", { mode: "number" }).notNull().default(0),
+  /** Millionths of a US dollar. */
+  costMicros: bigint("cost_micros", { mode: "number" }).notNull().default(0),
+  calls: integer("calls").notNull().default(0),
+  updatedAt: updatedAt(),
+}, (t) => [primaryKey({ columns: [t.day, t.model] })]);
+
 /**
  * What happened to a submitted application (see docs/outcomes.md). "No response" is never stored: it is derived 30 days
  * after submission when no outcome exists. A confirmation is not an outcome (it sets `applications.confirmed_at`).
@@ -620,7 +634,7 @@ export const outcomeEvents = pgTable("outcome_events", {
 export const schema = {
   companies, jobs, jobSpecs, jobEmbeddings, users, sessions, authTokens, profiles, lanes, careerPoints,
   careerPointEmbeddings, shortlist, applications, resumes, answerBank, formRecipes, runEvents, inboxAddresses, inboxMessages,
-  channels, channelMessages, llmUsage, outcomes, outcomeEvents, applyLocks,
+  channels, channelMessages, llmUsage, systemLlmUsage, outcomes, outcomeEvents, applyLocks,
 };
 
 /**

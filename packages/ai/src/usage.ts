@@ -1,5 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
-import { llmUsage, type Db } from "@norinote/db";
+import { llmUsage, systemLlmUsage, type Db } from "@norinote/db";
 import { costMicros, dailyTokenBudget, type TokenCounts } from "./config.js";
 
 export class BudgetExceededError extends Error {
@@ -41,6 +41,42 @@ export async function recordUsage(db: Db, userId: string, model: string, tokens:
         completionTokens: sql`${llmUsage.completionTokens} + ${completion}`,
         costMicros: sql`${llmUsage.costMicros} + ${cost}`,
         calls: sql`${llmUsage.calls} + 1`,
+        updatedAt: new Date(),
+      },
+    });
+  return cost;
+}
+
+export type SystemUsageRow = { model: string; promptTokens: number; completionTokens: number; cachedTokens: number; costMicros: number; calls: number };
+
+/** Shared/unowned AI usage (e.g. job understanding and job embeddings) for a UTC day, grouped by model. */
+export async function systemUsageToday(db: Db, day = utcDay()): Promise<SystemUsageRow[]> {
+  const rows = await db.select().from(systemLlmUsage).where(eq(systemLlmUsage.day, day));
+  return rows.map((r) => ({
+    model: r.model,
+    promptTokens: r.promptTokens,
+    completionTokens: r.completionTokens,
+    cachedTokens: r.cachedTokens,
+    costMicros: r.costMicros,
+    calls: r.calls,
+  }));
+}
+
+/** Records one shared/unowned AI call into `system_llm_usage` (per UTC day and model) and returns cost in micro-dollars. */
+export async function recordSystemUsage(db: Db, model: string, tokens: TokenCounts, day = utcDay()): Promise<number> {
+  const prompt = Math.max(0, Math.round(tokens.promptTokens));
+  const completion = Math.max(0, Math.round(tokens.completionTokens));
+  const cached = Math.max(0, Math.round(tokens.cachedTokens ?? 0));
+  const cost = costMicros(model, { ...tokens, promptTokens: prompt, completionTokens: completion, cachedTokens: cached });
+  await db.insert(systemLlmUsage).values({ day, model, promptTokens: prompt, completionTokens: completion, cachedTokens: cached, costMicros: cost, calls: 1 })
+    .onConflictDoUpdate({
+      target: [systemLlmUsage.day, systemLlmUsage.model],
+      set: {
+        promptTokens: sql`${systemLlmUsage.promptTokens} + ${prompt}`,
+        completionTokens: sql`${systemLlmUsage.completionTokens} + ${completion}`,
+        cachedTokens: sql`${systemLlmUsage.cachedTokens} + ${cached}`,
+        costMicros: sql`${systemLlmUsage.costMicros} + ${cost}`,
+        calls: sql`${systemLlmUsage.calls} + 1`,
         updatedAt: new Date(),
       },
     });

@@ -189,7 +189,7 @@ async function understandWithModel(db: Db, jobId: string, job: JobRow, skills: S
     `Location: ${job.location ?? "not stated"}${job.remote ? " (remote)" : ""}`,
   ].filter(Boolean).join("\n");
   const posting = `${header}\n\n${job.descriptionText.slice(0, MAX_DESCRIPTION_CHARS)}`;
-  const res = await complete({ tier: "small", system: UNDERSTAND_SYSTEM, input: posting, schema: JobSpecModelOutput, schemaName: "job_spec", strict: true });
+  const res = await complete({ tier: "small", system: UNDERSTAND_SYSTEM, input: posting, schema: JobSpecModelOutput, schemaName: "job_spec", strict: true, db });
   const spec = finalizeSpec(res.output, job, skills);
   const parsed = JobSpec.safeParse(spec);
   if (!parsed.success) throw new Error(`Job spec for ${jobId} broke the shared contract: ${parsed.error.message}`);
@@ -231,7 +231,7 @@ export async function understandJob(db: Db, jobId: string, opts: { skills?: Skil
   let embeddingPending = false;
   if (!hasEmbedding || freshSpec) {
     try {
-      const [vector] = await embed([jobEmbeddingText(job, spec)]);
+      const [vector] = await embed([jobEmbeddingText(job, spec)], { db });
       if (!vector) throw new Error(`No embedding returned for job ${jobId}`);
       await db.insert(jobEmbeddings).values({ jobId, embedding: vector, model: embeddingModel() })
         .onConflictDoUpdate({ target: jobEmbeddings.jobId, set: { embedding: vector, model: embeddingModel(), createdAt: new Date() } });

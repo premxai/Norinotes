@@ -32,7 +32,7 @@ describe("schema on PGlite with pgvector", () => {
     for (const expected of [
       "companies", "jobs", "job_specs", "job_embeddings", "users", "sessions", "auth_tokens", "profiles", "lanes", "career_points",
       "career_point_embeddings", "shortlist", "applications", "resumes", "answer_bank", "run_events", "inbox_addresses",
-      "inbox_messages", "channels", "llm_usage", "outcomes",
+      "inbox_messages", "channels", "llm_usage", "system_llm_usage", "outcomes",
     ]) expect(names.has(expected), expected).toBe(true);
   });
 

@@ -9,7 +9,7 @@ import {
 import { createFakeProvider } from "./fake.js";
 import { createOpenAiProvider } from "./openai.js";
 import type { AiProvider, ChatMessage } from "./provider.js";
-import { checkBudget, recordUsage } from "./usage.js";
+import { checkBudget, recordSystemUsage, recordUsage } from "./usage.js";
 
 export * from "./config.js";
 export * from "./usage.js";
@@ -123,7 +123,9 @@ export async function complete(args: CompleteArgs): Promise<CompleteResult<unkno
   // The model was already paid for, so account for it before validating the reply.
   const cost = db && args.userId
     ? await recordUsage(db, args.userId, model, res)
-    : costMicros(model, res);
+    : args.db
+      ? await recordSystemUsage(args.db, model, res)
+      : costMicros(model, res);
   const usage: Usage = { promptTokens: res.promptTokens, completionTokens: res.completionTokens, cachedTokens: res.cachedTokens, costMicros: cost };
 
   if (!args.schema) return { output: res.text, text: res.text, model, usage };
@@ -151,5 +153,6 @@ export async function embed(texts: string[], opts: { userId?: string; db?: Db } 
   noteProviderSuccess();
   if (res.vectors.length !== texts.length) throw new Error(`Embedding returned ${res.vectors.length} vectors for ${texts.length} texts`);
   if (db && opts.userId) await recordUsage(db, opts.userId, model, { promptTokens: res.promptTokens, completionTokens: 0 });
+  else if (opts.db) await recordSystemUsage(opts.db, model, { promptTokens: res.promptTokens, completionTokens: 0 });
   return res.vectors;
 }

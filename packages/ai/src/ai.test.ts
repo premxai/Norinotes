@@ -5,7 +5,7 @@ import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { JobSpec } from "@norinote/shared";
 import {
   AiOutputError, AiUnavailableError, BudgetExceededError, EMBEDDING_DIMENSIONS, aiAvailability, aiConfigured, complete, costMicros, createFakeProvider,
-  dailyTokenBudget, embed, fakeEmbedding, getProvider, modelFor, setAiLogger, setProvider, usageToday,
+  dailyTokenBudget, embed, fakeEmbedding, getProvider, modelFor, setAiLogger, setProvider, systemUsageToday, usageToday,
 } from "./index.js";
 
 let t: TestDb;
@@ -169,5 +169,19 @@ describe("embed()", () => {
     expect(after.promptTokens).toBeGreaterThan(before.promptTokens);
     expect(after.completionTokens).toBe(before.completionTokens);
     expect(after.calls).toBe(before.calls + 1);
+  });
+
+  it("records shared (unowned) chat and embedding spend in system_llm_usage when db is passed", async () => {
+    await complete({ system: "Extract job spec", input: "Senior Engineer in SF", db: t.db });
+    await embed(["senior engineer in sf"], { db: t.db });
+    const rows = await systemUsageToday(t.db);
+    const chat = rows.find((r) => r.model === modelFor("small"));
+    const emb = rows.find((r) => r.model.includes("embedding"));
+    expect(chat).toBeTruthy();
+    expect(chat!.calls).toBeGreaterThanOrEqual(1);
+    expect(chat!.costMicros).toBeGreaterThan(0);
+    expect(emb).toBeTruthy();
+    expect(emb!.calls).toBeGreaterThanOrEqual(1);
+    expect(emb!.promptTokens).toBeGreaterThan(0);
   });
 });

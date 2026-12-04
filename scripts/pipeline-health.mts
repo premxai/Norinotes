@@ -62,6 +62,16 @@ try {
     SELECT model, version, count(*)::int AS specs, max(created_at) AS latest FROM job_specs
     WHERE created_at > now() - interval '24 hours' GROUP BY 1, 2 ORDER BY 3 DESC`));
 
+  show("AI spend (last 7 days): shared system + per-user", await rows(sql`
+    SELECT day::text AS day, 'system' AS scope, model, calls, prompt_tokens::bigint AS prompt_toks, completion_tokens::bigint AS comp_toks,
+      round((cost_micros / 1000000.0)::numeric, 4) AS cost_usd
+    FROM system_llm_usage WHERE day >= current_date - interval '7 days'
+    UNION ALL
+    SELECT day::text AS day, 'users' AS scope, 'all' AS model, sum(calls)::int AS calls, sum(prompt_tokens)::bigint AS prompt_toks, sum(completion_tokens)::bigint AS comp_toks,
+      round((sum(cost_micros) / 1000000.0)::numeric, 4) AS cost_usd
+    FROM llm_usage WHERE day >= current_date - interval '7 days' GROUP BY 1
+    ORDER BY 1 DESC, 2, 3`));
+
   show("Queue (pg-boss) in the last 6 h", await rows(sql`
     SELECT name, state, count(*)::int AS jobs FROM pgboss.job
     WHERE created_on > now() - interval '6 hours' GROUP BY 1, 2 ORDER BY 1, 2`));
