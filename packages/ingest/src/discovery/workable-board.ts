@@ -130,8 +130,11 @@ export const workableBoardFeedSource: CandidateSource = {
   licence: "Workable's own public XML feed of every customer board (Workable documents it): companies and slugs only",
   disabledReason: () => null,
   async list(ctx) {
-    const raw = Number(ctx.env.HINTS_WORKABLE_RESOLVE);
+    const raw = ctx.env.HINTS_WORKABLE_RESOLVE === undefined || ctx.env.HINTS_WORKABLE_RESOLVE.trim() === ""
+      ? Number.NaN
+      : Number(ctx.env.HINTS_WORKABLE_RESOLVE);
     const limit = Number.isFinite(raw) && raw >= 0 ? Math.min(Math.round(raw), 200) : WORKABLE_RESOLVE_PER_RUN_DEFAULT;
+    if (limit === 0) return { boards: [], namesSaved: 0 };
     const entries = await scanWorkableFeed({ fetch: ctx.fetch });
     const boards: CandidateBoard[] = [];
     let namesSaved = 0;

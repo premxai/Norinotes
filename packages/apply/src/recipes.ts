@@ -16,6 +16,9 @@ export type WidgetStrategy =
   /** A search box that picks an item from a list (Workday's source, school and skills prompts). */
   | "prompt";
 
+/** Bump when slot classification rules change so cached recipes re-classify stale fields while keeping widget strategies. */
+export const RECIPE_CLASSIFIER_VERSION = 2;
+
 export type RecipeField = {
   /** Normalised label: the question this entry is about. */
   labelKey: string;
@@ -23,7 +26,12 @@ export type RecipeField = {
   type: string;
   slot: Slot;
   strategy?: WidgetStrategy;
+  classifierVersion?: number;
 };
+
+/** True when any field in the cached recipe was classified under an older classifier version. */
+export const isStaleRecipe = (recipe: Pick<FormRecipe, "fields">): boolean =>
+  recipe.fields.some((f) => (f.classifierVersion ?? 1) < RECIPE_CLASSIFIER_VERSION);
 
 export type FormRecipe = {
   fingerprint: string;
@@ -49,6 +57,7 @@ export async function loadRecipe(db: Db, fingerprint: string): Promise<FormRecip
 const scrub = (f: RecipeField): RecipeField => ({
   labelKey: String(f.labelKey).slice(0, 300), label: String(f.label).slice(0, 300), type: String(f.type), slot: f.slot,
   ...(f.strategy ? { strategy: f.strategy } : {}),
+  ...(typeof f.classifierVersion === "number" && Number.isFinite(f.classifierVersion) ? { classifierVersion: f.classifierVersion } : {}),
 });
 
 /** Insert or replace the recipe for a fingerprint (merging field entries by label). */

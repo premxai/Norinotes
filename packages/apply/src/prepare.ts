@@ -13,7 +13,7 @@ import { NOT_YET_REASON } from "./drivers/stubs.js";
 import { discoverFields, PREFERRED_FORM_SELECTORS } from "./form.js";
 import type { BrowserPool } from "./pool.js";
 import type { DraftedAnswer } from "./receipt.js";
-import { labelKey, loadRecipe, saveRecipe, touchRecipe, type RecipeField } from "./recipes.js";
+import { isStaleRecipe, labelKey, loadRecipe, RECIPE_CLASSIFIER_VERSION, saveRecipe, touchRecipe, type RecipeField } from "./recipes.js";
 import { fetchGreenhouseSchema, formFingerprint, greenhouseFormIsOffsite, parseJobUrl, schemaFieldsFromDom, type AtsName, type FormSchema } from "./schema.js";
 import { loadApplication, logEvent, saveAnswers } from "./store.js";
 
@@ -126,8 +126,14 @@ export async function prepareForm(db: Db, applicationId: string, deps: PrepareFo
 
   const fingerprint = formFingerprint(schema.ats, schema.companyToken, schema.fields);
   const recipe = await loadRecipe(db, fingerprint);
+  const recipeStale = recipe ? isStaleRecipe(recipe) : false;
   // Keyed by label and type: two fields may share a label ("Phone" and the SMS consent under it).
-  const hints = new Map<string, Slot>((recipe?.fields ?? []).map((f) => [`${f.labelKey}|${f.type}`, f.slot]));
+  // Stale fields (older classifierVersion) are re-classified instead of trusting an outdated slot hint.
+  const hints = new Map<string, Slot>(
+    (recipe?.fields ?? [])
+      .filter((f) => (f.classifierVersion ?? 1) >= RECIPE_CLASSIFIER_VERSION)
+      .map((f) => [`${f.labelKey}|${f.type}`, f.slot]),
+  );
   const plan = await planForm(db, {
     userId: row.userId, jobId: row.jobId, explicit: row.answers, noModel: deps.noModel,
     fields: schema.fields.map((f) => ({ ...f, slotHint: hints.get(`${labelKey(f.label)}|${f.type}`) ?? null })),
@@ -139,9 +145,16 @@ export async function prepareForm(db: Db, applicationId: string, deps: PrepareFo
   for (const [k, v] of Object.entries(plan.answers)) if (row.answers[k] === undefined) fresh[k] = v;
   if (Object.keys(fresh).length) await saveAnswers(db, applicationId, fresh);
 
-  const fields: RecipeField[] = schema.fields.map((f) => ({ labelKey: labelKey(f.label), label: f.label, type: f.type, slot: (plan.learned[labelKey(f.label)] ?? plan.entries.find((e) => e.key === f.key)?.slot ?? "custom") as Slot }));
-  if (recipe) await touchRecipe(db, fingerprint);
-  if (!recipe || fields.some((f) => !hints.has(`${f.labelKey}|${f.type}`))) await saveRecipe(db, { fingerprint, ats: schema.ats, companyToken: schema.companyToken, fields });
+  const fields: RecipeField[] = schema.fields.map((f) => ({
+    labelKey: labelKey(f.label), label: f.label, type: f.type,
+    slot: (plan.learned[labelKey(f.label)] ?? plan.entries.find((e) => e.key === f.key)?.slot ?? "custom") as Slot,
+    classifierVersion: RECIPE_CLASSIFIER_VERSION,
+  }));
+  const recipeHit = !!recipe && !recipeStale;
+  if (recipeHit) await touchRecipe(db, fingerprint);
+  if (!recipe || recipeStale || fields.some((f) => !hints.has(`${f.labelKey}|${f.type}`))) {
+    await saveRecipe(db, { fingerprint, ats: schema.ats, companyToken: schema.companyToken, fields });
+  }
 
   const counts = { fields: plan.entries.length, ready: plan.entries.filter((e) => e.status === "ready").length, pending: plan.pending.length, skipped: plan.entries.filter((e) => e.status === "skip").length };
   const sources: Record<string, number> = {};
@@ -152,13 +165,13 @@ export async function prepareForm(db: Db, applicationId: string, deps: PrepareFo
   const latest = await loadApplication(db, applicationId);
   const earlier = ((latest?.receipt?.prepared as { drafted?: DraftedAnswer[] } | undefined)?.drafted ?? []).filter((d) => row.answers[fieldAnswerKey(d.key)] === d.value);
   const drafted: DraftedAnswer[] = [...earlier, ...plan.entries.filter((e) => e.source === "large" && e.value !== undefined && !earlier.some((d) => d.key === e.key)).map((e) => ({ key: e.key, label: e.label, value: e.value! }))];
-  const prepared = { fingerprint, ats: schema.ats, schemaSource: schema.source, recipeHit: !!recipe, ...counts, sources, usage: plan.usage, timings, drafted, at: new Date().toISOString() };
+  const prepared = { fingerprint, ats: schema.ats, schemaSource: schema.source, recipeHit, ...counts, sources, usage: plan.usage, timings, drafted, at: new Date().toISOString() };
   await db.update(applications).set({ receipt: { ...(latest?.receipt ?? {}), prepared }, updatedAt: new Date() }).where(eq(applications.id, applicationId));
-  await logEvent(db, applicationId, "prepare_form", `Form read (${schema.source}${recipe ? ", recipe hit" : ""}): ${counts.ready} of ${counts.fields} fields ready, ${counts.pending} pending`, { data: prepared });
+  await logEvent(db, applicationId, "prepare_form", `Form read (${schema.source}${recipeHit ? ", recipe hit" : recipeStale ? ", recipe refreshed" : ""}): ${counts.ready} of ${counts.fields} fields ready, ${counts.pending} pending`, { data: prepared });
 
   if (plan.pending.length) {
     const n = plan.pending.length;
-    return { outcome: "needs_user", reason: `The form asks ${n} question${n === 1 ? "" : "s"} only you can answer.`, pending: plan.pending, schema, plan, fingerprint, recipeHit: !!recipe, timings };
+    return { outcome: "needs_user", reason: `The form asks ${n} question${n === 1 ? "" : "s"} only you can answer.`, pending: plan.pending, schema, plan, fingerprint, recipeHit, timings };
   }
-  return { outcome: "prepared", pending: [], schema, plan, fingerprint, recipeHit: !!recipe, timings };
+  return { outcome: "prepared", pending: [], schema, plan, fingerprint, recipeHit, timings };
 }

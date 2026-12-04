@@ -31,7 +31,7 @@ export type { PrepareFormDeps, PrepareFormResult } from "./prepare.js";
 export { followToForm, classifyPage, greenhouseIframe, isGreenhouseEmbed, type CareerSite, type CareerSiteKind } from "./careers.js";
 export { parseJobUrl, canonicalJobUrl, greenhouseSchemaFromJson, fetchGreenhouseSchema, greenhouseFormIsOffsite, OFFSITE_FORM_REASON, schemaFieldsFromDom, formFingerprint } from "./schema.js";
 export type { AtsName, FormSchema, SchemaField, ParsedJobUrl, GreenhouseJobJson } from "./schema.js";
-export { loadRecipe, saveRecipe, touchRecipe, recordStrategies, labelKey } from "./recipes.js";
+export { isStaleRecipe, loadRecipe, RECIPE_CLASSIFIER_VERSION, saveRecipe, touchRecipe, recordStrategies, labelKey } from "./recipes.js";
 export type { FormRecipe, RecipeField, WidgetStrategy } from "./recipes.js";
 export { CompanyGate, companyGateFor, defaultCooldownMs, COMPANY_LEASE_MS } from "./gate.js";
 export { acquireLock, lockTaken, stampLock, companyLockKey, userSendLockKey } from "./locks.js";

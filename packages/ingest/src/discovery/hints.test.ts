@@ -163,6 +163,19 @@ describe("workable customer-wide XML feed", () => {
       await t.close();
     }
   });
+
+  it("HINTS_WORKABLE_RESOLVE=0 skips downloading the feed altogether", async () => {
+    let calls = 0;
+    const stubFetch = (async () => { calls++; return new Response(xml); }) as unknown as typeof fetch;
+    const t = await createTestDb();
+    try {
+      const listed = await workableBoardFeedSource.list({ db: t.db, download: async () => null, env: { HINTS_WORKABLE_RESOLVE: "0" }, fetch: stubFetch });
+      expect(listed).toEqual({ boards: [], namesSaved: 0 });
+      expect(calls).toBe(0);
+    } finally {
+      await t.close();
+    }
+  });
 });
 
 describe("resolveHintNames", () => {

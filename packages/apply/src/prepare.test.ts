@@ -184,4 +184,32 @@ describe("recipes and prepareForm (database)", () => {
     const events = await t.db.select().from(runEvents).where(eq(runEvents.applicationId, s.appId));
     expect(events.find((e) => e.step === "prepare_form")?.message).toMatch(/read at the click/i);
   });
+
+  it("re-classifies stale cached recipes while preserving learned widget strategies", async () => {
+    const s = await seed("stale-recipe", "https://job-boards.greenhouse.io/discord/jobs/7002");
+    const form: GreenhouseJobJson = { id: 7002, questions: [
+      { label: "First Name", required: true, fields: [{ name: "first_name", type: "input_text" }] },
+    ] } as GreenhouseJobJson;
+    const schema = greenhouseSchemaFromJson(form, "discord", "7002");
+    const fp = formFingerprint(schema.ats, schema.companyToken, schema.fields);
+    // Simulate a legacy (unversioned / v1) cached recipe with a wrong slot and a learned widget strategy.
+    await saveRecipe(t.db, {
+      fingerprint: fp, ats: "greenhouse", companyToken: "discord",
+      fields: [{ labelKey: "first name", label: "First Name", type: "text", slot: "relocation", strategy: "text" }],
+    });
+    const fetchStub = (async (url: string) => (String(url).includes("questions=true")
+      ? new Response(JSON.stringify(form), { status: 200, headers: { "content-type": "application/json" } })
+      : new Response("not found", { status: 404 }))) as typeof fetch;
+
+    const r = await prepareForm(t.db, s.appId, { fetch: fetchStub, noModel: true });
+    expect(r.outcome).toBe("prepared");
+    expect(r.recipeHit).toBe(false);
+    const [app] = await t.db.select().from(applications).where(eq(applications.id, s.appId));
+    expect(app!.answers["field:first_name"]).toBe("Test");
+    const refreshed = await loadRecipe(t.db, fp);
+    expect(refreshed?.fields).toEqual([
+      expect.objectContaining({ labelKey: "first name", slot: "first_name", strategy: "text" }),
+    ]);
+    expect(refreshed?.fields[0]?.classifierVersion).toBeGreaterThanOrEqual(2);
+  });
 });

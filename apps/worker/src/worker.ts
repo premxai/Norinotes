@@ -8,6 +8,7 @@ import { seedCompanies } from "@norinote/ingest";
 import { awaitVerificationWithGmail, createComposioGmail, startGmailReplyWatcher, startInboxRetention } from "@norinote/inbox";
 import { createQueue, type QueueAdapter } from "@norinote/queue";
 import { closeSharedBrowser } from "@norinote/tailor";
+import { createAiAlert } from "./ai-alert.js";
 import { loadConfig, type WorkerConfig } from "./config.js";
 import { registerConsumers, type Consumers } from "./consumers.js";
 import { createLogger, type Logger } from "./log.js";
@@ -55,7 +56,15 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
   const log = opts.log ?? createLogger();
   const now = opts.now ?? (() => new Date());
   // One line per AI cooldown (bad key, outage, rate limit) in the worker's own log format. Never the key.
-  setAiLogger((event, fields) => log.warn(event, fields));
+  const aiAlert = createAiAlert({
+    token: process.env.TELEGRAM_BOT_TOKEN,
+    chatId: process.env.ALERT_TELEGRAM_CHAT_ID,
+    log,
+  });
+  setAiLogger((event, fields) => {
+    log.warn(event, fields);
+    aiAlert(event, fields);
+  });
 
   let handle: DbHandle | null = null;
   let db = opts.db;
