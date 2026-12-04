@@ -152,9 +152,10 @@ fly deploy -c fly.worker.toml  # Dockerfile target worker, after the API is up
   [docs/job-collection.md](docs/job-collection.md#turning-lever-on-in-production).
 - `ALLOW_REAL_SUBMIT = "true"` is set on the worker in production deliberately (since 2026-11-07) —
   an application is only sent after the person approves it. See the safety rules below.
-- Known open item at handover (dec 2026): the production `OPENAI_API_KEY` answers 401, so production
-  runs every AI path on the rule-based fallback (`GET /api/health/ai` shows `ok: false`). Fix is
-  `fly secrets set OPENAI_API_KEY=… -a` on both apps, then redeploy or let the cooldown recover.
+- The production `OPENAI_API_KEY` was rotated 2026-12-03 and is current (job understanding runs on
+  the real model). Standing caveat: `GET /api/health/ai` reports over a trailing one-hour window, so
+  it can read `ok: false` for up to an hour after a key change without being broken. A key fix is
+  `fly secrets set OPENAI_API_KEY=…` on both apps.
 
 ## Safety and product rules (the project's constitution)
 
