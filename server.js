@@ -147,9 +147,15 @@ async function cueFor(req) {
   const model = normalizeModel(out);
   const cues = model.cues.filter((c) => timing(c, model) && !contradicts(c, scene));
   const picked = pickCue(cues, sceneCues, recentCues);
+  const worth = model.worth ?? worthFromScene(scene);
+  if (!picked.class && worth < 0.35 && !recentCues.includes('get closer')) {
+    picked.class = 'fill';
+    picked.say = 'get closer';
+    picked.why = model.subject ? `${model.subject} is small in the frame` : 'There is no subject yet';
+  }
   if (picked.class === 'now') picked.say = 'now';
   const cue = {
-    worth: model.worth ?? worthFromScene(scene),
+    worth,
     subject: model.subject,
     box: model.box,
     say: picked.say,

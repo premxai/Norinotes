@@ -5,6 +5,7 @@ const CUE_GAP = 3000;
 const CLASS_GAP = 12000;
 const NOW_AT = 0.8;
 const NOW_GAP = 2500;
+const CUE_HOLD = 2800;
 const RECENT = 4;
 
 const el = (id) => document.getElementById(id);
@@ -108,7 +109,7 @@ function apply(cue, scene) {
   const cls = String(cue.class ?? '').trim();
   if (!text) {
     if (state.pending) settle(scene);
-    hideCue();
+    if (now - (state.cueShownAt ?? 0) > CUE_HOLD) hideCue();
     return;
   }
   if (state.retired.has(cls)) return;
@@ -146,6 +147,7 @@ function settle(scene) {
 
 function showCue(text, why) {
   if (!ui.cue) return;
+  state.cueShownAt = performance.now();
   ui.cue.textContent = text;
   ui.cue.style.opacity = '1';
   ui.cue.style.transform = 'translateY(0)';
