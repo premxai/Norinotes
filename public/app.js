@@ -1,4 +1,4 @@
-import { startCamera, grabFrame, capturePhoto, drawGrid, measure, deviceInfo, sensor } from './camera.js';
+import { startCamera, grabFrame, capturePhoto, drawGrid, measure, deviceInfo, sensor, torch } from './camera.js';
 
 const ANALYZE_EVERY = 1200;
 const CUE_GAP = 3000;
@@ -12,6 +12,7 @@ const el = (id) => document.getElementById(id);
 const ui = {
   cam: el('cam'), grid: el('grid'), cue: el('cue'), why: el('cue-why'), card: el('cue-card'),
   level: el('level'), reticle: el('reticle'), label: el('cue-label'),
+  torch: el('torch'), gridBtn: el('grid-btn'),
   meter: el('meter'), shutter: el('shutter'), flash: el('flash'), nowWord: el('now-word'),
   start: el('start'), startBtn: el('start-btn'), voice: el('voice'), count: el('count'),
   error: el('error'), install: el('install'),
@@ -68,6 +69,15 @@ async function start() {
   }
   state.running = true;
   state.info = safe(deviceInfo) ?? {};
+  if (ui.torch && state.info.torch) {
+    ui.torch.hidden = false;
+    ui.torch.addEventListener('click', toggleTorch);
+  }
+  ui.gridBtn?.addEventListener('click', () => {
+    state.grid = state.grid === false;
+    ui.gridBtn.setAttribute('aria-pressed', String(state.grid !== false));
+    drawGridSafe(safe(() => sensor().level, null));
+  });
   if (ui.start) ui.start.hidden = true;
   hide(el('error'));
   if (ui.shutter) ui.shutter.hidden = false;
@@ -260,6 +270,7 @@ function drawGridSafe(level) {
       level,
       showLevel: Number.isFinite(level),
       guide: state.guide?.cls === 'horizon' && !state.guide.done,
+      grid: state.grid !== false,
       place: place?.target ?? null,
       at: place?.at ?? null,
     });
@@ -479,6 +490,17 @@ function loopReflex() {
     } catch {}
   };
   requestAnimationFrame(tick);
+}
+
+async function toggleTorch() {
+  const on = ui.torch.getAttribute('aria-pressed') !== 'true';
+  const ok = await safe(() => torch(on), false);
+  if (!ok) {
+    ui.torch.hidden = true;
+    return;
+  }
+  ui.torch.setAttribute('aria-pressed', String(on));
+  vibrate(12);
 }
 
 async function showCaps() {

@@ -24,6 +24,14 @@
     <div id="scrim" aria-hidden="true"></div>
 
     <div id="hud">
+      <div id="tools">
+        <button id="torch" type="button" aria-pressed="false" aria-label="Flashlight" hidden>
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 3h6l1 5-2 2v9l-2 2-2-2v-9L8 8z"/></svg>
+        </button>
+        <button id="grid-btn" type="button" aria-pressed="true" aria-label="Grid">
+          <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M4 9h16M4 15h16M9 4v16M15 4v16"/></svg>
+        </button>
+      </div>
       <div id="level" hidden aria-hidden="true"><span></span></div>
       <div id="meter" aria-hidden="true"><i></i><i></i><i></i><b>level</b><b>focus</b><b>light</b></div>
 

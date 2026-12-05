@@ -85,9 +85,12 @@ export function drawGrid(canvasEl, state = {}) {
   ctx.clearRect(0, 0, width, height);
 
   ctx.lineWidth = 1;
+  if (state.grid === false) {
+    ctx.setLineDash([]);
+  }
   ctx.strokeStyle = color('--line', 'rgba(245,242,236,0.22)');
   ctx.beginPath();
-  for (let i = 1; i <= 2; i += 1) {
+  for (let i = 1; state.grid !== false && i <= 2; i += 1) {
     const x = Math.round((width * i) / 3) + 0.5;
     const y = Math.round((height * i) / 3) + 0.5;
     ctx.moveTo(x, 0);
