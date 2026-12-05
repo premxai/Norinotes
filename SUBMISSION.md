@@ -4,7 +4,7 @@
 
 **Short description**
 
-Now is a camera coach that watches your phone's viewfinder and says one short instruction at a time, so the photo gets better while you are still holding the phone. It stays silent when the frame is already good, says "now" when the moment is about to pass, and stops repeating a tip once it has watched you take it.
+Now is a camera coach that watches your phone's viewfinder and says one short instruction at a time, so the photo gets better while you are still holding the phone. It stays silent when the frame is already good, says "now" when the moment is about to pass, and stops repeating a tip once it has watched you act on it.
 
 **Longer description**
 
