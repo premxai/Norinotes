@@ -176,7 +176,7 @@ button {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: calc(var(--bottom) + 108px);
+  bottom: calc(var(--bottom) + 140px);
   padding: 0 26px;
   text-align: center;
   pointer-events: none;

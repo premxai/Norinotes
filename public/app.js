@@ -106,6 +106,7 @@ async function analyze() {
 
 function apply(cue, scene) {
   const now = performance.now();
+  ui.modes?.setScene?.(cue.scene ?? '');
   state.waiting = Boolean(cue.moment_rising) && (cue.worth ?? 0) >= 0.45;
   if (cue.box) showReticle(cue.box); else hide(ui.reticle);
   if (ui.reticle) ui.reticle.style.borderColor = state.waiting ? 'var(--accent)' : '';
