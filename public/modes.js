@@ -1,5 +1,6 @@
 const MODES = [
   { id: 'auto', label: 'Auto' },
+  { id: 'portrait', label: 'Portrait' },
   { id: 'person', label: 'Person' },
   { id: 'food', label: 'Food' },
   { id: 'nature', label: 'Nature' },

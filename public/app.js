@@ -107,6 +107,8 @@ async function analyze() {
 function apply(cue, scene) {
   const now = performance.now();
   ui.modes?.setScene?.(cue.scene ?? '');
+  if (cue.place && cue.at) state.place = { target: cue.place, at: cue.at, at_ms: now, text: cue.say || '' };
+  else if (!cue.box) state.place = null;
   state.waiting = Boolean(cue.moment_rising) && (cue.worth ?? 0) >= 0.45;
   if (cue.box) showReticle(cue.box); else hide(ui.reticle);
   if (ui.reticle) ui.reticle.style.borderColor = state.waiting ? 'var(--accent)' : '';
@@ -141,6 +143,34 @@ function apply(cue, scene) {
   showCue(text, cue.why);
   speak(text);
   log({ type: 'cue', cls, say: text, moment: cue.moment, worth: cue.worth, ms: cue.ms, scene });
+}
+
+function placementTick(level) {
+  const step = placementStep();
+  if (!step) return;
+  const guide = state.guide;
+  const busy = guide && !guide.done && performance.now() - guide.at < 4500;
+  if (busy) return;
+  if (ui.card && step.dist > 0.055) {
+    ui.card.style.opacity = '1';
+    ui.card.style.transform = 'translateY(0)';
+    ui.card.removeAttribute('data-ok');
+    if (ui.label) ui.label.textContent = 'place it';
+    if (ui.cue) ui.cue.textContent = step.parts.join(' · ') || 'frame the subject';
+    if (ui.why) {
+      ui.why.hidden = false;
+      ui.why.textContent = `${Math.round(step.dist * 100)}% from where it sits best`;
+    }
+    state.cueShownAt = performance.now();
+  } else if (ui.card && step.dist <= 0.055 && !state.place.done) {
+    state.place.done = true;
+    ui.card.setAttribute('data-ok', '');
+    if (ui.label) ui.label.textContent = 'there';
+    if (ui.cue) ui.cue.textContent = 'well framed';
+    if (ui.why) { ui.why.textContent = 'shoot now'; ui.why.hidden = false; }
+    vibrate(18);
+  }
+  drawGridSafe(level);
 }
 
 function confirmFixed(cue, scene) {
@@ -220,18 +250,47 @@ function showReticle(box) {
   });
 }
 
+const PLACEMENT = new Set(['placement', 'fill', 'height', 'angle', 'headroom', 'edge', 'distance', 'symmetry']);
+
 function drawGridSafe(level) {
   if (!ui.grid) return;
+  const place = state.place && performance.now() - state.place.at_ms < 6000 ? state.place : null;
   try {
-    drawGrid(ui.grid, { level, showLevel: Number.isFinite(level), guide: state.guide?.cls === 'horizon' && !state.guide.done });
+    drawGrid(ui.grid, {
+      level,
+      showLevel: Number.isFinite(level),
+      guide: state.guide?.cls === 'horizon' && !state.guide.done,
+      place: place?.target ?? null,
+      at: place?.at ?? null,
+    });
   } catch {}
+}
+
+function placementStep() {
+  const p = state.place;
+  if (!p || performance.now() - p.at_ms > 6000) return null;
+  const [tx, ty] = p.target;
+  const [ax, ay] = p.at;
+  const dx = tx - ax;
+  const dy = ty - ay;
+  const dist = Math.hypot(dx, dy);
+  const parts = [];
+  if (dx < -0.05) parts.push('step right');
+  if (dx > 0.05) parts.push('step left');
+  if (dy < -0.05) parts.push('aim down');
+  if (dy > 0.05) parts.push('aim up');
+  return { dist, parts };
 }
 
 function guideTick() {
   const level = safe(() => sensor().level, null);
   updateLevel(level);
   const guide = state.guide;
-  if (!guide || guide.cls !== 'horizon' || !Number.isFinite(level)) return;
+  if (!guide || guide.cls !== 'horizon') {
+    placementTick(level);
+    return;
+  }
+  if (!Number.isFinite(level)) return;
   const magnitude = Math.abs(level);
   if (magnitude <= 1) {
     if (!guide.done) {

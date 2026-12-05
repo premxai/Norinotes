@@ -20,6 +20,8 @@ Now puts one voice in the gap, and it obeys three rules:
 
 **One thing at a time.** The coach measures what a phone can prove — level, sharpness, blown highlights, digital zoom, brightness — and sends one small frame to a vision model that can see what numbers cannot: that you're shooting a person from above, that the light behind them is twice as bright as their face, that there's a better picture two steps left. It answers with a single cue, six words at most.
 
+**It shows where the subject belongs.** Where a face or an object sits in the frame is the difference between a snapshot and a photograph, and it is the one thing people cannot see while they're holding the phone. Now draws a target ring at the spot the subject should occupy — a third, or the centre when symmetry is right — with a dotted line from where it is now, a live percentage as you move, and a green "there · well framed" when it lands. It only speaks when you're in no man's land: between the centre and a third, or drifting out of the frame.
+
 **Show the distance, don't just name it.** Every cue becomes a correction you can watch yourself close. The crooked-horizon case is the clearest: a dashed target line marks where level is, a wedge fills the error, the card counts `4.4° to go · tilt left` and falls to zero as you turn, then turns green — `there · level · shoot now`. For the other cues the coach re-reads the frame after you move and confirms it: `better · shoot now`.
 
 **Plain words, and no promises.** The reason line is written for someone who has never thought about a photograph: "the photo is blurry — lean on something", not "sharpness 0.04". And the coach never forecasts: it sees one frame, so it cannot know a cloud is coming, and it doesn't say so.

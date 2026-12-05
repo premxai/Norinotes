@@ -154,8 +154,11 @@ async function cueFor(req) {
     picked.why = model.subject ? `${model.subject} is small in the frame` : 'There is no subject yet';
   }
   if (picked.class === 'now') picked.say = 'now';
+  const agrees = model.place && model.at && Math.hypot(model.place[0] - model.at[0], model.place[1] - model.at[1]) > 0.07;
   const cue = {
     scene: model.scene,
+    place: agrees ? model.place : snapTarget(model.at),
+    at: model.at,
     worth,
     subject: model.subject,
     box: model.box,
@@ -258,6 +261,8 @@ Return only JSON, no prose and no code fence:
 
 {
   "scene": "person",
+  "place": [0.33, 0.42],
+  "at": [0.5, 0.62],
   "worth": 0.82,
   "subject": "woman crossing the light",
   "box": [0.12, 0.2, 0.5, 0.7],
@@ -274,6 +279,8 @@ The "why" line is written for someone who has never thought about a photograph i
 Two rules about honesty, and they matter more than any tip:
 - Never promise something you cannot see arriving. You see one frame, not the next one. "Wait for the cloud" is only allowed when a cloud is already in frame or visibly approaching; you may not forecast weather, traffic, people, or luck.
 - The "why" line describes what is in this frame, present tense, plain words. No predictions, no maybes, no encouragement.
+
+"place" is where the subject belongs in this frame, and "at" is where it is now. Both are [x, y] with 0 to 1 across and down, measured at the subject's key point: the eyes for a person or animal, the centre of the dish for food, the strongest point of a landscape. Rule of thirds is a suggestion, not a law: centred is right for symmetry, for a subject looking straight at the camera, and for a single object; off-centre and looking room is right for a person in profile, a moving subject, and anything with a direction. Neither is right when the frame has no clear subject — then leave "place" and "at" out.
 
 "scene" is what kind of photograph this is, and it decides what advice matters:
 - "person" or "group": whole people in frame, nothing cut at feet or hands, room in front of them, light on the face.
@@ -392,6 +399,7 @@ function normalizeScene(raw) {
 
 const MODE_BRIEF = {
   person: 'Mode chosen: Person. Keep the whole person pleasant — feet and hands not cut, room in front of them, light on the face.',
+  portrait: 'Mode chosen: Portrait. Eyes on the upper third, the subject off-centre with room in front of them, and separate them from what is behind — step back and let the background fall away, or move them to a cleaner wall.',
   food: 'Mode chosen: Food. Fill the frame with the food, shoot from the side and slightly low, keep the light to one side.',
   nature: 'Mode chosen: Nature. Horizon high or low but not accidental, something in the foreground, wait for the light.',
   night: 'Mode chosen: Night. Hold still, do not zoom, keep the brightest part of the frame from blowing out.',
@@ -476,6 +484,8 @@ function normalizeModel(out) {
   }
   return {
     scene: str(o.scene, 20).toLowerCase(),
+    place: point(o.place),
+    at: point(o.at),
     worth: o.worth === undefined ? null : round(clamp(Number(o.worth), 0, 1)),
     subject: str(o.subject, 60),
     box: box && box[2] > 0.02 && box[3] > 0.02 ? box : null,
@@ -484,6 +494,23 @@ function normalizeModel(out) {
     watch: str(o.watch, 40),
     cues,
   };
+}
+
+function snapTarget(at) {
+  if (!at) return null;
+  const near = (list, v) => list.reduce((best, x) => (Math.abs(x - v) < Math.abs(best - v) ? x : best), list[0]);
+  const x = near([0.5, 1 / 3, 2 / 3], at[0]);
+  const y = near([0.5, 1 / 3, 2 / 3], at[1]);
+  const target = [round(x), round(y)];
+  return Math.hypot(target[0] - at[0], target[1] - at[1]) > 0.07 ? target : null;
+}
+
+function point(v) {
+  if (!Array.isArray(v) || v.length !== 2) return null;
+  const x = Number(v[0]);
+  const y = Number(v[1]);
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
+  return [round(clamp(x, 0, 1)), round(clamp(y, 0, 1))];
 }
 
 function pickCue(modelCues, sceneCues, recentCues) {

@@ -120,6 +120,50 @@ export function drawGrid(canvasEl, state = {}) {
     ctx.restore();
   }
 
+  const place = Array.isArray(state.place) ? state.place : null;
+  const at = Array.isArray(state.at) ? state.at : null;
+  if (place || at) {
+    const px = (pt) => [pt[0] * width, pt[1] * height];
+    if (place && at) {
+      const [x1, y1] = px(at);
+      const [x2, y2] = px(place);
+      ctx.save();
+      ctx.setLineDash([4, 8]);
+      ctx.strokeStyle = 'rgba(255,77,0,0.55)';
+      ctx.lineWidth = 1.25;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (place) {
+      const [x, y] = px(place);
+      ctx.save();
+      ctx.setLineDash([5, 7]);
+      ctx.strokeStyle = 'rgba(255,77,0,0.9)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.arc(x, y, Math.min(width, height) * 0.075, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.moveTo(x - 10, y);
+      ctx.lineTo(x + 10, y);
+      ctx.moveTo(x, y - 10);
+      ctx.lineTo(x, y + 10);
+      ctx.stroke();
+      ctx.restore();
+    }
+    if (at) {
+      const [x, y] = px(at);
+      ctx.beginPath();
+      ctx.arc(x, y, Math.max(4, Math.min(width, height) * 0.012), 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(245,242,236,0.92)';
+      ctx.fill();
+    }
+  }
+
   if (level !== null && state.showLevel === false) return;
   const good = level !== null && Math.abs(level) <= NICE_LEVEL;
   const half = level === null ? width * 0.08 : width * 0.32;
