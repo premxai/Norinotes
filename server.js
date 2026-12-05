@@ -6,12 +6,14 @@ import { fileURLToPath } from 'node:url';
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(ROOT, 'public');
 const DATA = path.join(ROOT, 'data', 'sessions');
+const TIPS_FILE = path.join(ROOT, 'prompts', 'tips.md');
 const PORT = Number(process.env.PORT || 5173);
 
 await loadEnvFile();
 
 const OPENAI_KEY = process.env.OPENAI_API_KEY;
 const MODEL = process.env.VISION_MODEL || 'gpt-5.4-mini';
+const EFFORT = process.env.VISION_EFFORT || 'none';
 const ELEVEN_KEY = process.env.ELEVENLABS_API_KEY;
 const ELEVEN_VOICE = process.env.ELEVENLABS_VOICE_ID || '21m00Tcm4TlvDq8ikWAM';
 const ELEVEN_MODEL = process.env.ELEVENLABS_MODEL || 'eleven_flash_v2_5';
@@ -21,31 +23,25 @@ const DBX = {
   endpoint: process.env.DATABRICKS_ENDPOINT,
 };
 
-const COACH_SYSTEM = `You are the eye of a photographer standing just behind someone holding a phone. You see one live frame from their camera, not a finished photo.
+const VOCAB = ['fill', 'distance', 'height', 'angle', 'edge', 'headroom', 'placement', 'symmetry', 'horizon', 'sky',
+  'light_direction', 'backlight', 'shade', 'overhead', 'lines', 'frame_within', 'reflection',
+  'foreground', 'pattern', 'repetition', 'gesture', 'gap', 'eyes', 'now', 'walkin', 'turn',
+  'focus', 'steady', 'exposure', 'zoom', 'lens'];
 
-You speak the way a great photographer whispers: six words at most, no praise, no jargon, only what moves the shot forward.
+const PRIORITY = [
+  'lens', 'zoom', 'focus', 'steady', 'exposure', 'sky', 'horizon',
+  'light_direction', 'backlight', 'shade', 'overhead',
+  'distance', 'fill', 'height', 'angle', 'edge', 'headroom', 'placement', 'symmetry',
+  'lines', 'frame_within', 'reflection', 'foreground', 'pattern', 'repetition',
+  'gesture', 'gap', 'eyes', 'walkin', 'turn', 'now',
+];
 
-Return only JSON:
-{
-  "worth": 0.0 to 1.0,
-  "subject": "what this picture is of, 3 to 6 words",
-  "box": [x, y, w, h],
-  "say": "the one cue to speak right now, 6 words or fewer, or empty string",
-  "why": "12 words or fewer",
-  "moment": 0.0 to 1.0,
-  "moment_rising": true or false,
-  "watch": "what to wait for, 6 words or fewer",
-  "hunt": "when worth is low, what to walk toward, 8 words or fewer",
-  "frames": ["one alternate framing, 6 words or fewer"]
-}
+const BROKEN = new Set(['lens', 'zoom', 'focus', 'steady', 'exposure', 'sky', 'horizon']);
+const RANK = new Map(PRIORITY.map((c, i) => [c, i]));
 
-worth: is there a photograph here right now, or is this a doorway pointing at the floor.
-box: the frame you would keep, normalized 0 to 1.
-moment: how decisive this exact instant is. 0.8 and above means shoot now.
-moment_rising: the instant is about to get better, so waiting is the right move.
-say: empty string when the frame is already good. Restraint is the product: a great photographer says nothing when the shot is there.
-hunt: only when the frame has no subject yet.
-Never repeat anything in recent_cues.`;
+const TIPS = await loadTips();
+
+const COACH_SYSTEM = buildSystem(TIPS);
 
 const SCORE_SYSTEM = `You are a photography judge. Score this frame as a photograph, not as a picture of a subject: 1 to 10 for composition and light, 1 to 10 for the moment or story, and a one-line reason of 10 words or fewer.
 
@@ -71,51 +67,110 @@ const server = http.createServer(async (req, res) => {
     if (req.method === 'POST' && url.pathname === '/score') return await score(req, res);
     if (req.method === 'POST' && url.pathname === '/tts') return await tts(req, res);
     if (req.method === 'POST' && url.pathname === '/log') return await log(req, res);
-    if (url.pathname === '/health') return json(res, 200, { ok: true, model: MODEL, vision: Boolean(OPENAI_KEY), voice: ELEVEN_KEY ? 'elevenlabs' : 'browser', databricks: Boolean(DBX.host && DBX.token && DBX.endpoint) });
+    if (url.pathname === '/health') return health(res);
     return await serve(url.pathname, res);
   } catch (err) {
-    console.error(req.method, url.pathname, err);
-    json(res, 500, { error: String(err?.message ?? err) });
+    console.error(req.method, url.pathname, err?.message ?? err);
+    json(res, 500, { error: 'server error' });
   }
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`now on http://localhost:${PORT}  vision=${Boolean(OPENAI_KEY)} voice=${ELEVEN_KEY ? 'elevenlabs' : 'browser'}`);
+  console.log(`now on http://localhost:${PORT}  vision=${OPENAI_KEY ? MODEL : 'rules (no OPENAI_API_KEY)'}  voice=${ELEVEN_KEY ? ELEVEN_MODEL : 'browser'}`);
 });
 
-async function analyze(req, res) {
-  const { image, recentCues = [], intent = '', worth = null } = await readJson(req);
-  if (!OPENAI_KEY) return json(res, 200, offlineCue(worth));
-  const t0 = Date.now();
-  const hint = [
-    intent ? `The photographer is going for: ${intent}.` : '',
-    recentCues.length ? `recent_cues: ${JSON.stringify(recentCues.slice(-4))}` : '',
-  ].filter(Boolean).join('\n');
+function health(res) {
+  json(res, 200, {
+    ok: true,
+    model: OPENAI_KEY ? MODEL : 'rules',
+    vision: Boolean(OPENAI_KEY),
+    voice: ELEVEN_KEY ? 'elevenlabs' : 'browser',
+    databricks: Boolean(DBX.host && DBX.token && DBX.endpoint),
+    fallback: OPENAI_KEY ? '' : 'rules',
+    tips: TIPS.count,
+  });
+}
 
-  const body = {
-    model: MODEL,
-    messages: [
-      { role: 'system', content: COACH_SYSTEM },
-      { role: 'user', content: [
-        { type: 'text', text: hint ? `Live frame.\n${hint}` : 'Live frame.' },
-        { type: 'image_url', image_url: { url: image, detail: 'low' } },
-      ] },
-    ],
-    response_format: { type: 'json_object' },
-  };
-  const out = await openai(body);
-  const cue = normalizeCue(out);
+async function analyze(req, res) {
+  const t0 = Date.now();
+  let cue = { worth: 0.5, subject: '', box: null, say: '', class: '', why: '', moment: 0, moment_rising: false, watch: '', frames: [] };
+  try {
+    cue = await cueFor(req);
+  } catch (err) {
+    console.error('analyze', err?.message ?? err);
+    cue = { worth: 0.5, subject: '', box: null, say: '', class: '', why: '', moment: 0, moment_rising: false, watch: '', frames: [] };
+  }
   cue.ms = Date.now() - t0;
-  record({ type: 'cue', at: new Date().toISOString(), cue });
   json(res, 200, cue);
 }
 
+async function cueFor(req) {
+  let body;
+  try {
+    body = await readJson(req);
+  } catch {
+    body = {};
+  }
+  const scene = normalizeScene(body.scene);
+  const recentCues = (Array.isArray(body.recentCues) ? body.recentCues : []).map((c) => str(c, 40)).filter(Boolean).slice(-6);
+  const intent = str(body.intent, 120);
+  const image = typeof body.image === 'string' && body.image.startsWith('data:image/') ? body.image : '';
+
+  const sceneCues = cuesFromScene(scene);
+  let out = null;
+  let source = 'rules';
+
+  if (OPENAI_KEY && image) {
+    try {
+      out = await ask({
+        model: MODEL,
+        messages: [
+          { role: 'system', content: COACH_SYSTEM },
+          {
+            role: 'user',
+            content: [
+              { type: 'text', text: frameBrief(scene, recentCues, intent) },
+              { type: 'image_url', image_url: { url: image, detail: 'low' } },
+            ],
+          },
+        ],
+        response_format: { type: 'json_object' },
+        reasoning_effort: EFFORT,
+        max_completion_tokens: 900,
+      });
+      source = 'model';
+    } catch (err) {
+      console.error('analyze', err?.message ?? err);
+    }
+  }
+
+  const model = normalizeModel(out);
+  const cues = model.cues.filter((c) => timing(c, model) && !contradicts(c, scene));
+  const picked = pickCue(cues, sceneCues, recentCues);
+  if (picked.class === 'now') picked.say = 'now';
+  const cue = {
+    worth: model.worth ?? worthFromScene(scene),
+    subject: model.subject,
+    box: model.box,
+    say: picked.say,
+    class: picked.class,
+    why: picked.why,
+    moment: model.moment,
+    moment_rising: model.moment_rising,
+    watch: model.watch,
+    frames: picked.frames,
+  };
+
+  record({ type: 'cue', at: new Date().toISOString(), source, say: cue.say, class: cue.class, scene });
+  return cue;
+}
+
 async function score(req, res) {
-  const { images = [] } = await readJson(req);
+  const { images = [] } = await readJson(req).catch(() => ({}));
   if (!OPENAI_KEY) return json(res, 200, { scores: images.map(() => null) });
   const scores = await Promise.all(images.slice(0, 6).map(async (image) => {
     try {
-      const out = await openai({
+      const out = await ask({
         model: MODEL,
         messages: [
           { role: 'system', content: SCORE_SYSTEM },
@@ -128,7 +183,7 @@ async function score(req, res) {
       });
       const composition = clamp(Number(out.composition), 1, 10);
       const moment = clamp(Number(out.moment), 1, 10);
-      return { composition, moment, total: round((composition + moment) / 2), reason: String(out.reason ?? '').slice(0, 80) };
+      return { composition, moment, total: round((composition + moment) / 2), reason: str(out.reason, 80) };
     } catch {
       return null;
     }
@@ -138,89 +193,296 @@ async function score(req, res) {
 }
 
 async function tts(req, res) {
-  const { text } = await readJson(req);
+  const { text } = await readJson(req).catch(() => ({}));
   if (!ELEVEN_KEY || !text) {
     res.writeHead(204);
     return res.end();
   }
-  const r = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${ELEVEN_VOICE}?optimize_streaming_latency=4&output_format=mp3_22050_32`, {
-    method: 'POST',
-    headers: { 'xi-api-key': ELEVEN_KEY, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ text: String(text).slice(0, 200), model_id: ELEVEN_MODEL, voice_settings: { stability: 0.4, similarity_boost: 0.6, speed: 1.05 } }),
-  });
-  if (!r.ok) {
-    console.error('tts', r.status, (await r.text()).slice(0, 200));
+  try {
+    const r = await fetch(
+      `https://api.elevenlabs.io/v1/text-to-speech/${ELEVEN_VOICE}?optimize_streaming_latency=4&output_format=mp3_22050_32`,
+      {
+        method: 'POST',
+        headers: { 'xi-api-key': ELEVEN_KEY, 'Content-Type': 'application/json', Accept: 'audio/mpeg' },
+        body: JSON.stringify({
+          text: str(text, 200),
+          model_id: ELEVEN_MODEL,
+          voice_settings: { stability: 0.4, similarity_boost: 0.6, speed: 1.05 },
+        }),
+        signal: AbortSignal.timeout(6000),
+      },
+    );
+    if (!r.ok) {
+      console.error('tts', r.status, (await r.text()).slice(0, 200));
+      res.writeHead(204);
+      return res.end();
+    }
+    const buf = Buffer.from(await r.arrayBuffer());
+    res.writeHead(200, {
+      'Content-Type': 'audio/mpeg',
+      'Content-Length': buf.length,
+      'Cache-Control': 'public, max-age=86400',
+    });
+    res.end(buf);
+  } catch (err) {
+    console.error('tts', err?.message ?? err);
     res.writeHead(204);
-    return res.end();
+    res.end();
   }
-  const buf = Buffer.from(await r.arrayBuffer());
-  res.writeHead(200, { 'Content-Type': 'audio/mpeg', 'Cache-Control': 'public, max-age=86400' });
-  res.end(buf);
 }
 
 async function log(req, res) {
-  const body = await readJson(req);
-  record(body);
+  try {
+    const body = await readJson(req);
+    record({ type: 'client', at: new Date().toISOString(), body });
+  } catch {}
   json(res, 200, { ok: true });
 }
 
-async function serve(pathname, res) {
-  const rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).replace(/^\/+/, '');
-  const file = path.join(PUBLIC, rel);
-  if (!file.startsWith(PUBLIC)) return json(res, 403, { error: 'forbidden' });
+function buildSystem(tips) {
+  const table = tips.text || '';
+  return `You are the eye of a photographer standing just behind someone holding a phone. You see one live frame from their viewfinder — a small, low-detail copy on purpose — not a finished photograph. The phone has measured the frame with its own sensors; those numbers are in the message and they are facts, not estimates.
+
+You speak the way a great photographer whispers: six words at most, imperative, no praise, no jargon, only what moves the shot forward. One cue. Never a list.
+
+The frame is already good when nothing needs fixing. That happens often and it is a correct answer: return "cues": [].
+
+Return only JSON, no prose and no code fence:
+
+{
+  "worth": 0.82,
+  "subject": "woman crossing the light",
+  "box": [0.12, 0.2, 0.5, 0.7],
+  "moment": 0.71,
+  "moment_rising": true,
+  "watch": "her turning toward the window",
+  "cues": [
+    { "class": "height", "say": "get low", "why": "You shoot down on her from standing height" }
+  ]
+}
+
+"worth": 0 to 1. Is there a photograph here right now, or is this a doorway pointing at the floor.
+"subject": what this picture is of, 3 to 6 words, lowercase.
+"box": the frame you would keep, normalized 0 to 1, [x, y, w, h], or null.
+"moment": 0 to 1. How decisive this exact instant is. 0.8 and above means shoot now.
+"moment_rising": true when the instant is about to get better and waiting is right.
+"watch": what to wait for, 6 words or fewer, or "".
+"cues": every tip that applies to this frame right now, at most three, most important first. "cues" [0] is the one you would say. If nothing applies, "cues": [] and say nothing — that is the product working.
+"class": exactly one class name from the table below. Never invent one.
+"say": a row's words from the table, verbatim, six words at most.
+"why": twelve words or fewer, and when the tip is phone-measured, cite the number: "Horizon 4.2 degrees off level".
+
+The coach's tips and the priority order:
+
+${table}
+
+Rules that override everything above:
+
+- Broken outranks light, light outranks framing, framing outranks moment. Never offer timing while the frame is crooked or soft; never offer framing while the light is wrong.
+- A phone-measured tip is fact. If the numbers say the horizon is off, do not argue with them, and do not drop a phone-measured tip the numbers still support.
+- Commit to one reading of the picture. Name what you see in "subject"; if you cannot, "worth" is low.
+- Never repeat a cue listed in "recent cues". If the only cue left is one they already heard, find the next-best different one, or say nothing.
+- Never praise, never encourage, never explain the app. "why" says what is wrong or what is about to change, never what is good: no "balance", no "lands", no "works". You are not a tutor in this moment; you are the eye.
+
+Work the frame in this order, every time, before you answer:
+
+1. Edges and corners. Is the subject cut by the frame, pressed against an edge, or boxed in with no room ahead? That is framing and it outranks nothing but broken and light.
+2. Light. Which side is it from, is the face lit, is the subject a silhouette on purpose?
+3. Composition against the table: distance, fill, height, angle, headroom, placement, symmetry, lines, frames, reflections, foreground, pattern.
+4. Only when 1 to 3 are clean: the moment.
+
+A moment cue (gesture, gap, eyes, walkin, turn) needs "moment" of 0.6 or above: if the instant is not close, the moment tier owes you nothing and you say nothing.
+
+"now" is the last resort, not the reward. Return class "now" only when a living subject is mid-action and that action disappears in a second, or when a light event is peaking right now. A still landscape, an empty street, a posed portrait with nothing moving has no "now": return "cues": []. Never return class "now" unless "moment" is 0.8 or above, and never return class "now" to mean "this is a good picture".
+
+If the only thing you can say about a frame is that it looks nice, say nothing: "cues": [].
+
+The last question before you answer, for every framing or moment cue: would a good photographer actually move the phone right now? If the honest answer is not an immediate yes — if the frame merely could be different — return "cues": []. Different is not better, and a cue they did not need teaches them nothing.`;
+}
+
+async function ask(body) {
   try {
-    const info = await stat(file);
-    if (!info.isFile()) throw new Error('not a file');
-    const buf = await readFile(file);
-    res.writeHead(200, {
-      'Content-Type': MIME[path.extname(file)] ?? 'application/octet-stream',
-      'Cache-Control': rel === 'index.html' ? 'no-store' : 'no-cache',
-    });
-    res.end(buf);
-  } catch {
-    json(res, 404, { error: 'not found' });
+    return await completions(body);
+  } catch (err) {
+    if (!/openai 400/.test(err.message)) throw err;
+    const lean = { ...body };
+    delete lean.reasoning_effort;
+    delete lean.max_completion_tokens;
+    return await completions(lean);
   }
 }
 
-async function openai(body) {
+async function completions(body) {
   const r = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
     headers: { Authorization: `Bearer ${OPENAI_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
+    signal: AbortSignal.timeout(9000),
   });
   const text = await r.text();
   if (!r.ok) throw new Error(`openai ${r.status} ${text.slice(0, 200)}`);
   const payload = JSON.parse(text);
-  const content = payload.choices?.[0]?.message?.content ?? '{}';
-  try {
-    return JSON.parse(content);
-  } catch {
-    const match = content.match(/\{[\s\S]*\}/);
-    if (!match) throw new Error('unparseable model output');
-    return JSON.parse(match[0]);
-  }
+  const content = payload.choices?.[0]?.message?.content ?? '';
+  return parseJson(content);
 }
 
-function normalizeCue(out) {
-  const box = Array.isArray(out.box) && out.box.length === 4
-    ? out.box.map((n) => clamp(Number(n), 0, 1))
-    : null;
+function parseJson(content) {
+  const clean = String(content).replace(/^```(?:json)?\s*|\s*```$/g, '').trim();
+  try {
+    return JSON.parse(clean);
+  } catch {}
+  const start = clean.indexOf('{');
+  if (start < 0) throw new Error('unparseable model output');
+  let depth = 0;
+  for (let i = start; i < clean.length; i += 1) {
+    if (clean[i] === '{') depth += 1;
+    else if (clean[i] === '}' && --depth === 0) {
+      return JSON.parse(clean.slice(start, i + 1));
+    }
+  }
+  throw new Error('unparseable model output');
+}
+
+function normalizeScene(raw) {
+  const s = raw && typeof raw === 'object' ? raw : {};
+  const num = (v) => {
+    const n = Number(v);
+    return v === null || v === '' || v === undefined || !Number.isFinite(n) ? null : n;
+  };
+  const level = num(s.level);
+  let clip = num(s.clipHigh);
+  if (clip !== null && clip > 1) clip /= 100;
+  let sharp = num(s.sharpness);
+  if (sharp !== null && sharp > 1) sharp /= 100;
+  let bright = num(s.brightness);
+  if (bright !== null && bright > 1) bright /= 100;
   return {
-    worth: clamp(Number(out.worth), 0, 1),
-    subject: str(out.subject, 60),
-    box: box && box[2] > 0.02 && box[3] > 0.02 ? box : null,
-    say: str(out.say, 40),
-    why: str(out.why, 90),
-    moment: clamp(Number(out.moment), 0, 1),
-    moment_rising: Boolean(out.moment_rising),
-    watch: str(out.watch, 40),
-    hunt: str(out.hunt, 50),
-    frames: Array.isArray(out.frames) ? out.frames.slice(0, 2).map((f) => str(f, 40)).filter(Boolean) : [],
+    level: level === null ? null : round(level),
+    sharpness: sharp === null ? null : clamp(sharp, 0, 1),
+    brightness: bright === null ? null : clamp(bright, 0, 1),
+    clipHigh: clip === null ? null : clamp(clip, 0, 1),
+    zoom: num(s.zoom),
   };
 }
 
-function offlineCue(worth) {
-  return { worth: worth ?? 0.5, subject: '', box: null, say: 'AI is off — set OPENAI_API_KEY', why: '', moment: 0, moment_rising: false, watch: '', hunt: '', frames: [], offline: true };
+function frameBrief(scene, recentCues, intent) {
+  const lines = ['The phone measured this frame a moment ago:'];
+  const level = scene.level;
+  lines.push(level === null
+    ? '- level: no sensor, so you cannot know the horizon is crooked'
+    : `- level: ${Math.abs(level).toFixed(1)} degrees off horizontal ${level > 0 ? '(tilts right)' : '(tilts left)'} — crooked past 2.5 degrees`);
+  lines.push(scene.sharpness === null ? '- sharpness: unknown' : `- sharpness: ${scene.sharpness.toFixed(2)} of 1 — soft below 0.30, blurry below 0.20`);
+  lines.push(scene.brightness === null ? '- brightness: unknown' : `- brightness: ${Math.round(scene.brightness * 100)}% of 1 — dark below 16%, blown above 85%`);
+  lines.push(scene.clipHigh === null ? '- blown highlights: unknown' : `- blown highlights: ${(scene.clipHigh * 100).toFixed(0)}% of the frame is pure white — too much above 22%`);
+  lines.push(scene.zoom === null ? '- digital zoom: unknown' : `- digital zoom: ${Number(scene.zoom).toFixed(1)}x — mush above 2.5x`);
+  if (recentCues.length) lines.push(`recent cues, do not repeat them: ${recentCues.map((c) => `"${c}"`).join(', ')}`);
+  if (intent) lines.push(`the photographer is going for: ${intent}`);
+  lines.push('', 'Look at the frame. Return the JSON.');
+  return lines.join('\n');
+}
+
+function cuesFromScene(scene) {
+  const cues = [];
+  const add = (cls, say, why) => cues.push({ class: cls, say, why });
+  if (scene.zoom !== null && scene.zoom > 2.5) {
+    add('zoom', 'zoom back out', `${Number(scene.zoom).toFixed(1)}x digital zoom is pixels, not detail`);
+  }
+  if (scene.sharpness !== null && scene.sharpness < 0.3) {
+    const dim = scene.brightness !== null && scene.brightness < 0.35;
+    if (scene.sharpness < 0.18 || dim || (scene.zoom ?? 1) > 1.6) {
+      add('steady', 'brace the phone', `Sharpness ${scene.sharpness.toFixed(2)}: the frame is moving`);
+    } else {
+      add('focus', 'tap the face', `Sharpness ${scene.sharpness.toFixed(2)}: nothing is sharp`);
+    }
+  }
+  if (scene.brightness !== null && scene.brightness < 0.16) {
+    add('exposure', 'step into the light', `Frame averages ${Math.round(scene.brightness * 100)}% brightness`);
+  } else if (scene.brightness !== null && scene.brightness > 0.85) {
+    add('exposure', 'ease off the glare', `Frame averages ${Math.round(scene.brightness * 100)}% brightness`);
+  }
+  if (scene.clipHigh !== null && scene.clipHigh > 0.22) {
+    add('sky', 'less sky', `${Math.round(scene.clipHigh * 100)}% of the frame is blown out`);
+  }
+  if (scene.level !== null && Math.abs(scene.level) > 2.5) {
+    add('horizon', 'straighten the horizon', `Horizon ${Math.abs(scene.level).toFixed(1)} degrees off level`);
+  }
+  return cues;
+}
+
+const MOMENT = new Set(['gesture', 'gap', 'eyes', 'walkin', 'turn']);
+
+function timing(cue, model) {
+  if (cue.class === 'now') return model.moment >= 0.8;
+  if (MOMENT.has(cue.class)) return model.moment >= 0.6;
+  return true;
+}
+
+function contradicts(cue, scene) {
+  switch (cue.class) {
+    case 'horizon': return scene.level !== null && Math.abs(scene.level) <= 2.5;
+    case 'zoom': return scene.zoom !== null && scene.zoom <= 2.5;
+    case 'focus':
+    case 'steady': return scene.sharpness !== null && scene.sharpness >= 0.45;
+    case 'exposure': return scene.brightness !== null && scene.brightness >= 0.16 && scene.brightness <= 0.85;
+    case 'sky': return !/cloud/i.test(cue.say) && scene.clipHigh !== null && scene.clipHigh <= 0.22;
+    default: return false;
+  }
+}
+
+function normalizeModel(out) {
+  const o = out && typeof out === 'object' ? out : {};
+  const box = Array.isArray(o.box) && o.box.length === 4 ? o.box.map((n) => clamp(Number(n), 0, 1)) : null;
+  const cues = [];
+  if (Array.isArray(o.cues)) {
+    for (const c of o.cues.slice(0, 3)) {
+      if (!c || typeof c !== 'object') continue;
+      cues.push({ class: String(c.class ?? '').trim().toLowerCase(), say: words(c.say), why: str(c.why, 90) });
+    }
+  } else if (o.say) {
+    cues.push({ class: String(o.class ?? '').trim().toLowerCase(), say: words(o.say), why: str(o.why, 90) });
+  }
+  return {
+    worth: o.worth === undefined ? null : round(clamp(Number(o.worth), 0, 1)),
+    subject: str(o.subject, 60),
+    box: box && box[2] > 0.02 && box[3] > 0.02 ? box : null,
+    moment: o.moment === undefined ? 0 : round(clamp(Number(o.moment), 0, 1)),
+    moment_rising: Boolean(o.moment_rising),
+    watch: str(o.watch, 40),
+    cues,
+  };
+}
+
+function pickCue(modelCues, sceneCues, recentCues) {
+  const seen = new Set();
+  const merged = [];
+  for (const c of [...sceneCues, ...modelCues]) {
+    if (!RANK.has(c.class) || !c.say || seen.has(c.class)) continue;
+    seen.add(c.class);
+    merged.push({ ...c, say: words(c.say), why: str(c.why, 90) });
+  }
+  merged.sort((a, b) => RANK.get(a.class) - RANK.get(b.class));
+  const recent = new Set(recentCues.map((c) => words(c)));
+  const kept = merged.filter((c) => BROKEN.has(c.class) || !recent.has(words(c.say)));
+  const list = kept.length ? kept : merged;
+  const first = list[0];
+  if (!first) return { say: '', class: '', why: '', frames: [] };
+  return {
+    say: first.say,
+    class: first.class,
+    why: first.why || '',
+    frames: list.slice(1, 3).map((c) => c.say),
+  };
+}
+
+function worthFromScene(scene) {
+  if (!scene) return 0.5;
+  let w = 0.45;
+  if (scene.sharpness !== null) w += (scene.sharpness - 0.5) * 0.4;
+  if (scene.clipHigh !== null) w -= scene.clipHigh * 0.5;
+  if (scene.brightness !== null) w += (clamp(scene.brightness, 0.05, 0.9) - 0.45) * 0.3;
+  if (scene.level !== null && Math.abs(scene.level) > 2.5) w -= 0.08;
+  if (scene.zoom !== null && scene.zoom > 2.5) w -= 0.06;
+  return round(clamp(w, 0.05, 0.95));
 }
 
 let recordQueue = Promise.resolve();
@@ -250,13 +512,44 @@ async function readJson(req) {
 
 function json(res, status, body) {
   const buf = Buffer.from(JSON.stringify(body));
-  res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': buf.length });
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': buf.length, 'Cache-Control': 'no-store' });
   res.end(buf);
 }
 
 const clamp = (n, lo, hi) => (Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : lo);
 const round = (n) => Math.round(n * 100) / 100;
-const str = (v, max) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, max);
+const str = (v, max) => (typeof v === 'string' ? v : String(v ?? '')).replace(/\s+/g, ' ').trim().slice(0, max);
+const words = (v) => str(v, 60).split(' ').filter(Boolean).slice(0, 6).join(' ');
+
+async function loadTips() {
+  try {
+    const text = await readFile(TIPS_FILE, 'utf8');
+    const count = text.split('\n').filter((l) => /^\|\s*\d+\s*\|/.test(l)).length;
+    return { text: text.trim(), count };
+  } catch (err) {
+    console.error('tips', err.message);
+    return { text: '', count: 0 };
+  }
+}
+
+async function serve(pathname, res) {
+  const rel = pathname === '/' ? 'index.html' : decodeURIComponent(pathname).replace(/^\/+/, '');
+  const file = path.join(PUBLIC, rel);
+  if (file !== PUBLIC && !file.startsWith(PUBLIC + path.sep)) return json(res, 403, { error: 'forbidden' });
+  try {
+    const info = await stat(file);
+    if (!info.isFile()) throw new Error('not a file');
+    const buf = await readFile(file);
+    res.writeHead(200, {
+      'Content-Type': MIME[path.extname(file)] ?? 'application/octet-stream',
+      'Content-Length': buf.length,
+      'Cache-Control': rel === 'index.html' ? 'no-store' : 'no-cache',
+    });
+    res.end(buf);
+  } catch {
+    json(res, 404, { error: 'not found' });
+  }
+}
 
 async function loadEnvFile() {
   try {
