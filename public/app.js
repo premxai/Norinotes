@@ -1,0 +1,364 @@
+import { startCamera, grabFrame, capturePhoto, drawGrid, measure, deviceInfo } from './camera.js';
+
+const ANALYZE_EVERY = 1200;
+const CUE_GAP = 3000;
+const CLASS_GAP = 12000;
+const NOW_AT = 0.8;
+const NOW_GAP = 2500;
+const RECENT = 4;
+
+const el = (id) => document.getElementById(id);
+const ui = {
+  cam: el('cam'), grid: el('grid'), cue: el('cue'), why: el('cue-why'), reticle: el('reticle'),
+  meter: el('meter'), shutter: el('shutter'), flash: el('flash'), nowWord: el('now-word'),
+  start: el('start'), startBtn: el('start-btn'), voice: el('voice'), count: el('count'),
+  error: el('error'), install: el('install'),
+};
+
+const state = {
+  running: false,
+  inFlight: false,
+  voice: true,
+  lastCueAt: 0,
+  lastClassAt: {},
+  lastClass: '',
+  lastSay: '',
+  recent: [],
+  retired: new Set(),
+  acted: {},
+  pending: null,
+  nowAt: 0,
+  shots: 0,
+  info: null,
+  failures: 0,
+};
+
+boot();
+
+function boot() {
+  el('voice')?.addEventListener('click', toggleVoice);
+  ui.startBtn?.addEventListener('click', start);
+  ui.shutter?.addEventListener('click', shoot);
+  window.addEventListener('beforeinstallprompt', (event) => {
+    event.preventDefault();
+    window.deferredInstall = event;
+    if (ui.install) {
+      ui.install.hidden = false;
+      ui.install.addEventListener('click', install);
+    }
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.code === 'Space' || event.code === 'Enter') shoot();
+  });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('/service-worker.js').catch(() => {});
+  warmVoice('now');
+}
+
+async function start() {
+  if (state.running) return;
+  try {
+    await startCamera(ui.cam);
+  } catch (err) {
+    showError(err?.message ?? 'The camera did not open');
+    return;
+  }
+  state.running = true;
+  state.info = safe(deviceInfo) ?? {};
+  if (ui.start) ui.start.hidden = true;
+  hide(el('error'));
+  if (ui.shutter) ui.shutter.hidden = false;
+  warmVoice('now');
+  loopReflex();
+  setInterval(analyze, ANALYZE_EVERY);
+  analyze();
+}
+
+async function analyze() {
+  if (!state.running || state.inFlight) return;
+  state.inFlight = true;
+  try {
+    const scene = safe(measure, {}) ?? {};
+    const image = grabFrame(640, 0.6);
+    const res = await fetch('/analyze', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ image, recentCues: state.recent.slice(-RECENT), scene }),
+    });
+    if (!res.ok) throw new Error(`analyze ${res.status}`);
+    const cue = await res.json();
+    state.failures = 0;
+    apply(cue, scene);
+  } catch (err) {
+    state.failures += 1;
+    if (state.failures === 3) console.warn('coach offline', err?.message ?? err);
+  } finally {
+    state.inFlight = false;
+  }
+}
+
+function apply(cue, scene) {
+  const now = performance.now();
+  if (cue.box) showReticle(cue.box); else hide(ui.reticle);
+  drawGridSafe(scene.level);
+
+  if (cue.moment >= NOW_AT && now - state.nowAt > NOW_GAP) fireNow();
+
+  const text = String(cue.say ?? '').trim();
+  const cls = String(cue.class ?? '').trim();
+  if (!text) {
+    if (state.pending) settle(scene);
+    hideCue();
+    return;
+  }
+  if (state.retired.has(cls)) return;
+  if (now - state.lastCueAt < CUE_GAP) return;
+  if (now - (state.lastClassAt[cls] ?? 0) < CLASS_GAP) return;
+  if (cls && cls === state.lastClass && text === state.lastSay) return;
+
+  if (state.pending) settle(scene);
+  state.pending = { cls, scene };
+  state.lastCueAt = now;
+  state.lastClassAt[cls] = now;
+  state.lastClass = cls;
+  state.lastSay = text;
+  state.recent.push(text);
+  if (state.recent.length > 8) state.recent.shift();
+
+  showCue(text, cue.why);
+  speak(text);
+  log({ type: 'cue', cls, say: text, moment: cue.moment, worth: cue.worth, ms: cue.ms, scene });
+}
+
+function settle(scene) {
+  const before = state.pending.scene;
+  state.pending = null;
+  if (!before || !scene) return;
+  const moved = Math.abs((scene.level ?? 0) - (before.level ?? 0)) > 1.5
+    || Math.abs((scene.sharpness ?? 0) - (before.sharpness ?? 0)) > 0.08
+    || Math.abs((scene.brightness ?? 0) - (before.brightness ?? 0)) > 0.06
+    || Math.abs((scene.zoom ?? 1) - (before.zoom ?? 1)) > 0.1;
+  if (!moved) return;
+  state.acted[state.lastClass] = (state.acted[state.lastClass] ?? 0) + 1;
+  if (state.acted[state.lastClass] >= 2) state.retired.add(state.lastClass);
+}
+
+function showCue(text, why) {
+  if (!ui.cue) return;
+  ui.cue.textContent = text;
+  ui.cue.style.opacity = '1';
+  ui.cue.style.transform = 'translateY(0)';
+  if (ui.why) {
+    ui.why.textContent = why ?? '';
+    ui.why.style.opacity = why && new URLSearchParams(location.search).has('why') ? '1' : '0';
+  }
+}
+
+function hideCue() {
+  if (!ui.cue) return;
+  ui.cue.style.transition = 'opacity 400ms ease';
+  ui.cue.style.opacity = '0';
+  if (ui.why) ui.why.style.opacity = '0';
+}
+
+function showReticle(box) {
+  if (!ui.reticle) return;
+  const [x, y, w, h] = box;
+  Object.assign(ui.reticle.style, {
+    left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`, opacity: '0.85',
+  });
+}
+
+function drawGridSafe(level) {
+  if (!ui.grid) return;
+  try {
+    drawGrid(ui.grid, { level, showLevel: Number.isFinite(level) });
+  } catch {}
+}
+
+function fireNow() {
+  state.nowAt = performance.now();
+  vibrate([50, 40, 90]);
+  if (ui.flash) {
+    Object.assign(ui.flash.style, { opacity: '1', transition: 'opacity 90ms ease' });
+    setTimeout(() => {
+      ui.flash.style.transition = 'opacity 520ms ease';
+      ui.flash.style.opacity = '0';
+    }, 140);
+  }
+  if (ui.nowWord) {
+    ui.nowWord.style.opacity = '1';
+    setTimeout(() => { ui.nowWord.style.opacity = '0'; }, 420);
+  }
+  speak('now', true);
+  log({ type: 'now', scene: safe(measure, {}) });
+}
+
+async function shoot() {
+  if (!state.running) return;
+  try {
+    const shot = capturePhoto(1280);
+    state.shots += 1;
+    if (ui.count) ui.count.textContent = String(state.shots);
+    vibrate(12);
+    flashShutter();
+    log({ type: 'shot', at: shot.at, width: shot.width, height: shot.height, cue: state.lastSay, afterNow: performance.now() - state.nowAt < 1600 });
+    store(shot);
+  } catch (err) {
+    showError('The shutter missed. Try again.');
+  }
+}
+
+const shots = [];
+function store(shot) {
+  shots.push(shot);
+  if (shots.length > 12) shots.shift();
+  try { localStorage.setItem('now:shots', JSON.stringify(shots.slice(-6))); } catch {}
+}
+
+function flashShutter() {
+  if (!ui.flash) return;
+  ui.flash.style.background = '#000';
+  Object.assign(ui.flash.style, { opacity: '0.55', transition: 'opacity 60ms ease' });
+  setTimeout(() => {
+    ui.flash.style.background = '';
+    ui.flash.style.transition = 'opacity 260ms ease';
+    ui.flash.style.opacity = '0';
+  }, 70);
+}
+
+function toggleVoice() {
+  state.voice = !state.voice;
+  if (ui.voice) ui.voice.setAttribute('aria-pressed', String(state.voice));
+  if (!state.voice) stopVoice();
+  else speak('voice on');
+}
+
+const ttsCache = new Map();
+async function speak(text, priority = false) {
+  if (!state.voice || !text) return;
+  const clean = String(text).slice(0, 120);
+  if (priority) stopVoice();
+  try {
+    const audio = await audioFor(clean);
+    if (!state.voice) return;
+    if (audio) {
+      audio.currentTime = 0;
+      await audio.play();
+      return;
+    }
+  } catch {}
+  browserVoice(clean, priority);
+}
+
+let currentAudio = null;
+async function audioFor(text) {
+  if (ttsCache.has(text)) return ttsCache.get(text);
+  const res = await fetch('/tts', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text }) });
+  if (res.status !== 200) {
+    ttsCache.set(text, null);
+    return null;
+  }
+  const blob = await res.blob();
+  const audio = new Audio(URL.createObjectURL(blob));
+  audio.preload = 'auto';
+  ttsCache.set(text, audio);
+  return audio;
+}
+
+function warmVoice(text) {
+  audioFor(text).catch(() => {});
+}
+
+function stopVoice() {
+  if (currentAudio) {
+    try { currentAudio.pause(); } catch {}
+    currentAudio = null;
+  }
+  if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+}
+
+function browserVoice(text, priority) {
+  if (!('speechSynthesis' in window)) return;
+  const utter = new SpeechSynthesisUtterance(text);
+  utter.rate = priority ? 1.15 : 1.02;
+  utter.pitch = 0.95;
+  utter.volume = 1;
+  const voice = pickVoice();
+  if (voice) utter.voice = voice;
+  if (priority) window.speechSynthesis.cancel();
+  window.speechSynthesis.speak(utter);
+}
+
+function pickVoice() {
+  const voices = window.speechSynthesis.getVoices?.() ?? [];
+  return voices.find((v) => /en-US/i.test(v.lang) && /google|samantha|daniel|natural/i.test(v.name))
+    ?? voices.find((v) => /^en/i.test(v.lang))
+    ?? null;
+}
+
+const reflex = { prev: null, history: [], lastFire: 0 };
+function loopReflex() {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 48;
+  const ctx = canvas.getContext('2d', { willReadFrequently: true });
+
+  const tick = () => {
+    if (!state.running) return;
+    requestAnimationFrame(tick);
+    if (ui.cam.readyState < 2) return;
+    try {
+      ctx.drawImage(ui.cam, 0, 0, canvas.width, canvas.height);
+      const data = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
+      let energy = 0;
+      if (reflex.prev) {
+        for (let i = 0; i < data.length; i += 4) energy += Math.abs(data[i] - reflex.prev[i]);
+        energy /= data.length / 4;
+      } else {
+        reflex.prev = new Uint8ClampedArray(data.length);
+      }
+      reflex.prev.set(data);
+
+      reflex.history.push(energy);
+      if (reflex.history.length > 24) reflex.history.shift();
+      const average = reflex.history.reduce((a, b) => a + b, 0) / reflex.history.length;
+      const spike = energy > Math.max(6, average * 1.9);
+      if (spike && performance.now() - state.nowAt > NOW_GAP && performance.now() - reflex.lastFire > NOW_GAP) {
+        reflex.lastFire = performance.now();
+        fireNow();
+      }
+    } catch {}
+  };
+  requestAnimationFrame(tick);
+}
+
+function log(entry) {
+  try {
+    fetch('/log', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...entry, at: new Date().toISOString() }) });
+  } catch {}
+}
+
+function vibrate(pattern) {
+  try { navigator.vibrate?.(pattern); } catch {}
+}
+
+function install() {
+  window.deferredInstall?.prompt();
+  if (ui.install) ui.install.hidden = true;
+}
+
+function showError(message) {
+  if (!ui.error) return;
+  ui.error.textContent = message;
+  ui.error.hidden = false;
+}
+
+function hide(node) {
+  if (node) node.hidden = true;
+}
+
+function safe(fn, fallback) {
+  try { return fn(); } catch { return fallback; }
+}
+
+window.Now = { state, speak, shoot, fireNow };
