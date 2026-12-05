@@ -113,7 +113,8 @@ function apply(cue, scene) {
   }
   if (state.retired.has(cls)) return;
   if (now - state.lastCueAt < CUE_GAP) return;
-  if (now - (state.lastClassAt[cls] ?? 0) < CLASS_GAP) return;
+  const seen = state.lastClassAt[cls];
+  if (seen != null && now - seen < CLASS_GAP) return;
   if (cls && cls === state.lastClass && text === state.lastSay) return;
 
   if (state.pending) settle(scene);
@@ -138,7 +139,7 @@ function settle(scene) {
     || Math.abs((scene.sharpness ?? 0) - (before.sharpness ?? 0)) > 0.08
     || Math.abs((scene.brightness ?? 0) - (before.brightness ?? 0)) > 0.06
     || Math.abs((scene.zoom ?? 1) - (before.zoom ?? 1)) > 0.1;
-  if (!moved) return;
+  if (!moved || !state.lastClass) return;
   state.acted[state.lastClass] = (state.acted[state.lastClass] ?? 0) + 1;
   if (state.acted[state.lastClass] >= 2) state.retired.add(state.lastClass);
 }
