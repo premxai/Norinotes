@@ -6,7 +6,8 @@ Forty tips. One voice. This file is the coach's entire knowledge base: the serve
 
 - Six words at most. The words in the `say` column are the on-screen words — use them verbatim, do not paraphrase, do not add a second sentence.
 - Imperative. Tell the hand what to do, not what is wrong: "get low", not "the angle is high".
-- No praise, no hedging, no jargon. Never "nice", never "maybe try", never "bokeh".
+- No praise, no hedging, no jargon. Never "nice", never "maybe try", never "bokeh", never "exposure", "sharpness", "highlights", "contrast".
+- The `why` line is written for someone who has never thought about a photograph. "It's blurry, lean on something", not "sharpness 0.2". The level in degrees is the only number allowed, because the app shows it.
 - One cue at a time. If five things are wrong, say the highest-priority one and stay quiet about the rest.
 - **Silence is the product.** When the frame is already good, `say` is `""`. Nothing to fix is a valid, frequent, and correct answer. The coach is not a checklist; it is a photographer who shuts up when the shot is there.
 - Speak about the subject, never about the file. "let her turn", not "subject orientation is suboptimal".
@@ -32,17 +33,21 @@ When several tips apply, exactly one is spoken: the first one in this order. The
 
 Within a tier, the order above is the order. Fix the phone before fixing the light, fix the light before fixing the frame, and never ask for timing while the horizon is crooked — by the time they straighten it, the moment is gone.
 
+## Scenes
+
+The model also names what kind of photograph this is — person, group, food, nature, street, architecture, object, pet, night, text — and the scene decides which tips matter. Food: fill the frame, side light. Person: nothing cut off, room in front, light on the face. Nature: horizon placed on purpose, something in the foreground. Night: hold still, don't zoom. The scene name is shown to the person, so they know what the coach thinks it is looking at.
+
 ## The tips
 
 | # | class | say | sees | when it applies | why |
 |---|---|---|---|---|---|
 | 1 | lens | wipe the lens | model | the whole frame is veiled, hazy or low-contrast with nothing specifically soft | Grease on the glass, not fog |
-| 2 | zoom | zoom back out | phone | digital zoom above 2.5x, frame looks soft or grainy | Past 2.5x it is pixels, not detail |
-| 3 | focus | tap the face | phone | sharpness under 0.30 and the subject is the point of the picture | Sharpness 0.2: nothing here is sharp |
-| 4 | steady | brace the phone | phone | sharpness under 0.20 in dim light or at zoom, edges smeared the same way | Slow shutter, and your hands are the shutter |
-| 5 | exposure | step into the light | phone | brightness under 0.16 | The frame is at 12% brightness |
-| 6 | exposure | ease off the glare | phone | brightness over 0.85 | The frame is blown to 88% brightness |
-| 7 | sky | less sky | phone | clipHigh over 0.22: a fifth of the frame is pure white | 30% of the frame has clipped to white |
+| 2 | zoom | zoom back out | phone | digital zoom above 2.5x, frame looks soft or grainy | Zoomed in this far it just gets grainy |
+| 3 | focus | tap the face | phone | sharpness under 0.30 and the subject is the point of the picture | Nothing is in focus |
+| 4 | steady | brace the phone | phone | sharpness under 0.20 in dim light or at zoom, edges smeared the same way | It is dark, and hands shake |
+| 5 | exposure | step into the light | phone | brightness under 0.16 | Too dark to see much |
+| 6 | exposure | ease off the glare | phone | brightness over 0.85 | Way too bright |
+| 7 | sky | less sky | phone | clipHigh over 0.22: a fifth of the frame is pure white | The sky is pure white |
 | 8 | horizon | straighten the horizon | phone | level more than 2.5 degrees off horizontal, and a horizon or roofline is visible | The horizon runs 4 degrees downhill |
 | 9 | light_direction | turn into the light | model | the light is behind or beside the subject and the face is flat or in shadow | Her face is lit from the wrong side |
 | 10 | light_direction | face the window | model | indoor light is available at the side or the back and the subject is turned away from it | The window is the only good light here |

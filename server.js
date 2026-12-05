@@ -155,6 +155,7 @@ async function cueFor(req) {
   }
   if (picked.class === 'now') picked.say = 'now';
   const cue = {
+    scene: model.scene,
     worth,
     subject: model.subject,
     box: model.box,
@@ -256,6 +257,7 @@ The frame is already good when nothing needs fixing. That happens often and it i
 Return only JSON, no prose and no code fence:
 
 {
+  "scene": "person",
   "worth": 0.82,
   "subject": "woman crossing the light",
   "box": [0.12, 0.2, 0.5, 0.7],
@@ -263,9 +265,22 @@ Return only JSON, no prose and no code fence:
   "moment_rising": true,
   "watch": "her turning toward the window",
   "cues": [
-    { "class": "height", "say": "get low", "why": "You shoot down on her from standing height" }
+    { "class": "height", "say": "get low", "why": "From up here she looks small" }
   ]
 }
+
+The "why" line is written for someone who has never thought about a photograph in their life. Plain words only. No "sharpness", no "shutter", no "exposure", no "contrast", no numbers about pixels or sensors. Say what a friend would say: "it's blurry", "the sky is too bright", "her face is dark". The level in degrees is the one number allowed, because the app shows that number on screen.
+
+"scene" is what kind of photograph this is, and it decides what advice matters:
+- "person" or "group": whole people in frame, nothing cut at feet or hands, room in front of them, light on the face.
+- "food": fill the frame with the food, shoot from the side and low, keep the light to one side.
+- "nature": horizon high or low but never accidental, something in the foreground, wait for the light.
+- "street": layers, a person doing something, the gap between subjects; never a flat wall of faces.
+- "architecture": straight verticals, symmetry when it is there, a foreground to give depth.
+- "object": fill the frame, one light direction, no clutter behind it.
+- "pet": eyes in focus, get down to its level, wait for the turn.
+- "night": hold still, do not zoom, protect the brightest part from blowing out.
+- "text" or "document": square on, no shadow across it, fill the frame with the page.
 
 "worth": 0 to 1. Is there a photograph here right now, or is this a doorway pointing at the floor.
 "subject": what this picture is of, 3 to 6 words, lowercase.
@@ -371,6 +386,13 @@ function normalizeScene(raw) {
   };
 }
 
+const MODE_BRIEF = {
+  person: 'Mode chosen: Person. Keep the whole person pleasant — feet and hands not cut, room in front of them, light on the face.',
+  food: 'Mode chosen: Food. Fill the frame with the food, shoot from the side and slightly low, keep the light to one side.',
+  nature: 'Mode chosen: Nature. Horizon high or low but not accidental, something in the foreground, wait for the light.',
+  night: 'Mode chosen: Night. Hold still, do not zoom, keep the brightest part of the frame from blowing out.',
+};
+
 function frameBrief(scene, recentCues, intent) {
   const lines = ['The phone measured this frame a moment ago:'];
   const level = scene.level;
@@ -382,7 +404,8 @@ function frameBrief(scene, recentCues, intent) {
   lines.push(scene.clipHigh === null ? '- blown highlights: unknown' : `- blown highlights: ${(scene.clipHigh * 100).toFixed(0)}% of the frame is pure white — too much above 22%`);
   lines.push(scene.zoom === null ? '- digital zoom: unknown' : `- digital zoom: ${Number(scene.zoom).toFixed(1)}x — mush above 2.5x`);
   if (recentCues.length) lines.push(`recent cues, do not repeat them: ${recentCues.map((c) => `"${c}"`).join(', ')}`);
-  if (intent) lines.push(`the photographer is going for: ${intent}`);
+  if (MODE_BRIEF[intent]) lines.push(MODE_BRIEF[intent]);
+  else if (intent) lines.push(`the photographer is going for: ${intent}`);
   lines.push('', 'Look at the frame. Return the JSON.');
   return lines.join('\n');
 }
@@ -391,23 +414,23 @@ function cuesFromScene(scene) {
   const cues = [];
   const add = (cls, say, why) => cues.push({ class: cls, say, why });
   if (scene.zoom !== null && scene.zoom > 2.5) {
-    add('zoom', 'zoom back out', `${Number(scene.zoom).toFixed(1)}x digital zoom is pixels, not detail`);
+    add('zoom', 'zoom back out', 'Zoomed in this far just makes it grainy. Walk closer instead');
   }
   if (scene.sharpness !== null && scene.sharpness < 0.3) {
     const dim = scene.brightness !== null && scene.brightness < 0.35;
     if (scene.sharpness < 0.18 || dim || (scene.zoom ?? 1) > 1.6) {
-      add('steady', 'brace the phone', `Sharpness ${scene.sharpness.toFixed(2)}: the frame is moving`);
+      add('steady', 'hold still', 'The photo is blurry — lean on something');
     } else {
-      add('focus', 'tap the face', `Sharpness ${scene.sharpness.toFixed(2)}: nothing is sharp`);
+      add('focus', 'tap the subject', 'Nothing is in focus yet — tap what matters');
     }
   }
   if (scene.brightness !== null && scene.brightness < 0.16) {
-    add('exposure', 'step into the light', `Frame averages ${Math.round(scene.brightness * 100)}% brightness`);
+    add('exposure', 'step into the light', 'Too dark to see much — move toward the light');
   } else if (scene.brightness !== null && scene.brightness > 0.85) {
-    add('exposure', 'ease off the glare', `Frame averages ${Math.round(scene.brightness * 100)}% brightness`);
+    add('exposure', 'ease off the glare', 'Way too bright — turn away from the light');
   }
   if (scene.clipHigh !== null && scene.clipHigh > 0.22) {
-    add('sky', 'less sky', `${Math.round(scene.clipHigh * 100)}% of the frame is blown out`);
+    add('sky', 'less sky', 'The sky is pure white — tilt down a little');
   }
   if (scene.level !== null && Math.abs(scene.level) > 2.5) {
     add('horizon', 'hold it level', `The phone is ${Math.abs(scene.level).toFixed(1)} degrees off level`);
@@ -448,6 +471,7 @@ function normalizeModel(out) {
     cues.push({ class: String(o.class ?? '').trim().toLowerCase(), say: words(o.say), why: str(o.why, 90) });
   }
   return {
+    scene: str(o.scene, 20).toLowerCase(),
     worth: o.worth === undefined ? null : round(clamp(Number(o.worth), 0, 1)),
     subject: str(o.subject, 60),
     box: box && box[2] > 0.02 && box[3] > 0.02 ? box : null,
