@@ -21,6 +21,7 @@ const state = {
   running: false,
   inFlight: false,
   voice: true,
+  mode: 'auto',
   lastCueAt: 0,
   lastClassAt: {},
   lastClass: '',
@@ -72,6 +73,7 @@ async function start() {
   if (ui.shutter) ui.shutter.hidden = false;
   warmVoice('now');
   if (new URLSearchParams(location.search).has('caps')) showCaps();
+  mountModes();
   setInterval(guideTick, 120);
   loopReflex();
   setInterval(analyze, ANALYZE_EVERY);
@@ -87,7 +89,7 @@ async function analyze() {
     const res = await fetch('/analyze', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ image, recentCues: state.recent.slice(-RECENT), scene }),
+      body: JSON.stringify({ image, recentCues: state.recent.slice(-RECENT), scene, intent: state.mode === 'auto' ? '' : state.mode }),
       signal: AbortSignal.timeout(5200),
     });
     if (!res.ok) throw new Error(`analyze ${res.status}`);
@@ -470,6 +472,24 @@ function renderDebug() {
     `sharp   ${(scene.sharpness ?? 0).toFixed(2)}  light ${(scene.brightness ?? 0).toFixed(2)}  clip ${(scene.clipHigh ?? 0).toFixed(2)}`,
     `zoom    ${(scene.zoom ?? 1).toFixed(1)}x`,
   ].join('\n');
+}
+
+async function mountModes() {
+  const host = el('modes');
+  if (!host) return;
+  try {
+    const { mountModes: mount } = await import('/modes.js');
+    ui.modes = mount(host, {
+      value: state.mode,
+      onChange: (mode) => {
+        state.mode = mode;
+        state.recent = [];
+        if (mode !== 'auto') speak(mode);
+      },
+    });
+  } catch (err) {
+    console.warn('modes unavailable', err?.message ?? err);
+  }
 }
 
 function log(entry) {
