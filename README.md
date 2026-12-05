@@ -52,10 +52,10 @@ Nothing in the repo requires a key. Copy `.env.example` to `.env` and fill in wh
 | Meters (level, sharpness, exposure) | yes | yes | yes |
 | Shutter, flash, vibration | yes | yes | yes |
 | The **now** reflex | yes, runs on the phone | yes, plus the model's own moment score | yes |
-| One-at-a-time cues, silence rule | rules on the phone's own numbers only | full: the model sees the frame | full |
+| One-at-a-time cues, silence rule | no: the app says so, and keeps the timing | full: the model sees the frame | full |
 | Voice | the browser's own voice | the browser's own voice | ElevenLabs, ~200 ms |
 
-So: with no keys you get the camera and the timing, and cues from the numbers the phone measures itself. With a vision model you get the coach — subject, framing, light, and the "now" call — because it can see what a level sensor cannot.
+So: with no keys you get the camera, the meters, the shutter and the timing, and the screen tells you plainly that the coach is waiting for a key. With a vision model you get the words — subject, framing, light, and the "now" call — because it can see what a level sensor cannot.
 
 ## How it works
 

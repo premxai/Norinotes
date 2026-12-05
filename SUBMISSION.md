@@ -16,7 +16,7 @@ Two rules do most of the work. **Silence is the product**: when the frame is fin
 
 There is a third thing, and it is the one people notice: **now**. A cheap frame-difference reflex runs on the phone at screen rate, and the model scores how decisive the instant is. When both agree, the screen flashes, the phone buzzes and a voice says one word. A good photographer does not tell you how to frame a moment; they tell you it is happening.
 
-Most camera assistants stop at instruction. This one is aimed at the longer arc — what the judges call eudaimonic relevance: attention you can trust on your own, and a tool that gets out of the way as you grow into it. Not a crutch that makes you dependent, but practice that makes itself unnecessary.
+Most camera assistants stop at instruction. This one is aimed at the longer arc — eudaimonic relevance: attention you can trust on your own, and a tool that gets out of the way as you grow into it. Not a crutch that makes you dependent, but practice that makes itself unnecessary.
 
 **Track:** Learning and Thinking (primary). Taste (second).
 
@@ -27,7 +27,7 @@ Technical execution:
 - One Node file, zero dependencies, no build step. `node server.js` and it runs. Plain ES modules in the browser.
 - A 1.2 s coach loop: measure → grab a 640 px frame at low detail → one request → one cue. Client-side rate rules (3 s between cues, 12 s between the same class, retirement) keep it from nagging even when the model is eager.
 - The phone measures itself cheaply: a 160 px copy of the frame every 100 ms for sharpness, brightness and clipping, gyroscope for level, and a 64×48 frame-difference reflex at screen rate so "now" does not wait for the network.
-- Every failure is contained: request timeouts, a fall back to the browser's own voice when the speech service is missing or slow, a service worker that caches the shell and never caches a cue.
+- Every failure is contained: request timeouts, falling back to the browser's own voice when the speech service is missing or slow, a service worker that caches the shell and never caches a cue.
 - It runs with no API keys at all: camera, meters, shutter, the now reflex, and the browser voice.
 
 Design and creativity:
