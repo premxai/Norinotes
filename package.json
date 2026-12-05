@@ -1,0 +1,12 @@
+{
+  "name": "now",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "A camera coach that tells you when to shoot, then teaches you to not need it.",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js"
+  },
+  "engines": { "node": ">=22.12" }
+}
