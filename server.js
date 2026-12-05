@@ -323,7 +323,7 @@ async function completions(body) {
     method: 'POST',
     headers: { Authorization: `Bearer ${OPENAI_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
-    signal: AbortSignal.timeout(9000),
+    signal: AbortSignal.timeout(4500),
   });
   const text = await r.text();
   if (!r.ok) throw new Error(`openai ${r.status} ${text.slice(0, 200)}`);

@@ -84,6 +84,7 @@ async function analyze() {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ image, recentCues: state.recent.slice(-RECENT), scene }),
+      signal: AbortSignal.timeout(5200),
     });
     if (!res.ok) throw new Error(`analyze ${res.status}`);
     const cue = await res.json();
