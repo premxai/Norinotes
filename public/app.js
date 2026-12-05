@@ -82,6 +82,7 @@ async function start() {
   hide(el('error'));
   if (ui.shutter) ui.shutter.hidden = false;
   warmVoice('now');
+  showHint();
   if (new URLSearchParams(location.search).has('caps')) showCaps();
   mountModes();
   setInterval(guideTick, 120);
@@ -554,6 +555,17 @@ function renderDebug() {
     `sharp   ${(scene.sharpness ?? 0).toFixed(2)}  light ${(scene.brightness ?? 0).toFixed(2)}  clip ${(scene.clipHigh ?? 0).toFixed(2)}`,
     `zoom    ${(scene.zoom ?? 1).toFixed(1)}x`,
   ].join('\n');
+}
+
+function showHint() {
+  const hint = el('hint');
+  if (!hint) return;
+  hint.hidden = false;
+  requestAnimationFrame(() => hint.setAttribute('data-on', ''));
+  setTimeout(() => {
+    hint.removeAttribute('data-on');
+    setTimeout(() => { hint.hidden = true; }, 700);
+  }, 5200);
 }
 
 async function mountModes() {

@@ -541,3 +541,24 @@ button {
 #tools button[hidden] {
   display: none;
 }
+
+#hint {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 46%;
+  margin: 0 auto;
+  max-width: 24ch;
+  text-align: center;
+  font-size: 15px;
+  line-height: 1.35;
+  color: rgba(245, 242, 236, 0.82);
+  text-shadow: 0 1px 14px rgba(0, 0, 0, 0.8);
+  opacity: 0;
+  transition: opacity 600ms ease;
+  pointer-events: none;
+}
+
+#hint[data-on] {
+  opacity: 1;
+}
