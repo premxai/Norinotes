@@ -98,6 +98,7 @@ async function analyze() {
 
 function apply(cue, scene) {
   const now = performance.now();
+  state.waiting = Boolean(cue.moment_rising) && (cue.worth ?? 0) >= 0.45;
   if (cue.box) showReticle(cue.box); else hide(ui.reticle);
   drawGridSafe(scene.level);
 
@@ -162,6 +163,7 @@ function hideCue() {
 
 function showReticle(box) {
   if (!ui.reticle) return;
+  ui.reticle.hidden = false;
   const [x, y, w, h] = box;
   Object.assign(ui.reticle.style, {
     left: `${x * 100}%`, top: `${y * 100}%`, width: `${w * 100}%`, height: `${h * 100}%`, opacity: '0.85',
@@ -321,10 +323,12 @@ function loopReflex() {
 
       reflex.history.push(energy);
       if (reflex.history.length > 24) reflex.history.shift();
+      if (!state.waiting || reflex.history.length < 8) return;
       const average = reflex.history.reduce((a, b) => a + b, 0) / reflex.history.length;
-      const spike = energy > Math.max(6, average * 1.9);
+      const spike = energy > Math.max(10, average * 2.4) && energy > reflex.history[reflex.history.length - 2];
       if (spike && performance.now() - state.nowAt > NOW_GAP && performance.now() - reflex.lastFire > NOW_GAP) {
         reflex.lastFire = performance.now();
+        state.waiting = false;
         fireNow();
       }
     } catch {}
