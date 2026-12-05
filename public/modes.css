@@ -1,0 +1,117 @@
+#modes {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(env(safe-area-inset-bottom) + 112px);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+  color: var(--ink, #f5f2ec);
+  pointer-events: auto;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-font-smoothing: antialiased;
+  -webkit-tap-highlight-color: transparent;
+}
+
+#modes * {
+  box-sizing: border-box;
+  margin: 0;
+}
+
+#modes .m-scene {
+  flex: 0 0 auto;
+  max-width: 40%;
+  padding-left: max(16px, env(safe-area-inset-left));
+  overflow: hidden;
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 1.3;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  color: var(--dim, rgba(245, 242, 236, 0.55));
+}
+
+#modes .m-scene:empty {
+  display: none;
+}
+
+#modes .m-strip {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 max(16px, env(safe-area-inset-right)) 0 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  touch-action: pan-x;
+}
+
+#modes .m-scene:empty + .m-strip {
+  padding-left: max(16px, env(safe-area-inset-left));
+}
+
+#modes .m-strip::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
+#modes .m-chip {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 40px;
+  padding: 0 15px;
+  border: 1px solid var(--line, rgba(245, 242, 236, 0.22));
+  border-radius: 999px;
+  background: rgba(10, 10, 10, 0.55);
+  color: var(--dim, rgba(245, 242, 236, 0.55));
+  font: inherit;
+  letter-spacing: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  appearance: none;
+  -webkit-appearance: none;
+  -webkit-user-select: none;
+  user-select: none;
+  transition: color 120ms linear, background-color 120ms linear, border-color 120ms linear;
+}
+
+#modes .m-chip[aria-pressed="true"] {
+  background: var(--accent, #ff4d00);
+  border-color: var(--accent, #ff4d00);
+  color: var(--bg, #0a0a0a);
+}
+
+#modes .m-chip:focus-visible {
+  outline: 2px solid var(--ink, #f5f2ec);
+  outline-offset: 2px;
+}
+
+@media (hover: hover) {
+  #modes .m-chip:hover {
+    color: var(--ink, #f5f2ec);
+    border-color: var(--ink, #f5f2ec);
+  }
+
+  #modes .m-chip[aria-pressed="true"]:hover {
+    color: var(--bg, #0a0a0a);
+    border-color: var(--accent, #ff4d00);
+  }
+}
