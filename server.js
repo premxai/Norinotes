@@ -410,7 +410,7 @@ function cuesFromScene(scene) {
     add('sky', 'less sky', `${Math.round(scene.clipHigh * 100)}% of the frame is blown out`);
   }
   if (scene.level !== null && Math.abs(scene.level) > 2.5) {
-    add('horizon', 'straighten the horizon', `Horizon ${Math.abs(scene.level).toFixed(1)} degrees off level`);
+    add('horizon', 'hold it level', `The phone is ${Math.abs(scene.level).toFixed(1)} degrees off level`);
   }
   return cues;
 }

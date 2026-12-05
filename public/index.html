@@ -23,11 +23,15 @@
     <div id="scrim" aria-hidden="true"></div>
 
     <div id="hud">
-      <div id="meter" aria-hidden="true"><i></i><i></i><i></i></div>
+      <div id="level" hidden aria-hidden="true"><span></span></div>
+      <div id="meter" aria-hidden="true"><i></i><i></i><i></i><b>level</b><b>focus</b><b>light</b></div>
 
       <div id="say">
-        <div id="cue" role="status" aria-live="polite"></div>
-        <div id="cue-why"></div>
+        <div id="cue-card">
+          <div id="cue-label">do this</div>
+          <div id="cue" role="status" aria-live="polite"></div>
+          <div id="cue-why"></div>
+        </div>
       </div>
 
       <div id="dock">

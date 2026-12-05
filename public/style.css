@@ -133,10 +133,20 @@ button {
 #meter {
   position: absolute;
   top: var(--top);
-  right: 20px;
-  display: flex;
-  gap: 6px;
+  right: 18px;
+  display: grid;
+  grid-template-columns: repeat(3, 22px);
+  gap: 4px 6px;
+  justify-items: center;
   filter: drop-shadow(0 1px 3px rgba(0, 0, 0, 0.7));
+}
+
+#meter b {
+  font-size: 7.5px;
+  font-weight: 600;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: var(--dim);
 }
 
 #meter i {
@@ -172,28 +182,41 @@ button {
   pointer-events: none;
 }
 
-#cue {
-  max-width: 15ch;
+#cue-card {
+  max-width: 30ch;
   margin: 0 auto;
-  font-size: clamp(28px, 8vw, 56px);
-  line-height: 1.02;
-  color: var(--accent);
-  text-wrap: balance;
+  padding: 14px 20px 16px;
+  border-radius: 18px;
+  background: rgba(10, 10, 10, 0.82);
+  backdrop-filter: blur(14px) saturate(1.1);
+  -webkit-backdrop-filter: blur(14px) saturate(1.1);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
   opacity: 0;
-  transform: translateY(10px);
-  transition: opacity 280ms ease, transform 280ms ease;
-  text-shadow: 0 2px 26px rgba(0, 0, 0, 0.6);
+  transform: translateY(12px);
+  transition: opacity 240ms ease, transform 240ms ease;
+}
+
+#cue-label {
+  font-size: 10px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--dim);
+  margin-bottom: 6px;
+}
+
+#cue {
+  font-size: clamp(24px, 6.4vw, 34px);
+  line-height: 1.12;
+  color: var(--ink);
+  text-wrap: balance;
 }
 
 #cue-why {
-  max-width: 26ch;
-  margin: 12px auto 0;
+  max-width: 30ch;
+  margin: 8px auto 0;
   font-size: 14px;
   line-height: 1.35;
   color: var(--dim);
-  opacity: 0;
-  transition: opacity 200ms ease;
-  text-shadow: 0 1px 12px rgba(0, 0, 0, 0.7);
 }
 
 #dock {
@@ -279,6 +302,46 @@ button {
   font-variant-numeric: tabular-nums;
   color: var(--dim);
   filter: drop-shadow(0 1px 6px rgba(0, 0, 0, 0.7));
+}
+
+#level {
+  position: absolute;
+  top: calc(env(safe-area-inset-top) + 18px);
+  left: 50%;
+  width: 148px;
+  height: 3px;
+  margin-left: -74px;
+  border-radius: 3px;
+  background: rgba(245, 242, 236, 0.28);
+  pointer-events: none;
+}
+
+#level::before {
+  content: "";
+  position: absolute;
+  top: -4px;
+  left: 50%;
+  width: 1px;
+  height: 11px;
+  background: rgba(245, 242, 236, 0.45);
+}
+
+#level::before { left: 50%; }
+
+#level span {
+  position: absolute;
+  top: -3px;
+  left: 50%;
+  width: 9px;
+  height: 9px;
+  margin-left: -4.5px;
+  border-radius: 50%;
+  background: var(--ink);
+  transition: transform 120ms ease, background 200ms ease;
+}
+
+#level[data-ok] span {
+  background: var(--ok);
 }
 
 #flash {

@@ -10,7 +10,8 @@ const RECENT = 4;
 
 const el = (id) => document.getElementById(id);
 const ui = {
-  cam: el('cam'), grid: el('grid'), cue: el('cue'), why: el('cue-why'), reticle: el('reticle'),
+  cam: el('cam'), grid: el('grid'), cue: el('cue'), why: el('cue-why'), card: el('cue-card'),
+  level: el('level'), reticle: el('reticle'),
   meter: el('meter'), shutter: el('shutter'), flash: el('flash'), nowWord: el('now-word'),
   start: el('start'), startBtn: el('start-btn'), voice: el('voice'), count: el('count'),
   error: el('error'), install: el('install'),
@@ -104,6 +105,7 @@ function apply(cue, scene) {
   state.waiting = Boolean(cue.moment_rising) && (cue.worth ?? 0) >= 0.45;
   if (cue.box) showReticle(cue.box); else hide(ui.reticle);
   drawGridSafe(scene.level);
+  updateLevel(scene.level);
 
   if (cue.moment >= NOW_AT && now - state.nowAt > NOW_GAP) fireNow();
 
@@ -148,22 +150,35 @@ function settle(scene) {
 }
 
 function showCue(text, why) {
-  if (!ui.cue) return;
+  if (!ui.cue || !ui.card) return;
   state.cueShownAt = performance.now();
   ui.cue.textContent = text;
-  ui.cue.style.opacity = '1';
-  ui.cue.style.transform = 'translateY(0)';
+  ui.card.style.opacity = '1';
+  ui.card.style.transform = 'translateY(0)';
   if (ui.why) {
     ui.why.textContent = why ?? '';
-    ui.why.style.opacity = why && new URLSearchParams(location.search).has('why') ? '1' : '0';
+    ui.why.hidden = !why;
   }
 }
 
 function hideCue() {
-  if (!ui.cue) return;
-  ui.cue.style.transition = 'opacity 400ms ease';
-  ui.cue.style.opacity = '0';
-  if (ui.why) ui.why.style.opacity = '0';
+  if (!ui.card) return;
+  ui.card.style.opacity = '0';
+  ui.card.style.transform = 'translateY(12px)';
+}
+
+function updateLevel(level) {
+  if (!ui.level) return;
+  if (!Number.isFinite(level)) {
+    ui.level.hidden = true;
+    return;
+  }
+  ui.level.hidden = false;
+  const marker = ui.level.firstElementChild;
+  const clamped = Math.max(-10, Math.min(10, level));
+  if (marker) marker.style.transform = `translateX(${(clamped / 10) * 68}px)`;
+  if (Math.abs(level) < 1.5) ui.level.dataset.ok = '1';
+  else delete ui.level.dataset.ok;
 }
 
 function showReticle(box) {
