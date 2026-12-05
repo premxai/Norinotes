@@ -302,7 +302,7 @@ function pickVoice() {
     ?? null;
 }
 
-const reflex = { prev: null, history: [], lastFire: 0 };
+const reflex = { prev: null, history: [], lastFire: 0, scene: null };
 function loopReflex() {
   const canvas = document.createElement('canvas');
   canvas.width = 64;
@@ -327,11 +327,16 @@ function loopReflex() {
 
       reflex.history.push(energy);
       if (reflex.history.length > 24) reflex.history.shift();
-      if (!state.waiting || reflex.history.length < 8) return;
-      const average = reflex.history.reduce((a, b) => a + b, 0) / reflex.history.length;
-      const spike = energy > Math.max(10, average * 2.4) && energy > reflex.history[reflex.history.length - 2];
-      if (spike && performance.now() - state.nowAt > NOW_GAP && performance.now() - reflex.lastFire > NOW_GAP) {
-        reflex.lastFire = performance.now();
+      if (!state.waiting || reflex.history.length < 10) return;
+      const recent = reflex.history.slice(-10);
+      const average = recent.reduce((a, b) => a + b, 0) / recent.length;
+      const peak = Math.max(...recent);
+      const now = performance.now();
+      const settled = now - (state.cueShownAt ?? 0) > 2000;
+      const sharp = (reflex.scene?.sharpness ?? 1) > 0.25;
+      const spike = energy >= peak - 0.001 && energy > Math.max(12, average * 3) && settled && sharp;
+      if (spike && now - state.nowAt > 6000 && now - reflex.lastFire > 6000) {
+        reflex.lastFire = now;
         state.waiting = false;
         fireNow();
       }
