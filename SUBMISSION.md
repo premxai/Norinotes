@@ -28,7 +28,7 @@ Technical execution:
 - A 1.2 s coach loop: measure → grab a 640 px frame at low detail → one request → one cue. Client-side rate rules (3 s between cues, 12 s between the same class, retirement) keep it from nagging even when the model is eager.
 - The phone measures itself cheaply: a 160 px copy of the frame every 100 ms for sharpness, brightness and clipping, gyroscope for level, and a 64×48 frame-difference reflex at screen rate so "now" does not wait for the network.
 - Every failure is contained: request timeouts, falling back to the browser's own voice when the speech service is missing or slow, a service worker that caches the shell and never caches a cue.
-- It runs with no API keys at all: camera, meters, shutter, the now reflex, and the browser voice.
+- It runs with no API keys at all: with no vision key it coaches from the phone's own measurements in about 3 ms (crooked horizon, blown sky, soft frame, digital zoom, dark frame), and with no speech key the browser's voice reads the cue.
 
 Design and creativity:
 
