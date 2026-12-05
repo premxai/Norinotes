@@ -73,9 +73,9 @@ public/app.js       ──POST─▶   /score    ──▶ photo judge   ──�
 
 Two halves, and the split is deliberate:
 
-**The phone measures itself.** `camera.js` owns the media stream and nothing else: it reads a 160 px copy of each frame every 100 ms for sharpness, brightness and blown highlights, and the gyroscope for how far off level you are. It also runs a cheap frame-difference reflex at screen rate — when the picture suddenly changes, that is usually something happening, and the reflex can fire **now** before any network round trip returns.
+**The phone measures itself.** `camera.js` owns the media stream and nothing else: it reads a 160 px copy of each frame every 100 ms for sharpness, brightness and blown highlights, and the gyroscope for how far off level you are. `app.js` adds a cheap frame-difference reflex on top of that, at screen rate — when the picture suddenly changes, that is usually something happening, and the reflex can fire **now** before any network round trip returns.
 
-**The server is the eye.** `app.js` sends one downscaled frame (640 px, low detail) to `/analyze` every 1.2 s along with what the phone measured and the last few cues it has said. The server returns exactly one `say` — or an empty string. The client decides whether to speak: never twice within 3 s, never the same class of tip within 12 s, never a class it has retired. The server's prompt knows the fixed vocabulary of cues and the priority ladder — broken things first (lens, focus, steady, exposure), then light, then framing, then moment — so a cue never contradicts a more basic problem.
+**The server is the eye.** `app.js` sends one downscaled frame (640 px, low detail) to `/analyze` every 1.2 s along with what the phone measured and the last few cues it has said. The server returns exactly one `say` — or an empty string. The client decides whether to speak: never twice within 3 s, never the same class of tip within 12 s, never a class it has retired. The vocabulary of cues is fixed, and so is their order: broken things first (lens, focus, steady, exposure), then light, then framing, then moment. One cue, never two, and never one that contradicts a more basic problem.
 
 Everything else is a circuit breaker. Every request has a timeout; every failure is caught; the camera never blocks on the network; the voice falls back from ElevenLabs to the browser; the app still works when the server does not answer. The service worker never caches `/analyze`, `/tts`, `/score` or any POST — a stale cue is worse than no cue.
 
@@ -99,8 +99,8 @@ prompts/tips.md           the forty cues and their order, as a readable spec
 - **It judges one frame at a time.** It does not know what you are trying to say, who these people are, or what happened before. It can be wrong confidently, and it will sometimes miss a small, good thing.
 - **Small model, small frame.** 640 px, low detail, a cheap fast model: enough for posture, light and placement, not enough for a face or a detail.
 - **Latency is real.** A look takes roughly a second on a good connection; that is why the reflex exists. On a slow link you will feel the gap between the scene and the cue.
-- **Screen space.** Fullscreen on Android hides the URL bar; on iOS Safari fullscreen is not available to web apps, so you get a browser tab with the chrome showing.
-- **It is a viewfinder, not a camera app.** The shutter keeps the frame in the page — the last six survive a reload in `localStorage` — but there is no gallery, no sharing and no editing. Take the photo you want elsewhere; this app is the coach standing next to you while you do.
+- **Screen space.** On Android the installed app runs fullscreen with no URL bar. iOS Safari ignores `display: fullscreen`, so on an iPhone you get the home-screen web app with a status bar, or a browser tab.
+- **It is a viewfinder, not a camera app.** The shutter flashes, buzzes and keeps the frame in the page, but there is no gallery, no download and no editing. Whatever you shoot here, take it again with your real camera app — this is the coach standing next to you while you do.
 - **The retiring is simple.** Two accepted cues of the same kind and a cue is gone for the session. That is a heuristic about learning, not a measurement of it.
 
 ## Hackathon
