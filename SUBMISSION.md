@@ -8,7 +8,7 @@
 
 ## Short description
 
-Now watches your phone's viewfinder and gives you a single instruction at a time — "hold it level", "get closer", "wait for the gesture" — with the correction drawn on screen: a target line, a live degree count as you turn, and a green "there · shoot now" the moment you arrive. It stays silent when the frame is fine, says "now" when the moment is about to pass, and stops repeating any tip you've already acted on twice.
+Now watches your phone's viewfinder and gives you a single instruction at a time — "hold it level", "get closer", "hold still" — in plain words, with the correction drawn on screen: a target line, a live degree count as you turn, and a green "there · shoot now" the moment you arrive. It knows what it's looking at — person, food, nature, street, night — and the advice changes with the subject. It stays silent when the frame is fine, says "now" when the moment is about to pass, and stops repeating any tip you've already acted on twice.
 
 ## Longer description
 
@@ -16,9 +16,13 @@ Phone cameras have never been better and phone photographs have never been more 
 
 Now puts one voice in the gap, and it obeys three rules:
 
+**It knows what it's shooting.** Every frame is named: person, group, food, nature, street, architecture, object, pet, night, text. The app shows you what it thinks it sees ("looks like: food") and the advice follows — fill the frame for food, nothing cut off for people, horizon and foreground for nature, hold still and don't zoom for night. A mode strip above the shutter — Auto, Person, Food, Nature, Night — lets you tell it instead of letting it guess.
+
 **One thing at a time.** The coach measures what a phone can prove — level, sharpness, blown highlights, digital zoom, brightness — and sends one small frame to a vision model that can see what numbers cannot: that you're shooting a person from above, that the light behind them is twice as bright as their face, that there's a better picture two steps left. It answers with a single cue, six words at most.
 
 **Show the distance, don't just name it.** Every cue becomes a correction you can watch yourself close. The crooked-horizon case is the clearest: a dashed target line marks where level is, a wedge fills the error, the card counts `4.4° to go · tilt left` and falls to zero as you turn, then turns green — `there · level · shoot now`. For the other cues the coach re-reads the frame after you move and confirms it: `better · shoot now`.
+
+**Plain words, and no promises.** The reason line is written for someone who has never thought about a photograph: "the photo is blurry — lean on something", not "sharpness 0.04". And the coach never forecasts: it sees one frame, so it cannot know a cloud is coming, and it doesn't say so.
 
 **Silence is the product.** When the frame is fine, it says nothing. And after you've acted on the same kind of tip twice — the phone checks whether the scene actually changed after you were told — that tip is retired for the session. The app is designed to have less to say to you tomorrow, and the photographs are supposed to keep improving anyway.
 
@@ -31,6 +35,7 @@ There is a fourth thing people notice: **now**. A frame-difference reflex runs o
 - **The phone measures itself** every 100 ms on a 160 px copy (edge-variance sharpness, histogram brightness and clipping), reads roll from the **gravity vector** rather than the compass, and runs a 64×48 frame-difference reflex at screen rate so "now" never waits for the network.
 - **The numbers veto the model.** A "straighten the horizon" cue inside 2.5° is dropped; so is a soft-frame cue on a sharp frame or a blown-sky cue under 22% clipping. The coach doesn't cry wolf.
 - **Priority is enforced server-side**: broken → light → framing → moment, one cue returned, the alternates demoted to suggestions.
+- **Scene and mode**: the model names the kind of photograph each frame and the server briefs it on what matters for that scene; a user-chosen mode overrides the guess.
 - **Every failure is contained**: 4.5 s model timeout falls back to the phone's own rules (~3 ms); speech falls back to the browser's voice; a service worker caches the shell and never caches a cue.
 - **Runs with no API keys at all**: a narrow but real coach from the sensors alone.
 
