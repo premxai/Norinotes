@@ -115,6 +115,7 @@ function apply(cue, scene) {
   const cls = String(cue.class ?? '').trim();
   if (!text) {
     if (state.pending) settle(scene);
+    if (confirmFixed(cue, scene)) return;
     if (now - (state.cueShownAt ?? 0) > CUE_HOLD) hideCue();
     return;
   }
@@ -133,11 +134,32 @@ function apply(cue, scene) {
   state.recent.push(text);
   if (state.recent.length > 8) state.recent.shift();
 
-  state.guide = { cls, text, at: now, done: false };
+  state.guide = { cls, text, at: now, done: false, startWorth: cue.worth ?? 0, scene };
   showCue(text, cue.why);
   speak(text);
   log({ type: 'cue', cls, say: text, moment: cue.moment, worth: cue.worth, ms: cue.ms, scene });
 }
+
+function confirmFixed(cue, scene) {
+  const guide = state.guide;
+  if (!guide || guide.done || guide.cls === 'horizon' || !guide.startWorth) return false;
+  const better = (cue.worth ?? 0) >= guide.startWorth + 0.08;
+  const changed = state.acted[guide.cls] > 0 || (now_delta(guide.at) < 12000 && scene && guide.scene && (
+    Math.abs((scene.sharpness ?? 0) - (guide.scene.sharpness ?? 0)) > 0.06
+    || Math.abs((scene.brightness ?? 0) - (guide.scene.brightness ?? 0)) > 0.05
+    || Math.abs((scene.zoom ?? 1) - (guide.scene.zoom ?? 1)) > 0.08));
+  if (!better && !changed) return false;
+  guide.done = true;
+  ui.card?.setAttribute('data-ok', '');
+  if (ui.label) ui.label.textContent = 'better';
+  if (ui.cue) ui.cue.textContent = 'shoot now';
+  if (ui.why) { ui.why.textContent = guide.text ? `you fixed: ${guide.text}` : ''; ui.why.hidden = !guide.text; }
+  vibrate(18);
+  setTimeout(() => { if (state.guide === guide) hideCue(); state.guide = null; }, 2200);
+  return true;
+}
+
+const now_delta = (at) => performance.now() - at;
 
 function settle(scene) {
   const before = state.pending.scene;
