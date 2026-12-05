@@ -1,4 +1,4 @@
-import { startCamera, grabFrame, capturePhoto, drawGrid, measure, deviceInfo } from './camera.js';
+import { startCamera, grabFrame, capturePhoto, drawGrid, measure, deviceInfo, sensor } from './camera.js';
 
 const ANALYZE_EVERY = 1200;
 const CUE_GAP = 3000;
@@ -53,6 +53,7 @@ function boot() {
     if (event.code === 'Space' || event.code === 'Enter') shoot();
   });
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/service-worker.js').catch(() => {});
+  if (new URLSearchParams(location.search).has('debug')) setInterval(renderDebug, 300);
   warmVoice('now');
 }
 
@@ -175,8 +176,8 @@ function updateLevel(level) {
   }
   ui.level.hidden = false;
   const marker = ui.level.firstElementChild;
-  const clamped = Math.max(-10, Math.min(10, level));
-  if (marker) marker.style.transform = `translateX(${(clamped / 10) * 68}px)`;
+  const clamped = Math.max(-8, Math.min(8, level));
+  if (marker) marker.style.transform = `translateX(${(clamped / 8) * 68}px)`;
   if (Math.abs(level) < 1.5) ui.level.dataset.ok = '1';
   else delete ui.level.dataset.ok;
 }
@@ -387,6 +388,31 @@ async function showCaps() {
     padding: '10px 12px', borderRadius: '10px', whiteSpace: 'pre-wrap', pointerEvents: 'none',
   });
   document.body.appendChild(panel);
+}
+
+function renderDebug() {
+  let node = document.getElementById('debug');
+  if (!node) {
+    node = document.createElement('pre');
+    node.id = 'debug';
+    Object.assign(node.style, {
+      position: 'fixed', left: '8px', top: 'calc(env(safe-area-inset-top) + 64px)', zIndex: 30, margin: 0,
+      background: 'rgba(0,0,0,0.88)', color: '#F5F2EC', font: '11px/1.4 ui-monospace, monospace',
+      padding: '8px 10px', borderRadius: '8px', pointerEvents: 'none', whiteSpace: 'pre',
+    });
+    document.body.appendChild(node);
+  }
+  const raw = safe(sensor, {}) ?? {};
+  const scene = safe(measure, {}) ?? {};
+  const g = raw.gravity ?? {};
+  const o = raw.orientation ?? {};
+  node.textContent = [
+    `level   ${raw.level ?? 'none'}  (turn ${raw.turn ?? '?'})`,
+    `gravity ${(g.x ?? 0).toFixed(1)} / ${(g.y ?? 0).toFixed(1)}  ${raw.now && g.at ? Math.round(raw.now - g.at) + 'ms ago' : 'none'}`,
+    `gamma   ${o.gamma?.toFixed?.(1) ?? 'none'}  beta ${o.beta?.toFixed?.(1) ?? 'none'}`,
+    `sharp   ${(scene.sharpness ?? 0).toFixed(2)}  light ${(scene.brightness ?? 0).toFixed(2)}  clip ${(scene.clipHigh ?? 0).toFixed(2)}`,
+    `zoom    ${(scene.zoom ?? 1).toFixed(1)}x`,
+  ].join('\n');
 }
 
 function log(entry) {

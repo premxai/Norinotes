@@ -10,6 +10,8 @@ let videoEl = null;
 let levelBound = false;
 let levelSeenAt = 0;
 let levelValue = null;
+let lastOrientation = null;
+let lastGravity = null;
 let smoothed = null;
 let measuredAt = 0;
 let luma = null;
@@ -245,13 +247,41 @@ function currentLevel() {
 }
 
 function onOrientation(event) {
+  lastOrientation = { beta: event.beta, gamma: event.gamma, at: performance.now() };
   if (typeof event.gamma !== 'number' || Number.isNaN(event.gamma)) return;
+  if (lastGravity && performance.now() - lastGravity.at < 800) return;
   const turn = screenTurn();
   const beta = Number.isFinite(event.beta) ? event.beta : 0;
   const raw = turn === 90 ? beta - 90 : turn === 270 ? beta + 90 : event.gamma;
-  const value = clamp(raw, -90, 90);
-  levelValue = Number.isFinite(levelValue) ? levelValue + (value - levelValue) * 0.3 : value;
+  pushLevel(clamp(raw, -90, 90));
+}
+
+function onMotion(event) {
+  const a = event.accelerationIncludingGravity;
+  if (!a || !Number.isFinite(a.x) || !Number.isFinite(a.y)) return;
+  if (Math.hypot(a.x, a.y) < 3) return;
+  lastGravity = { x: a.x, y: a.y, at: performance.now() };
+  let roll = (Math.atan2(-a.x, a.y) * 180) / Math.PI;
+  roll = (((roll - screenTurn()) % 360) + 540) % 360 - 180;
+  if (roll > 90) roll -= 180;
+  if (roll < -90) roll += 180;
+  pushLevel(roll);
+}
+
+function pushLevel(value) {
+  levelValue = Number.isFinite(levelValue) ? levelValue + (value - levelValue) * 0.35 : value;
   levelSeenAt = performance.now();
+}
+
+export function sensor() {
+  return {
+    level: currentLevel(),
+    turn: screenTurn(),
+    bound: levelBound,
+    orientation: lastOrientation,
+    gravity: lastGravity,
+    now: performance.now(),
+  };
 }
 
 function screenTurn() {
@@ -275,6 +305,7 @@ async function requestLevel() {
   if (levelBound) return;
   levelBound = true;
   window.addEventListener('deviceorientation', onOrientation, { passive: true });
+  window.addEventListener('devicemotion', onMotion, { passive: true });
 }
 
 function bindTap(video) {
