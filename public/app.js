@@ -72,6 +72,7 @@ async function start() {
   if (ui.shutter) ui.shutter.hidden = false;
   warmVoice('now');
   if (new URLSearchParams(location.search).has('caps')) showCaps();
+  setInterval(() => updateLevel(safe(() => sensor().level, null)), 120);
   loopReflex();
   setInterval(analyze, ANALYZE_EVERY);
   analyze();
@@ -106,7 +107,6 @@ function apply(cue, scene) {
   state.waiting = Boolean(cue.moment_rising) && (cue.worth ?? 0) >= 0.45;
   if (cue.box) showReticle(cue.box); else hide(ui.reticle);
   drawGridSafe(scene.level);
-  updateLevel(scene.level);
 
   if (cue.moment >= NOW_AT && now - state.nowAt > NOW_GAP) fireNow();
 
