@@ -157,7 +157,7 @@ async function cueFor(req) {
   const agrees = model.place && model.at && Math.hypot(model.place[0] - model.at[0], model.place[1] - model.at[1]) > 0.07;
   const cue = {
     scene: model.scene,
-    place: agrees ? model.place : snapTarget(model.at),
+    place: agrees ? model.place : snapTarget(model.at, model.scene),
     at: model.at,
     worth,
     subject: model.subject,
@@ -496,13 +496,15 @@ function normalizeModel(out) {
   };
 }
 
-function snapTarget(at) {
+const PEOPLE = new Set(['person', 'group', 'pet', 'portrait']);
+
+function snapTarget(at, scene) {
   if (!at) return null;
   const near = (list, v) => list.reduce((best, x) => (Math.abs(x - v) < Math.abs(best - v) ? x : best), list[0]);
   const x = near([0.5, 1 / 3, 2 / 3], at[0]);
-  const y = near([0.5, 1 / 3, 2 / 3], at[1]);
+  const y = near(PEOPLE.has(scene) ? [1 / 3, 0.5] : [0.5, 1 / 3, 2 / 3], at[1]);
   const target = [round(x), round(y)];
-  return Math.hypot(target[0] - at[0], target[1] - at[1]) > 0.07 ? target : null;
+  return Math.hypot(target[0] - at[0], target[1] - at[1]) > 0.11 ? target : null;
 }
 
 function point(v) {
