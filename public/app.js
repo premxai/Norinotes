@@ -69,6 +69,7 @@ async function start() {
   hide(el('error'));
   if (ui.shutter) ui.shutter.hidden = false;
   warmVoice('now');
+  if (new URLSearchParams(location.search).has('caps')) showCaps();
   loopReflex();
   setInterval(analyze, ANALYZE_EVERY);
   analyze();
@@ -343,6 +344,34 @@ function loopReflex() {
     } catch {}
   };
   requestAnimationFrame(tick);
+}
+
+async function showCaps() {
+  const track = ui.cam?.srcObject?.getVideoTracks?.()[0];
+  const lines = [];
+  const add = (k, v) => lines.push(`${k}: ${v}`);
+  add('secure context', String(window.isSecureContext));
+  add('getUserMedia', String(Boolean(navigator.mediaDevices?.getUserMedia)));
+  add('tilt sensor', String('DeviceOrientationEvent' in window));
+  add('torch', String(safe(() => Boolean(track.getCapabilities().torch), false)));
+  add('zoom', safe(() => { const z = track.getCapabilities().zoom; return z ? `${z.min}-${z.max} step ${z.step}` : 'none'; }, 'none'));
+  add('focus modes', safe(() => (track.getCapabilities().focusMode ?? []).join('/') || 'none', 'none'));
+  add('exposure modes', safe(() => (track.getCapabilities().exposureMode ?? []).join('/') || 'none', 'none'));
+  add('isf', safe(() => (track.getCapabilities().iso ? `${track.getCapabilities().iso.min}-${track.getCapabilities().iso.max}` : 'none'), 'none'));
+  add('size', safe(() => { const set = track.getSettings(); return `${set.width}x${set.height} @${Math.round(set.frameRate ?? 0)}fps`; }, '?'));
+  add('facing', safe(() => track.getSettings().facingMode ?? '?', '?'));
+  const devices = await safe(() => navigator.mediaDevices.enumerateDevices?.(), []) ?? [];
+  const cams = devices.filter((d) => d.kind === 'videoinput');
+  add('cameras', String(cams.length));
+  cams.forEach((c, i) => add(`  camera ${i + 1}`, c.label || '(label hidden until permission)'));
+  const panel = document.createElement('pre');
+  panel.textContent = lines.join('\n');
+  Object.assign(panel.style, {
+    position: 'fixed', inset: 'auto 8px 8px 8px', zIndex: 20, margin: 0,
+    background: 'rgba(0,0,0,0.86)', color: '#F5F2EC', font: '12px/1.45 ui-monospace, monospace',
+    padding: '10px 12px', borderRadius: '10px', whiteSpace: 'pre-wrap', pointerEvents: 'none',
+  });
+  document.body.appendChild(panel);
 }
 
 function log(entry) {
