@@ -508,3 +508,6 @@ button {
     animation-duration: 1ms !important;
   }
 }
+
+#cue-card[data-ok] #cue { color: var(--ok); }
+#cue-card[data-ok] { box-shadow: 0 0 0 1px rgba(124,255,178,0.45), 0 12px 40px rgba(0,0,0,0.45); }

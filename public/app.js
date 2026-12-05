@@ -11,7 +11,7 @@ const RECENT = 4;
 const el = (id) => document.getElementById(id);
 const ui = {
   cam: el('cam'), grid: el('grid'), cue: el('cue'), why: el('cue-why'), card: el('cue-card'),
-  level: el('level'), reticle: el('reticle'),
+  level: el('level'), reticle: el('reticle'), label: el('cue-label'),
   meter: el('meter'), shutter: el('shutter'), flash: el('flash'), nowWord: el('now-word'),
   start: el('start'), startBtn: el('start-btn'), voice: el('voice'), count: el('count'),
   error: el('error'), install: el('install'),
@@ -72,7 +72,7 @@ async function start() {
   if (ui.shutter) ui.shutter.hidden = false;
   warmVoice('now');
   if (new URLSearchParams(location.search).has('caps')) showCaps();
-  setInterval(() => updateLevel(safe(() => sensor().level, null)), 120);
+  setInterval(guideTick, 120);
   loopReflex();
   setInterval(analyze, ANALYZE_EVERY);
   analyze();
@@ -133,6 +133,7 @@ function apply(cue, scene) {
   state.recent.push(text);
   if (state.recent.length > 8) state.recent.shift();
 
+  state.guide = { cls, text, at: now, done: false };
   showCue(text, cue.why);
   speak(text);
   log({ type: 'cue', cls, say: text, moment: cue.moment, worth: cue.worth, ms: cue.ms, scene });
@@ -157,6 +158,8 @@ function showCue(text, why) {
   ui.cue.textContent = text;
   ui.card.style.opacity = '1';
   ui.card.style.transform = 'translateY(0)';
+  ui.card.removeAttribute('data-ok');
+  if (ui.label) ui.label.textContent = 'do this';
   if (ui.why) {
     ui.why.textContent = why ?? '';
     ui.why.hidden = !why;
@@ -195,8 +198,39 @@ function showReticle(box) {
 function drawGridSafe(level) {
   if (!ui.grid) return;
   try {
-    drawGrid(ui.grid, { level, showLevel: Number.isFinite(level) });
+    drawGrid(ui.grid, { level, showLevel: Number.isFinite(level), guide: state.guide?.cls === 'horizon' && !state.guide.done });
   } catch {}
+}
+
+function guideTick() {
+  const level = safe(() => sensor().level, null);
+  updateLevel(level);
+  const guide = state.guide;
+  if (!guide || guide.cls !== 'horizon' || !Number.isFinite(level)) return;
+  const magnitude = Math.abs(level);
+  if (magnitude <= 1) {
+    if (!guide.done) {
+      guide.done = true;
+      ui.card?.setAttribute('data-ok', '');
+      if (ui.label) ui.label.textContent = 'there';
+      if (ui.cue) ui.cue.textContent = 'level';
+      if (ui.why) { ui.why.textContent = 'shoot now'; ui.why.hidden = false; }
+      vibrate(20);
+      drawGridSafe(level);
+    }
+    return;
+  }
+  if (guide.done) {
+    guide.done = false;
+    ui.card?.removeAttribute('data-ok');
+    if (ui.label) ui.label.textContent = 'do this';
+  }
+  if (ui.cue) ui.cue.textContent = 'hold it level';
+  if (ui.why) {
+    ui.why.hidden = false;
+    ui.why.textContent = `${magnitude.toFixed(1)}° to go · tilt ${level > 0 ? 'left' : 'right'}`;
+  }
+  drawGridSafe(level);
 }
 
 function fireNow() {

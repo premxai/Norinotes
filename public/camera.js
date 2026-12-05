@@ -98,6 +98,28 @@ export function drawGrid(canvasEl, state = {}) {
   ctx.stroke();
 
   const level = Number.isFinite(state.level) ? state.level : null;
+
+  if (state.guide && level !== null && Math.abs(level) > 0.6) {
+    const rad = (clamp(level, -45, 45) * Math.PI) / 180;
+    ctx.save();
+    ctx.translate(width / 2, height / 2);
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.arc(0, 0, Math.max(width, height) * 0.9, 0, -rad, rad > 0);
+    ctx.closePath();
+    ctx.fillStyle = 'rgba(255,77,0,0.12)';
+    ctx.fill();
+    ctx.beginPath();
+    ctx.setLineDash([7, 9]);
+    ctx.moveTo(-width * 0.46, 0.5);
+    ctx.lineTo(width * 0.46, 0.5);
+    ctx.strokeStyle = 'rgba(255,77,0,0.8)';
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
   if (level !== null && state.showLevel === false) return;
   const good = level !== null && Math.abs(level) <= NICE_LEVEL;
   const half = level === null ? width * 0.08 : width * 0.32;
