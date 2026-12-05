@@ -75,7 +75,7 @@ Two halves, and the split is deliberate:
 
 **The phone measures itself.** `camera.js` owns the media stream and nothing else: it reads a 160 px copy of each frame every 100 ms for sharpness, brightness and blown highlights, and the gyroscope for how far off level you are. `app.js` adds a cheap frame-difference reflex on top of that, at screen rate — when the picture suddenly changes, that is usually something happening, and the reflex can fire **now** before any network round trip returns.
 
-**The server is the eye.** `app.js` sends one downscaled frame (640 px, low detail) to `/analyze` every 1.2 s along with what the phone measured and the last few cues it has said. The server returns exactly one `say` — or an empty string. The client decides whether to speak: never twice within 3 s, never the same class of tip within 12 s, never a class it has retired. The vocabulary of cues is fixed, and so is their order: broken things first (lens, focus, steady, exposure), then light, then framing, then moment. One cue, never two, and never one that contradicts a more basic problem.
+**The server is the eye.** `app.js` sends one downscaled frame (640 px, low detail) to `/analyze` every 1.2 s along with what the phone measured and the last few cues it has said. The server returns exactly one `say` — or an empty string. The client decides whether to speak: never twice within 3 s, never the same class of tip within 12 s, never a class it has retired. The vocabulary of cues is fixed — it is written out in [CONTRACT.md](CONTRACT.md) — and so is their order: broken things first (lens, focus, steady, exposure), then light, then framing, then moment. One cue, never two, and never one that contradicts a more basic problem.
 
 Everything else is a circuit breaker. Every request has a timeout; every failure is caught; the camera never blocks on the network; the voice falls back from ElevenLabs to the browser; the app still works when the server does not answer. The service worker never caches `/analyze`, `/tts`, `/score` or any POST — a stale cue is worse than no cue.
 
@@ -86,9 +86,8 @@ server.js                 the whole backend: static files and five routes
 public/index.html         the shell
 public/style.css          black, bone, one orange
 public/camera.js          device: stream, frame grab, meters, torch, zoom
-public/app.js             coach: the loop, silence, priority, retirement, voice
+public/app.js             coach: the loop, silence, priority, retirement, voice, now reflex
 public/manifest.webmanifest, service-worker.js, icon-*.png
-prompts/tips.md           the forty cues and their order, as a readable spec
 ```
 
 ## Limits, honestly
