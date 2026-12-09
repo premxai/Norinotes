@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { buttonClass } from "@/components/Button";
+import { safeHref } from "@/lib/safe-url";
 import { FormError } from "@/components/auth/fields";
 import { api, type AppStatus, type Application, type ApplicationDetail, type Question } from "@/lib/api";
 import { CANCELLABLE, isCancelled } from "@/lib/app-state";
@@ -410,9 +411,11 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
             <button type="button" onClick={() => void act(() => api.finish([a.id]))} aria-disabled={busy || undefined} className={buttonClass("primary", "min-h-11")}>
               {busy ? "Opening…" : "Finish"}
             </button>
-            <a href={detail.job.applyUrl} target="_blank" rel="noreferrer" className={buttonClass("outline", "min-h-11")}>
-              Finish on the employer&rsquo;s page<span className="sr-only"> (opens in a new tab)</span>
-            </a>
+            {safeHref(detail.job.applyUrl) && (
+              <a href={safeHref(detail.job.applyUrl)!} target="_blank" rel="noopener noreferrer" className={buttonClass("outline", "min-h-11")}>
+                Finish on the employer&rsquo;s page<span className="sr-only"> (opens in a new tab)</span>
+              </a>
+            )}
           </div>
         </div>
       )}
@@ -424,9 +427,11 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
             <button type="button" onClick={() => void act(() => api.retry(a.id))} aria-disabled={busy || undefined} className={buttonClass("primary", "min-h-11")}>
               {busy ? "Trying…" : "Try again"}
             </button>
-            <a href={detail.job.applyUrl} target="_blank" rel="noreferrer" className={buttonClass("outline", "min-h-11")}>
-              Finish on the employer&rsquo;s page
-            </a>
+            {safeHref(detail.job.applyUrl) && (
+              <a href={safeHref(detail.job.applyUrl)!} target="_blank" rel="noopener noreferrer" className={buttonClass("outline", "min-h-11")}>
+                Finish on the employer&rsquo;s page
+              </a>
+            )}
           </div>
         </div>
       )}
@@ -434,9 +439,11 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
       {wall && !codeLate && (
         <div className={`${box} flex flex-col items-start gap-2 border-2 border-warning text-ink`}>
           <p>{a.error ?? "This site asked for something only you can do."} Nori never gets around those; finish it yourself and Nori will pick up the reply.</p>
-          <a href={detail.job.applyUrl} target="_blank" rel="noreferrer" className={buttonClass("outline", "min-h-11")}>
-            Open the application page
-          </a>
+          {safeHref(detail.job.applyUrl) && (
+            <a href={safeHref(detail.job.applyUrl)!} target="_blank" rel="noopener noreferrer" className={buttonClass("outline", "min-h-11")}>
+              Open the application page
+            </a>
+          )}
           {/* A job Nori parks as apply-yourself has no resume yet: it is made when the person asks. */}
           {!detail.resume && <MakeResume id={a.id} refresh={refresh} label="Make my resume for this job" />}
         </div>

@@ -5,17 +5,22 @@ import { usePathname, useRouter } from "next/navigation";
 import { useNori } from "@norinote/nori-pet/react";
 import "@norinote/nori-pet/style.css";
 import { startChoreo } from "@/lib/choreo";
-import { isAppPath, isAuthPath, isLegalPath, isOnboardingPath } from "@/lib/routes";
+import { isAppPath, isAuthPath, isLegalPath, isOnboardingPath, isOpsPath } from "@/lib/routes";
 
 /**
  * Mounts Nori once, from the root layout, so it carries over between pages. Its sprites are copied into public/nori/
  * by `npm run nori-assets`. On each page the choreography (lib/choreo.ts) decides where Nori sits and what it does;
- * on the hero, clicking Nori opens its note.
+ * on the hero, clicking Nori opens its note. Skipped entirely on `/ops` operator monitoring routes.
  */
 export function NoriStage() {
+  const path = usePathname();
+  if (isOpsPath(path)) return null;
+  return <MountedNoriStage path={path} />;
+}
+
+function MountedNoriStage({ path }: { path: string }) {
   // Lazy: the landing page fetches each section's rows ahead of it, not all 45 strips at once (about 2.6 MB).
   const pet = useNori({ assets: "/nori/", storageKey: "norinote-landing", preload: "lazy" });
-  const path = usePathname();
   const router = useRouter();
 
   // The page Nori was last on, so the auth pages know whether it walked in from another page or this is a fresh visit.

@@ -36,7 +36,24 @@ export function safeNext(raw: string | null): string | null {
 /** Where a signed-in person goes: `next` if given, the dashboard once onboarding is done, onboarding before that. */
 export async function signedInHome(next: string | null = null): Promise<string> {
   if (next) return next;
-  return (await api.onboardingStep()) === "done" ? "/dashboard" : "/onboarding";
+  return (await api.onboardingStep()) === "done" ? "/overview" : "/onboarding";
+}
+
+/** Human-readable error for `?oauth_error=` returned from `/api/auth/google/callback`. */
+export function oauthErrorMessage(code: string | null): string | null {
+  if (!code) return null;
+  switch (code) {
+    case "google_cancelled":
+      return "Google sign-in was cancelled. Try again or use email and password.";
+    case "google_state":
+      return "Your Google sign-in session expired. Please try again.";
+    case "google_unverified":
+      return "Your Google account email must be verified before you can sign in.";
+    case "google_not_configured":
+      return "Google sign-in isn't enabled on this server yet.";
+    default:
+      return "Couldn't complete Google sign-in. Try again or use email and password.";
+  }
 }
 
 /** Reads a query parameter once, and optionally removes it from the address bar (email-link tokens). */

@@ -76,7 +76,8 @@ export function graphRoutes(ctx: Ctx): Hono<AppEnv> {
 
   r.post("/facts", auth, async (c) => {
     const user = c.get("user");
-    limitUser(ctx, "fact", user.id, 60, 3_600_000, "Too many facts added. Try again later.");
+    const factCap = user.emailVerifiedAt ? 60 : 10;
+    limitUser(ctx, "fact", user.id, factCap, 3_600_000, user.emailVerifiedAt ? "Too many facts added. Try again later." : "Confirm your email to add more facts to your Career Graph.");
     const body = await parseBody(c, Fact);
     let added;
     try {

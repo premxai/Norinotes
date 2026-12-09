@@ -295,77 +295,122 @@ dialog.sheet[open] > * {
 }
 
 /*
- * Night Dawn (dashboard 4a spec section 5): the dashboard's dark mode. Only `.app-theme` (the dashboard's shell) follows
- * it; the landing, auth and onboarding pages stay Dawn, so their scenes keep working. It follows the system unless
- * `data-app-theme` on <html> says light or dark (the switch in the account menu, applied before first paint).
+ * Linear-grade Dashboard Theme (scoped strictly to `.app-theme` so the public Dawn landing page,
+ * auth screens, and onboarding keep their warm illustrated look untouched).
  */
+.app-theme {
+  --color-bg: #f7f8fa;
+  --color-surface: #ffffff;
+  --color-surface-2: #f1f3f6;
+  --color-tint: #eaeef3;
+  --color-line: #e3e6ec;
+  --color-line-strong: #c5cbd6;
+  --color-ink: #111318;
+  --color-ink-2: #5b6370;
+  --color-accent: #1d6f52;
+  --color-accent-hover: #165941;
+  --color-on-accent: #ffffff;
+  --color-accent-tint: #e8f5ef;
+  --color-peach: #ea580c;
+  --color-peach-tint: #fff4ec;
+  --color-needs: #c2410c;
+  --color-warning: #b45309;
+  --color-warning-tint: #fef6e4;
+  --color-info: #2563eb;
+  --color-info-tint: #ecf3ff;
+  --color-danger: #dc2626;
+  --color-danger-tint: #fef0f0;
+  --color-graph-project: #3b82f6;
+  --color-graph-result: #d97706;
+  --color-graph-cert: #7c3aed;
+  font-size: 14px;
+  line-height: 1.5;
+  letter-spacing: -0.006em;
+  color-scheme: light;
+}
+
 @media (prefers-color-scheme: dark) {
   :root:not([data-app-theme="light"]) .app-theme {
-    --color-bg: #0f1a15;
-    --color-surface: #16241d;
-    --color-surface-2: #13201a;
-    --color-tint: #1f3028;
-    --color-line: #2b3d34;
-    --color-line-strong: #7d8f85;
-    --color-ink: #f4efe4;
-    --color-ink-2: #b5c1ba;
-    --color-accent: #86c4a0;
-    --color-accent-hover: #a3d6b8;
-    --color-on-accent: #0f1a15;
-    --color-danger: #f08a7e;
-    --color-warning: #e8b75c;
-    --color-danger-tint: #3a1f1c;
-    --color-accent-tint: #1d3a2b;
-    --color-peach-tint: #3a2a1c;
-    --color-graph-project: #8fb3da;
-    --color-graph-result: #eba585;
-    --color-graph-cert: #bba4da;
-    --color-info: #a9c8ea;
-    --color-info-tint: #1c2c3d;
-    --color-warning-tint: #33280f;
-    --color-needs: #f0b48a;
+    --color-bg: #0b0d11;
+    --color-surface: #11141b;
+    --color-surface-2: #0e1016;
+    --color-tint: #191e28;
+    --color-line: #212734;
+    --color-line-strong: #374151;
+    --color-ink: #f1f4f9;
+    --color-ink-2: #8c96a8;
+    --color-accent: #34d399;
+    --color-accent-hover: #6ee7b7;
+    --color-on-accent: #052016;
+    --color-accent-tint: #0d2b22;
+    --color-peach: #fb923c;
+    --color-peach-tint: #2b1a0e;
+    --color-needs: #fb923c;
+    --color-warning: #fbbf24;
+    --color-warning-tint: #29200c;
+    --color-info: #60a5fa;
+    --color-info-tint: #13223b;
+    --color-danger: #f87171;
+    --color-danger-tint: #2c1317;
+    --color-graph-project: #60a5fa;
+    --color-graph-result: #f59e0b;
+    --color-graph-cert: #a78bfa;
     color-scheme: dark;
   }
 }
+
 :root[data-app-theme="dark"] .app-theme {
-  --color-bg: #0f1a15;
-  --color-surface: #16241d;
-  --color-surface-2: #13201a;
-  --color-tint: #1f3028;
-  --color-line: #2b3d34;
-  --color-line-strong: #7d8f85;
-  --color-ink: #f4efe4;
-  --color-ink-2: #b5c1ba;
-  --color-accent: #86c4a0;
-  --color-accent-hover: #a3d6b8;
-  --color-on-accent: #0f1a15;
-  --color-danger: #f08a7e;
-  --color-warning: #e8b75c;
-  --color-danger-tint: #3a1f1c;
-  --color-accent-tint: #1d3a2b;
-  --color-peach-tint: #3a2a1c;
-  --color-graph-project: #8fb3da;
-  --color-graph-result: #eba585;
-  --color-graph-cert: #bba4da;
-  --color-info: #a9c8ea;
-  --color-info-tint: #1c2c3d;
-  --color-warning-tint: #33280f;
-  --color-needs: #f0b48a;
+  --color-bg: #0b0d11;
+  --color-surface: #11141b;
+  --color-surface-2: #0e1016;
+  --color-tint: #191e28;
+  --color-line: #212734;
+  --color-line-strong: #374151;
+  --color-ink: #f1f4f9;
+  --color-ink-2: #8c96a8;
+  --color-accent: #34d399;
+  --color-accent-hover: #6ee7b7;
+  --color-on-accent: #052016;
+  --color-accent-tint: #0d2b22;
+  --color-peach: #fb923c;
+  --color-peach-tint: #2b1a0e;
+  --color-needs: #fb923c;
+  --color-warning: #fbbf24;
+  --color-warning-tint: #29200c;
+  --color-info: #60a5fa;
+  --color-info-tint: #13223b;
+  --color-danger: #f87171;
+  --color-danger-tint: #2c1317;
+  --color-graph-project: #60a5fa;
+  --color-graph-result: #f59e0b;
+  --color-graph-cert: #a78bfa;
   color-scheme: dark;
 }
-/* The rail folded to icons (dashboard v2): Nori has no room on it, so from 1024 px it uses the page's own seat, as it
-   does below 1024 px (Overview's hilltop, or beside the title), and the title row makes room for it. */
-@media (min-width: 1024px) {
-  .app-theme[data-rail="icons"] [data-nori-seat="strip"],
-  .app-theme[data-rail="icons"] [data-nori-seat="head"] {
-    display: block;
-  }
-  .app-theme[data-rail="icons"] .page-head {
-    min-height: 120px;
-    padding-right: 9rem;
-  }
+
+/* Subtle custom scrollbars inside dashboard split panes */
+.app-theme ::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
 }
-/* A scene for each theme (the Today strip): only the one for the current theme shows, and lazy loading skips the other. */
+.app-theme ::-webkit-scrollbar-track {
+  background: transparent;
+}
+.app-theme ::-webkit-scrollbar-thumb {
+  background: var(--color-line-strong);
+  border-radius: 9999px;
+}
+.app-theme ::-webkit-scrollbar-thumb:hover {
+  background: var(--color-ink-2);
+}
+
+/* Crisp Linear focus ring inside dashboard */
+.app-theme :focus-visible {
+  outline: 2px solid var(--color-accent);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+/* A scene for each theme: only the one for the current theme shows. */
 .app-theme .theme-dark-only {
   display: none;
 }
@@ -382,10 +427,6 @@ dialog.sheet[open] > * {
 }
 :root[data-app-theme="dark"] .app-theme .theme-light-only {
   display: none;
-}
-.app-theme :focus-visible {
-  outline-color: var(--color-ink);
-  box-shadow: 0 0 0 3px var(--color-surface);
 }
 
 /* Onboarding on phones: the Back / Continue bar is fixed to the bottom, so a focused field scrolls clear of it. */

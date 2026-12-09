@@ -7,7 +7,9 @@ export const AUTH_PATHS = ["/signup", "/signin", "/forgot-password", "/reset-pas
 
 export const isAuthPath = (path: string) => (AUTH_PATHS as readonly string[]).includes(path);
 export const isOnboardingPath = (path: string) => path === "/onboarding" || path.startsWith("/onboarding/");
-/** The dashboard's sections (dashboard v2 plan). */
-export const isAppPath = (path: string) => /^\/(overview|jobs|applications|tracker|inbox|nori|graph|settings)(\/|$)/.test(path);
+/** The dashboard's sections (Linear-style workspace). */
+export const isAppPath = (path: string) => /^\/(overview|jobs|applications|tracker|inbox|nori|graph|resume|settings)(\/|$)/.test(path);
 /** The privacy policy and the terms (legal pages spec section 7). */
 export const isLegalPath = (path: string) => path === "/privacy" || path === "/terms";
+/** Internal operator observability dashboard (standalone shell, no Nori mascot). */
+export const isOpsPath = (path: string) => path === "/ops" || path.startsWith("/ops/");

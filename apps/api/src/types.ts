@@ -7,6 +7,7 @@ import type { EnqueueOptions, JobName, PayloadInput } from "@norinote/queue";
 import type { ApiConfig } from "./config.js";
 import { HttpError } from "./http.js";
 import type { Mailer } from "./mailer.js";
+import type { ApiMetrics } from "./metrics.js";
 import { enforce, type RateLimiter } from "./security.js";
 
 export type EnqueueFn = <N extends JobName>(name: N, payload: PayloadInput<N>, opts?: EnqueueOptions) => Promise<string | null>;
@@ -24,6 +25,7 @@ export type ApiDeps = {
   discoverCompany?: typeof discoverCompany;
   log?: (line: string) => void;
   limiter?: RateLimiter;
+  metrics?: ApiMetrics;
   /** Object storage for generated files, read when the file is not on this machine. Default: from S3_* (none if unset). */
   files?: FileStore | null;
   /** Telegram transport overrides (tests: a fake Bot API through `fetch`, no per-chat delay). */
@@ -40,7 +42,7 @@ export type ApiDeps = {
 export type TelegramOverrides = { fetch?: typeof fetch; perChatIntervalMs?: number };
 
 /** `ApiDeps` with every default filled in; what route modules receive. */
-export type Ctx = Required<Omit<ApiDeps, "limiter" | "telegram">> & { limiter: RateLimiter; telegram?: TelegramOverrides };
+export type Ctx = Required<Omit<ApiDeps, "limiter" | "metrics" | "telegram">> & { limiter: RateLimiter; metrics: ApiMetrics; telegram?: TelegramOverrides };
 
 export type SessionUser = { id: string; email: string; emailVerifiedAt: Date | null; createdAt: Date };
 

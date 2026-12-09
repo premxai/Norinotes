@@ -198,8 +198,10 @@ export function noriRoutes(ctx: Ctx): Hono<AppEnv> {
   });
 
   r.post("/chat", auth, async (c) => {
-    const userId = c.get("user").id;
-    limitUser(ctx, "nori-chat", userId, 60, 3_600_000, "You're talking to Nori very fast. Try again in a few minutes.");
+    const user = c.get("user");
+    const userId = user.id;
+    const chatCap = user.emailVerifiedAt ? 60 : 5;
+    limitUser(ctx, "nori-chat", userId, chatCap, 3_600_000, user.emailVerifiedAt ? "You're talking to Nori very fast. Try again in a few minutes." : "Confirm your email to keep chatting with Nori.");
     const { message } = await parseBody(c, Chat);
     return c.json(await chatTurn(db, userId, message, chatDeps(userId, !!c.get("user").emailVerifiedAt)));
   });

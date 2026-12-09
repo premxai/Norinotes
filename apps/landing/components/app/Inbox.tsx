@@ -9,6 +9,7 @@ import { api, type InboxKind, type InboxMessage, type InboxSettings } from "@/li
 import { fullTime, shortDate } from "@/lib/app-state";
 import { noriReact } from "@/lib/auth-flow";
 import { usePolling } from "@/lib/use-polling";
+import { safeHref } from "@/lib/safe-url";
 import { CompanyLogo } from "./CompanyLogo";
 import { PageHead } from "./PageHead";
 
@@ -292,9 +293,9 @@ function MessageView({ m, onPhone }: { m: InboxMessage; onPhone: boolean }) {
         </div>
       )}
 
-      {link && !m.spam && (
+      {safeHref(link) && !m.spam && (
         <div className="flex flex-wrap items-center gap-3">
-          <a href={link} target="_blank" rel="noreferrer noopener" className={buttonClass("outline", "min-h-11")}>
+          <a href={safeHref(link)!} target="_blank" rel="noopener noreferrer" className={buttonClass("outline", "min-h-11")}>
             Confirm with the employer<span className="sr-only"> (opens in a new tab)</span>
           </a>
           {used && !m.code && (
@@ -406,20 +407,28 @@ export function Inbox() {
   const current = settings ?? address.data?.settings ?? null;
 
   return (
-    <main id="main" className="mx-auto flex max-w-[1200px] flex-col gap-4 px-4 pb-24 tablet:gap-5 tablet:px-8 tablet:pb-12 laptop:px-10 laptop:pt-7">
+    <main id="main" className="mx-auto flex w-full max-w-[1320px] flex-col gap-4 px-4 py-5 tablet:px-6 laptop:px-8 laptop:py-6">
       {/* On phones a message is its own page: the heading stays for screen readers, the rest of the band goes. */}
-      <PageHead>
-        <h1 className={`font-serif text-[2rem] leading-[1.05] text-ink laptop:text-[2.5rem] ${id ? "max-laptop:sr-only" : ""}`}>Inbox</h1>
-      </PageHead>
-      <div className={`flex flex-col gap-3 empty:hidden ${id ? "max-laptop:hidden" : ""}`}>
+      <div className={`flex flex-wrap items-center justify-between gap-3 ${id ? "max-laptop:sr-only" : ""}`}>
+        <div>
+          <div className="flex items-center gap-2">
+            <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-ink">Private Inbox</h1>
+            <span className="rounded-full bg-accent-tint px-2 py-0.5 font-mono text-[12px] font-medium text-accent">
+              Zero Gmail OAuth
+            </span>
+          </div>
+          <p className="mt-0.5 text-[13px] text-ink-2">
+            Verification codes stay here automatically; real recruiter replies forward to your email.
+          </p>
+        </div>
         {address.data && configured && address.data.address && (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-            <p className="text-small text-ink-2 tablet:text-body">
-              Your Nori inbox: <span className="font-semibold break-all text-ink">{address.data.address}</span>
-            </p>
-            <CopyButton text={address.data.address} label="Copy" />
+          <div className="flex flex-wrap items-center gap-2 rounded-[8px] border border-line bg-surface px-3 py-1.5">
+            <span className="font-mono text-[12px] font-medium text-ink">{address.data.address}</span>
+            <CopyButton text={address.data.address} label="Copy" className="!min-h-7 !rounded-[6px] !border-line !px-2.5 !text-[12px]" />
           </div>
         )}
+      </div>
+      <div className={`flex flex-col gap-3 empty:hidden ${id ? "max-laptop:hidden" : ""}`}>
         {address.data && configured && current && <Settings initial={current} onSaved={setSettings} />}
         {address.data && configured && address.data.address && current?.useInboxEmail === false && (
           <RepliesSetup address={address.data.address} domains={address.data.replyDomains} />
@@ -455,14 +464,14 @@ export function Inbox() {
       ) : (
         <div className="laptop:grid laptop:grid-cols-[380px_minmax(0,1fr)] laptop:items-start laptop:gap-5">
           <div className={`flex flex-col gap-3 ${id ? "max-laptop:hidden" : ""}`}>
-            <div role="group" aria-label="Show" className="flex gap-2">
+            <div role="group" aria-label="Show" className="flex gap-1.5">
               {FILTERS.map((f) => (
                 <button
                   key={f.id}
                   type="button"
                   aria-pressed={filter === f.id}
                   onClick={() => setFilter(f.id)}
-                  className={`h-10 rounded-full border-[1.5px] px-3.5 text-small font-medium ${filter === f.id ? "border-ink bg-ink text-bg" : "border-line-strong text-ink hover:bg-tint"}`}
+                  className={`h-7 rounded-[6px] px-2.5 text-[12px] font-medium transition-colors ${filter === f.id ? "bg-ink text-bg" : "border border-line bg-surface text-ink-2 hover:text-ink"}`}
                 >
                   {f.label}
                 </button>

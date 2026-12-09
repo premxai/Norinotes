@@ -38,6 +38,9 @@ export type ApiConfig = {
   mailFrom: string | undefined;
   /** BRANDFETCH_CLIENT_ID: public id for company logos on job cards. Unset = no logo URLs (cards show a letter tile). */
   brandfetchClientId: string | undefined;
+  /** GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET: both set enables "Continue with Google" OAuth. */
+  googleClientId: string | undefined;
+  googleClientSecret: string | undefined;
 };
 
 const clean = (v: string | undefined): string | undefined => v?.trim() || undefined;
@@ -68,5 +71,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     engineAts: (clean(env.ENGINE_ATS) ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),
     mailFrom: clean(env.MAIL_FROM),
     brandfetchClientId: clean(env.BRANDFETCH_CLIENT_ID),
+    googleClientId: clean(env.GOOGLE_CLIENT_ID),
+    googleClientSecret: clean(env.GOOGLE_CLIENT_SECRET),
   };
 }

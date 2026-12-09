@@ -1,12 +1,15 @@
+import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
-import { getCookie } from "hono/cookie";
+import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { and, eq, sessions, users } from "@norinote/db";
 import { profiles } from "@norinote/db";
+import { safeEqual } from "@norinote/telegram";
 import { clearSessionCookie, accountName, consumeToken, createSession, issueToken, requireUser, revokeSessions, setSessionCookie } from "../auth/session.js";
 import { dummyPasswordHash, hashPassword, sha256, verifyPassword } from "../auth/password.js";
 import { HttpError, iso, parseBody } from "../http.js";
 import { resetEmail, verificationEmail } from "../mailer.js";
+import { readOnboarding } from "../profile-model.js";
 import { clientIp, enforce } from "../security.js";
 import type { AppEnv, Ctx, SessionUser } from "../types.js";
 import { accountFiles, deleteAccountFiles } from "./files.js";
@@ -95,6 +98,130 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
   r.get("/session", auth, async (c) => {
     const user = c.get("user");
     return c.json({ user: userView(user, await accountName(db, user.id)) });
+  });
+
+  // ---- Google OAuth 2.0 ("Continue with Google") -----------------------------------------------------------------
+
+  const OAUTH_COOKIE = "norinote_oauth_state";
+  const googleEnabled = () => Boolean(ctx.config.googleClientId && ctx.config.googleClientSecret);
+  const webBase = () => ctx.config.landingUrl ?? ctx.config.webUrl;
+  const googleCallbackUrl = (reqUrl: string) => {
+    const base = ctx.config.apiUrl ?? new URL(reqUrl).origin;
+    return `${base.replace(/\/+$/, "")}/api/auth/google/callback`;
+  };
+  const safeRedirectPath = (raw: string | undefined): string | null => {
+    if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) return null;
+    return raw;
+  };
+
+  r.get("/providers", (c) => c.json({ google: googleEnabled() }));
+
+  r.get("/google/start", (c) => {
+    enforce(ctx.limiter, `oauth:ip:${clientIp(c, ctx.config)}`, 30, 15 * 60_000, "Too many sign-in attempts. Wait a few minutes.");
+    if (!googleEnabled()) throw new HttpError(503, "Google sign-in is not configured on this server.");
+    const state = randomBytes(24).toString("hex");
+    const next = safeRedirectPath(c.req.query("next"));
+    const payload = JSON.stringify({ state, next });
+    setCookie(c, OAUTH_COOKIE, payload, {
+      httpOnly: true,
+      sameSite: "Lax",
+      secure: ctx.config.secureCookies,
+      path: "/api/auth/google",
+      maxAge: 600,
+    });
+    const params = new URLSearchParams({
+      client_id: ctx.config.googleClientId!,
+      redirect_uri: googleCallbackUrl(c.req.url),
+      response_type: "code",
+      scope: "openid email profile",
+      state,
+      prompt: "select_account",
+    });
+    return c.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`, 302);
+  });
+
+  r.get("/google/callback", async (c) => {
+    const failRedirect = (reason: string) => c.redirect(`${webBase()}/signin?oauth_error=${encodeURIComponent(reason)}`, 302);
+    if (!googleEnabled()) return failRedirect("Google sign-in is not configured.");
+
+    const oauthErr = c.req.query("error");
+    if (oauthErr) {
+      deleteCookie(c, OAUTH_COOKIE, { path: "/api/auth/google" });
+      return failRedirect("Google sign-in was cancelled.");
+    }
+
+    const code = c.req.query("code") ?? "";
+    const state = c.req.query("state") ?? "";
+    const rawCookie = getCookie(c, OAUTH_COOKIE);
+    deleteCookie(c, OAUTH_COOKIE, { path: "/api/auth/google" });
+
+    let saved: { state?: string; next?: string | null } = {};
+    try {
+      if (rawCookie) saved = JSON.parse(rawCookie) as { state?: string; next?: string | null };
+    } catch {
+      return failRedirect("Sign-in session expired. Please try again.");
+    }
+    if (!code || !state || !saved.state || !safeEqual(state, saved.state)) {
+      return failRedirect("Sign-in verification failed. Please try again.");
+    }
+
+    try {
+      const tokenRes = await ctx.previewFetch("https://oauth2.googleapis.com/token", {
+        method: "POST",
+        headers: { "content-type": "application/x-www-form-urlencoded" },
+        body: new URLSearchParams({
+          code,
+          client_id: ctx.config.googleClientId!,
+          client_secret: ctx.config.googleClientSecret!,
+          redirect_uri: googleCallbackUrl(c.req.url),
+          grant_type: "authorization_code",
+        }).toString(),
+      });
+      if (!tokenRes.ok) return failRedirect("Could not complete Google sign-in. Try again.");
+      const tokenJson = (await tokenRes.json()) as { access_token?: string };
+      if (!tokenJson.access_token) return failRedirect("Could not complete Google sign-in. Try again.");
+
+      const infoRes = await ctx.previewFetch("https://openidconnect.googleapis.com/v1/userinfo", {
+        headers: { authorization: `Bearer ${tokenJson.access_token}` },
+      });
+      if (!infoRes.ok) return failRedirect("Could not read your Google account email.");
+      const info = (await infoRes.json()) as { email?: string; email_verified?: boolean; name?: string };
+      const normalizedEmail = info.email?.trim().toLowerCase();
+      if (!normalizedEmail || info.email_verified !== true) {
+        return failRedirect("Your Google account needs a verified email address.");
+      }
+
+      const now = ctx.now();
+      let [user] = await db.select().from(users).where(eq(users.email, normalizedEmail)).limit(1);
+      let isNew = false;
+
+      if (!user) {
+        isNew = true;
+        const randomHash = await hashPassword(randomBytes(32).toString("hex"));
+        const [created] = await db
+          .insert(users)
+          .values({ email: normalizedEmail, passwordHash: randomHash, emailVerifiedAt: now, createdAt: now })
+          .returning();
+        if (!created) return failRedirect("Could not create account. Please try again.");
+        user = created;
+        const contact = info.name?.trim() ? { name: info.name.trim(), email: normalizedEmail } : { email: normalizedEmail };
+        await db.insert(profiles).values({ userId: user.id, contact }).onConflictDoNothing();
+      } else if (!user.emailVerifiedAt) {
+        await db.update(users).set({ emailVerifiedAt: now }).where(eq(users.id, user.id));
+      }
+
+      const sessionToken = await createSession(ctx, user.id, c.req.header("user-agent"));
+      setSessionCookie(ctx, c, sessionToken);
+
+      if (isNew) return c.redirect(`${webBase()}/onboarding`, 302);
+      const [prof] = await db.select().from(profiles).where(eq(profiles.userId, user.id)).limit(1);
+      const onboarded = prof ? readOnboarding(prof).step === "done" : false;
+      const target = onboarded ? (safeRedirectPath(saved.next ?? undefined) ?? "/overview") : "/onboarding";
+      return c.redirect(`${webBase()}${target}`, 302);
+    } catch (err) {
+      ctx.log(`[api] google oauth failed: ${err instanceof Error ? err.message : String(err)}`);
+      return failRedirect("Google sign-in encountered an error. Please try again.");
+    }
   });
 
   r.post("/forgot-password", async (c) => {

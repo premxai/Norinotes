@@ -17,7 +17,8 @@ export function companyRoutes(ctx: Ctx): Hono<AppEnv> {
   const view = (c: DiscoveredCompany) => ({ id: c.id, name: c.name, system: c.atsType, systemName: systemName(c.atsType), reading: reading(c) });
 
   r.post("/", auth, async (c) => {
-    limitUser(ctx, "company-add", c.get("user").id, 10, 3_600_000, "You've asked for a lot of companies. Try again in an hour.");
+    const user = c.get("user");
+    limitUser(ctx, "company-add", user.id, user.emailVerifiedAt ? 10 : 2, 3_600_000, user.emailVerifiedAt ? "You've asked for a lot of companies. Try again in an hour." : "Confirm your email to add more companies.");
     const { query } = await parseBody(c, AddCompany);
     let found;
     try {

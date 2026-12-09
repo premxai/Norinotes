@@ -224,3 +224,64 @@ describe("request guards", () => {
     expect(res.json.ok).toBe(true);
   });
 });
+
+describe("Google OAuth", () => {
+  it("reports provider availability and completes verified Google sign-up with CSRF state checks", async () => {
+    expect((await api.call("GET", "/api/auth/providers")).json).toEqual({ google: false });
+
+    const mockFetch: typeof fetch = async (input) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+      if (url.includes("oauth2.googleapis.com/token")) {
+        return new Response(JSON.stringify({ access_token: "g-token-123" }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      if (url.includes("openidconnect.googleapis.com/v1/userinfo")) {
+        return new Response(JSON.stringify({ email: "google.user@example.com", email_verified: true, name: "Grace Hopper" }), { status: 200, headers: { "content-type": "application/json" } });
+      }
+      return new Response("not found", { status: 404 });
+    };
+
+    const gApi = await makeApi({
+      config: { googleClientId: "cid-123", googleClientSecret: "csec-456", landingUrl: "https://norinote.example" },
+      previewFetch: mockFetch,
+    });
+    try {
+      expect((await gApi.call("GET", "/api/auth/providers")).json).toEqual({ google: true });
+
+      // 1. Start sets state cookie and redirects to Google
+      const startRes = await gApi.app.request("http://localhost:4000/api/auth/google/start?next=/overview");
+      expect(startRes.status).toBe(302);
+      const loc = startRes.headers.get("location") ?? "";
+      expect(loc).toContain("https://accounts.google.com/o/oauth2/v2/auth");
+      const state = new URL(loc).searchParams.get("state") ?? "";
+      expect(state.length).toBeGreaterThan(20);
+      const stateCookie = (startRes.headers.get("set-cookie") ?? "").split(";")[0] ?? "";
+      expect(stateCookie).toContain("norinote_oauth_state=");
+
+      // 2. Bad state is rejected cleanly back to /signin?oauth_error=...
+      const badCb = await gApi.app.request(`http://localhost:4000/api/auth/google/callback?code=abc&state=wrong`, {
+        headers: { cookie: stateCookie },
+      });
+      expect(badCb.status).toBe(302);
+      expect(badCb.headers.get("location")).toContain("/signin?oauth_error=");
+
+      // 3. Valid state creates auto-verified user, sets session cookie, redirects to /onboarding
+      const okCb = await gApi.app.request(`http://localhost:4000/api/auth/google/callback?code=abc&state=${encodeURIComponent(state)}`, {
+        headers: { cookie: stateCookie },
+      });
+      expect(okCb.status).toBe(302);
+      expect(okCb.headers.get("location")).toBe("https://norinote.example/onboarding");
+      const setCookies = okCb.headers.getSetCookie();
+      const sessionCookie = setCookies.find((c) => c.startsWith(`${gApi.config.cookieName}=`))?.split(";")[0] ?? "";
+      expect(sessionCookie).toContain(`${gApi.config.cookieName}=`);
+
+      // Session is active and email is already verified
+      const sess = await gApi.call("GET", "/api/auth/session", { cookie: sessionCookie });
+      expect(sess.status).toBe(200);
+      expect(sess.json.user.email).toBe("google.user@example.com");
+      expect(sess.json.user.name).toBe("Grace Hopper");
+      expect(sess.json.user.emailVerifiedAt).toBeTruthy();
+    } finally {
+      await gApi.close();
+    }
+  });
+});

@@ -4,10 +4,11 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
-import { carried, checkEmail, checkPassword, noriReact, safeNext, signedInHome } from "@/lib/auth-flow";
+import { carried, checkEmail, checkPassword, noriReact, oauthErrorMessage, safeNext, signedInHome } from "@/lib/auth-flow";
 import { SwitchLink } from "./AuthFrame";
+import { GoogleButton } from "./GoogleButton";
 import { AuthHeading, Field, FormError, PasswordField, StatusLine, SubmitButton, useDesktopAutofocus } from "./fields";
-import { useAuthForm, useSignedInRedirect } from "./useAuthForm";
+import { useAuthForm, useQueryParam, useSignedInRedirect } from "./useAuthForm";
 
 /** /signin (auth spec sections 9 and 14): then the dashboard, or onboarding if it isn't finished. */
 export function SignInForm() {
@@ -18,6 +19,8 @@ export function SignInForm() {
   const [home, setHome] = useState<string | null>(null);
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
+  const nextParam = safeNext(useQueryParam("next"));
+  const oauthError = oauthErrorMessage(useQueryParam("oauth_error"));
   useDesktopAutofocus(emailRef);
   useSignedInRedirect();
 
@@ -40,6 +43,8 @@ export function SignInForm() {
   return (
     <div className="flex flex-col gap-6 laptop:gap-8">
       <AuthHeading title="Welcome back" lead="Sign in to see today's shortlist." />
+      {oauthError && !form.failure && <FormError>{oauthError}</FormError>}
+      <GoogleButton mode="signin" next={nextParam} />
       <form noValidate onSubmit={submit} className="flex flex-col gap-4 laptop:gap-5">
         <Field
           id="signin-email"
@@ -81,7 +86,7 @@ export function SignInForm() {
         <div className="mt-1 flex flex-col gap-3">
           {form.failure && <FormError link={form.failure.link}>{form.failure.text}</FormError>}
           <SubmitButton busy={form.busy} label="Sign in" busyLabel="Signing in…" />
-          <StatusLine done={form.phase === "done"} text={form.busy ? "Signing in…" : form.phase === "done" ? `Signed in. Opening ${home === "/onboarding" ? "onboarding" : home === "/dashboard" ? "today's shortlist" : "your page"}…` : ""} />
+          <StatusLine done={form.phase === "done"} text={form.busy ? "Signing in…" : form.phase === "done" ? `Signed in. Opening ${home === "/onboarding" ? "onboarding" : home === "/overview" || home === "/dashboard" ? "your dashboard" : "your page"}…` : ""} />
         </div>
       </form>
       <SwitchLink className="-mt-2 text-center tablet:hidden" />

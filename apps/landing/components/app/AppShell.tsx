@@ -2,15 +2,29 @@
 
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { createContext, useContext, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { api, type ShortlistEntry } from "@/lib/api";
+import { isDevPreview, setDevPreview } from "@/lib/dev-preview";
 import { setTheme, useTheme } from "@/lib/theme";
 import { usePolling } from "@/lib/use-polling";
+import {
+  BriefcaseIcon,
+  ChartIcon,
+  FileTextIcon,
+  HomeIcon,
+  InboxIcon,
+  LayersIcon,
+  MenuIcon,
+  MonitorIcon,
+  MoonIcon,
+  NetworkIcon,
+  PanelLeftIcon,
+  SettingsIcon,
+  SparklesIcon,
+  SunIcon,
+  XIcon,
+} from "./Icons";
 import { LivePanel } from "./LivePanel";
-
-/* The dashboard's shell (4a spec sections 2 and 6, dashboard v2 plan "The rail"): the rail of eight sections (it folds
-   to icons), the phone tabs with More, the account menu with the theme switch, the email banner, Nori's rail seat and
-   the live panel. */
 
 export type Panel = { kind: "job"; entry: ShortlistEntry } | { kind: "apps"; ids: string[]; index: number };
 type PanelApi = {
@@ -18,11 +32,10 @@ type PanelApi = {
   open: (p: Panel) => void;
   close: () => void;
   opener: React.RefObject<HTMLElement | null>;
-  /** Today tells the shell when something waits on you, for the dot on Today. */
   setNeedsYou: (v: boolean) => void;
-  /** The account's email is not confirmed yet, so Nori can prepare applications but not send them. */
   unverified: boolean;
 };
+
 const PanelContext = createContext<PanelApi | null>(null);
 export const usePanel = () => {
   const p = useContext(PanelContext);
@@ -30,142 +43,165 @@ export const usePanel = () => {
   return p;
 };
 
-// Icons are Lucide's (ISC licence) line drawings on its 24 px grid, drawn at 20 px.
-const SECTIONS = [
-  { href: "/overview", label: "Overview", icon: "M4 3h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zM15 3h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zM15 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1zM4 14h5a1 1 0 0 1 1 1v5a1 1 0 0 1-1 1h-5a1 1 0 0 1-1-1v-5a1 1 0 0 1 1-1z" },
-  { href: "/jobs", label: "Jobs", icon: "M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16M4 6h16a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2z" },
-  { href: "/applications", label: "Applications", icon: "M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2zM14 2v5a1 1 0 0 0 1 1h5M10 9H8M16 13H8M16 17H8" },
-  { href: "/tracker", label: "Tracker", icon: "M3 3v16a2 2 0 0 0 2 2h16M18 17V9M13 17V5M8 17v-3" },
-  { href: "/inbox", label: "Inbox", icon: "m22 7-8.991 5.727a2 2 0 0 1-2.009 0L2 7M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z" },
-  { href: "/nori", label: "Nori", icon: "M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594zM20 2v4M22 4h-4M2 20a2 2 0 1 0 4 0a2 2 0 1 0 -4 0z" },
-  { href: "/graph", label: "Career graph", icon: "M15 5a3 3 0 1 0 6 0a3 3 0 1 0 -6 0zM3 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0zM15 19a3 3 0 1 0 6 0a3 3 0 1 0 -6 0zM8.59 13.51l6.83 3.98M15.41 6.51l-6.82 3.98" },
-  { href: "/settings", label: "Settings", icon: "M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915M9 12a3 3 0 1 0 6 0a3 3 0 1 0 -6 0z" },
-] as const;
-/** Phones show four sections as tabs; the rest are under More. */
-const TABS: string[] = ["/overview", "/jobs", "/applications", "/nori"];
-const MORE = SECTIONS.filter((s) => !TABS.includes(s.href));
-const MORE_ICON = "M5.4 12h.01M12 12h.01M18.6 12h.01";
 const RAIL_KEY = "norinote-rail";
 
-/** The "needs you" dot on Overview; it has words for screen readers. */
-const NeedsDot = ({ className = "" }: { className?: string }) => (
-  <span className={`size-2 rounded-full bg-warning ${className}`}>
-    <span className="sr-only">, needs you</span>
-  </span>
-);
+type NavItem = {
+  href: string;
+  label: string;
+  Icon: typeof HomeIcon;
+};
 
-const Icon = ({ d, dots = false }: { d: string; dots?: boolean }) => (
-  <svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" className="flex-none">
-    <path d={d} fill="none" stroke="currentColor" strokeWidth={dots ? 3.8 : 1.9} strokeLinecap="round" strokeLinejoin="round" />
-  </svg>
-);
+const WORKSPACE_NAV: NavItem[] = [
+  { href: "/overview", label: "Home", Icon: HomeIcon },
+  { href: "/jobs", label: "Jobs", Icon: BriefcaseIcon },
+  { href: "/nori", label: "Auto-Apply", Icon: SparklesIcon },
+  { href: "/applications", label: "Applications", Icon: LayersIcon },
+  { href: "/tracker", label: "Analytics", Icon: ChartIcon },
+  { href: "/inbox", label: "Private Inbox", Icon: InboxIcon },
+];
 
-/** Phones: More opens the sections that aren't tabs, above the tab bar. */
-function MoreMenu({ path, intent }: { path: string; intent: (href: string) => object }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const button = useRef<HTMLButtonElement>(null);
-  const current = MORE.some((s) => path === s.href || path.startsWith(`${s.href}/`));
-  // Closes on a new page, Escape (focus back on More) or a tap outside.
-  const [shownFor, setShownFor] = useState(path);
-  if (shownFor !== path) {
-    setShownFor(path);
-    setOpen(false);
-  }
-  useEffect(() => {
-    if (!open) return;
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      setOpen(false);
-      button.current?.focus();
-    };
-    const tap = (e: PointerEvent) => {
-      if (!box.current?.contains(e.target as Node)) setOpen(false);
-    };
-    addEventListener("keydown", key);
-    addEventListener("pointerdown", tap);
-    return () => {
-      removeEventListener("keydown", key);
-      removeEventListener("pointerdown", tap);
-    };
-  }, [open]);
-  return (
-    <div ref={box} className="relative flex">
+const IDENTITY_NAV: NavItem[] = [
+  { href: "/graph", label: "Career Graph", Icon: NetworkIcon },
+  { href: "/resume", label: "Resume & Answers", Icon: FileTextIcon },
+  { href: "/settings", label: "Settings", Icon: SettingsIcon },
+];
+
+function ThemeToggle({ compact }: { compact: boolean }) {
+  const theme = useTheme();
+  const options = [
+    { id: "light" as const, label: "Light", Icon: SunIcon },
+    { id: "system" as const, label: "System", Icon: MonitorIcon },
+    { id: "dark" as const, label: "Dark", Icon: MoonIcon },
+  ];
+
+  if (compact) {
+    const next = theme === "light" ? "dark" : theme === "dark" ? "system" : "light";
+    const Current = theme === "dark" ? MoonIcon : theme === "light" ? SunIcon : MonitorIcon;
+    return (
       <button
-        ref={button}
         type="button"
-        aria-expanded={open}
-        aria-controls="more-sections"
-        aria-current={current ? "page" : undefined}
-        onClick={() => setOpen((o) => !o)}
-        className={`flex w-full flex-col items-center justify-center gap-0.5 text-[0.75rem] ${current ? "font-semibold text-ink" : "font-medium text-ink-2"}`}
+        onClick={() => setTheme(next)}
+        title={`Theme: ${theme} (click to switch)`}
+        aria-label={`Theme: ${theme}`}
+        className="mx-auto grid size-8 place-items-center rounded-[7px] text-ink-2 transition-colors hover:bg-tint hover:text-ink"
       >
-        <Icon d={MORE_ICON} dots />
-        More
+        <Current size={15} />
       </button>
-      {open && (
-        <ul id="more-sections" aria-label="More sections" className="absolute right-2 bottom-[calc(100%+8px)] flex w-56 flex-col gap-0.5 rounded-card border-[1.5px] border-line bg-surface p-1.5 shadow-e2">
-          {MORE.map((s) => {
-            const on = path === s.href || path.startsWith(`${s.href}/`);
-            return (
-              <li key={s.href}>
-                <Link href={s.href} {...intent(s.href)} aria-current={on ? "page" : undefined} className={`flex min-h-11 items-center gap-3 rounded-row px-3 text-[0.9375rem] text-ink no-underline hover:bg-tint ${on ? "bg-tint font-semibold" : "font-medium"}`}>
-                  <Icon d={s.icon} />
-                  {s.label}
-                </Link>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+    );
+  }
+
+  return (
+    <div
+      role="group"
+      aria-label="Theme"
+      className="grid grid-cols-3 gap-0.5 rounded-[8px] border border-line bg-bg p-0.5"
+    >
+      {options.map(({ id, label, Icon }) => {
+        const active = theme === id;
+        return (
+          <button
+            key={id}
+            type="button"
+            onClick={() => setTheme(id)}
+            aria-pressed={active}
+            title={label}
+            className={`flex h-7 items-center justify-center gap-1 rounded-[6px] text-[12px] font-medium transition-colors ${
+              active ? "bg-surface text-ink shadow-[0_1px_2px_rgb(0_0_0/0.06)]" : "text-ink-2 hover:text-ink"
+            }`}
+          >
+            <Icon size={13} />
+            <span>{label}</span>
+          </button>
+        );
+      })}
     </div>
   );
 }
 
-function AccountMenu({ name, onSignOut, compact = false }: { name: string; onSignOut: () => void; compact?: boolean }) {
-  const theme = useTheme();
-  // Two menus are on the page (rail and top bar): each needs its own radio group, or one always shows nothing chosen.
-  const group = useId();
-  return (
-    <details className="group relative">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-row px-2 text-[0.9375rem] font-semibold text-ink hover:bg-tint [&::-webkit-details-marker]:hidden">
-        {/* The folded rail shows the first letter; the name stays for screen readers. */}
-        {compact ? (
-          <span className="mx-auto grid size-9 place-items-center rounded-full bg-accent text-on-accent">
-            <span aria-hidden="true">{(name.trim()[0] ?? "?").toUpperCase()}</span>
-            <span className="sr-only">{name || "Your account"}</span>
-          </span>
-        ) : (
-          <>
-            <span className="truncate">{name || "Your account"}</span>
-            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" className="flex-none transition-transform group-open:rotate-180">
-              <path d="M2.5 7.5L6 4l3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
-            </svg>
-          </>
-        )}
-      </summary>
-      {/* Opens beside the rail (desktop) or below the top bar (phones), never upward over Nori's seat. */}
-      <div className="absolute z-[75] flex w-64 flex-col gap-3 rounded-card border-[1.5px] border-line bg-surface p-3.5 shadow-e2 max-tablet:top-full max-tablet:right-0 max-tablet:mt-2 tablet:bottom-0 tablet:left-full tablet:ml-3">
+function AccountCard({
+  name,
+  email,
+  onSignOut,
+  compact,
+}: {
+  name: string;
+  email: string;
+  onSignOut: () => void;
+  compact: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
 
-        <fieldset className="flex flex-col gap-1.5">
-          <legend className="mb-1.5 text-small font-semibold text-ink">Theme</legend>
-          {(["system", "light", "dark"] as const).map((t) => (
-            <label key={t} className="flex min-h-9 cursor-pointer items-center gap-2.5 rounded-row px-1.5 text-small text-ink has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-ink">
-              <input type="radio" name={group} checked={theme === t} onChange={() => setTheme(t)} className="size-4 accent-accent" />
-              {t === "system" ? "System" : t === "light" ? "Light" : "Dark"}
-              {t === "system" && <span className="text-ink-2">· follows your device</span>}
-            </label>
-          ))}
-        </fieldset>
-        <button type="button" onClick={onSignOut} className="min-h-10 rounded-row border-t-[1.5px] border-line pt-2 text-left text-small font-semibold text-ink underline underline-offset-[3px]">
-          Sign out
-        </button>
-      </div>
-    </details>
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setOpen(false);
+    };
+    addEventListener("pointerdown", onDown);
+    addEventListener("keydown", onKey);
+    return () => {
+      removeEventListener("pointerdown", onDown);
+      removeEventListener("keydown", onKey);
+    };
+  }, [open]);
+
+  const initial = (name.trim()[0] ?? email.trim()[0] ?? "N").toUpperCase();
+
+  return (
+    <div ref={ref} className="relative">
+      <button
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-expanded={open}
+        title={compact ? name || email || "Account" : undefined}
+        className={`flex w-full items-center gap-2.5 rounded-[8px] px-2 py-1.5 text-left transition-colors hover:bg-tint ${
+          compact ? "justify-center px-0" : ""
+        }`}
+      >
+        <span className="grid size-7 flex-none place-items-center rounded-full bg-accent text-[12px] font-semibold text-on-accent">
+          {initial}
+        </span>
+        {!compact && (
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-[13px] font-medium text-ink">{name || "Your account"}</span>
+            {email && <span className="block truncate text-[12px] text-ink-2">{email}</span>}
+          </span>
+        )}
+      </button>
+
+      {open && (
+        <div className="absolute bottom-full left-0 z-[75] mb-2 w-56 rounded-[10px] border border-line bg-surface p-1.5 shadow-[0_8px_24px_rgb(0_0_0/0.14)]">
+          <div className="px-2.5 py-2">
+            <p className="truncate text-[13px] font-semibold text-ink">{name || "Your account"}</p>
+            {email && <p className="truncate font-mono text-[12px] text-ink-2">{email}</p>}
+          </div>
+          <div className="my-1 border-t border-line" />
+          <Link
+            href="/settings"
+            onClick={() => setOpen(false)}
+            className="flex items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-[13px] text-ink no-underline hover:bg-tint"
+          >
+            <SettingsIcon size={14} className="text-ink-2" />
+            Account & settings
+          </Link>
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              onSignOut();
+            }}
+            className="mt-0.5 flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-danger hover:bg-danger-tint"
+          >
+            Sign out
+          </button>
+        </div>
+      )}
+    </div>
   );
 }
-
-// ---- the shell --------------------------------------------------------------------------------------------------------
 
 export function AppShell({ children }: { children: ReactNode }) {
   const path = usePathname();
@@ -175,41 +211,66 @@ export function AppShell({ children }: { children: ReactNode }) {
   const opener = useRef<HTMLElement | null>(null);
   const [resent, setResent] = useState<string | null>(null);
   const [needsYou, setNeedsYou] = useState(false);
-  // From 1024 px the rail can fold to icons; the choice is kept on this device.
-  const [folded, setFolded] = useState(false);
+  const [collapsed, setCollapsed] = useState(false);
+  const [mobileOpen, setMobileOpen] = useState(false);
+  const [previewMode, setPreviewMode] = useState(false);
+
   useEffect(() => {
+    setPreviewMode(isDevPreview());
     try {
-      // Read after the first paint (the server can't know it), so the rail may fold a moment after loading.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      if (localStorage.getItem(RAIL_KEY) === "icons") setFolded(true);
+      if (localStorage.getItem(RAIL_KEY) === "icons") setCollapsed(true);
     } catch {
-      // Storage blocked: the rail starts open.
+      // ignore
     }
   }, []);
-  // Nori chooses its seat when its sprites are ready, which can be before the page is shown (the sign-in check), or the
-  // rail can fold: either way, ask it to look for its seat again once the page is on screen.
+
+  // Keyboard shortcut "[" to collapse/expand sidebar (Linear convention)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "[" || e.metaKey || e.ctrlKey || e.altKey) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (e.target as HTMLElement | null)?.isContentEditable) return;
+      e.preventDefault();
+      setCollapsed((prev) => {
+        const next = !prev;
+        try {
+          localStorage.setItem(RAIL_KEY, next ? "icons" : "open");
+        } catch {
+          // ignore
+        }
+        return next;
+      });
+    };
+    addEventListener("keydown", onKey);
+    return () => removeEventListener("keydown", onKey);
+  }, []);
+
+  // Close mobile drawer on route change
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [path]);
+
   useEffect(() => {
     if (gate === "in") dispatchEvent(new Event("norinote:seats"));
-  }, [gate, folded]);
-  const fold = () => {
-    const next = !folded;
-    setFolded(next);
+  }, [gate, collapsed]);
+
+  const toggleCollapse = () => {
+    const next = !collapsed;
+    setCollapsed(next);
     try {
       localStorage.setItem(RAIL_KEY, next ? "icons" : "open");
     } catch {
-      // Storage blocked: it folds for this visit only.
+      // ignore
     }
   };
 
-  // Signed in and onboarded, or off to sign-in or onboarding (4a spec section 9).
   useEffect(() => {
     let live = true;
     void api.session().then(async (r) => {
       if (!live) return;
       if (!r.ok) {
-        // With the query, so a Telegram link (/jobs?job=…) still opens its job after signing in.
         if (r.status === 401) router.replace(`/signin?next=${encodeURIComponent(path + location.search)}`);
-        else setGate("in"); // offline: Today shows its own error state
+        else setGate("in");
         return;
       }
       const step = await api.onboardingStep();
@@ -220,18 +281,33 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => {
       live = false;
     };
-    // Checked once per visit to the dashboard.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const me = usePolling(gate === "in" ? "me" : null, api.me, 300_000);
-  // v2 drops the rail's "Sent today" meter: the daily cap lives in Nori's setup (dashboard v2 plan, section 6).
   const shortlist = usePolling(gate === "in" ? "shortlist-count" : null, api.shortlist, 30_000);
+  const status = usePolling(gate === "in" ? "agent-status" : null, api.agentStatus, 30_000);
+  const noriSettings = usePolling(gate === "in" ? "nori-settings-shell" : null, api.noriSettings, 60_000);
+  const needs = usePolling(gate === "in" ? "needs-you-shell" : null, api.needsYou, 30_000);
+  const inbox = usePolling(gate === "in" ? "inbox-shell" : null, api.inbox, 60_000);
+
   const name = me.data?.profile.fullName ?? me.data?.user.name ?? "";
+  const email = me.data?.user.email ?? "";
   const unverified = !!me.data && !me.data.user.emailVerifiedAt;
-  const today = shortlist.data?.filter((e) => e.status === "new").length ?? null;
+  const matchCount = shortlist.data?.filter((e) => e.status === "new").length ?? null;
+  const needsCount = needs.data?.items.length ?? 0;
+  const replyCount =
+    inbox.data?.filter((m) => m.kind === "interview" || m.kind === "recruiter_reply" || m.kind === "offer").length ?? 0;
+  const usedToday = status.data?.usedToday ?? 0;
+  const dailyCap = status.data?.dailyCap ?? 20;
+  const paused = noriSettings.data?.settings.paused ?? false;
 
   async function signOut() {
+    if (previewMode) {
+      setDevPreview(false);
+      router.push("/");
+      return;
+    }
     await api.logout();
     router.push("/");
   }
@@ -251,109 +327,283 @@ export function AppShell({ children }: { children: ReactNode }) {
     },
   };
 
-  const count = (href: string) => (href === "/overview" && today !== null ? today : null);
-  // The sections' pages load when you point at or focus their link, not all at once: prefetching every section on
-  // every page put each one's code (You's is about 35 KB) into the first screen's budget (4c spec section 11).
-  const intent = (href: string) => ({ prefetch: false, onMouseEnter: () => router.prefetch(href), onFocus: () => router.prefetch(href), onTouchStart: () => router.prefetch(href) });
+  const intent = (href: string) => ({
+    prefetch: false,
+    onMouseEnter: () => router.prefetch(href),
+    onFocus: () => router.prefetch(href),
+  });
+
+  const badgeFor = (href: string): { value: number; alert?: boolean } | null => {
+    if (href === "/jobs" && matchCount !== null && matchCount > 0) return { value: matchCount };
+    if (href === "/nori" && (needsCount > 0 || needsYou)) return { value: Math.max(1, needsCount), alert: true };
+    if (href === "/inbox" && replyCount > 0) return { value: replyCount };
+    return null;
+  };
+
+  const renderNavSection = (title: string, items: NavItem[], isCompact: boolean) => (
+    <div className="flex flex-col gap-0.5">
+      {!isCompact ? (
+        <p className="px-2.5 pt-2 pb-1 text-[12px] font-semibold tracking-[0.06em] text-ink-2/80 uppercase">
+          {title}
+        </p>
+      ) : (
+        <div className="mx-2 my-1.5 border-t border-line" />
+      )}
+      {items.map(({ href, label, Icon }) => {
+        const active = path === href || path.startsWith(`${href}/`);
+        const badge = badgeFor(href);
+        return (
+          <Link
+            key={href}
+            href={href}
+            {...intent(href)}
+            aria-current={active ? "page" : undefined}
+            title={isCompact ? label : undefined}
+            className={`group relative flex h-8 items-center gap-2.5 rounded-[7px] px-2.5 text-[13px] no-underline transition-colors ${
+              isCompact ? "justify-center px-0" : ""
+            } ${
+              active
+                ? "bg-tint font-medium text-ink"
+                : "font-normal text-ink-2 hover:bg-tint/70 hover:text-ink"
+            }`}
+          >
+            <Icon size={15} className={active ? "text-ink" : "text-ink-2 group-hover:text-ink"} />
+            {!isCompact && <span className="truncate">{label}</span>}
+            {badge && (
+              <span
+                className={`font-mono text-[12px] tabular-nums ${
+                  isCompact
+                    ? "absolute top-1 right-1 size-2 rounded-full p-0 text-[0px]"
+                    : "ml-auto rounded-full px-1.5 py-0.5 leading-none"
+                } ${
+                  badge.alert
+                    ? isCompact
+                      ? "bg-needs"
+                      : "bg-peach-tint font-semibold text-needs"
+                    : isCompact
+                      ? "bg-accent"
+                      : active
+                        ? "bg-surface text-ink"
+                        : "text-ink-2"
+                }`}
+              >
+                {badge.value}
+              </span>
+            )}
+          </Link>
+        );
+      })}
+    </div>
+  );
+
+  const renderSidebarContent = (isCompact: boolean, isMobileDrawer = false) => (
+    <div className="flex h-full flex-col gap-2">
+      {/* Brand header + collapse button */}
+      <div className={`flex h-11 items-center ${isCompact ? "justify-center" : "justify-between px-1.5"}`}>
+        {!isCompact && (
+          <Link href="/overview" className="flex items-center gap-2 no-underline" aria-label="Norinote Home">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img src="/icon-32.png" alt="" width={22} height={22} className="size-[22px] rounded-[6px]" />
+            <span className="text-[14px] font-semibold tracking-[-0.02em] text-ink">Norinote</span>
+            <span className="rounded-[4px] border border-line bg-surface px-1.5 py-0.5 font-mono text-[12px] font-medium text-ink-2">
+              BETA
+            </span>
+          </Link>
+        )}
+        {isMobileDrawer ? (
+          <button
+            type="button"
+            onClick={() => setMobileOpen(false)}
+            aria-label="Close navigation"
+            className="grid size-7 place-items-center rounded-[6px] text-ink-2 hover:bg-tint hover:text-ink"
+          >
+            <XIcon size={16} />
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={toggleCollapse}
+            aria-pressed={collapsed}
+            title={collapsed ? "Expand sidebar ([)" : "Collapse sidebar ([)"}
+            aria-label={collapsed ? "Expand sidebar" : "Collapse sidebar"}
+            className="grid size-7 flex-none place-items-center rounded-[6px] text-ink-2 transition-colors hover:bg-tint hover:text-ink"
+          >
+            <PanelLeftIcon size={15} />
+          </button>
+        )}
+      </div>
+
+      {/* Primary grouped navigation */}
+      <div className="flex flex-1 flex-col gap-2 overflow-y-auto pr-0.5">
+        {renderNavSection("Workspace", WORKSPACE_NAV, isCompact)}
+        {renderNavSection("Identity", IDENTITY_NAV, isCompact)}
+      </div>
+
+      {/* Bottom Autopilot Status + Theme + Account */}
+      <div className="mt-auto flex flex-col gap-2 border-t border-line pt-2.5">
+        {/* Autopilot daily cap widget */}
+        <Link
+          href="/nori"
+          title={`Autopilot ${paused ? "paused" : "live"} · ${usedToday}/${dailyCap} sent today`}
+          className={`flex flex-col gap-1.5 rounded-[8px] border border-line bg-surface no-underline transition-colors hover:border-line-strong ${
+            isCompact ? "items-center p-2" : "px-2.5 py-2"
+          }`}
+        >
+          <div className="flex w-full items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5">
+              <span
+                className={`size-2 rounded-full ${
+                  paused ? "bg-warning" : "bg-accent"
+                }`}
+              />
+              {!isCompact && (
+                <span className="text-[12px] font-medium text-ink">
+                  {paused ? "Autopilot paused" : "Autopilot live"}
+                </span>
+              )}
+            </span>
+            {!isCompact && (
+              <span className="font-mono text-[12px] text-ink-2 tabular-nums">
+                {usedToday}/{dailyCap}
+              </span>
+            )}
+          </div>
+          {!isCompact && (
+            <div className="h-1 w-full overflow-hidden rounded-full bg-tint">
+              <div
+                className="h-full rounded-full bg-accent transition-all"
+                style={{ width: `${Math.min(100, Math.round((usedToday / Math.max(1, dailyCap)) * 100))}%` }}
+              />
+            </div>
+          )}
+        </Link>
+
+        <ThemeToggle compact={isCompact} />
+
+        <AccountCard name={name} email={email} onSignOut={signOut} compact={isCompact} />
+
+        {previewMode && !isCompact && (
+          <div className="flex items-center justify-between rounded-[6px] bg-accent-tint px-2 py-1 text-[12px] text-accent">
+            <span className="font-medium">Local preview</span>
+            <button
+              type="button"
+              onClick={() => {
+                setDevPreview(false);
+                window.location.href = path;
+              }}
+              className="underline underline-offset-2"
+            >
+              Live API
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  const sidebarWidth = collapsed ? "60px" : "236px";
+  const gridTemplate = panel ? `${sidebarWidth} minmax(0,1fr) 420px` : `${sidebarWidth} minmax(0,1fr)`;
 
   return (
     <PanelContext.Provider value={ctx}>
-      <div data-rail={folded ? "icons" : "open"} className={`app-theme min-h-svh bg-bg text-ink tablet:grid tablet:grid-cols-[72px_minmax(0,1fr)] ${folded ? (panel ? "laptop:grid-cols-[72px_minmax(0,1fr)_420px]" : "") : panel ? "laptop:grid-cols-[248px_minmax(0,1fr)_420px]" : "laptop:grid-cols-[248px_minmax(0,1fr)]"}`}>
-        {/* Rail (768+): icons only up to 1024 (or folded), then labels, counts, Nori's seat and the account. */}
-        <nav aria-label="Dashboard" className={`sticky top-0 z-[30] flex h-svh flex-col gap-1.5 border-r-[1.5px] border-line bg-surface-2 px-3 py-5 max-tablet:hidden ${folded ? "" : "laptop:px-4"}`}>
-          <div className={`mb-4 flex items-center justify-between gap-1 ${folded ? "flex-col" : ""}`}>
-            <Link href="/overview" className="flex min-h-11 items-center gap-2 px-2 no-underline" aria-label="Norinote, Overview">
-              {/* eslint-disable-next-line @next/next/no-img-element -- a 32 px static icon; next/image adds nothing here */}
-              <img src="/icon-32.png" alt="" width={28} height={28} className="size-7" />
-              <span className={`text-[1.0625rem] font-bold text-ink ${folded ? "sr-only" : "max-laptop:sr-only"}`}>Norinote</span>
-            </Link>
-            <button type="button" onClick={fold} aria-pressed={folded} aria-label="Fold the menu to icons" className="grid size-9 flex-none place-items-center rounded-[10px] border-[1.5px] border-line bg-surface text-ink hover:bg-tint max-laptop:hidden">
-              <svg width="15" height="15" viewBox="0 0 16 16" aria-hidden="true">
-                <path d={folded ? "M4 3l5 5-5 5M8 3l5 5-5 5" : "M12 3L7 8l5 5M8 3L3 8l5 5"} fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </button>
-          </div>
-          {SECTIONS.map((s) => {
-            const current = path === s.href || path.startsWith(`${s.href}/`);
-            const n = count(s.href);
-            return (
-              <Link
-                key={s.href}
-                href={s.href}
-                {...intent(s.href)}
-                aria-current={current ? "page" : undefined}
-                title={folded ? s.label : undefined}
-                className={`group relative flex min-h-11 items-center gap-3 rounded-row px-3 text-[0.9375rem] text-ink no-underline hover:bg-tint ${folded ? "justify-center" : "max-laptop:justify-center"} ${current ? "bg-tint font-semibold" : "font-medium"}`}
-              >
-                <Icon d={s.icon} />
-                <span className={folded ? "sr-only" : "max-laptop:sr-only"}>{s.label}</span>
-                {s.href === "/overview" && needsYou && <NeedsDot className={folded ? "absolute top-2 left-2" : "max-laptop:absolute max-laptop:top-2 max-laptop:left-2"} />}
-                {n !== null && <span className={`text-label font-medium text-ink-2 tabular-nums ${folded ? "absolute top-1 right-1" : "ml-auto max-laptop:absolute max-laptop:top-1 max-laptop:right-1 max-laptop:ml-0"}`}>{n}</span>}
-              </Link>
-            );
-          })}
+      <div
+        data-rail={collapsed ? "icons" : "open"}
+        className="app-theme min-h-svh w-full bg-bg text-ink"
+      >
+        <style>{`
+          @media (min-width: 768px) {
+            .norinote-shell-grid {
+              display: grid;
+              grid-template-columns: ${gridTemplate};
+              transition: grid-template-columns 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
+            }
+          }
+        `}</style>
+        <div className="norinote-shell-grid min-h-svh w-full">
+          {/* Desktop / Tablet Collapsible Sidebar (NO top bar!) */}
+          <aside
+            aria-label="Workspace navigation"
+            className="sticky top-0 z-[30] hidden h-svh border-r border-line bg-surface-2 px-2.5 py-2.5 tablet:block"
+          >
+            {renderSidebarContent(collapsed)}
+          </aside>
 
-          <div className="relative mt-auto flex flex-col gap-1 max-laptop:hidden">
-            {/* Nori's seat at the rail's foot (4a spec section 10). */}
-            <div className={`relative h-[120px] ${folded ? "hidden" : ""}`}>
-              <div data-nori-seat="rail" className="absolute bottom-1 left-16 size-px" />
-            </div>
-            <AccountMenu name={name} onSignOut={signOut} compact={folded} />
-          </div>
-        </nav>
-
-        {/* Phones: a top bar and bottom tabs. */}
-        <header className="sticky top-0 z-[20] flex h-14 items-center justify-between border-b-[1.5px] border-line bg-bg px-4 tablet:hidden">
-          <Link href="/overview" className="flex min-h-11 items-center gap-2 no-underline" aria-label="Norinote, Overview">
-            {/* eslint-disable-next-line @next/next/no-img-element -- a 32 px static icon; next/image adds nothing here */}
-            <img src="/icon-32.png" alt="" width={26} height={26} className="size-[26px]" />
-            <span className="text-base font-bold text-ink">Norinote</span>
-          </Link>
-          <AccountMenu name={name} onSignOut={signOut} />
-        </header>
-
-        <div className="min-w-0">
-          {unverified && gate === "in" && (
-            <div role="status" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b-[1.5px] border-line bg-tint px-4 py-2 text-small text-ink tablet:px-8 laptop:px-10">
-              <span>
-                <b>Confirm your email</b> so Nori can send applications. We sent a link to {me.data?.user.email}.
-              </span>
+          {/* Mobile Compact Header + Slide-Over Collapsible Drawer */}
+          <div className="sticky top-0 z-[30] flex h-12 items-center justify-between border-b border-line bg-surface-2 px-3 tablet:hidden">
+            <div className="flex items-center gap-2">
               <button
                 type="button"
-                className="min-h-10 font-semibold underline underline-offset-[3px]"
-                onClick={async () => {
-                  const r = await api.resendVerification();
-                  setResent(r.ok ? "Sent. Check your inbox." : r.error);
-                }}
+                onClick={() => setMobileOpen(true)}
+                aria-label="Open navigation menu"
+                className="grid size-8 place-items-center rounded-[7px] text-ink hover:bg-tint"
               >
-                {resent ?? "Send it again"}
+                <MenuIcon size={18} />
               </button>
+              <Link href="/overview" className="flex items-center gap-2 no-underline">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src="/icon-32.png" alt="" width={20} height={20} className="size-5 rounded-[5px]" />
+                <span className="text-[14px] font-semibold tracking-[-0.02em] text-ink">Norinote</span>
+              </Link>
+            </div>
+            <Link
+              href="/nori"
+              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 font-mono text-[12px] font-medium text-ink no-underline"
+            >
+              <span className={`size-1.5 rounded-full ${paused ? "bg-warning" : "bg-accent"}`} />
+              {usedToday}/{dailyCap}
+            </Link>
+          </div>
+
+          {mobileOpen && (
+            <div className="fixed inset-0 z-[70] flex tablet:hidden">
+              <div
+                className="fixed inset-0 bg-ink/30 backdrop-blur-[1px]"
+                onClick={() => setMobileOpen(false)}
+                aria-hidden="true"
+              />
+              <aside
+                aria-label="Mobile navigation"
+                className="relative z-[71] flex h-full w-[264px] max-w-[82vw] flex-col border-r border-line bg-surface-2 px-3 py-3 shadow-e2"
+              >
+                {renderSidebarContent(false, true)}
+              </aside>
             </div>
           )}
-          {gate === "in" ? children : <p className="p-8 text-ink-2">Opening your dashboard…</p>}
-        </div>
 
-        {panel && <LivePanel />}
-
-        <nav aria-label="Dashboard" className="fixed inset-x-0 bottom-0 z-[20] grid h-16 grid-cols-5 border-t-[1.5px] border-line bg-surface-2 pb-[env(safe-area-inset-bottom)] tablet:hidden">
-          {SECTIONS.filter((s) => TABS.includes(s.href)).map((s) => {
-            const current = path === s.href || path.startsWith(`${s.href}/`);
-            return (
-              <Link
-                key={s.href}
-                href={s.href}
-                {...intent(s.href)}
-                aria-current={current ? "page" : undefined}
-                className={`relative flex flex-col items-center justify-center gap-0.5 text-[0.75rem] no-underline ${current ? "font-semibold text-ink" : "font-medium text-ink-2"}`}
+          {/* Main Workspace Area */}
+          <div className="flex min-h-svh min-w-0 flex-col bg-bg">
+            {unverified && gate === "in" && (
+              <div
+                role="status"
+                className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-warning-tint px-4 py-2 text-[13px] text-ink tablet:px-6"
               >
-                <Icon d={s.icon} />
-                {s.label}
-                {s.href === "/overview" && needsYou && <NeedsDot className="absolute top-2.5 right-[30%]" />}
-              </Link>
-            );
-          })}
-          <MoreMenu path={path} intent={intent} />
-        </nav>
+                <span>
+                  <strong className="font-semibold">Confirm your email</strong> so Nori can send applications. Link sent to{" "}
+                  <span className="font-mono">{me.data?.user.email}</span>.
+                </span>
+                <button
+                  type="button"
+                  className="font-semibold text-accent underline underline-offset-2"
+                  onClick={async () => {
+                    const r = await api.resendVerification();
+                    setResent(r.ok ? "Sent. Check your inbox." : r.error);
+                  }}
+                >
+                  {resent ?? "Resend email"}
+                </button>
+              </div>
+            )}
+            {gate === "in" ? (
+              children
+            ) : (
+              <div className="flex flex-1 items-center justify-center p-8 text-[13px] text-ink-2">
+                Opening workspace…
+              </div>
+            )}
+          </div>
+
+          {panel && <LivePanel />}
+        </div>
       </div>
     </PanelContext.Provider>
   );

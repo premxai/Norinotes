@@ -1,3 +1,5 @@
+import { handleDevPreview, isDevPreview } from "./dev-preview";
+
 /**
  * The `apps/api` calls the app makes (auth spec section 9, onboarding spec section 8). The browser talks to the API
  * directly, with its session cookie (httpOnly, set by the API), so the API's WEB_URL must be this app's origin.
@@ -44,6 +46,8 @@ export type Profile = {
   salaryExpectation: { amount: number; currency?: string; period?: string } | null;
   earliestStartDate: string | null;
   noticePeriodWeeks: number | null;
+  yearsExperience?: number | null;
+  seniority?: "intern" | "entry" | "mid" | "senior" | "staff" | "manager" | null;
   eeo: Record<string, string>;
   securityClearance: string | null;
   over18: boolean | null;
@@ -123,7 +127,7 @@ export type Requirements = {
 /** A row of GET /api/jobs: the job, the person's fit (null when it hasn't been scored for them) and their application. */
 export type JobListItem = { job: Job; match: Match | null; applicationStatus: AppStatus | null; saved?: boolean; locations?: number; locationNames?: string[] };
 /** `saved`: the person's saved jobs, newest saved first, whatever their age. `location`: the place contains it. */
-export type JobsQuery = { view: "best" | "new" | "saved"; q?: string; maxAgeHours?: number; clearance?: "hide" | "show"; location?: string; remote?: boolean; lanes?: boolean; limit?: number };
+export type JobsQuery = { view: "best" | "new" | "saved"; sort?: "best" | "new"; q?: string; minScore?: number; maxAgeHours?: number; clearance?: "hide" | "show"; location?: string; remote?: boolean; lanes?: boolean; limit?: number };
 
 /** One row of today's shortlist (`GET /api/shortlist`). */
 export type ShortlistEntry = {
@@ -304,16 +308,157 @@ export type NoriAction = { kind: string; summary: string; undoId: string | null 
 export type NoriMessage = { id: string; role: "user" | "nori"; text: string; actions: NoriAction[]; createdAt: string };
 export type NoriSchedule = { enabled: boolean; days: string[]; time: string; timezone: string; paused: boolean; lastRunOn: string | null; nextRunOn: string | null };
 
+export type OpsServiceStatus = "operational" | "degraded" | "down" | "off";
+export type OpsService = {
+  id: string;
+  name: string;
+  category: "core" | "ai" | "messaging" | "storage" | "data";
+  status: OpsServiceStatus;
+  latencyMs: number | null;
+  detail: string;
+};
+export type OpsOverview = {
+  generatedAt: string;
+  windowDays: number;
+  services: OpsService[];
+  users: { total: number; verified: number; verifiedPct: number; onboarded: number; new24h: number; new7d: number; active7d: number; telegramLinked: number };
+  onboarding: {
+    steps: Array<{ step: string; label: string; reached: number; currentHere: number; pctOfTotal: number }>;
+  };
+  outcomes: {
+    submittedTotal: number;
+    confirmedTotal: number;
+    confirmationRatePct: number;
+    replies: number;
+    interviews: number;
+    rejections: number;
+    offers: number;
+    interviewRatePer100: number;
+    inboxByKind7d: Array<{ kind: string; count: number }>;
+  };
+  engagement: {
+    shortlistReviewed7d: number;
+    shortlistApplied7d: number;
+    shortlistSkipped7d: number;
+    applyRatePct: number;
+    topSkipReasons: Array<{ reason: string; count: number }>;
+    bookmarks7d: number;
+    chatMessages7d: number;
+    chatUndos7d: number;
+    chatUndoRatePct: number;
+    tailoredResumes7d: number;
+    graphSources: { done: number; failed: number; pending: number };
+  };
+  applications: {
+    total: number;
+    last24h: number;
+    fillSuccessRate7d: number | null;
+    statusCounts: Record<string, number>;
+    byAts: Array<{ ats: string; total: number; submitted: number; failed: number; needsUser: number; successRate: number | null }>;
+  };
+  applyHealth: {
+    p50DurationSec: number | null;
+    p95DurationSec: number | null;
+    stuckCount: number;
+    activeLocks: number;
+    stuckRuns: Array<{ id: string; status: string; atsType: string; companyName: string; jobTitle: string; stuckMinutes: number }>;
+    pauseReasons7d: Array<{ reason: string; count: number }>;
+  };
+  inventory: {
+    openUsJobs: number;
+    newJobs24h: number;
+    activeCompanies: number;
+    failingCompanies: number;
+    missingDescPct7d: number;
+    specsTotal1h: number;
+    specsRuleBased1h: number;
+    inboundMessages24h: number;
+    lastInboundAt: string | null;
+    topFailingBoards: Array<{ name: string; atsType: string; errorStreak: number; lastError: string }>;
+  };
+  telegramOutbox: {
+    sent7d: number;
+    pending: number;
+    failed7d: number;
+    skipped7d: number;
+    deliveryRatePct: number | null;
+    recentFailures: Array<{ id: string; kind: string; error: string; attempts: number; createdAt: string }>;
+  };
+  ai: {
+    configured: boolean;
+    tokens24h: number;
+    tokens7d: number;
+    promptTokens7d: number;
+    completionTokens7d: number;
+    cachedTokens7d: number;
+    cacheHitRatePct: number;
+    calls7d: number;
+    usd24h: number;
+    usd7d: number;
+    projectedMonthlyUsd: number;
+    costPerSubmittedApp: number | null;
+    byModel: Array<{
+      model: string;
+      calls: number;
+      promptTokens: number;
+      completionTokens: number;
+      cachedTokens: number;
+      tokens: number;
+      usd: number;
+    }>;
+    dailyBreakdown: Array<{
+      date: string;
+      calls: number;
+      promptTokens: number;
+      completionTokens: number;
+      cachedTokens: number;
+      tokens: number;
+      usd: number;
+      models: Array<{
+        model: string;
+        calls: number;
+        promptTokens: number;
+        completionTokens: number;
+        cachedTokens: number;
+        tokens: number;
+        usd: number;
+      }>;
+    }>;
+  };
+  dailySeries: Array<{ date: string; submitted: number; failed: number; needsUser: number; signups: number; tokens: number; usd: number }>;
+  recentErrors: Array<{ id: string; atsType: string; companyName: string; jobTitle: string; error: string; updatedAt: string }>;
+  apiTelemetry: {
+    uptimeSec: number;
+    requests1h: number;
+    status2xx: number;
+    status4xx: number;
+    status429: number;
+    status5xx: number;
+    errorRate5xxPct: number;
+    p50Ms: number;
+    p95Ms: number;
+    p99Ms: number;
+    topRoutes: Array<{ route: string; requests: number; errors5xx: number; rate429: number; p50Ms: number; p95Ms: number }>;
+  };
+  workerFreshness: Array<{ id: string; label: string; lastAt: string | null; staleAfterMin: number; status: "fresh" | "stale" | "idle" }>;
+  security: { production: boolean; trustProxy: boolean; allowRealSubmit: boolean; opsTokenConfigured: boolean; inboundSecretConfigured: boolean; resendConfigured: boolean; telegramConfigured: boolean; s3Configured: boolean };
+};
+
 /** A failure carries the API's words (`error`) and, for some, more of them (`detail`: the daily limit's 429 names the limit). */
 export type Result<T> = { ok: true; status: number; data: T } | { ok: false; status: number; error: string; detail?: string };
 
-async function call<T>(path: string, { method, json, form }: { method?: string; json?: unknown; form?: FormData } = {}): Promise<Result<T>> {
+async function call<T>(path: string, { method, json, form, headers }: { method?: string; json?: unknown; form?: FormData; headers?: Record<string, string> } = {}): Promise<Result<T>> {
+  if (isDevPreview()) {
+    return handleDevPreview<T>(path, method ?? (json === undefined && !form ? "GET" : "POST"), json);
+  }
   let res: Response;
   try {
+    const reqHeaders: Record<string, string> = { ...(headers ?? {}) };
+    if (json !== undefined) reqHeaders["content-type"] = "application/json";
     res = await fetch(`${API_URL}/api${path}`, {
       method: method ?? (json === undefined && !form ? "GET" : "POST"),
       credentials: "include",
-      headers: json === undefined ? undefined : { "content-type": "application/json" },
+      headers: Object.keys(reqHeaders).length > 0 ? reqHeaders : undefined,
       body: form ?? (json === undefined ? undefined : JSON.stringify(json)),
     });
   } catch {
@@ -329,6 +474,12 @@ async function call<T>(path: string, { method, json, form }: { method?: string; 
 
 export const api = {
   session: () => call<{ user: User }>("/auth/session"),
+  authProviders: () => call<{ google: boolean }>("/auth/providers"),
+  googleAuthUrl: (next?: string | null) => {
+    const u = new URL(`${API_URL}/api/auth/google/start`);
+    if (next) u.searchParams.set("next", next);
+    return u.toString();
+  },
   signup: (email: string, password: string) => call<{ user: User }>("/auth/signup", { json: { email, password } }),
   login: (email: string, password: string) => call<{ user: User }>("/auth/login", { json: { email, password } }),
   forgot: (email: string) => call<{ ok: true }>("/auth/forgot-password", { json: { email } }),
@@ -363,9 +514,11 @@ export const api = {
   job: (id: string) => call<{ job: Job }>(`/jobs/${encodeURIComponent(id)}`),
   // The Jobs page: open jobs from the last 7 days (all of them, or those that fit the person's searches), one job with
   // what it asks for and the person's fit, and the counts.
-  jobs: ({ view, q, maxAgeHours, clearance, location, remote, lanes, limit }: JobsQuery) => {
+  jobs: ({ view, sort, q, minScore, maxAgeHours, clearance, location, remote, lanes, limit }: JobsQuery) => {
     const p = new URLSearchParams({ view, lanes: String(lanes ?? view === "best"), limit: String(limit ?? 100) });
+    if (sort) p.set("sort", sort);
     if (q) p.set("q", q);
+    if (minScore !== undefined && minScore > 0) p.set("minScore", String(minScore));
     if (maxAgeHours) p.set("maxAgeHours", String(maxAgeHours));
     if (clearance) p.set("clearance", clearance);
     if (location) p.set("location", location);
@@ -465,4 +618,6 @@ export const api = {
   endSession: (id: string) => call<{ ok: true }>(`/auth/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
   endOtherSessions: () => call<{ revoked: number }>("/auth/sessions/revoke-others", { json: {} }),
   deleteAccount: (confirm: string) => call<{ ok: true }>("/auth/account", { method: "DELETE", json: { confirm } }),
+  opsOverview: (days: 7 | 14 | 30 = 14, opsToken?: string) =>
+    call<OpsOverview>(`/ops/overview?days=${days}`, opsToken ? { headers: { "x-ops-token": opsToken } } : {}),
 };

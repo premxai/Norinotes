@@ -21,7 +21,7 @@ type Rec = Record<string, unknown>;
 const rec = (v: unknown): Rec => (v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : {});
 
 /** Keys of `preferences` that are not user-facing preferences. */
-const EXTRA_KEYS = ["onboarding", "inbox", "telegram", "pronouns", "remotePreference", "noticePeriodWeeks", "securityClearance", "over18", "willingToRelocate", "heardAbout", "attestations"] as const;
+const EXTRA_KEYS = ["onboarding", "inbox", "telegram", "pronouns", "remotePreference", "noticePeriodWeeks", "securityClearance", "over18", "willingToRelocate", "heardAbout", "attestations", "yearsExperience", "seniority"] as const;
 
 // ---- input ------------------------------------------------------------------------------------------------------------
 
@@ -46,6 +46,8 @@ export const ProfilePatch = z.object({
   ),
   earliestStartDate: text(100),
   noticePeriodWeeks: z.number().int().min(0).max(104).nullable().optional(),
+  yearsExperience: z.number().int().min(0).max(60).nullable().optional(),
+  seniority: z.enum(["intern", "entry", "mid", "senior", "staff", "manager"]).nullable().optional(),
   eeo: z.object({ gender: z.string().max(100), race: z.string().max(100), veteran: z.string().max(100), disability: z.string().max(100) }).partial().optional(),
   securityClearance: text(100),
   over18: z.boolean().nullable().optional(),
@@ -64,9 +66,9 @@ export const STEP_KEYS: Record<OnboardingStepId, (keyof ProfilePatch)[]> = {
   resume: [],
   contact: ["fullName", "email", "phone", "location", "city", "state", "country", "linkedin", "github", "website", "pronouns"],
   authorization: ["workAuth", "willingToRelocate", "remotePreference"],
-  screening: ["heardAbout", "salaryExpectation", "earliestStartDate", "noticePeriodWeeks", "eeo", "securityClearance", "over18"],
+  screening: ["heardAbout", "salaryExpectation", "earliestStartDate", "noticePeriodWeeks", "yearsExperience", "eeo", "securityClearance", "over18"],
   attestations: ["attestations"],
-  preferences: ["preferences", "autoApplyDailyCap"],
+  preferences: ["preferences", "autoApplyDailyCap", "seniority", "yearsExperience"],
 };
 
 // ---- stored -> web ----------------------------------------------------------------------------------------------------
@@ -121,6 +123,8 @@ export function toProfile(row: ProfileRow, accountEmail: string) {
     salaryExpectation: salary.amount === null ? null : { amount: salary.amount, currency: salary.currency ?? undefined, period: salary.period ?? undefined },
     earliestStartDate: row.startDate,
     noticePeriodWeeks: typeof prefs.noticePeriodWeeks === "number" ? prefs.noticePeriodWeeks : null,
+    yearsExperience: typeof prefs.yearsExperience === "number" ? prefs.yearsExperience : null,
+    seniority: typeof prefs.seniority === "string" ? prefs.seniority : null,
     eeo: rec(row.eeo),
     securityClearance: typeof prefs.securityClearance === "string" ? prefs.securityClearance : null,
     over18: typeof prefs.over18 === "boolean" ? prefs.over18 : null,
@@ -168,6 +172,8 @@ export function buildUpdate(current: ProfileRow, patch: ProfilePatch): ProfileUp
   if (patch.remotePreference !== undefined) setPref("remotePreference", patch.remotePreference);
   if (patch.heardAbout !== undefined) setPref("heardAbout", patch.heardAbout);
   if (patch.noticePeriodWeeks !== undefined) setPref("noticePeriodWeeks", patch.noticePeriodWeeks);
+  if (patch.yearsExperience !== undefined) setPref("yearsExperience", patch.yearsExperience);
+  if (patch.seniority !== undefined) setPref("seniority", patch.seniority);
   if (patch.securityClearance !== undefined) setPref("securityClearance", patch.securityClearance);
   if (patch.over18 !== undefined) setPref("over18", patch.over18);
   if (patch.attestations) {

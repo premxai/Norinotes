@@ -3,8 +3,9 @@
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { carried, checkEmail, checkNewPassword, noriReact } from "@/lib/auth-flow";
+import { carried, checkEmail, checkNewPassword, noriReact, oauthErrorMessage } from "@/lib/auth-flow";
 import { SwitchLink } from "./AuthFrame";
+import { GoogleButton } from "./GoogleButton";
 import { AuthHeading, Field, FormError, PasswordField, PlanChip, ResultPanel, StatusLine, SubmitButton, useDesktopAutofocus } from "./fields";
 import { useAuthForm, useQueryParam, useSignedInRedirect } from "./useAuthForm";
 
@@ -17,6 +18,7 @@ export function SignUpForm() {
   const emailRef = useRef<HTMLInputElement>(null);
   const passwordRef = useRef<HTMLInputElement>(null);
   const pro = useQueryParam("plan") === "pro" || carried.plan === "pro";
+  const oauthError = oauthErrorMessage(useQueryParam("oauth_error"));
   useDesktopAutofocus(emailRef);
   useSignedInRedirect();
 
@@ -65,6 +67,8 @@ export function SignUpForm() {
     <div className="flex flex-col gap-6 laptop:gap-8">
       <AuthHeading title="Create your account" lead="Then add your resume, and Nori builds your first shortlist." />
       {pro && <PlanChip />}
+      {oauthError && !form.failure && <FormError>{oauthError}</FormError>}
+      <GoogleButton mode="signup" />
       <form noValidate onSubmit={submit} className="flex flex-col gap-4 laptop:gap-5">
         <Field
           id="signup-email"

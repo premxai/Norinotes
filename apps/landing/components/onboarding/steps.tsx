@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { buttonClass } from "@/components/Button";
 import { Field } from "@/components/auth/fields";
-import { api, type Lane, type Profile, type StepId } from "@/lib/api";
+import { api, type Lane, type Profile, type StepId, type TelegramState, type User } from "@/lib/api";
 import { checkEmail, noriReact } from "@/lib/auth-flow";
 import { DONE_PATH, STEPS, draftOf, loadOnboarding, progressIndex, saveStep, setDraft, setNodes, useOnboarding, useStepGuard } from "@/lib/onboarding";
 import { AttestationChoices, ChipsInput, ChoiceGroup, Label, SelectField, StepFooter, StepLoading, StepShell, attestationAnswers, attestationPatch, type AttestationAnswers } from "./controls";
@@ -144,13 +144,7 @@ export function ContactStep() {
 
 // ---- 3 · Work ---------------------------------------------------------------------------------------------------------
 
-type Work = { authorized: "yes" | "no" | null; sponsorship: "yes" | "no" | null; status: string; visaType: string; relocate: "yes" | "no" | null; setup: string | null };
-const SETUPS = [
-  { value: "remote", label: "Remote" },
-  { value: "hybrid", label: "Hybrid" },
-  { value: "onsite", label: "On-site" },
-  { value: "any", label: "Any" },
-];
+type Work = { authorized: "yes" | "no" | null; sponsorship: "yes" | "no" | null; status: string; visaType: string; relocate: "yes" | "no" | null };
 
 function WorkForm({ profile }: { profile: Profile }) {
   const [v, update] = useDraft<Work>("work", () => ({
@@ -159,7 +153,6 @@ function WorkForm({ profile }: { profile: Profile }) {
     status: profile.workAuth.status ?? "",
     visaType: profile.workAuth.visaType ?? "",
     relocate: yesNo(profile.willingToRelocate),
-    setup: profile.remotePreference,
   }));
   const [errors, setErrors] = useState<{ authorized?: string | null; sponsorship?: string | null; status?: string | null }>({});
   const { busy, failure, save } = useSave();
@@ -173,7 +166,6 @@ function WorkForm({ profile }: { profile: Profile }) {
       {
         workAuth: { authorizedUS: v.authorized === "yes", needsSponsorship: v.sponsorship === "yes", status: v.status, visaType: v.status === "visa" ? clean(v.visaType) : null },
         willingToRelocate: v.relocate ? v.relocate === "yes" : null,
-        remotePreference: v.setup,
       },
       STEPS[3].path,
       () => void noriReact({ row: "nod" }),
@@ -203,7 +195,6 @@ function WorkForm({ profile }: { profile: Profile }) {
           {v.status === "visa" && <Field id="work-visa" label="Visa type" value={v.visaType} placeholder="For example H-1B or F-1 OPT" onChange={(e) => update({ visaType: e.target.value })} />}
         </div>
         <ChoiceGroup legend={<Label optional>Open to relocating?</Label>} name="work-relocate" options={YES_NO} value={v.relocate} onChange={(relocate) => update({ relocate })} />
-        <ChoiceGroup legend={<Label optional>How do you like to work?</Label>} name="work-setup" options={SETUPS} value={v.setup} onChange={(setup) => update({ setup })} />
       </div>
     </StepShell>
   );
@@ -234,6 +225,7 @@ type Questions = {
   period: string;
   start: string;
   notice: string;
+  years: string;
   clearance: string;
   over18: "yes" | "no" | null;
   heard: string;
@@ -247,6 +239,7 @@ function QuestionsForm({ profile }: { profile: Profile }) {
     period: profile.salaryExpectation?.period ?? "year",
     start: profile.earliestStartDate ?? "",
     notice: profile.noticePeriodWeeks != null ? String(profile.noticePeriodWeeks) : "",
+    years: profile.yearsExperience != null ? String(profile.yearsExperience) : "",
     clearance: profile.securityClearance ?? "None",
     over18: yesNo(profile.over18),
     heard: profile.heardAbout ?? "",
@@ -264,12 +257,14 @@ function QuestionsForm({ profile }: { profile: Profile }) {
     }
     const amount = Number(v.salary.replace(/[^\d.]/g, ""));
     const weeks = Number.parseInt(v.notice, 10);
+    const yrs = Number.parseInt(v.years, 10);
     void save(
       "screening",
       {
         salaryExpectation: v.salary.trim() && amount > 0 ? { amount, currency: "USD", period: v.period } : null,
         earliestStartDate: clean(v.start),
         noticePeriodWeeks: Number.isFinite(weeks) && weeks >= 0 ? Math.min(weeks, 104) : null,
+        yearsExperience: Number.isFinite(yrs) && yrs >= 0 ? Math.min(yrs, 60) : null,
         securityClearance: v.clearance,
         over18: v.over18 === "yes",
         heardAbout: clean(v.heard),
@@ -295,15 +290,18 @@ function QuestionsForm({ profile }: { profile: Profile }) {
             <SelectField id="questions-period" label="Per" value={v.period} onChange={(period) => update({ period })} options={[{ value: "year", label: "A year" }, { value: "month", label: "A month" }, { value: "hour", label: "An hour" }]} />
           </div>
           <div>
-            <Field id="questions-start" label={<Label optional>Earliest start</Label>} type="date" value={v.start} onChange={(e) => update({ start: e.target.value })} />
+            <Field id="questions-years" label={<Label optional>Years of experience</Label>} inputMode="numeric" placeholder="5" value={v.years} onChange={(e) => update({ years: e.target.value })} />
           </div>
           <div>
-            <Field id="questions-notice" label={<Label optional>Notice (weeks)</Label>} inputMode="numeric" value={v.notice} onChange={(e) => update({ notice: e.target.value })} />
+            <Field id="questions-notice" label={<Label optional>Notice (weeks)</Label>} inputMode="numeric" placeholder="2" value={v.notice} onChange={(e) => update({ notice: e.target.value })} />
+          </div>
+          <div className="col-span-2 tablet:col-span-1">
+            <Field id="questions-start" label={<Label optional>Earliest start</Label>} type="date" value={v.start} onChange={(e) => update({ start: e.target.value })} />
           </div>
           <div className="col-span-2 tablet:col-span-1">
             <SelectField id="questions-clearance" label="Security clearance" value={v.clearance} onChange={(clearance) => update({ clearance })} options={["None", "Public trust", "Secret", "Top secret"].map((o) => ({ value: o, label: o }))} />
           </div>
-          <div className="col-span-2 tablet:col-span-1">
+          <div className="col-span-2">
             <Field id="questions-heard" label={<Label optional>How you heard about a job</Label>} placeholder="Company website" value={v.heard} onChange={(e) => update({ heard: e.target.value })} />
           </div>
         </div>
@@ -380,16 +378,32 @@ export function AgreementsStep() {
 
 // ---- 6 · Preferences --------------------------------------------------------------------------------------------------
 
-type Prefs = { titles: string[]; locations: string[]; remote: "only" | "ok" | "no"; salaryMin: string; skip: string[] };
+type Seniority = NonNullable<Profile["seniority"]>;
+const SENIORITY_OPTIONS: { value: Seniority; label: string }[] = [
+  { value: "intern", label: "Intern" },
+  { value: "entry", label: "Entry / New grad" },
+  { value: "mid", label: "Mid-level" },
+  { value: "senior", label: "Senior" },
+  { value: "staff", label: "Staff / Principal" },
+  { value: "manager", label: "Manager+" },
+];
+
+type Prefs = { titles: string[]; seniority: Seniority | null; locations: string[]; remote: "only" | "ok" | "no"; salaryMin: string; skip: string[] };
 
 function PreferencesForm({ profile }: { profile: Profile }) {
   const s = useOnboarding();
   const p = profile.preferences;
+  const seededSalary = p.salaryMin
+    ? String(p.salaryMin)
+    : profile.salaryExpectation && (profile.salaryExpectation.period ?? "year") === "year" && profile.salaryExpectation.amount > 0
+      ? String(profile.salaryExpectation.amount)
+      : "";
   const [v, update] = useDraft<Prefs>("preferences", () => ({
     titles: p.titles ?? [],
+    seniority: profile.seniority ?? null,
     locations: p.locations ?? (profile.city ? [[profile.city, profile.state].filter(Boolean).join(", ")] : []),
     remote: p.remote ?? "ok",
-    salaryMin: p.salaryMin ? String(p.salaryMin) : "",
+    salaryMin: seededSalary,
     skip: p.excludeCompanies ?? [],
   }));
   const [error, setError] = useState<string | null>(null);
@@ -407,7 +421,10 @@ function PreferencesForm({ profile }: { profile: Profile }) {
     const min = Number(v.salaryMin.replace(/[^\d.]/g, ""));
     void save(
       "preferences",
-      { preferences: { titles: v.titles, locations: v.locations, remote: v.remote, ...(min > 0 ? { salaryMin: min } : {}), excludeCompanies: v.skip } },
+      {
+        seniority: v.seniority,
+        preferences: { titles: v.titles, locations: v.locations, remote: v.remote, ...(min > 0 ? { salaryMin: min } : {}), excludeCompanies: v.skip },
+      },
       DONE_PATH,
     );
   }
@@ -436,6 +453,13 @@ function PreferencesForm({ profile }: { profile: Profile }) {
               </p>
             )
           }
+        />
+        <ChoiceGroup
+          legend={<Label optional>Target seniority</Label>}
+          name="prefs-seniority"
+          options={SENIORITY_OPTIONS}
+          value={v.seniority}
+          onChange={(seniority) => update({ seniority })}
         />
         <ChipsInput id="prefs-locations" label="Locations" values={v.locations} onChange={(locations) => update({ locations })} placeholder="Add a city or region" />
         <ChoiceGroup
@@ -507,6 +531,12 @@ export function DoneStep() {
   const [lane, setLane] = useState<Lane | null>(null);
   const [lanesLoaded, setLanesLoaded] = useState(false);
   const [inbox, setInbox] = useState<string | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [resent, setResent] = useState<string | null>(null);
+  const [telegram, setTelegram] = useState<TelegramState | null>(null);
+  const [tgLink, setTgLink] = useState<{ code: string; link: string; botUsername: string } | null>(null);
+  const [tgBusy, setTgBusy] = useState(false);
+  const [tgErr, setTgErr] = useState<string | null>(null);
   const [jobs, setJobs] = useState<number | "waiting" | "later">("waiting");
   const ready = s.status === "ready" && s.progress === "done";
   // The personal-fact steps skipped on the way here, still unanswered, with their steps to fill in when ready.
@@ -525,6 +555,8 @@ export function DoneStep() {
     });
     void api.lanes().then((r) => { if (!live) return; setLanesLoaded(true); if (r.ok) setLane(r.data[0] ?? null); });
     void api.inboxAddress().then((r) => live && r.ok && r.data.configured && setInbox(r.data.address));
+    void api.me().then((r) => live && r.ok && setUser(r.data.user));
+    void api.telegram().then((r) => live && r.ok && setTelegram(r.data));
     if (!s.nodes) void api.graph().then((r) => live && r.ok && setNodes(r.data.nodes));
     // The first shortlist: every 5 s for up to a minute.
     const started = Date.now();
@@ -548,9 +580,23 @@ export function DoneStep() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready]);
 
+  async function connectTelegram() {
+    if (tgBusy) return;
+    setTgBusy(true);
+    setTgErr(null);
+    const tz = typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : "UTC";
+    const r = await api.linkTelegram(tz);
+    setTgBusy(false);
+    if (!r.ok) return setTgErr(r.error);
+    setTgLink(r.data);
+  }
+
   const graph = s.nodes ? s.nodes : null;
   const roles = graph?.filter((n) => n.type === "role").length ?? 0;
   const skills = graph?.filter((n) => n.type === "skill").length ?? 0;
+  const emailVerified = Boolean(user?.emailVerifiedAt);
+  const botName = telegram?.botUsername ?? tgLink?.botUsername ?? "Nori_Note_bot";
+
   return (
     <StepShell index={STEPS.length} title="You're all set" lead="Nori is finding your first jobs now. They'll be on your dashboard as soon as they're in.">
       {!ready ? (
@@ -564,9 +610,68 @@ export function DoneStep() {
             <Row done={!!graph} title="Your career graph">
               {graph ? `${roles} ${roles === 1 ? "role" : "roles"}, ${skills} ${skills === 1 ? "skill" : "skills"}` : "…"}
             </Row>
+            {user && (
+              <Row done={emailVerified} title={emailVerified ? "Email verified" : "Verify your email"}>
+                {emailVerified ? (
+                  "Confirmed. Nori can submit applications as soon as you approve them."
+                ) : (
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                    <span>Confirm {user.email} before Nori sends applications.</span>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const r = await api.resendVerification();
+                        setResent(r.ok ? "Verification link sent." : r.error);
+                      }}
+                      className="font-semibold text-ink underline decoration-1 underline-offset-[3px]"
+                    >
+                      {resent ?? "Resend link"}
+                    </button>
+                  </div>
+                )}
+              </Row>
+            )}
             {inbox && (
               <Row done title="Your Nori inbox">
                 {inbox}: employers&rsquo; codes and replies land here, so Nori can finish applications for you.
+              </Row>
+            )}
+            {telegram?.configured && (
+              <Row done={telegram.linked} title={telegram.linked ? `Telegram connected (@${botName})` : `Connect Telegram (@${botName})`}>
+                {telegram.linked ? (
+                  "Daily shortlists, custom employer questions, and reply alerts go straight to your Telegram."
+                ) : (
+                  <div className="mt-1 flex flex-col gap-2">
+                    <p>Optional: approve matches and answer employer questions in one tap on Telegram.</p>
+                    {tgLink ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a
+                          href={tgLink.link}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className={buttonClass("outline", "min-h-9 px-3 text-small")}
+                        >
+                          Open @{botName} in Telegram
+                        </a>
+                        <span className="font-mono text-[12px] text-ink">
+                          or send <span className="font-semibold">/start {tgLink.code}</span>
+                        </span>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => void connectTelegram()}
+                          disabled={tgBusy}
+                          className={buttonClass("outline", "min-h-9 px-3 text-small")}
+                        >
+                          {tgBusy ? "Generating link…" : `Connect @${botName}`}
+                        </button>
+                        {tgErr && <span className="text-danger">{tgErr}</span>}
+                      </div>
+                    )}
+                  </div>
+                )}
               </Row>
             )}
             <Row done={typeof jobs === "number"} live title={typeof jobs === "number" ? `${jobs} ${jobs === 1 ? "job fits" : "jobs fit"} you already` : "Finding your first jobs…"}>
@@ -588,7 +693,7 @@ export function DoneStep() {
               </ul>
             </div>
           )}
-          <Link href="/dashboard" className={buttonClass("primary", "min-h-12 self-start max-tablet:w-full")}>
+          <Link href="/overview" className={buttonClass("primary", "min-h-12 self-start max-tablet:w-full")}>
             Open my dashboard
           </Link>
         </>
@@ -617,7 +722,7 @@ export function OnboardingRedirect() {
     } catch {
       // Storage blocked: show the done page.
     }
-    router.replace(seen ? "/dashboard" : DONE_PATH);
+    router.replace(seen ? "/overview" : DONE_PATH);
   }, [s.status, s.progress, router]);
   return (
     <p aria-live="polite" className="text-body text-ink-2">

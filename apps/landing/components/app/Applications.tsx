@@ -8,6 +8,7 @@ import { API_URL, api, type Application, type ApplicationDetail, type Applicatio
 import { isCancelled, isMoving, shortDate } from "@/lib/app-state";
 import { noriReact } from "@/lib/auth-flow";
 import { usePolling } from "@/lib/use-polling";
+import { safeHref } from "@/lib/safe-url";
 import { setOutcomes } from "@/lib/use-outcomes";
 import { CompanyLogo } from "./CompanyLogo";
 import { ApplicationBody, CancelAction, useApplication } from "./LivePanel";
@@ -466,9 +467,11 @@ function JobDetails({ job }: { job: Job }) {
     <div className="flex flex-col gap-3">
       <p className="text-small text-ink-2">{[`${job.title} at ${job.companyName}`, place(job)].filter(Boolean).join(" · ")}</p>
       {text ? <div className="text-small leading-[1.6] whitespace-pre-line text-ink">{text}</div> : <p className="text-small text-ink-2">The listing&rsquo;s text isn&rsquo;t stored for this job.</p>}
-      <a href={job.applyUrl} target="_blank" rel="noreferrer" className={buttonClass("outline", "min-h-11 self-start")}>
-        Open the job posting<span className="sr-only"> (opens in a new tab)</span>
-      </a>
+      {safeHref(job.applyUrl) && (
+        <a href={safeHref(job.applyUrl)!} target="_blank" rel="noopener noreferrer" className={buttonClass("outline", "min-h-11 self-start")}>
+          Open the job posting<span className="sr-only"> (opens in a new tab)</span>
+        </a>
+      )}
     </div>
   );
 }
@@ -685,7 +688,7 @@ export function Applications({ initialId = null }: { initialId?: string | null }
         onBack={back}
         list={
           <>
-            <div className="flex flex-col gap-2 border-b-[1.5px] border-line px-3 pt-2 pb-3">
+            <div className="flex flex-col gap-2 border-b border-line px-3 pt-2 pb-3">
               <div role="group" aria-label="Show" className="-mx-3 flex gap-1 overflow-x-auto px-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 {TABS.map(([t, label]) => (
                   <button
@@ -693,10 +696,10 @@ export function Applications({ initialId = null }: { initialId?: string | null }
                     type="button"
                     aria-pressed={tab === t}
                     onClick={() => choose(t)}
-                    className={`flex min-h-11 flex-none items-center gap-1.5 border-b-2 px-2.5 text-small whitespace-nowrap ${tab === t ? "border-accent font-semibold text-ink" : "border-transparent font-medium text-ink-2 hover:text-ink"}`}
+                    className={`flex h-9 flex-none items-center gap-1.5 border-b-2 px-2.5 text-[13px] whitespace-nowrap ${tab === t ? "border-accent font-semibold text-ink" : "border-transparent font-medium text-ink-2 hover:text-ink"}`}
                   >
                     {label}
-                    {list.data && <span className="font-normal text-ink-2 tabular-nums">{count(t)}</span>}
+                    {list.data && <span className="font-mono text-[12px] font-normal text-ink-2 tabular-nums">{count(t)}</span>}
                   </button>
                 ))}
               </div>
@@ -705,8 +708,8 @@ export function Applications({ initialId = null }: { initialId?: string | null }
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 aria-label="Search applications"
-                placeholder="Search applications"
-                className="h-11 w-full rounded-input border-[1.5px] border-line-strong bg-bg px-3 text-body text-ink placeholder:text-ink-2"
+                placeholder="Search applications…"
+                className="h-8 w-full rounded-[7px] border border-line bg-bg px-3 text-[13px] text-ink placeholder:text-ink-2/70 focus:border-accent focus:outline-none"
               />
               {oneStep >= 2 && (tab === "all" || tab === "in_progress") && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -747,10 +750,15 @@ export function Applications({ initialId = null }: { initialId?: string | null }
   }
 
   return (
-    <main id="main" className="mx-auto flex w-full max-w-[1240px] flex-col gap-4 px-4 pb-24 tablet:px-8 tablet:pb-12 laptop:h-svh laptop:px-10 laptop:pt-7 laptop:pb-8">
-      <PageHead>
-        <h1 className="font-serif text-[2rem] leading-[1.05] text-ink laptop:text-[2.5rem]">Applications</h1>
-      </PageHead>
+    <main id="main" className="mx-auto flex w-full max-w-[1360px] flex-col gap-4 px-4 py-5 tablet:px-6 laptop:h-svh laptop:px-8 laptop:py-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-ink">Applications</h1>
+          <p className="mt-0.5 text-[13px] text-ink-2">
+            Live run logs, tailored 1-page resumes, browser handoffs, and outcome tracking.
+          </p>
+        </div>
+      </div>
       {body}
     </main>
   );

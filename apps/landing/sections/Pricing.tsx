@@ -16,7 +16,7 @@ export function Pricing() {
           <article className="order-2 flex flex-col gap-4 rounded-card border-[1.5px] border-line bg-surface p-7 tablet:order-1">
             <h3 className="text-h3 font-semibold">Free</h3>
             <p className="font-serif text-[3.5rem] leading-none">$0</p>
-            <span className="self-start rounded-full bg-tint px-2.5 py-1 font-mono text-tag text-ink-2">Limits to be decided</span>
+            <span className="self-start rounded-full bg-tint px-2.5 py-1 font-mono text-tag text-ink-2">Free during beta · up to 10 tailored apps / day</span>
             <ul className="flex flex-col gap-2 text-ink-2">
               {FREE.map((f) => (
                 <li key={f}>✓ {f}</li>

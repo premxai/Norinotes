@@ -5,6 +5,7 @@ import { addJobByUrl, discoverCompany } from "@norinote/ingest";
 import { fileStoreFromEnv } from "@norinote/shared/files";
 import { sharedMemoryInputBus } from "@norinote/apply";
 import { createMailer } from "./mailer.js";
+import { ApiMetrics } from "./metrics.js";
 import { errorHandler, HttpError } from "./http.js";
 import { browserOrigins, originGuard, RateLimiter, securityHeaders } from "./security.js";
 import type { ApiDeps, AppEnv, Ctx } from "./types.js";
@@ -21,6 +22,7 @@ import { inboundRoutes, inboxRoutes } from "./routes/inbox.js";
 import { jobRoutes } from "./routes/jobs.js";
 import { laneRoutes } from "./routes/lanes.js";
 import { onboardingRoutes } from "./routes/onboarding.js";
+import { opsRoutes } from "./routes/ops.js";
 import { applicationOutcomeRoutes, outcomeRoutes } from "./routes/outcomes.js";
 import { profileRoutes } from "./routes/profile.js";
 import { shortlistRoutes } from "./routes/shortlist.js";
@@ -48,6 +50,7 @@ export function createApp(deps: ApiDeps): Hono<AppEnv> {
     discoverCompany: deps.discoverCompany ?? discoverCompany,
     log: deps.log ?? ((line) => console.log(line)),
     limiter: deps.limiter ?? new RateLimiter(),
+    metrics: deps.metrics ?? new ApiMetrics(),
     files: deps.files === undefined ? fileStoreFromEnv() : deps.files,
     previewFetch: deps.previewFetch ?? ((input, init) => fetch(input, init)),
     liveInputs: deps.liveInputs ?? sharedMemoryInputBus(),
@@ -55,8 +58,13 @@ export function createApp(deps: ApiDeps): Hono<AppEnv> {
   };
 
   const app = new Hono<AppEnv>();
+  app.use("/api/*", async (c, next) => {
+    const t0 = Date.now();
+    await next();
+    ctx.metrics.record(c.req.method, c.req.path, c.res.status, Date.now() - t0);
+  });
   app.use("*", securityHeaders);
-  app.use("/api/*", cors({ origin: browserOrigins(config), credentials: true, allowHeaders: ["Content-Type"], allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], maxAge: 600 }));
+  app.use("/api/*", cors({ origin: browserOrigins(config), credentials: true, allowHeaders: ["Content-Type", "X-Ops-Token"], allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], maxAge: 600 }));
   app.use("/api/*", originGuard(config));
   app.use("/api/*", (c, next) => bodyLimit({
     maxSize: maxBody(c.req.path, config.maxResumeBytes),
@@ -82,6 +90,7 @@ export function createApp(deps: ApiDeps): Hono<AppEnv> {
   app.route("/api/inbound", inboundRoutes(ctx));
   app.route("/api/channels", channelRoutes(ctx));
   app.route("/api/nori", noriRoutes(ctx));
+  app.route("/api/ops", opsRoutes(ctx));
 
   app.notFound((c) => c.json({ error: "Not found" }, 404));
   app.onError(errorHandler(ctx.log));
