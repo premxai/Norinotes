@@ -351,13 +351,11 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   or another job system Nori doesn't fill, the application shows with
   `needs: "offsite"` in GET `/api/nori/needs-you` ("apply on their site").
 
-## Connected Gmail
-- GET `/api/inbox/gmail` returning `{ available, connected, status }`: `available` is false when the server has no
-  Composio key; `status` is Composio's (`INITIATED`, `ACTIVE`, `EXPIRED`, ...) or null when never connected.
-- POST `/api/inbox/gmail/connect` returning `{ url }`: open it and approve read-only Gmail access. 503 when Gmail cannot
-  be connected here or Composio is unavailable.
-- DELETE `/api/inbox/gmail`: disconnects and forgets the connection.
-- While connected, a run waiting for an emailed code reads it from Gmail by itself; typing it still works.
+## Google Sign-In (account only)
+- GET `/api/auth/providers` returning `{ google: boolean }` when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set.
+- GET `/api/auth/google/start` and GET `/api/auth/google/callback`: Sign in with Google. This creates/links a Norinote
+  account from a verified Google email; it does **not** read Gmail. Employer codes and replies use the private
+  `@in.norinote.xyz` inbox (docs/inbox.md).
 
 ## Resumes and artifacts
 - GET `/api/resumes/:id` returning `{ id, applicationId, content, changes, pages, atsChecks }`

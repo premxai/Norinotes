@@ -112,7 +112,8 @@ it goes in the Privacy policy when the Career graph section ships:
 | Theme | Exists | client side |
 | Profile and form facts | Exists | `GET /api/me`, `PUT /api/profile` |
 | Places, salary, companies to skip | Change | `PUT /api/profile` preferences; skip list merged with Nori's (Shared) |
-| Gmail, Telegram | Exists | `/api/inbox/gmail*`, `/api/channels/telegram*` |
+| Telegram | Exists | `/api/channels/telegram*` |
+| Google Sign-In (account only, not Gmail) | Exists | `/api/auth/providers`, `/api/auth/google/*` |
 
 ## Order the UI needs them
 
