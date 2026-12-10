@@ -367,7 +367,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 : "font-normal text-ink-2 hover:bg-tint/70 hover:text-ink"
             }`}
           >
-            <Icon size={15} className={active ? "text-ink" : "text-ink-2 group-hover:text-ink"} />
+            <Icon size={15} className={active ? "text-info" : "text-ink-2 group-hover:text-ink"} />
             {!isCompact && <span className="truncate">{label}</span>}
             {badge && (
               <span
@@ -453,7 +453,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <span className="flex items-center gap-1.5">
               <span
                 className={`size-2 rounded-full ${
-                  paused ? "bg-warning" : "bg-accent"
+                  paused ? "bg-warning" : "bg-info"
                 }`}
               />
               {!isCompact && (
@@ -471,7 +471,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           {!isCompact && (
             <div className="h-1 w-full overflow-hidden rounded-full bg-tint">
               <div
-                className="h-full rounded-full bg-accent transition-all"
+                className="h-full rounded-full bg-info transition-all"
                 style={{ width: `${Math.min(100, Math.round((usedToday / Math.max(1, dailyCap)) * 100))}%` }}
               />
             </div>
@@ -523,13 +523,13 @@ export function AppShell({ children }: { children: ReactNode }) {
           {/* Desktop / Tablet Collapsible Sidebar (NO top bar!) */}
           <aside
             aria-label="Workspace navigation"
-            className="sticky top-0 z-[30] hidden h-svh border-r border-line bg-surface-2 px-2.5 py-2.5 tablet:block"
+            className="sticky top-0 z-[30] hidden h-svh border-r border-line bg-surface px-2.5 py-2.5 tablet:block"
           >
             {renderSidebarContent(collapsed)}
           </aside>
 
           {/* Mobile Compact Header + Slide-Over Collapsible Drawer */}
-          <div className="sticky top-0 z-[30] flex h-12 items-center justify-between border-b border-line bg-surface-2 px-3 tablet:hidden">
+          <div className="sticky top-0 z-[30] flex h-12 items-center justify-between border-b border-line bg-surface px-3 tablet:hidden">
             <div className="flex items-center gap-2">
               <button
                 type="button"
@@ -549,7 +549,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               href="/nori"
               className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 font-mono text-[12px] font-medium text-ink no-underline"
             >
-              <span className={`size-1.5 rounded-full ${paused ? "bg-warning" : "bg-accent"}`} />
+              <span className={`size-1.5 rounded-full ${paused ? "bg-warning" : "bg-info"}`} />
               {usedToday}/{dailyCap}
             </Link>
           </div>
@@ -563,7 +563,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               />
               <aside
                 aria-label="Mobile navigation"
-                className="relative z-[71] flex h-full w-[264px] max-w-[82vw] flex-col border-r border-line bg-surface-2 px-3 py-3 shadow-e2"
+                className="relative z-[71] flex h-full w-[264px] max-w-[82vw] flex-col border-r border-line bg-surface px-3 py-3 shadow-e2"
               >
                 {renderSidebarContent(false, true)}
               </aside>

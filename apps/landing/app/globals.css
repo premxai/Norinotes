@@ -295,31 +295,31 @@ dialog.sheet[open] > * {
 }
 
 /*
- * Linear-grade Dashboard Theme (scoped strictly to `.app-theme` so the public Dawn landing page,
- * auth screens, and onboarding keep their warm illustrated look untouched).
+ * Linear Overview dashboard theme (scoped to `.app-theme` so Dawn landing/auth/onboarding stay warm).
+ * Chrome is near B&W; blue (info) is reserved for charts, fit chips, and status accents.
  */
 .app-theme {
-  --color-bg: #f7f8fa;
+  --color-bg: #fafafa;
   --color-surface: #ffffff;
-  --color-surface-2: #f1f3f6;
-  --color-tint: #eaeef3;
-  --color-line: #e3e6ec;
-  --color-line-strong: #c5cbd6;
-  --color-ink: #111318;
-  --color-ink-2: #5b6370;
-  --color-accent: #1d6f52;
-  --color-accent-hover: #165941;
+  --color-surface-2: #f4f4f5;
+  --color-tint: #f4f4f5;
+  --color-line: #e4e4e7;
+  --color-line-strong: #d4d4d8;
+  --color-ink: #09090b;
+  --color-ink-2: #71717a;
+  --color-accent: #09090b;
+  --color-accent-hover: #27272a;
   --color-on-accent: #ffffff;
-  --color-accent-tint: #e8f5ef;
+  --color-accent-tint: #eff6ff;
   --color-peach: #ea580c;
-  --color-peach-tint: #fff4ec;
+  --color-peach-tint: #fff7ed;
   --color-needs: #c2410c;
-  --color-warning: #b45309;
-  --color-warning-tint: #fef6e4;
+  --color-warning: #ea580c;
+  --color-warning-tint: #fff7ed;
   --color-info: #2563eb;
-  --color-info-tint: #ecf3ff;
+  --color-info-tint: #eff6ff;
   --color-danger: #dc2626;
-  --color-danger-tint: #fef0f0;
+  --color-danger-tint: #fef2f2;
   --color-graph-project: #3b82f6;
   --color-graph-result: #d97706;
   --color-graph-cert: #7c3aed;

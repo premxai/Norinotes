@@ -15,7 +15,6 @@ import {
   CheckIcon,
   LayersIcon,
   MapPinIcon,
-  ShieldIcon,
   SparklesIcon,
 } from "./Icons";
 import { statusLabel, waitsOnYou } from "./LivePanel";
@@ -63,225 +62,107 @@ function toLocalDate(d: string) {
   return new Date(y, m - 1, day);
 }
 
-// ---- Interactive Velocity Chart (Area + Bars + Heatmap toggle) ------------------------------------------------------
+// ---- GitHub-style Apply Activity Heatmap (Linear Overview) ----------------------------------------------------------
+
+const HEAT_LEVELS = ["var(--color-line)", "#BFDBFE", "#93C5FD", "#60A5FA", "#2563EB"] as const;
+
+function heatColor(sent: number, peak: number) {
+  if (sent <= 0 || peak <= 0) return HEAT_LEVELS[0];
+  const t = sent / peak;
+  if (t < 0.25) return HEAT_LEVELS[1];
+  if (t < 0.5) return HEAT_LEVELS[2];
+  if (t < 0.75) return HEAT_LEVELS[3];
+  return HEAT_LEVELS[4];
+}
+
+/** Build Mon→Sun columns for the last `weekCount` weeks (GitHub contribution graph). */
+function buildHeatWeeks(days: { date: string; sent: number }[], weekCount = 41) {
+  const byDate = new Map(days.map((d) => [d.date, d.sent]));
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  // End on this week's Sunday so columns align Mon–Sun
+  const end = new Date(today);
+  const day = end.getDay(); // 0 Sun … 6 Sat
+  const toSunday = day === 0 ? 0 : 7 - day;
+  end.setDate(end.getDate() + toSunday);
+
+  const start = new Date(end);
+  start.setDate(start.getDate() - (weekCount * 7 - 1)); // Monday of first week
+
+  // Pad from Monday
+  while (start.getDay() !== 1) start.setDate(start.getDate() - 1);
+
+  const weeks: { date: string; sent: number }[][] = [];
+  const cursor = new Date(start);
+  for (let w = 0; w < weekCount; w++) {
+    const col: { date: string; sent: number }[] = [];
+    for (let d = 0; d < 7; d++) {
+      const key = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, "0")}-${String(cursor.getDate()).padStart(2, "0")}`;
+      col.push({ date: key, sent: byDate.get(key) ?? 0 });
+      cursor.setDate(cursor.getDate() + 1);
+    }
+    weeks.push(col);
+  }
+  return weeks;
+}
 
 function VelocityChart({ days }: { days: { date: string; sent: number }[] }) {
-  const [range, setRange] = useState<"14d" | "30d" | "90d" | "heat">("30d");
-  const [hoverIdx, setHoverIdx] = useState<number | null>(null);
+  const [hover, setHover] = useState<{ date: string; sent: number } | null>(null);
+  const weeks = useMemo(() => buildHeatWeeks(days, 41), [days]);
+  const peak = useMemo(() => Math.max(1, ...weeks.flat().map((d) => d.sent)), [weeks]);
+  const total = useMemo(() => weeks.flat().reduce((s, d) => s + d.sent, 0), [weeks]);
 
-  const slice = useMemo(() => {
-    if (range === "14d") return days.slice(-14);
-    if (range === "30d") return days.slice(-30);
-    return days.slice(-90);
-  }, [days, range]);
-
-  const totalInRange = slice.reduce((s, d) => s + d.sent, 0);
-  const maxVal = Math.max(4, ...slice.map((d) => d.sent));
-  const peak = slice.reduce((best, d) => (d.sent > best.sent ? d : best), slice[0] ?? { date: "", sent: 0 });
-
-  const activePoint = hoverIdx !== null && slice[hoverIdx] ? slice[hoverIdx]! : slice[slice.length - 1];
-  const activeDateObj = activePoint ? toLocalDate(activePoint.date) : null;
-
-  // SVG dimensions
-  const W = 640;
-  const H = 190;
-  const padL = 28;
-  const padR = 12;
-  const padT = 14;
-  const padB = 26;
-  const chartW = W - padL - padR;
-  const chartH = H - padT - padB;
-
-  const coords = slice.map((d, i) => {
-    const x = padL + (slice.length === 1 ? chartW / 2 : (i / (slice.length - 1)) * chartW);
-    const y = padT + chartH - (d.sent / maxVal) * chartH;
-    return { x, y, ...d };
-  });
-
-  const linePath = coords.map((p, i) => `${i === 0 ? "M" : "L"}${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(" ");
-  const areaPath =
-    coords.length > 0
-      ? `${linePath} L${coords[coords.length - 1]!.x.toFixed(1)},${(padT + chartH).toFixed(1)} L${coords[0]!.x.toFixed(1)},${(padT + chartH).toFixed(1)} Z`
-      : "";
-
-  const barW = Math.max(3, Math.min(14, chartW / Math.max(1, slice.length) - 4));
+  const tip = hover
+    ? (() => {
+        const dt = toLocalDate(hover.date);
+        return `${hover.sent} sent · ${WEEKDAYS[dt.getDay()]} ${MONTHS[dt.getMonth()]} ${dt.getDate()}`;
+      })()
+    : `${total} applications · last 41 weeks`;
 
   return (
     <section className="flex flex-col rounded-[10px] border border-line bg-surface p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="text-[15px] font-semibold text-ink">Application velocity</h2>
-          <p className="mt-0.5 text-[12px] text-ink-2">
-            {activePoint && activeDateObj ? (
-              <>
-                <span className="font-mono font-medium text-ink tabular-nums">{activePoint.sent}</span> sent on{" "}
-                {WEEKDAYS[activeDateObj.getDay()]} {MONTHS[activeDateObj.getMonth()]} {activeDateObj.getDate()} ·{" "}
-                <span className="font-mono tabular-nums">{totalInRange}</span> total in window
-              </>
-            ) : (
-              "Daily application cadence"
-            )}
-          </p>
+        <h2 className="text-[15px] font-semibold text-ink">Apply activity</h2>
+        <p className="text-[12px] text-ink-2">{tip}</p>
+      </div>
+
+      <div className="mt-4 flex items-start gap-2">
+        <div className="flex h-[102px] w-[22px] flex-none flex-col justify-between py-px text-[10px] leading-3 text-ink-2">
+          <span>Mon</span>
+          <span>Wed</span>
+          <span>Fri</span>
         </div>
-        <div role="group" aria-label="Time window" className="inline-flex rounded-[7px] border border-line bg-bg p-0.5">
-          {(
-            [
-              ["14d", "14D"],
-              ["30d", "30D"],
-              ["90d", "90D"],
-              ["heat", "Grid"],
-            ] as const
-          ).map(([id, label]) => (
-            <button
-              key={id}
-              type="button"
-              onClick={() => {
-                setRange(id);
-                setHoverIdx(null);
-              }}
-              className={`rounded-[5px] px-2.5 py-1 font-mono text-[12px] font-medium transition-colors ${
-                range === id ? "bg-surface text-ink shadow-[0_1px_2px_rgb(0_0_0/0.06)]" : "text-ink-2 hover:text-ink"
-              }`}
-            >
-              {label}
-            </button>
+        <div className="flex min-w-0 flex-1 gap-[3px] overflow-x-auto">
+          {weeks.map((col, wi) => (
+            <div key={wi} className="flex flex-none flex-col gap-[3px]">
+              {col.map((cell) => (
+                <button
+                  key={cell.date}
+                  type="button"
+                  title={`${cell.date}: ${cell.sent} sent`}
+                  onMouseEnter={() => setHover(cell)}
+                  onMouseLeave={() => setHover(null)}
+                  className="size-3 rounded-[2px] transition-transform hover:scale-125"
+                  style={{ background: heatColor(cell.sent, peak) }}
+                />
+              ))}
+            </div>
           ))}
         </div>
       </div>
 
-      {range === "heat" ? (
-        <div className="mt-4 flex flex-col gap-2">
-          <div className="grid grid-cols-15 gap-1.5 overflow-x-auto pb-1">
-            {days.slice(-75).map((d, idx) => {
-              const dt = toLocalDate(d.date);
-              const pct = d.sent === 0 ? 0 : Math.min(100, Math.round((d.sent / Math.max(1, peak.sent)) * 100));
-              const bg =
-                d.sent === 0
-                  ? "var(--color-tint)"
-                  : `color-mix(in srgb, var(--color-accent) ${Math.max(28, pct)}%, var(--color-tint))`;
-              return (
-                <button
-                  key={d.date}
-                  type="button"
-                  onMouseEnter={() => setHoverIdx(days.length - 75 + idx)}
-                  title={`${MONTHS[dt.getMonth()]} ${dt.getDate()}: ${d.sent} sent`}
-                  className="aspect-square min-w-[14px] rounded-[3px] border border-transparent transition-transform hover:scale-110 hover:border-ink/40"
-                  style={{ background: bg }}
-                />
-              );
-            })}
-          </div>
-          <div className="flex items-center justify-between text-[12px] text-ink-2">
-            <span>Last 75 days</span>
-            <span className="flex items-center gap-1">
-              Less
-              {[0, 35, 65, 100].map((p) => (
-                <span
-                  key={p}
-                  className="inline-block size-2.5 rounded-[2px]"
-                  style={{
-                    background: p === 0 ? "var(--color-tint)" : `color-mix(in srgb, var(--color-accent) ${p}%, var(--color-tint))`,
-                  }}
-                />
-              ))}
-              More
-            </span>
-          </div>
-        </div>
-      ) : (
-        <div className="mt-3 w-full overflow-x-auto">
-          <svg
-            viewBox={`0 0 ${W} ${H}`}
-            className="block h-[190px] w-full min-w-[360px]"
-            onMouseLeave={() => setHoverIdx(null)}
-            role="img"
-            aria-label="Interactive daily applications chart"
-          >
-            {/* Horizontal grid lines */}
-            {[0, 0.5, 1].map((step) => {
-              const y = padT + chartH - step * chartH;
-              const val = Math.round(step * maxVal);
-              return (
-                <g key={step}>
-                  <line x1={padL} x2={W - padR} y1={y} y2={y} stroke="var(--color-line)" strokeDasharray={step === 0 ? undefined : "3 3"} strokeWidth={1} />
-                  <text x={padL - 6} y={y + 3.5} textAnchor="end" className="fill-ink-2 font-mono text-[10px]">
-                    {val}
-                  </text>
-                </g>
-              );
-            })}
-
-            {/* Soft translucent fill under velocity curve */}
-            {areaPath && <path d={areaPath} fill="var(--color-accent)" opacity={0.1} />}
-
-            {/* Crisp daily bars */}
-            {coords.map((p, i) => {
-              const barH = Math.max(0, padT + chartH - p.y);
-              const isHover = hoverIdx === i;
-              return (
-                <g key={p.date}>
-                  <rect
-                    x={p.x - barW / 2}
-                    y={p.y}
-                    width={barW}
-                    height={barH}
-                    rx={2.5}
-                    fill="var(--color-accent)"
-                    opacity={hoverIdx === null ? 0.3 : isHover ? 0.92 : 0.16}
-                    className="transition-opacity duration-100"
-                  />
-                  {/* Invisible wider hit zone for effortless hover */}
-                  <rect
-                    x={p.x - Math.max(6, chartW / Math.max(1, slice.length) / 2)}
-                    y={padT}
-                    width={Math.max(12, chartW / Math.max(1, slice.length))}
-                    height={chartH + padB}
-                    fill="transparent"
-                    className="cursor-crosshair"
-                    onMouseEnter={() => setHoverIdx(i)}
-                  />
-                </g>
-              );
-            })}
-
-            {/* Trend line */}
-            {linePath && <path d={linePath} fill="none" stroke="var(--color-accent)" strokeWidth={1.75} strokeLinejoin="round" strokeLinecap="round" />}
-
-            {/* Active hover crosshair + ring */}
-            {hoverIdx !== null && coords[hoverIdx] && (
-              <g pointerEvents="none">
-                <line
-                  x1={coords[hoverIdx]!.x}
-                  x2={coords[hoverIdx]!.x}
-                  y1={padT}
-                  y2={padT + chartH}
-                  stroke="var(--color-line-strong)"
-                  strokeDasharray="2 2"
-                  strokeWidth={1}
-                />
-                <circle cx={coords[hoverIdx]!.x} cy={coords[hoverIdx]!.y} r={4.5} fill="var(--color-surface)" stroke="var(--color-accent)" strokeWidth={2} />
-              </g>
-            )}
-
-            {/* X-axis ticks */}
-            {coords
-              .filter((_, i) => i === 0 || i === Math.floor(coords.length / 2) || i === coords.length - 1)
-              .map((p) => {
-                const dt = toLocalDate(p.date);
-                return (
-                  <text key={p.date} x={p.x} y={H - 6} textAnchor="middle" className="fill-ink-2 font-mono text-[10px]">
-                    {MONTHS[dt.getMonth()]} {dt.getDate()}
-                  </text>
-                );
-              })}
-          </svg>
-        </div>
-      )}
+      <div className="mt-3 flex items-center justify-end gap-1.5 text-[10px] text-ink-2">
+        <span>Less</span>
+        {HEAT_LEVELS.map((c) => (
+          <span key={c} className="inline-block size-[11px] rounded-[2px]" style={{ background: c }} />
+        ))}
+        <span>More</span>
+      </div>
     </section>
   );
 }
 
-// ---- Interactive Pipeline Conversion Funnel -------------------------------------------------------------------------
+// ---- Simple Conversion Funnel (Linear Overview) ---------------------------------------------------------------------
 
 function PipelineFunnel({
   total,
@@ -296,73 +177,36 @@ function PipelineFunnel({
   interviews: number;
   offers: number;
 }) {
-  const [lit, setLit] = useState<string | null>(null);
-  const base = Math.max(1, total, submitted);
+  const applied = Math.max(total, submitted);
+  const base = Math.max(1, applied);
   const stages = [
-    { id: "submitted", label: "Submitted", count: submitted, pct: Math.round((submitted / base) * 100), color: "var(--color-ink)", href: "/applications?show=applied" },
-    { id: "replied", label: "Employer replies", count: replied, pct: submitted ? Math.round((replied / submitted) * 100) : 0, color: "var(--color-info)", href: "/inbox" },
-    { id: "interviews", label: "Interviews", count: interviews, pct: submitted ? Math.round((interviews / submitted) * 100) : 0, color: "var(--color-accent)", href: "/tracker" },
-    { id: "offers", label: "Offers", count: offers, pct: interviews ? Math.round((offers / interviews) * 100) : 0, color: "var(--color-graph-result)", href: "/tracker" },
+    { id: "applied", label: "Applied", count: applied, color: "#2563EB", href: "/applications" },
+    { id: "submitted", label: "Submitted", count: submitted, color: "#3B82F6", href: "/applications?show=applied" },
+    { id: "replied", label: "Replied", count: replied, color: "#38BDF8", href: "/inbox" },
+    { id: "interview", label: "Interview", count: interviews, color: "#059669", href: "/tracker" },
+    { id: "offer", label: "Offer", count: offers, color: "#BFDBFE", href: "/tracker" },
   ];
 
   return (
-    <section className="flex flex-col justify-between rounded-[10px] border border-line bg-surface p-4">
-      <div className="flex items-center justify-between gap-2">
-        <div>
-          <h2 className="text-[15px] font-semibold text-ink">Conversion funnel</h2>
-          <p className="mt-0.5 text-[12px] text-ink-2">Click any stage to drill down</p>
-        </div>
-        <Link
-          href="/tracker"
-          className="inline-flex items-center gap-1 text-[12px] font-medium text-accent no-underline hover:underline"
-        >
-          Sankey
-          <ArrowRightIcon size={12} />
-        </Link>
-      </div>
+    <section className="flex flex-col rounded-[10px] border border-line bg-surface p-4">
+      <h2 className="text-[15px] font-semibold text-ink">Conversion funnel</h2>
 
-      <div className="mt-4 flex flex-col gap-3">
+      <div className="mt-4 flex flex-1 flex-col justify-center gap-3">
         {stages.map((st) => {
-          const widthPct = Math.max(st.count > 0 ? 8 : 2, Math.round((st.count / base) * 100));
-          const active = lit === st.id;
+          const widthPct =
+            st.count <= 0 ? 2 : Math.max(6, Math.round((st.count / base) * 100));
           return (
-            <Link
-              key={st.id}
-              href={st.href}
-              onMouseEnter={() => setLit(st.id)}
-              onMouseLeave={() => setLit(null)}
-              className="group flex flex-col gap-1.5 no-underline"
-            >
-              <div className="flex items-baseline justify-between text-[13px]">
-                <span className="font-medium text-ink group-hover:text-accent">{st.label}</span>
-                <span className="flex items-center gap-2 font-mono text-[12px] tabular-nums">
-                  <span className="font-semibold text-ink">{st.count}</span>
-                  <span className="text-[12px] text-ink-2">{st.pct}%</span>
-                </span>
+            <Link key={st.id} href={st.href} className="flex items-center gap-3 no-underline">
+              <span className="w-[72px] flex-none text-[12px] text-ink-2">{st.label}</span>
+              <div className="flex min-w-0 flex-1 items-center">
+                <div className="h-[18px] rounded-[4px]" style={{ width: `${widthPct}%`, background: st.color }} />
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-tint">
-                <div
-                  className="h-full rounded-full transition-all duration-200"
-                  style={{
-                    width: `${widthPct}%`,
-                    background: st.color,
-                    opacity: lit === null || active ? 0.92 : 0.35,
-                  }}
-                />
-              </div>
+              <span className="w-6 flex-none text-right font-mono text-[12px] font-semibold text-ink tabular-nums">
+                {st.count}
+              </span>
             </Link>
           );
         })}
-      </div>
-
-      <div className="mt-4 flex items-center justify-between border-t border-line pt-3 text-[12px] text-ink-2">
-        <span className="flex items-center gap-1.5">
-          <ShieldIcon size={13} className="text-accent" />
-          Private inbox auto-tracks replies
-        </span>
-        <Link href="/inbox" className="font-medium text-ink no-underline hover:text-accent">
-          Open inbox
-        </Link>
       </div>
     </section>
   );
@@ -451,15 +295,51 @@ function GettingStartedChecklist({
     }
   }
 
+  const next = items.find((i) => !i.done) ?? null;
+  const pct = Math.round((completed / Math.max(1, items.length)) * 100);
+
   return (
-    <section aria-label="Getting started checklist" className="flex flex-col gap-3 rounded-[10px] border border-line bg-surface p-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5">
-          <h2 className="text-[14px] font-semibold text-ink">Getting started with Nori</h2>
-          <span className="rounded-full bg-accent-tint px-2 py-0.5 font-mono text-[11px] font-semibold text-accent tabular-nums">
-            {completed} / {items.length} done
+    <section
+      aria-label="Getting started checklist"
+      className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-line bg-surface px-4 py-2.5"
+    >
+      <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
+        <div className="flex items-center gap-2">
+          <h2 className="text-[13px] font-semibold text-ink">Getting started</h2>
+          <span className="font-mono text-[12px] font-medium text-ink-2 tabular-nums">
+            {completed} of {items.length}
           </span>
         </div>
+        <div className="h-1.5 w-[140px] max-w-full overflow-hidden rounded-full bg-tint">
+          <div className="h-full rounded-full bg-info transition-all duration-300" style={{ width: `${pct}%` }} />
+        </div>
+        {next && (
+          <p className="min-w-0 truncate text-[12px] text-ink-2">
+            {next.id === "telegram" ? `Connect Telegram (@${botUsername})` : next.title}
+          </p>
+        )}
+      </div>
+      <div className="flex items-center gap-2">
+        {next?.id === "email" && (
+          <button
+            type="button"
+            onClick={async () => {
+              const r = await api.resendVerification();
+              setResent(r.ok ? "Sent" : "Retry");
+            }}
+            className="rounded-[6px] border border-line bg-surface px-2.5 py-1 text-[12px] font-medium text-ink hover:bg-tint"
+          >
+            {resent ?? "Resend"}
+          </button>
+        )}
+        {next?.href && next.cta && (
+          <Link
+            href={next.href}
+            className="rounded-[6px] border border-line bg-surface px-2.5 py-1 text-[12px] font-medium text-ink no-underline hover:bg-tint"
+          >
+            {next.cta}
+          </Link>
+        )}
         <button
           type="button"
           onClick={dismiss}
@@ -467,59 +347,6 @@ function GettingStartedChecklist({
         >
           Dismiss
         </button>
-      </div>
-
-      <div className="h-1.5 w-full overflow-hidden rounded-full bg-tint">
-        <div
-          className="h-full rounded-full bg-accent transition-all duration-300"
-          style={{ width: `${Math.round((completed / Math.max(1, items.length)) * 100)}%` }}
-        />
-      </div>
-
-      <div className="grid grid-cols-1 gap-2 tablet:grid-cols-2">
-        {items.map((item) => (
-          <div
-            key={item.id}
-            className="flex items-start justify-between gap-3 rounded-[8px] border border-line bg-bg/60 px-3 py-2.5"
-          >
-            <div className="flex min-w-0 items-start gap-2.5">
-              <span
-                className={`mt-0.5 grid size-4 flex-none place-items-center rounded-full border ${
-                  item.done ? "border-accent bg-accent text-on-accent" : "border-line-strong bg-surface text-transparent"
-                }`}
-                aria-hidden="true"
-              >
-                <CheckIcon size={10} />
-              </span>
-              <div className="min-w-0">
-                <p className={`text-[13px] font-medium ${item.done ? "text-ink-2 line-through" : "text-ink"}`}>
-                  {item.title}
-                </p>
-                <p className="mt-0.5 text-[12px] text-ink-2">{item.desc}</p>
-              </div>
-            </div>
-            {!item.done && item.id === "email" && (
-              <button
-                type="button"
-                onClick={async () => {
-                  const r = await api.resendVerification();
-                  setResent(r.ok ? "Sent" : "Retry");
-                }}
-                className="flex-none rounded-[6px] border border-line bg-surface px-2.5 py-1 text-[12px] font-medium text-ink hover:bg-tint"
-              >
-                {resent ?? "Resend"}
-              </button>
-            )}
-            {!item.done && item.href && item.cta && (
-              <Link
-                href={item.href}
-                className="flex-none rounded-[6px] border border-line bg-surface px-2.5 py-1 text-[12px] font-medium text-ink no-underline hover:bg-tint"
-              >
-                {item.cta}
-              </Link>
-            )}
-          </div>
-        ))}
       </div>
     </section>
   );
@@ -653,7 +480,7 @@ export function Overview() {
         <div className="flex flex-col justify-between rounded-[10px] border border-line bg-surface p-3.5">
           <div className="flex items-center justify-between text-[12px] font-medium text-ink-2">
             <span>Sent today</span>
-            <SparklesIcon size={14} className="text-accent" />
+            <SparklesIcon size={14} className="text-info" />
           </div>
           <div className="mt-2 flex items-baseline gap-1.5 font-mono tabular-nums">
             <span className="text-[22px] font-semibold tracking-[-0.02em] text-ink">{usedToday}</span>
@@ -661,7 +488,7 @@ export function Overview() {
           </div>
           <div className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-tint">
             <div
-              className="h-full rounded-full bg-accent transition-all"
+              className="h-full rounded-full bg-info transition-all"
               style={{ width: `${Math.min(100, Math.round((usedToday / Math.max(1, dailyCap)) * 100))}%` }}
             />
           </div>
@@ -673,7 +500,7 @@ export function Overview() {
         >
           <div className="flex items-center justify-between text-[12px] font-medium text-ink-2">
             <span>Needs your input</span>
-            <LayersIcon size={14} className={needsList.length > 0 ? "text-needs" : "text-accent"} />
+            <LayersIcon size={14} className={needsList.length > 0 ? "text-needs" : "text-info"} />
           </div>
           <div className="mt-2 flex items-baseline gap-2 font-mono tabular-nums">
             <span className={`text-[22px] font-semibold tracking-[-0.02em] ${needsList.length > 0 ? "text-needs" : "text-ink"}`}>
@@ -696,7 +523,7 @@ export function Overview() {
           </div>
           <div className="mt-2 flex items-baseline gap-2 font-mono tabular-nums">
             <span className="text-[22px] font-semibold tracking-[-0.02em] text-ink">{overall?.responses ?? 0}</span>
-            <span className="rounded-full bg-accent-tint px-1.5 py-0.5 text-[12px] font-medium text-accent">
+            <span className="rounded-full bg-info-tint px-1.5 py-0.5 text-[12px] font-medium text-info">
               {overall?.interviews ?? 0} interviews
             </span>
           </div>
@@ -711,7 +538,7 @@ export function Overview() {
         >
           <div className="flex items-center justify-between text-[12px] font-medium text-ink-2">
             <span>Response rate</span>
-            <CheckIcon size={14} className="text-accent" />
+            <CheckIcon size={14} className="text-info" />
           </div>
           <div className="mt-2 flex items-baseline gap-2 font-mono tabular-nums">
             <span className="text-[22px] font-semibold tracking-[-0.02em] text-ink">
@@ -869,7 +696,7 @@ export function Overview() {
 
                   <div className="flex flex-none flex-col items-end gap-2">
                     {fitPct !== null && (
-                      <span className="rounded-full bg-accent-tint px-2 py-0.5 font-mono text-[12px] font-semibold text-accent tabular-nums">
+                      <span className="rounded-full bg-info-tint px-2 py-0.5 font-mono text-[12px] font-semibold text-info tabular-nums">
                         {fitPct}% fit
                       </span>
                     )}
