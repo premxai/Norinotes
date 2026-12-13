@@ -14,10 +14,10 @@ export type ResumeContent = {
   name: string;
   contact: ResumeContact;
   summary?: string;
-  experience: { careerPointId: string; title: string; company: string; location?: string; start?: string; end?: string; bullets: ResumeBullet[] }[];
-  education: { careerPointId: string; school: string; degree?: string; field?: string; start?: string; end?: string }[];
+  experience: { careerPointId: string; title: string; company: string; location?: string; start?: string; end?: string; companyUrl?: string; titleUrl?: string; bullets: ResumeBullet[] }[];
+  education: { careerPointId: string; school: string; degree?: string; field?: string; location?: string; start?: string; end?: string }[];
   skills: { group: string; items: string[] }[];
-  projects: { careerPointId: string; name: string; bullets: ResumeBullet[] }[];
+  projects: { careerPointId: string; name: string; url?: string; linkLabel?: string; bullets: ResumeBullet[] }[];
   /** Plain lines such as "AWS Certified Developer - Associate". Optional: tailoring does not produce them yet. */
   certifications?: string[];
 };

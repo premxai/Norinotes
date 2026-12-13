@@ -92,15 +92,24 @@ function sectionBodies(c: ResumeContent): Record<SectionId, string> {
   const experience = c.experience.map((r) => {
     // Company first in bold with the dates on the right; title and location on the line below. What Workday-style parsers read best.
     const when = dateRange(r.start, r.end);
-    const sub = [r.title, r.location].filter(Boolean).map((x) => e(x!)).join(" · ");
-    return `<div class="role">\n<h3><span>${e(r.company || r.title)}</span>${when ? `<span class="when">${e(when)}</span>` : ""}</h3>\n${sub && r.company ? `<p class="sub">${sub}</p>\n` : ""}${bulletList(r.bullets)}\n</div>`;
+    const companyText = e(r.company || r.title);
+    const companyHtml = r.companyUrl?.trim() ? `<a href="${e(hrefOf(r.companyUrl))}">${companyText}</a>` : companyText;
+    const titleHtml = r.title ? (r.titleUrl?.trim() ? `<a href="${e(hrefOf(r.titleUrl))}">${e(r.title)}</a>` : e(r.title)) : "";
+    const sub = [titleHtml, r.location ? e(r.location) : ""].filter(Boolean).join(" · ");
+    return `<div class="role">\n<h3><span>${companyHtml}</span>${when ? `<span class="when">${e(when)}</span>` : ""}</h3>\n${sub && r.company ? `<p class="sub">${sub}</p>\n` : ""}${bulletList(r.bullets)}\n</div>`;
   }).join("\n");
   const education = c.education.map((ed) => {
     const when = dateRange(ed.start, ed.end);
     const deg = ed.degree && ed.field ? `${ed.degree} in ${ed.field}` : ed.degree || ed.field || "";
-    return `<div class="edu"><h3><span>${e(ed.school)}</span>${when ? `<span class="when">${e(when)}</span>` : ""}</h3>${deg ? `<p class="sub">${e(deg)}</p>` : ""}</div>`;
+    const sub = [deg, ed.location].filter(Boolean).map((x) => e(x!)).join(" · ");
+    return `<div class="edu"><h3><span>${e(ed.school)}</span>${when ? `<span class="when">${e(when)}</span>` : ""}</h3>${sub ? `<p class="sub">${sub}</p>` : ""}</div>`;
   }).join("\n");
-  const projects = c.projects.filter((p) => p.name).map((p) => `<div class="role">\n<h3><span>${e(p.name)}</span></h3>\n${bulletList(p.bullets)}\n</div>`).join("\n");
+  const projects = c.projects.filter((p) => p.name).map((p) => {
+    const link = p.url?.trim()
+      ? `<span class="when"><a href="${e(hrefOf(p.url))}">${e(p.linkLabel?.trim() || p.url.replace(/^https?:\/\/(www\.)?/i, "").replace(/\/$/, ""))}</a></span>`
+      : "";
+    return `<div class="role">\n<h3><span>${e(p.name)}</span>${link}</h3>\n${bulletList(p.bullets)}\n</div>`;
+  }).join("\n");
   const certs = (c.certifications ?? []).filter((x) => x.trim());
   const certifications = certs.length ? bulletList(certs.map((text) => ({ text }))) : "";
   return { summary, skills, experience, education, projects, certifications };

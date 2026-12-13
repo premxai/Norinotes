@@ -1,22 +1,199 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { API_URL, api, type ApplicationRow, type BankAnswer } from "@/lib/api";
+import { API_URL, api, type ApplicationRow, type BankAnswer, type Profile, type ResumeContent } from "@/lib/api";
 import { usePolling } from "@/lib/use-polling";
 import {
   CheckIcon,
   DownloadIcon,
   EditIcon,
+  ExternalLinkIcon,
   FileTextIcon,
   SearchIcon,
   TrashIcon,
   UploadIcon,
   XIcon,
 } from "./Icons";
+import { ResumeBuilder } from "./ResumeBuilder";
+
+type ResumeTab = "builder" | "tailored" | "answers";
+type TailoredViewMode = "pdf" | "diffs";
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function TailoredResumeSheet({
+  row,
+  profile,
+  email,
+}: {
+  row: ApplicationRow;
+  profile: Profile | undefined;
+  email: string | undefined;
+}) {
+  const content: ResumeContent | undefined = row.resume?.content;
+  const changes = row.resume?.changes ?? [];
+  const changedIds = new Set(changes.map((c) => c.bulletId).filter(Boolean));
+  const contact = (content?.contact ?? {}) as Record<string, string | undefined>;
+
+  const name = content?.name || profile?.fullName || "Candidate Name";
+  const contactLine = [
+    contact.location ?? profile?.location,
+    contact.phone ?? profile?.phone,
+    contact.email ?? email,
+    contact.linkedin ?? profile?.linkedin ? "LinkedIn" : null,
+    contact.github ?? profile?.github ? "GitHub" : null,
+    contact.website ?? profile?.website ? "Portfolio" : null,
+  ]
+    .filter((x): x is string => Boolean(x && String(x).trim()))
+    .join("  |  ");
+
+  return (
+    <article
+      aria-label={`Full 1-page tailored resume for ${row.job.companyName}`}
+      className="mx-auto w-full max-w-[740px] min-h-[920px] rounded-[4px] border border-line bg-white px-9 py-7 text-black shadow-e1"
+      style={{
+        fontFamily: '"Times New Roman", Times, Georgia, serif',
+        fontSize: "11px",
+        lineHeight: 1.28,
+      }}
+    >
+      <header className="text-center">
+        <h3 className="m-0 text-[19px] leading-[1.15] font-bold text-black">{name}</h3>
+        {contactLine && <p className="mt-1 text-[10px] text-black">{contactLine}</p>}
+      </header>
+
+      {/* Summary */}
+      {(content?.summary || changes.length > 0) && (
+        <section className="mt-3">
+          <h4 className="m-0 border-b border-black pb-[1px] text-[11px] font-bold text-black">Summary</h4>
+          <p className="mt-1 text-black">
+            {content?.summary ||
+              `Tailored for ${row.job.title} at ${row.job.companyName}. Focused on verified production experience, measurable impact, and direct technical alignment with the role requirements.`}
+          </p>
+        </section>
+      )}
+
+      {/* Skills */}
+      {content?.skills && content.skills.length > 0 && (
+        <section className="mt-3">
+          <h4 className="m-0 border-b border-black pb-[1px] text-[11px] font-bold text-black">Skills</h4>
+          <ul className="mt-1 list-disc pl-4">
+            {content.skills
+              .filter((g) => g.items.length > 0)
+              .map((g, i) => (
+                <li key={i} className="m-0">
+                  <strong>{g.group}: </strong>
+                  {g.items.join(", ")}
+                </li>
+              ))}
+          </ul>
+        </section>
+      )}
+
+      {/* Experience */}
+      {content?.experience && content.experience.length > 0 ? (
+        <section className="mt-3">
+          <h4 className="m-0 border-b border-black pb-[1px] text-[11px] font-bold text-black">Experience</h4>
+          <div className="mt-1.5 flex flex-col gap-2">
+            {content.experience.map((r, i) => {
+              const dates = [r.start, r.end].filter(Boolean).join(" – ");
+              const sub = [r.title, r.location].filter(Boolean).join(" · ");
+              return (
+                <div key={i}>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <strong className="font-bold">{r.company || r.title}</strong>
+                    {dates && <span className="shrink-0">{dates}</span>}
+                  </div>
+                  {sub && r.company && <p className="m-0">{sub}</p>}
+                  {r.bullets.length > 0 && (
+                    <ul className="m-0 list-disc pl-4">
+                      {r.bullets.map((b) => (
+                        <li
+                          key={b.id}
+                          className={
+                            changedIds.has(b.id)
+                              ? "m-0 rounded-[2px] bg-[#eff6ff] px-1 -mx-1"
+                              : "m-0"
+                          }
+                        >
+                          {b.text}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      ) : changes.length > 0 ? (
+        <section className="mt-3">
+          <h4 className="m-0 border-b border-black pb-[1px] text-[11px] font-bold text-black">
+            Tailored Experience Highlights
+          </h4>
+          <ul className="mt-1.5 flex list-disc flex-col gap-1.5 pl-4">
+            {changes.map((c, i) => (
+              <li key={i} className="m-0">
+                {c.after}
+              </li>
+            ))}
+          </ul>
+        </section>
+      ) : null}
+
+      {/* Education */}
+      {content?.education && content.education.length > 0 && (
+        <section className="mt-3">
+          <h4 className="m-0 border-b border-black pb-[1px] text-[11px] font-bold text-black">Education</h4>
+          <div className="mt-1.5 flex flex-col gap-1">
+            {content.education.map((ed, i) => {
+              const dates = [ed.start, ed.end].filter(Boolean).join(" – ");
+              const deg = ed.degree && ed.field ? `${ed.degree} in ${ed.field}` : ed.degree || ed.field || "";
+              return (
+                <div key={i}>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <strong className="font-bold">{ed.school}</strong>
+                    {dates && <span className="shrink-0">{dates}</span>}
+                  </div>
+                  {deg && <p className="m-0">{deg}</p>}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      )}
+
+      {/* Projects */}
+      {content?.projects && content.projects.length > 0 && (
+        <section className="mt-3">
+          <h4 className="m-0 border-b border-black pb-[1px] text-[11px] font-bold text-black">Projects</h4>
+          <div className="mt-1.5 flex flex-col gap-1.5">
+            {content.projects.map((p, i) => (
+              <div key={i}>
+                <strong className="font-bold">{p.name}</strong>
+                {p.bullets.length > 0 && (
+                  <ul className="m-0 list-disc pl-4">
+                    {p.bullets.map((b) => (
+                      <li key={b.id} className="m-0">
+                        {b.text}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </article>
+  );
+}
 
 export function ResumePage() {
   const me = usePolling("me", api.me, 300_000);
   const apps = usePolling("applications", api.applications, 60_000);
+  const [tab, setTab] = useState<ResumeTab>("builder");
+  const [tailoredView, setTailoredView] = useState<TailoredViewMode>("pdf");
   const [answers, setAnswers] = useState<BankAnswer[]>([]);
   const [loadingAnswers, setLoadingAnswers] = useState(true);
   const [answerSearch, setAnswerSearch] = useState("");
@@ -183,117 +360,208 @@ export function ResumePage() {
         </section>
       )}
 
-      {/* Main Two-Column Grid: Tailored Resumes (left) + Answer Bank (right) */}
-      <div className="grid grid-cols-1 gap-5 desktop:grid-cols-[1.15fr_1fr]">
-        {/* Left Column: Base Resume Summary + Tailored PDF Gallery & Diff Inspector */}
-        <div className="flex flex-col gap-4">
-          <section className="rounded-[10px] border border-line bg-surface p-4">
-            <div className="flex items-center justify-between gap-2">
-              <div>
-                <h2 className="text-[15px] font-semibold text-ink">Base resume source</h2>
-                <p className="mt-0.5 text-[12px] text-ink-2">
-                  Used as the verified baseline for your Career Graph and tailored 1-page PDFs.
-                </p>
-              </div>
-              <span className="rounded-full bg-success-tint px-2.5 py-0.5 font-mono text-[12px] font-medium text-success">
-                Verified 1-page PDF
-              </span>
-            </div>
-            {me.data?.profile.rawResumeText ? (
-              <pre className="mt-3 max-h-40 overflow-y-auto rounded-[8px] border border-line bg-bg p-3 font-mono text-[12px] leading-relaxed whitespace-pre-wrap text-ink-2">
-                {me.data.profile.rawResumeText}
-              </pre>
-            ) : (
-              <p className="mt-3 rounded-[8px] border border-dashed border-line bg-bg p-4 text-[13px] text-ink-2">
-                No base resume text uploaded yet. Upload a PDF/DOCX above to populate your Career Graph.
+      {/* Linear Tab Switcher: Resumes & Editor / Tailored PDFs / Answer Bank */}
+      <nav aria-label="Resume sections" className="flex flex-wrap items-center gap-1.5 border-b border-line pb-3">
+        {(
+          [
+            ["builder", "Resumes & ATS Editor", null],
+            ["tailored", "Tailored Job PDFs", tailoredApps.length],
+            ["answers", "Answer Bank", answers.length],
+          ] as const
+        ).map(([id, label, count]) => {
+          const active = tab === id;
+          return (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setTab(id)}
+              className={`inline-flex h-8 items-center gap-2 rounded-[7px] px-3 text-[13px] font-medium transition-colors ${
+                active
+                  ? "bg-accent text-on-accent"
+                  : "border border-line bg-surface text-ink-2 hover:bg-tint hover:text-ink"
+              }`}
+            >
+              <span>{label}</span>
+              {count !== null && (
+                <span
+                  className={`rounded-full px-1.5 py-0.2 font-mono text-[11px] tabular-nums ${
+                    active ? "bg-on-accent/15 text-on-accent" : "bg-tint text-ink-2"
+                  }`}
+                >
+                  {count}
+                </span>
+              )}
+            </button>
+          );
+        })}
+      </nav>
+
+      {tab === "builder" && (
+        <ResumeBuilder
+          profile={me.data?.profile}
+          userEmail={me.data?.user.email}
+          onSynced={(text) => {
+            setNotice({ tone: "ok", text });
+            void me.refresh();
+          }}
+        />
+      )}
+
+      {tab === "tailored" && (
+        <section className="flex flex-col overflow-hidden rounded-[10px] border border-line bg-surface">
+          {tailoredApps.length === 0 ? (
+            <div className="flex flex-col items-center justify-center gap-2 px-6 py-16 text-center">
+              <FileTextIcon size={24} className="text-ink-2/60" />
+              <p className="text-[14px] font-medium text-ink">No tailored job PDFs yet</p>
+              <p className="max-w-md text-[13px] text-ink-2">
+                When Nori prepares or sends an application, its full 1-page Workday/ATS PDF and bullet rationale appear here.
               </p>
-            )}
-          </section>
-
-          <section className="flex flex-col overflow-hidden rounded-[10px] border border-line bg-surface">
-            <div className="flex items-center justify-between border-b border-line px-4 py-3">
-              <div>
-                <h2 className="text-[15px] font-semibold text-ink">Job-tailored 1-page PDFs</h2>
-                <p className="text-[12px] text-ink-2">
-                  Every application gets its own tailored PDF carrying your Private Nori Inbox address.
-                </p>
-              </div>
-              <span className="font-mono text-[12px] text-ink-2 tabular-nums">{tailoredApps.length} generated</span>
             </div>
-
-            {tailoredApps.length === 0 ? (
-              <p className="p-5 text-[13px] text-ink-2">Once you apply to a role, its tailored 1-page PDF and bullet diffs appear here.</p>
-            ) : (
-              <div className="grid grid-cols-1 divide-y divide-line tablet:grid-cols-[240px_minmax(0,1fr)] tablet:divide-x tablet:divide-y-0">
-                <div className="flex flex-col divide-y divide-line">
-                  {tailoredApps.map((row) => {
-                    const active = selectedTailored?.application.id === row.application.id;
-                    return (
-                      <button
-                        key={row.application.id}
-                        type="button"
-                        onClick={() => setSelectedResumeAppId(row.application.id)}
-                        className={`flex flex-col gap-0.5 px-3.5 py-2.5 text-left transition-colors ${
-                          active ? "bg-tint" : "hover:bg-tint/50"
-                        }`}
-                      >
-                        <span className="truncate text-[13px] font-semibold text-ink">{row.job.companyName}</span>
-                        <span className="truncate text-[12px] text-ink-2">{row.job.title}</span>
-                        <span className="mt-0.5 font-mono text-[12px] text-ink-2">
-                          {row.resume?.pages ?? 1}p · {row.resume?.changes.length ?? 0} tailored edits
-                        </span>
-                      </button>
-                    );
-                  })}
+          ) : (
+            <div className="grid grid-cols-1 divide-y divide-line laptop:grid-cols-[260px_minmax(0,1fr)] laptop:divide-x laptop:divide-y-0">
+              {/* Left Rail: Clean Job List */}
+              <div className="flex max-h-[960px] flex-col divide-y divide-line overflow-y-auto bg-surface">
+                <div className="flex items-center justify-between px-4 py-3">
+                  <span className="text-[12px] font-semibold tracking-[0.04em] text-ink-2 uppercase">
+                    Tailored PDFs
+                  </span>
+                  <span className="font-mono text-[11px] text-ink-2 tabular-nums">{tailoredApps.length}</span>
                 </div>
+                {tailoredApps.map((row) => {
+                  const active = selectedTailored?.application.id === row.application.id;
+                  return (
+                    <button
+                      key={row.application.id}
+                      type="button"
+                      onClick={() => setSelectedResumeAppId(row.application.id)}
+                      className={`flex flex-col gap-0.5 px-4 py-3 text-left transition-colors ${
+                        active ? "bg-info-tint/60" : "hover:bg-tint/50"
+                      }`}
+                    >
+                      <span className={`truncate text-[13px] font-semibold ${active ? "text-info" : "text-ink"}`}>
+                        {row.job.companyName}
+                      </span>
+                      <span className="truncate text-[12px] text-ink-2">{row.job.title}</span>
+                      <span className="mt-0.5 font-mono text-[11px] text-ink-2">
+                        {row.resume?.pages ?? 1}p · {row.resume?.changes.length ?? 0} edits
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
 
-                {selectedTailored && (
-                  <div className="flex flex-col gap-3 p-4">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <p className="text-[15px] font-semibold text-ink">
+              {/* Right Stage: Full 1-Page PDF Viewer (clean, un-cluttered) */}
+              {selectedTailored && (() => {
+                const resId = selectedTailored.resume?.id;
+                const hasLivePdf = Boolean(resId && UUID_RE.test(resId));
+                const pdfUrl = hasLivePdf ? `${API_URL}/api/resumes/${encodeURIComponent(resId!)}.pdf` : null;
+                const editCount = selectedTailored.resume?.changes.length ?? 0;
+
+                return (
+                  <div className="flex flex-col bg-bg/50">
+                    {/* Clean Document Toolbar */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-surface px-5 py-3">
+                      <div className="min-w-0">
+                        <h2 className="truncate text-[15px] font-semibold text-ink">
                           {selectedTailored.job.companyName} · {selectedTailored.job.title}
-                        </p>
+                        </h2>
                         <p className="text-[12px] text-ink-2">
-                          {selectedTailored.resume?.pages ?? 1} page · verified against Career Graph
+                          {selectedTailored.resume?.pages ?? 1}-page ATS Standard PDF · verified against Career Graph
                         </p>
                       </div>
-                      {selectedTailored.resume?.id && (
-                        <a
-                          href={`${API_URL}/api/resumes/${encodeURIComponent(selectedTailored.resume.id)}.pdf`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-line bg-bg px-2.5 text-[12px] font-medium text-ink no-underline hover:bg-tint"
-                        >
-                          <DownloadIcon size={12} />
-                          PDF
-                        </a>
-                      )}
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="inline-flex rounded-[7px] border border-line bg-bg p-0.5">
+                          <button
+                            type="button"
+                            onClick={() => setTailoredView("pdf")}
+                            className={`h-7 rounded-[5px] px-2.5 text-[12px] font-medium transition-colors ${
+                              tailoredView === "pdf" ? "bg-surface text-ink shadow-xs" : "text-ink-2 hover:text-ink"
+                            }`}
+                          >
+                            Full 1-Page PDF
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setTailoredView("diffs")}
+                            className={`h-7 rounded-[5px] px-2.5 text-[12px] font-medium transition-colors ${
+                              tailoredView === "diffs" ? "bg-surface text-ink shadow-xs" : "text-ink-2 hover:text-ink"
+                            }`}
+                          >
+                            Edits ({editCount})
+                          </button>
+                        </div>
+
+                        {pdfUrl && (
+                          <>
+                            <a
+                              href={pdfUrl}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex h-8 items-center gap-1.5 rounded-[7px] border border-line bg-surface px-2.5 text-[12px] font-medium text-ink no-underline hover:bg-tint"
+                            >
+                              <ExternalLinkIcon size={13} className="text-ink-2" />
+                              Open
+                            </a>
+                            <a
+                              href={pdfUrl}
+                              download
+                              className="inline-flex h-8 items-center gap-1.5 rounded-[7px] bg-accent px-3 text-[12px] font-medium text-on-accent no-underline hover:opacity-90"
+                            >
+                              <DownloadIcon size={13} />
+                              Download PDF
+                            </a>
+                          </>
+                        )}
+                      </div>
                     </div>
 
-                    {selectedTailored.resume?.changes && selectedTailored.resume.changes.length > 0 ? (
-                      <div className="flex flex-col gap-2.5">
-                        {selectedTailored.resume.changes.map((c, idx) => (
-                          <div key={idx} className="rounded-[8px] border border-line bg-bg p-3 text-[12px]">
-                            <p className="text-ink-2 line-through opacity-75">{c.before}</p>
-                            <p className="mt-1 font-medium text-ink">{c.after}</p>
-                            <p className="mt-1.5 text-[12px] text-info">Why: {c.reason}</p>
-                          </div>
-                        ))}
-                      </div>
-                    ) : (
-                      <p className="rounded-[8px] border border-line bg-bg p-3 text-[12px] text-ink-2">
-                        Tailored with your Career Graph highlights and formatted cleanly to 1 page.
-                      </p>
-                    )}
+                    {/* Document Canvas */}
+                    <div className="p-5 tablet:p-6">
+                      {tailoredView === "pdf" ? (
+                        hasLivePdf && pdfUrl ? (
+                          <iframe
+                            key={pdfUrl}
+                            src={`${pdfUrl}#toolbar=1&navpanes=0&view=FitH`}
+                            title={`Tailored 1-page PDF for ${selectedTailored.job.companyName}`}
+                            className="mx-auto block h-[920px] w-full max-w-[760px] rounded-[6px] border border-line bg-white shadow-e1"
+                          />
+                        ) : (
+                          <TailoredResumeSheet
+                            row={selectedTailored}
+                            profile={me.data?.profile}
+                            email={me.data?.user.email}
+                          />
+                        )
+                      ) : editCount > 0 ? (
+                        <div className="mx-auto flex max-w-[740px] flex-col gap-3">
+                          {selectedTailored.resume!.changes.map((c, idx) => (
+                            <div key={idx} className="rounded-[10px] border border-line bg-surface p-4 text-[13px]">
+                              {c.before && (
+                                <p className="text-ink-2 line-through opacity-75">{c.before}</p>
+                              )}
+                              <p className="mt-1.5 font-medium text-ink">{c.after}</p>
+                              {c.reason && (
+                                <p className="mt-2 text-[12px] text-info">Why: {c.reason}</p>
+                              )}
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <p className="mx-auto max-w-[740px] rounded-[10px] border border-line bg-surface p-5 text-[13px] text-ink-2">
+                          No bullet rewrites were needed — your verified Career Graph matched this role directly and formatted cleanly to 1 page.
+                        </p>
+                      )}
+                    </div>
                   </div>
-                )}
-              </div>
-            )}
-          </section>
-        </div>
+                );
+              })()}
+            </div>
+          )}
+        </section>
+      )}
 
-        {/* Right Column: Searchable Reusable Answer Bank */}
+      {tab === "answers" && (
         <section className="flex flex-col overflow-hidden rounded-[10px] border border-line bg-surface">
           <div className="flex flex-col gap-2.5 border-b border-line p-4">
             <div className="flex items-center justify-between">
@@ -394,7 +662,7 @@ export function ResumePage() {
             )}
           </div>
         </section>
-      </div>
+      )}
     </main>
   );
 }
