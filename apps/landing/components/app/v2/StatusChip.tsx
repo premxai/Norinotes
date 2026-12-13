@@ -4,8 +4,8 @@ const TONE: Record<ChipTone, { bg: string; dot: string }> = {
   working: { bg: "bg-info-tint text-info", dot: "bg-info" },
   waiting: { bg: "bg-warning-tint text-warning", dot: "bg-warning" },
   needs: { bg: "bg-peach-tint text-needs", dot: "bg-needs" },
-  done: { bg: "bg-accent-tint text-accent", dot: "bg-accent" },
-  good: { bg: "bg-accent-tint text-accent", dot: "bg-accent" },
+  done: { bg: "bg-success-tint text-success", dot: "bg-success" },
+  good: { bg: "bg-success-tint text-success", dot: "bg-success" },
   bad: { bg: "bg-danger-tint text-danger", dot: "bg-danger" },
   neutral: { bg: "bg-tint text-ink-2", dot: "bg-ink-2" },
 };

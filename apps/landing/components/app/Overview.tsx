@@ -573,7 +573,7 @@ export function Overview() {
             <h2 className="text-[12px] font-semibold tracking-[0.07em] text-ink-2 uppercase">
               Needs your input ({needsList.length})
             </h2>
-            <Link href="/nori" className="text-[12px] font-medium text-accent no-underline hover:underline">
+            <Link href="/nori" className="text-[12px] font-medium text-info no-underline hover:underline">
               View all in Auto-Apply
             </Link>
           </div>
@@ -635,7 +635,7 @@ export function Overview() {
           <h2 className="text-[12px] font-semibold tracking-[0.06em] text-ink-2 uppercase">
             Nori&rsquo;s picks waiting
           </h2>
-          <Link href="/jobs" className="inline-flex items-center gap-1 text-[13px] font-medium text-accent no-underline hover:underline">
+          <Link href="/jobs" className="inline-flex items-center gap-1 text-[13px] font-medium text-info no-underline hover:underline">
             View all jobs
             <ArrowRightIcon size={12} />
           </Link>
@@ -650,7 +650,7 @@ export function Overview() {
         ) : cards.length === 0 ? (
           <div className="rounded-[10px] border border-line bg-surface p-5 text-[13px] text-ink-2">
             No new matches right now.{" "}
-            <Link href="/jobs" className="font-medium text-accent underline">
+            <Link href="/jobs" className="font-medium text-info underline">
               Browse all open US jobs
             </Link>
           </div>
@@ -678,7 +678,7 @@ export function Overview() {
                       <button
                         type="button"
                         onClick={() => router.push(`/jobs?job=${encodeURIComponent(r.job.id)}`)}
-                        className="mt-0.5 block max-w-full truncate text-left text-[15px] font-semibold text-ink hover:text-accent"
+                        className="mt-0.5 block max-w-full truncate text-left text-[15px] font-semibold text-ink hover:text-info"
                       >
                         {r.job.title}
                       </button>

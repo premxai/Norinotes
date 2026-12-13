@@ -483,7 +483,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         <AccountCard name={name} email={email} onSignOut={signOut} compact={isCompact} />
 
         {previewMode && !isCompact && (
-          <div className="flex items-center justify-between rounded-[6px] bg-accent-tint px-2 py-1 text-[12px] text-accent">
+          <div className="flex items-center justify-between rounded-[6px] bg-info-tint px-2 py-1 text-[12px] text-info">
             <span className="font-medium">Local preview</span>
             <button
               type="button"
@@ -583,7 +583,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 </span>
                 <button
                   type="button"
-                  className="font-semibold text-accent underline underline-offset-2"
+                  className="font-semibold text-ink underline underline-offset-2 hover:text-info"
                   onClick={async () => {
                     const r = await api.resendVerification();
                     setResent(r.ok ? "Sent. Check your inbox." : r.error);

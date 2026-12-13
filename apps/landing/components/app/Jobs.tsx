@@ -330,7 +330,7 @@ export function Jobs() {
                 tab === id ? "bg-tint text-ink" : "text-ink-2 hover:text-ink"
               }`}
             >
-              {id === "picks" && <SparklesIcon size={13} className={tab === "picks" ? "text-accent" : "text-ink-2"} />}
+              {id === "picks" && <SparklesIcon size={13} className={tab === "picks" ? "text-info" : "text-ink-2"} />}
               {label}
             </button>
           ))}
@@ -378,7 +378,7 @@ export function Jobs() {
               type="button"
               onClick={() => setMinFit(v)}
               className={`h-8 rounded-[7px] px-2.5 font-mono text-[12px] font-medium tabular-nums transition-colors ${
-                minFit === v ? "bg-accent-tint text-accent" : "bg-bg text-ink-2 hover:text-ink"
+                minFit === v ? "bg-info-tint text-info" : "bg-bg text-ink-2 hover:text-ink"
               }`}
             >
               {v === 0 ? "Any fit" : `${v}%+`}
@@ -419,7 +419,7 @@ export function Jobs() {
                 setMinFit(0);
                 setAtsFilter("all");
               }}
-              className="h-8 rounded-[7px] px-2 text-[12px] font-medium text-accent hover:underline"
+              className="h-8 rounded-[7px] px-2 text-[12px] font-medium text-info hover:underline"
             >
               Clear
             </button>
@@ -526,7 +526,7 @@ export function Jobs() {
                       {fitPct !== null && (
                         <span
                           className={`rounded-full px-2 py-0.5 font-mono text-[12px] font-semibold tabular-nums ${
-                            fitPct >= 88 ? "bg-accent-tint text-accent" : "bg-tint text-ink-2"
+                            fitPct >= 88 ? "bg-info-tint text-info" : "bg-tint text-ink-2"
                           }`}
                         >
                           {fitPct}%
@@ -540,7 +540,7 @@ export function Jobs() {
                           void toggleSave(item.job.id, saved);
                         }}
                         className={`grid size-7 place-items-center rounded-[6px] transition-colors ${
-                          saved ? "bg-accent-tint text-accent" : "text-ink-2 hover:bg-tint hover:text-ink"
+                          saved ? "bg-info-tint text-info" : "text-ink-2 hover:bg-tint hover:text-ink"
                         }`}
                       >
                         <BookmarkIcon size={14} filled={saved} />
@@ -549,7 +549,7 @@ export function Jobs() {
                   </div>
 
                   {/* Role Title */}
-                  <h2 className="mt-3 line-clamp-2 text-[15px] leading-[1.35] font-semibold tracking-[-0.015em] text-ink group-hover:text-accent">
+                  <h2 className="mt-3 line-clamp-2 text-[15px] leading-[1.35] font-semibold tracking-[-0.015em] text-ink group-hover:text-info">
                     {item.job.title}
                   </h2>
 
@@ -778,7 +778,7 @@ export function Jobs() {
                 </div>
 
                 {drawerMatch && (
-                  <span className="flex-none rounded-full bg-accent-tint px-2.5 py-1 font-mono text-[12px] font-semibold text-accent tabular-nums">
+                  <span className="flex-none rounded-full bg-info-tint px-2.5 py-1 font-mono text-[12px] font-semibold text-info tabular-nums">
                     {Math.round(drawerMatch.score * 100)}% match
                   </span>
                 )}
@@ -812,7 +812,7 @@ export function Jobs() {
                   type="button"
                   onClick={() => void toggleSave(drawerJob.id, drawerSaved)}
                   className={`inline-flex h-9 items-center gap-1.5 rounded-[7px] border px-3 text-[13px] font-medium transition-colors ${
-                    drawerSaved ? "border-accent bg-accent-tint text-accent" : "border-line bg-bg text-ink hover:bg-tint"
+                    drawerSaved ? "border-info/40 bg-info-tint text-info" : "border-line bg-bg text-ink hover:bg-tint"
                   }`}
                 >
                   <BookmarkIcon size={14} filled={drawerSaved} />
@@ -890,7 +890,7 @@ export function Jobs() {
                       <ul className="mt-2 flex flex-col gap-1.5 text-[13px] text-ink">
                         {drawerMatch.explanation.reasons.map((r) => (
                           <li key={r} className="flex items-start gap-2">
-                            <CheckIcon size={14} className="mt-0.5 text-accent" />
+                            <CheckIcon size={14} className="mt-0.5 text-info" />
                             <span>{r}</span>
                           </li>
                         ))}
@@ -915,7 +915,7 @@ export function Jobs() {
                       {(drawerMatch?.explanation.matched ?? []).map((m) => (
                         <div key={m.requirement} className="rounded-[8px] border border-line bg-bg p-3">
                           <p className="text-[14px] font-medium text-ink">{m.requirement}</p>
-                          <p className="mt-0.5 text-[13px] text-accent">{m.label}</p>
+                          <p className="mt-0.5 text-[13px] text-info">{m.label}</p>
                         </div>
                       ))}
                     </div>
@@ -945,7 +945,7 @@ export function Jobs() {
                     <>
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-[8px] border border-line bg-bg px-3 py-2 text-[13px]">
                         <span>
-                          <strong className="font-mono text-accent">{preview.counts.ready}</strong> of{" "}
+                          <strong className="font-mono text-info">{preview.counts.ready}</strong> of{" "}
                           <strong className="font-mono">{preview.counts.total}</strong> fields pre-filled automatically
                         </span>
                         <span className="font-mono text-[12px] text-ink-2">{preview.counts.ask} to review</span>
@@ -982,7 +982,7 @@ export function Jobs() {
                       href={safeHref(detail?.job.company?.website)!}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="mt-3 inline-flex items-center gap-1 text-[13px] font-medium text-accent hover:underline"
+                      className="mt-3 inline-flex items-center gap-1 text-[13px] font-medium text-info hover:underline"
                     >
                       {detail!.job.company!.website}
                       <ExternalLinkIcon size={13} />

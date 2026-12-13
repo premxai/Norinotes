@@ -19,7 +19,7 @@ import {
 type Kind = "role" | "project" | "metric" | "education" | "certification" | "skill";
 
 const KINDS: { kind: Kind; label: string; one: string; color: string; r: number }[] = [
-  { kind: "role", label: "Roles", one: "Role", color: "var(--color-accent)", r: 22 },
+  { kind: "role", label: "Roles", one: "Role", color: "var(--color-success)", r: 22 },
   { kind: "project", label: "Projects", one: "Project", color: "var(--color-graph-project)", r: 19 },
   { kind: "metric", label: "Results", one: "Result", color: "var(--color-graph-result)", r: 17 },
   { kind: "education", label: "Education", one: "Education", color: "var(--color-warning)", r: 17 },
@@ -331,7 +331,7 @@ export function CareerGraphPage() {
             type="button"
             onClick={() => setShowSources((s) => !s)}
             className={`inline-flex h-8 items-center gap-1.5 rounded-[7px] border px-3 text-[13px] font-medium transition-colors ${
-              showSources ? "border-accent bg-accent-tint text-accent" : "border-line bg-surface text-ink hover:bg-tint"
+              showSources ? "border-info/40 bg-info-tint text-info" : "border-line bg-surface text-ink hover:bg-tint"
             }`}
           >
             <NetworkIcon size={14} />
@@ -409,7 +409,7 @@ export function CareerGraphPage() {
       </div>
 
       {statusMsg && (
-        <div className="flex items-center justify-between rounded-[8px] border border-line bg-accent-tint px-3 py-2 text-[13px] text-accent">
+        <div className="flex items-center justify-between rounded-[8px] border border-info/25 bg-info-tint px-3 py-2 text-[13px] text-info">
           <span>{statusMsg}</span>
           <button type="button" onClick={() => setStatusMsg(null)} aria-label="Dismiss">
             <XIcon size={14} />
@@ -440,7 +440,7 @@ export function CareerGraphPage() {
                 type="button"
                 onClick={() => setSourceKind(k)}
                 className={`h-7 rounded-[6px] border px-2.5 text-[12px] font-medium ${
-                  sourceKind === k ? "border-accent bg-accent-tint text-accent" : "border-line text-ink-2 hover:text-ink"
+                  sourceKind === k ? "border-info/40 bg-info-tint text-info" : "border-line text-ink-2 hover:text-ink"
                 }`}
               >
                 {k === "github" ? "GitHub" : k === "site" ? "Website" : "LinkedIn"}
@@ -575,7 +575,7 @@ export function CareerGraphPage() {
                       key={edge.id}
                       d={`M ${a.x} ${a.y} Q ${mx} ${my} ${b.x} ${b.y}`}
                       fill="none"
-                      stroke={highlighted ? "var(--color-accent)" : "var(--color-line-strong)"}
+                      stroke={highlighted ? "var(--color-info)" : "var(--color-line-strong)"}
                       strokeWidth={highlighted ? 1.8 : 1.15}
                       opacity={hoverId !== null ? (isHoverEdge ? 0.9 : 0.14) : isSelectedEdge ? 0.85 : 0.42}
                       className="transition-opacity duration-150"

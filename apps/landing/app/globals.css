@@ -32,6 +32,8 @@
   /* Dashboard v2's status chips (components/app/v2/StatusChip): working (Applying), waiting, needs you. */
   --color-info: #1d4e89;
   --color-info-tint: #e3eef9;
+  --color-success: #059669;
+  --color-success-tint: #ecfdf5;
   --color-warning-tint: #fbeedb;
   --color-needs: #9a4a12;
   --color-sky: #fcd8b3; /* the Dawn hero sky's average: the fill shown before the scene loads */
@@ -318,6 +320,8 @@ dialog.sheet[open] > * {
   --color-warning-tint: #fff7ed;
   --color-info: #2563eb;
   --color-info-tint: #eff6ff;
+  --color-success: #059669;
+  --color-success-tint: #ecfdf5;
   --color-danger: #dc2626;
   --color-danger-tint: #fef2f2;
   --color-graph-project: #3b82f6;
@@ -339,10 +343,10 @@ dialog.sheet[open] > * {
     --color-line-strong: #374151;
     --color-ink: #f1f4f9;
     --color-ink-2: #8c96a8;
-    --color-accent: #34d399;
-    --color-accent-hover: #6ee7b7;
-    --color-on-accent: #052016;
-    --color-accent-tint: #0d2b22;
+    --color-accent: #fafafa;
+    --color-accent-hover: #e4e4e7;
+    --color-on-accent: #09090b;
+    --color-accent-tint: #13223b;
     --color-peach: #fb923c;
     --color-peach-tint: #2b1a0e;
     --color-needs: #fb923c;
@@ -350,6 +354,8 @@ dialog.sheet[open] > * {
     --color-warning-tint: #29200c;
     --color-info: #60a5fa;
     --color-info-tint: #13223b;
+    --color-success: #34d399;
+    --color-success-tint: #064e3b;
     --color-danger: #f87171;
     --color-danger-tint: #2c1317;
     --color-graph-project: #60a5fa;
@@ -368,10 +374,10 @@ dialog.sheet[open] > * {
   --color-line-strong: #374151;
   --color-ink: #f1f4f9;
   --color-ink-2: #8c96a8;
-  --color-accent: #34d399;
-  --color-accent-hover: #6ee7b7;
-  --color-on-accent: #052016;
-  --color-accent-tint: #0d2b22;
+  --color-accent: #fafafa;
+  --color-accent-hover: #e4e4e7;
+  --color-on-accent: #09090b;
+  --color-accent-tint: #13223b;
   --color-peach: #fb923c;
   --color-peach-tint: #2b1a0e;
   --color-needs: #fb923c;
@@ -379,6 +385,8 @@ dialog.sheet[open] > * {
   --color-warning-tint: #29200c;
   --color-info: #60a5fa;
   --color-info-tint: #13223b;
+  --color-success: #34d399;
+  --color-success-tint: #064e3b;
   --color-danger: #f87171;
   --color-danger-tint: #2c1317;
   --color-graph-project: #60a5fa;

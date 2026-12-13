@@ -142,7 +142,7 @@ export function ResumePage() {
         <div
           className={`flex items-center justify-between rounded-[8px] border px-3 py-2 text-[13px] ${
             notice.tone === "ok"
-              ? "border-accent/25 bg-accent-tint text-accent"
+              ? "border-success/25 bg-success-tint text-success"
               : "border-danger/30 bg-danger-tint text-danger"
           }`}
         >
@@ -195,7 +195,7 @@ export function ResumePage() {
                   Used as the verified baseline for your Career Graph and tailored 1-page PDFs.
                 </p>
               </div>
-              <span className="rounded-full bg-accent-tint px-2.5 py-0.5 font-mono text-[12px] font-medium text-accent">
+              <span className="rounded-full bg-success-tint px-2.5 py-0.5 font-mono text-[12px] font-medium text-success">
                 Verified 1-page PDF
               </span>
             </div>
@@ -277,7 +277,7 @@ export function ResumePage() {
                           <div key={idx} className="rounded-[8px] border border-line bg-bg p-3 text-[12px]">
                             <p className="text-ink-2 line-through opacity-75">{c.before}</p>
                             <p className="mt-1 font-medium text-ink">{c.after}</p>
-                            <p className="mt-1.5 text-[12px] text-accent">Why: {c.reason}</p>
+                            <p className="mt-1.5 text-[12px] text-info">Why: {c.reason}</p>
                           </div>
                         ))}
                       </div>

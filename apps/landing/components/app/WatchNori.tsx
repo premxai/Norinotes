@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { buttonClass } from "@/components/Button";
 import { api, type Application, type Handoff, type LiveInput, type LiveKey, type RunEvent } from "@/lib/api";
 import { isCancelled } from "@/lib/app-state";
 
@@ -221,14 +220,14 @@ function HandOff({ id, handoff, company, url, onGone }: { id: string; handoff: H
               void io.send({ kind: "key", key: e.key });
             }
           }}
-          className="h-11 w-full rounded-input border-[1.5px] border-line-strong bg-bg px-3 text-body text-ink"
+          className="h-9 w-full rounded-[7px] border border-line bg-bg px-3 text-[13px] text-ink focus:border-ink focus:outline-none"
         />
       </label>
       <div className="flex flex-wrap gap-2">
-        <button ref={doneButton} type="button" onClick={() => void end("done")} aria-disabled={busy !== null || undefined} className={buttonClass("primary", "min-h-11")}>
+        <button ref={doneButton} type="button" onClick={() => void end("done")} aria-disabled={busy !== null || undefined} className="inline-flex h-8 items-center justify-center rounded-[7px] bg-accent px-3 text-[13px] font-medium text-on-accent transition-opacity hover:opacity-90">
           {busy === "done" ? "Checking…" : "I’m done"}
         </button>
-        <button type="button" onClick={() => void end("cancel")} aria-disabled={busy !== null || undefined} className={buttonClass("outline", "min-h-11")}>
+        <button type="button" onClick={() => void end("cancel")} aria-disabled={busy !== null || undefined} className="inline-flex h-8 items-center justify-center rounded-[7px] border border-line bg-surface px-3 text-[13px] font-medium text-ink transition-colors hover:bg-tint">
           {busy === "cancel" ? "Stopping…" : "Stop"}
         </button>
       </div>

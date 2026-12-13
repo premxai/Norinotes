@@ -2,8 +2,10 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
-import { buttonClass } from "@/components/Button";
 import { safeHref } from "@/lib/safe-url";
+
+const BTN_PRIMARY = "inline-flex h-8 items-center justify-center rounded-[7px] bg-accent px-3 text-[13px] font-medium text-on-accent no-underline transition-opacity hover:opacity-90 disabled:opacity-50";
+const BTN_OUTLINE = "inline-flex h-8 items-center justify-center rounded-[7px] border border-line bg-surface px-3 text-[13px] font-medium text-ink no-underline transition-colors hover:bg-tint disabled:opacity-50";
 import { FormError } from "@/components/auth/fields";
 import { api, type AppStatus, type Application, type ApplicationDetail, type Question } from "@/lib/api";
 import { CANCELLABLE, isCancelled } from "@/lib/app-state";
@@ -102,7 +104,7 @@ export function Answers({ questions, onSend, busy, idPrefix = "answer" }: { ques
         );
       })}
       <p className="text-[0.75rem] text-ink-2">Saved to your answer bank, so Nori won&rsquo;t ask again.</p>
-      <button type="submit" aria-disabled={busy || undefined} className={buttonClass("primary", "min-h-11 self-start")}>
+      <button type="submit" aria-disabled={busy || undefined} className={`${BTN_PRIMARY} self-start`}>
         {busy ? "Sending…" : "Send answers"}
       </button>
     </form>
@@ -146,11 +148,11 @@ function CodeBox({ id, refresh, onGone }: { id: string; refresh: () => Promise<v
   }
 
   return sent ? (
-    <div className={`${box} flex flex-col items-start gap-1.5 border-2 border-accent`}>
+    <div className={`${box} flex flex-col items-start gap-1.5 border border-success bg-success-tint/40`}>
       <p role="status" className="font-semibold text-ink">
         Got it, finishing your application…
       </p>
-      <button type="button" onClick={() => (setSent(false), setValue(""))} className="min-h-10 text-small font-semibold text-ink underline underline-offset-[3px]">
+      <button type="button" onClick={() => (setSent(false), setValue(""))} className="text-[12px] font-medium text-ink underline underline-offset-2">
         Type a different code
       </button>
     </div>
@@ -161,7 +163,7 @@ function CodeBox({ id, refresh, onGone }: { id: string; refresh: () => Promise<v
         e.preventDefault();
         void send();
       }}
-      className={`${box} flex flex-col gap-2.5 border-2 border-warning`}
+      className={`${box} flex flex-col gap-2.5 border border-warning bg-warning-tint/30`}
     >
       <label htmlFor={`code-${id}`} className="font-semibold text-ink">
         The employer just emailed you a verification code. Type it here and Nori will finish the application.
@@ -181,9 +183,9 @@ function CodeBox({ id, refresh, onGone }: { id: string; refresh: () => Promise<v
           maxLength={40}
           aria-invalid={error ? true : undefined}
           aria-describedby={`code-${id}-hint${error ? ` code-${id}-error` : ""}`}
-          className="h-11 w-full max-w-[14rem] rounded-input border-[1.5px] border-line-strong bg-bg px-3 font-mono text-body tracking-[0.08em] text-ink aria-invalid:border-danger"
+          className="h-8 w-full max-w-[14rem] rounded-[7px] border border-line bg-bg px-2.5 font-mono text-[13px] tracking-[0.08em] text-ink focus:border-ink focus:outline-none aria-invalid:border-danger"
         />
-        <button type="submit" aria-disabled={busy || undefined} className={buttonClass("primary", "min-h-11")}>
+        <button type="submit" aria-disabled={busy || undefined} className={BTN_PRIMARY}>
           {busy ? "Sending…" : "Send code"}
         </button>
       </div>
@@ -212,7 +214,7 @@ export function CancelAction({ busy, onCancel }: { busy: boolean; onCancel: () =
         Stop this application? Nori won&rsquo;t send it. You can try again later.
       </p>
       <div className="flex flex-wrap gap-2">
-        <button ref={stop} type="button" onClick={onCancel} aria-disabled={busy || undefined} className={buttonClass("outline", "min-h-11")}>
+        <button ref={stop} type="button" onClick={onCancel} aria-disabled={busy || undefined} className={BTN_OUTLINE}>
           {busy ? "Stopping…" : "Stop it"}
         </button>
         <button type="button" onClick={() => setAsking(false)} className="min-h-11 px-2 text-small font-semibold text-ink underline underline-offset-[3px]">
@@ -377,23 +379,23 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
               ))}
             </div>
           )}
-          <button type="button" onClick={() => void act(() => api.approve(a.id))} disabled={busy || unverified} aria-disabled={busy || unverified || undefined} className={buttonClass("primary", `min-h-11 self-start ${unverified ? "opacity-50" : ""}`)}>
+          <button type="button" onClick={() => void act(() => api.approve(a.id))} disabled={busy || unverified} aria-disabled={busy || unverified || undefined} className={`${BTN_PRIMARY} self-start ${unverified ? "opacity-50" : ""}`}>
             {busy ? "Sending…" : "Send it"}
           </button>
         </>
       )}
 
       {clickMarked && (
-        <div className={`${box} flex flex-col items-start gap-2 border-2 border-warning text-ink`}>
+        <div className={`${box} flex flex-col items-start gap-2 border border-warning bg-warning-tint/30 text-ink`}>
           <p>
             Nori clicked submit, then lost the page before the employer answered. It may already have this application.
             Tell Nori which it is, and it stops asking.
           </p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => void act(() => api.markedSent(a.id))} aria-disabled={busy || undefined} className={buttonClass("primary", "min-h-11")}>
+            <button type="button" onClick={() => void act(() => api.markedSent(a.id))} aria-disabled={busy || undefined} className={BTN_PRIMARY}>
               Marked as sent
             </button>
-            <button type="button" onClick={() => void act(() => api.notSent(a.id))} aria-disabled={busy || undefined} className={buttonClass("outline", "min-h-11")}>
+            <button type="button" onClick={() => void act(() => api.notSent(a.id))} aria-disabled={busy || undefined} className={BTN_OUTLINE}>
               It didn&rsquo;t go through
             </button>
           </div>
@@ -403,16 +405,16 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
       {a.status === "needs_user" && !wall && <Answers questions={a.pendingQuestions} busy={busy} onSend={(answers) => void act(() => api.answer(a.id, answers))} />}
 
       {a.status === "ready_to_finish" && (
-        <div className={`${box} flex flex-col items-start gap-2 border-2 border-warning text-ink`}>
+        <div className={`${box} flex flex-col items-start gap-2 border border-warning bg-warning-tint/30 text-ink`}>
           <p>
             {a.error ?? "This site asked for a captcha or a sign-in."} Press Finish and do that one step yourself in Nori&rsquo;s live view; Nori fills in the rest. Nori never solves captchas or stores passwords.
           </p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => void act(() => api.finish([a.id]))} aria-disabled={busy || undefined} className={buttonClass("primary", "min-h-11")}>
+            <button type="button" onClick={() => void act(() => api.finish([a.id]))} aria-disabled={busy || undefined} className={BTN_PRIMARY}>
               {busy ? "Opening…" : "Finish"}
             </button>
             {safeHref(detail.job.applyUrl) && (
-              <a href={safeHref(detail.job.applyUrl)!} target="_blank" rel="noopener noreferrer" className={buttonClass("outline", "min-h-11")}>
+              <a href={safeHref(detail.job.applyUrl)!} target="_blank" rel="noopener noreferrer" className={BTN_OUTLINE}>
                 Finish on the employer&rsquo;s page<span className="sr-only"> (opens in a new tab)</span>
               </a>
             )}
@@ -421,14 +423,14 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
       )}
 
       {codeLate && (
-        <div className={`${box} flex flex-col items-start gap-2 border-2 border-warning text-ink`}>
+        <div className={`${box} flex flex-col items-start gap-2 border border-warning bg-warning-tint/30 text-ink`}>
           <p>No code reached Nori in time, so the application isn&rsquo;t finished. Try again and Nori fills the form once more; the employer emails a new code, and you type it here.</p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => void act(() => api.retry(a.id))} aria-disabled={busy || undefined} className={buttonClass("primary", "min-h-11")}>
+            <button type="button" onClick={() => void act(() => api.retry(a.id))} aria-disabled={busy || undefined} className={BTN_PRIMARY}>
               {busy ? "Trying…" : "Try again"}
             </button>
             {safeHref(detail.job.applyUrl) && (
-              <a href={safeHref(detail.job.applyUrl)!} target="_blank" rel="noopener noreferrer" className={buttonClass("outline", "min-h-11")}>
+              <a href={safeHref(detail.job.applyUrl)!} target="_blank" rel="noopener noreferrer" className={BTN_OUTLINE}>
                 Finish on the employer&rsquo;s page
               </a>
             )}
@@ -437,10 +439,10 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
       )}
 
       {wall && !codeLate && (
-        <div className={`${box} flex flex-col items-start gap-2 border-2 border-warning text-ink`}>
+        <div className={`${box} flex flex-col items-start gap-2 border border-warning bg-warning-tint/30 text-ink`}>
           <p>{a.error ?? "This site asked for something only you can do."} Nori never gets around those; finish it yourself and Nori will pick up the reply.</p>
           {safeHref(detail.job.applyUrl) && (
-            <a href={safeHref(detail.job.applyUrl)!} target="_blank" rel="noopener noreferrer" className={buttonClass("outline", "min-h-11")}>
+            <a href={safeHref(detail.job.applyUrl)!} target="_blank" rel="noopener noreferrer" className={BTN_OUTLINE}>
               Open the application page
             </a>
           )}
@@ -450,20 +452,20 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
       )}
 
       {cancelled && (
-        <div className={`${box} flex flex-col items-start gap-2 bg-surface-2 text-ink`}>
+        <div className={`${box} flex flex-col items-start gap-2 border border-line bg-tint text-ink`}>
           <p>You cancelled this application, so Nori won&rsquo;t send it.</p>
-          <button type="button" onClick={() => void act(() => api.retry(a.id))} aria-disabled={busy || undefined} className={buttonClass("outline", "min-h-11")}>
+          <button type="button" onClick={() => void act(() => api.retry(a.id))} aria-disabled={busy || undefined} className={BTN_OUTLINE}>
             {busy ? "Trying…" : "Try again"}
           </button>
         </div>
       )}
 
       {a.status === "failed" && !cancelled && !clickMarked && (
-        <div className={`${box} border-2 border-danger text-ink`}>
+        <div className={`${box} border border-danger bg-danger-tint/30 text-ink`}>
           <p className="mb-2">
             {a.error ?? "Something went wrong."} {a.submittedAt ? "" : "Nothing was sent."}
           </p>
-          <button type="button" onClick={() => void act(() => api.retry(a.id))} disabled={busy} aria-disabled={busy || undefined} className={buttonClass("primary", "min-h-11")}>
+          <button type="button" onClick={() => void act(() => api.retry(a.id))} disabled={busy} aria-disabled={busy || undefined} className={BTN_PRIMARY}>
             {busy ? "Trying…" : "Try again"}
           </button>
         </div>
@@ -471,12 +473,12 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
 
       {a.status === "submitted" && !onPage && (
         <>
-          <div className={`${box} bg-surface-2`}>
-            <p className="mb-1 font-serif text-[1.5rem] leading-[1.1] text-ink">Sent in {took} seconds</p>
+          <div className={`${box} border border-line bg-tint`}>
+            <p className="mb-1 text-[15px] font-semibold tracking-[-0.01em] text-ink">Sent in {took} seconds</p>
             {typeof a.receipt?.confirmation === "string" && <p className="font-mono text-label text-ink-2">Confirmation {a.receipt.confirmation}</p>}
-            {a.receipt?.dryRun === true && <p className="text-[0.75rem] text-ink-2">A practice run: nothing reached the employer.</p>}
+            {a.receipt?.dryRun === true && <p className="text-[12px] text-ink-2">A practice run: nothing reached the employer.</p>}
           </div>
-          <Link href={`/applications/${a.id}`} className={buttonClass("outline", "min-h-11 self-start")}>
+          <Link href={`/applications/${a.id}`} className={`${BTN_OUTLINE} self-start`}>
             View the application
           </Link>
         </>
@@ -495,7 +497,7 @@ function JobView({ jobId, reasons, onApply }: { jobId: string; reasons: string[]
     <div className="flex flex-col gap-3.5">
       {reasons.map((r) => (
         <p key={r} className="flex gap-2 text-small leading-[1.45] text-ink-2">
-          <span aria-hidden="true" className="text-accent">
+          <span aria-hidden="true" className="text-info">
             ●
           </span>
           {r}
@@ -513,7 +515,7 @@ function JobView({ jobId, reasons, onApply }: { jobId: string; reasons: string[]
       ) : (
         <p className="text-small text-ink-2">{job.error ?? "Loading the job…"}</p>
       )}
-      <button type="button" onClick={onApply} className={buttonClass("primary", "min-h-11 self-start")}>
+      <button type="button" onClick={onApply} className={`${BTN_PRIMARY} self-start`}>
         Apply
       </button>
     </div>

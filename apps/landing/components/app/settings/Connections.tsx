@@ -2,9 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { buttonClass } from "@/components/Button";
 import { api, type InboxSettings, type TelegramState } from "@/lib/api";
-import { CARD, H2, HINT, Status } from "../you/YouTabs";
+import { CARD, H2, HINT, LINEAR_BTN, LINEAR_INPUT, LINEAR_OUTLINE, Status } from "../you/YouTabs";
 import { Telegram } from "../you/NoriSettings";
 
 /* /settings/connections: Private Nori Inbox (zero Gmail access) and Telegram for questions and updates. */
@@ -20,7 +19,7 @@ export function Connections() {
       setTelegram(t.ok ? t.data : t.error);
     });
   }, []);
-  if (inbox === null || telegram === null) return <div aria-hidden="true" className="h-[420px] animate-pulse rounded-card border-[1.5px] border-line bg-surface" />;
+  if (inbox === null || telegram === null) return <div aria-hidden="true" className="h-[420px] animate-pulse rounded-[10px] border border-line bg-surface" />;
   return (
     <>
       <PrivateInbox initial={inbox} />
@@ -77,31 +76,31 @@ function PrivateInbox({ initial }: { initial: InboxAddressState | string }) {
         <h2 id="private-inbox-h" className={H2}>
           Private Nori Inbox
         </h2>
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-accent-tint px-3 py-1 text-[0.75rem] font-semibold text-accent">
+        <span className="inline-flex items-center gap-1.5 rounded-full bg-info-tint px-2.5 py-0.5 font-mono text-[12px] font-medium text-info">
           Zero Gmail access
         </span>
       </div>
       {error && !data ? (
         <p className={HINT}>{error}</p>
       ) : !data?.configured || !data.address ? (
-        <p className="text-[0.9375rem] text-ink-2">Private inbox isn&rsquo;t configured on this server yet.</p>
+        <p className="text-[13px] text-ink-2">Private inbox isn&rsquo;t configured on this server yet.</p>
       ) : (
         <>
-          <p className="max-w-[64ch] leading-[1.5] text-ink-2">
+          <p className="max-w-[64ch] text-[13px] leading-[1.5] text-ink-2">
             Norinote never asks for access to your personal Gmail or email account. Instead, you get a dedicated private
             address for job applications: verification codes are read automatically so Nori finishes applying, and
             recruiter replies are tracked and forwarded straight to your personal email.
           </p>
-          <div className="flex flex-wrap items-center gap-3 rounded-[12px] border-[1.5px] border-line bg-bg px-3.5 py-2.5">
-            <span className="min-w-0 flex-1 font-semibold break-all text-ink">{data.address}</span>
+          <div className="flex flex-wrap items-center gap-2.5 rounded-[8px] border border-line bg-bg px-3.5 py-2.5">
+            <span className="min-w-0 flex-1 font-mono text-[13px] font-medium break-all text-ink">{data.address}</span>
             <button
               type="button"
               onClick={() => void copyAddress(data.address!)}
-              className="min-h-9 rounded-full border-[1.5px] border-ink px-3.5 text-small font-semibold text-ink hover:bg-tint"
+              className={LINEAR_OUTLINE}
             >
               {copied ? "Copied" : "Copy"}
             </button>
-            <Link href="/inbox" className="text-small font-semibold text-accent underline underline-offset-[3px]">
+            <Link href="/inbox" className="text-[13px] font-medium text-info no-underline hover:underline">
               Open Inbox
             </Link>
           </div>
@@ -150,11 +149,11 @@ function PrivateInbox({ initial }: { initial: InboxAddressState | string }) {
                 value={forwardTo}
                 onChange={(e) => setForwardTo(e.target.value)}
                 placeholder="you@example.com"
-                className="h-11 max-w-[360px] rounded-input border-[1.5px] border-line-strong bg-bg px-3 text-body text-ink"
+                className={`${LINEAR_INPUT} max-w-[360px]`}
               />
             </div>
             <div className="flex items-center gap-3">
-              <button type="submit" aria-disabled={busy || undefined} className={buttonClass("primary", "min-h-11")}>
+              <button type="submit" aria-disabled={busy || undefined} className={LINEAR_BTN}>
                 {busy ? "Saving…" : "Save inbox settings"}
               </button>
             </div>

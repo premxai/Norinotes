@@ -2,13 +2,12 @@
 
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import QRCode from "qrcode";
-import { buttonClass } from "@/components/Button";
 import { Field } from "@/components/auth/fields";
 import { AttestationChoices, ChoiceGroup, Label, SelectField, attestationAnswers, attestationPatch } from "@/components/onboarding/controls";
 import { api, type BankAnswer, type Profile, type TelegramEvents, type TelegramSettings, type TelegramState } from "@/lib/api";
 import { checkEmail, noriReact } from "@/lib/auth-flow";
 import { shortDate } from "@/lib/app-state";
-import { CARD, DANGER_BUTTON, DANGER_FILL, H2, HINT, Status, TEXT_BUTTON } from "./YouTabs";
+import { CARD, DANGER_BUTTON, DANGER_FILL, H2, HINT, LINEAR_BTN, LINEAR_INPUT, LINEAR_OUTLINE, Status, TEXT_BUTTON } from "./YouTabs";
 
 /* /settings/profile (dashboard v2 plan section 8): contact, work authorization, the standard questions, what the person
    agrees to on forms and the answers from past forms. The daily limit moved to the Nori chat; Telegram moved to Connections (Telegram is exported for it). */
@@ -32,7 +31,7 @@ export function NoriSettings() {
         <p className={HINT}>{error}</p>
       </div>
     );
-  if (!data) return <div aria-hidden="true" className="h-[700px] animate-pulse rounded-card border-[1.5px] border-line bg-surface" />;
+  if (!data) return <div aria-hidden="true" className="h-[700px] animate-pulse rounded-[10px] border border-line bg-surface" />;
   return (
     <>
       <FormGroups profile={data.profile} onSaved={(profile) => setData((d) => (d ? { ...d, profile } : d))} />
@@ -69,21 +68,21 @@ function Group({ title, summary, open, onToggle, onSave, busy, said, children }:
   children: ReactNode;
 }) {
   return (
-    <details open={open} onToggle={(e) => e.currentTarget.open !== open && onToggle(e.currentTarget.open)} className="group rounded-card border-[1.5px] border-line bg-surface">
-      <summary className="flex min-h-[52px] cursor-pointer list-none items-center gap-3 px-4 font-semibold text-ink tablet:px-5 [&::-webkit-details-marker]:hidden">
+    <details open={open} onToggle={(e) => e.currentTarget.open !== open && onToggle(e.currentTarget.open)} className="group rounded-[10px] border border-line bg-surface">
+      <summary className="flex min-h-[48px] cursor-pointer list-none items-center gap-3 px-5 text-[14px] font-semibold text-ink [&::-webkit-details-marker]:hidden">
         {title}
         <span className="ml-auto flex min-w-0 items-center gap-3">
-          <span className="truncate text-right text-small font-normal text-ink-2 group-open:hidden">{summary}</span>
-          <span aria-hidden="true" className="flex-none text-[1.25rem] text-ink-2">
+          <span className="truncate text-right text-[12px] font-normal text-ink-2 group-open:hidden">{summary}</span>
+          <span aria-hidden="true" className="flex-none text-[16px] text-ink-2">
             <span className="group-open:hidden">+</span>
             <span className="hidden group-open:inline">−</span>
           </span>
         </span>
       </summary>
-      <div className="flex flex-col gap-4 px-4 pb-4 tablet:px-5 tablet:pb-5">
+      <div className="flex flex-col gap-4 border-t border-line px-5 pt-4 pb-5">
         {children}
         <div className="flex flex-wrap items-center gap-3">
-          <button type="button" onClick={onSave} aria-disabled={busy || undefined} className={buttonClass("primary", "min-h-11")}>
+          <button type="button" onClick={onSave} aria-disabled={busy || undefined} className={LINEAR_BTN}>
             {busy ? "Saving…" : "Save"}
           </button>
           {said && <Status tone={said.tone}>{said.text}</Status>}
@@ -343,15 +342,15 @@ function Answers({ initial }: { initial: BankAnswer[] | string }) {
       {error && !rows ? (
         <p className={HINT}>{error}</p>
       ) : !rows ? (
-        <div aria-hidden="true" className="h-[120px] animate-pulse rounded-card border-[1.5px] border-line bg-surface" />
+        <div aria-hidden="true" className="h-[120px] animate-pulse rounded-[10px] border border-line bg-surface" />
       ) : rows.length === 0 ? (
-        <p className="text-[0.9375rem] text-ink-2">Nothing yet. When a form asks something new, your answer is kept here for next time.</p>
+        <p className="text-[13px] text-ink-2">Nothing yet. When a form asks something new, your answer is kept here for next time.</p>
       ) : (
         <>
-          <ul className="overflow-hidden rounded-card border-[1.5px] border-line bg-surface">
+          <ul className="overflow-hidden rounded-[10px] border border-line bg-surface">
             {shown.map((a) => (
-              <li key={a.id} className="flex flex-col gap-1.5 border-b-[1.5px] border-line px-4 py-3.5 last:border-b-0 tablet:px-5">
-                <p className="leading-[1.4] font-semibold text-ink">{a.questionText}</p>
+              <li key={a.id} className="flex flex-col gap-1.5 border-b border-line px-5 py-3.5 last:border-b-0">
+                <p className="text-[13px] leading-[1.4] font-semibold text-ink">{a.questionText}</p>
                 {editing === a.id ? (
                   <div className="flex flex-col gap-2">
                     <label htmlFor={`answer-${a.id}`} className="sr-only">
@@ -364,14 +363,14 @@ function Answers({ initial }: { initial: BankAnswer[] | string }) {
                       value={draft}
                       aria-describedby={`answer-${a.id}-note`}
                       onChange={(e) => (setDraft(e.target.value), setRowError(null))}
-                      className="w-full rounded-input border-[1.5px] border-line-strong bg-surface px-3.5 py-2.5 text-body leading-[1.45] text-ink"
+                      className="w-full rounded-[7px] border border-line bg-bg px-3 py-2 text-[13px] leading-[1.45] text-ink focus:border-ink focus:outline-none"
                     />
                     {rowError && <Status tone="error">{rowError}</Status>}
                     <p id={`answer-${a.id}-note`} className={HINT}>
                       Only the answer changes; the question stays as the form asked it.
                     </p>
                     <div className="flex items-center gap-3">
-                      <button type="button" onClick={() => void save(a.id)} aria-disabled={busy || undefined} className={buttonClass("primary", "min-h-11")}>
+                      <button type="button" onClick={() => void save(a.id)} aria-disabled={busy || undefined} className={LINEAR_BTN}>
                         {busy ? "Saving…" : "Save"}
                       </button>
                       <button type="button" onClick={() => setEditing(null)} className={TEXT_BUTTON}>
@@ -380,8 +379,8 @@ function Answers({ initial }: { initial: BankAnswer[] | string }) {
                     </div>
                   </div>
                 ) : confirming === a.id ? (
-                  <div role="alertdialog" aria-labelledby={`del-${a.id}`} className="flex flex-wrap items-center gap-2.5 rounded-[12px] bg-tint p-3">
-                    <p id={`del-${a.id}`} className="flex-[1_1_220px] font-semibold text-ink">
+                  <div role="alertdialog" aria-labelledby={`del-${a.id}`} className="flex flex-wrap items-center gap-2.5 rounded-[8px] bg-tint p-3">
+                    <p id={`del-${a.id}`} className="flex-[1_1_220px] text-[13px] font-semibold text-ink">
                       Delete this answer? Nori will ask again next time.
                     </p>
                     <button type="button" onClick={() => void remove(a.id)} aria-disabled={busy || undefined} className={DANGER_FILL}>
@@ -394,12 +393,12 @@ function Answers({ initial }: { initial: BankAnswer[] | string }) {
                   </div>
                 ) : (
                   <>
-                    <p className="leading-[1.5] whitespace-pre-line text-ink">{a.answer}</p>
+                    <p className="text-[13px] leading-[1.5] whitespace-pre-line text-ink">{a.answer}</p>
                     <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
                       <span className={HINT}>
                         {SOURCE[a.source]} · {a.lastUsedAt ? `Last used ${shortDate(a.lastUsedAt)}` : "Not used yet"}
                       </span>
-                      <span className="ml-auto flex gap-4">
+                      <span className="ml-auto flex gap-3">
                         <button type="button" onClick={() => (setEditing(a.id), setConfirming(null), setDraft(a.answer), setRowError(null), setMsg(null))} className={TEXT_BUTTON} aria-label={`Edit the answer to: ${a.questionText}`}>
                           Edit
                         </button>
@@ -414,7 +413,7 @@ function Answers({ initial }: { initial: BankAnswer[] | string }) {
             ))}
           </ul>
           {!all && rows.length > FIRST && (
-            <button type="button" onClick={() => setAll(true)} className={buttonClass("outline", "min-h-11 self-start")}>
+            <button type="button" onClick={() => setAll(true)} className={`${LINEAR_OUTLINE} self-start`}>
               Show all {rows.length}
             </button>
           )}
@@ -519,7 +518,7 @@ export function Telegram({ initial }: { initial: TelegramState | string }) {
     setMsg({ text: "Disconnected. Scan a new QR code any time to connect again.", tone: "ok" });
   }
   const set = (p: Partial<TelegramSettings>) => (setV((x) => (x ? { ...x, ...p } : x)), setMsg(null));
-  const time = "h-12 w-[156px] rounded-input border-[1.5px] border-line-strong bg-surface px-3 text-body text-ink";
+  const time = `${LINEAR_INPUT} w-[144px]`;
 
   return (
     <section aria-labelledby="tg-h" className={CARD}>
@@ -531,23 +530,23 @@ export function Telegram({ initial }: { initial: TelegramState | string }) {
       ) : !state ? (
         <div aria-hidden="true" className="h-11" />
       ) : !state.configured ? (
-        <p className="text-[0.9375rem] text-ink-2">Telegram isn&rsquo;t switched on yet.</p>
+        <p className="text-[13px] text-ink-2">Telegram isn&rsquo;t switched on yet.</p>
       ) : !state.linked ? (
         link ? (
           <div className="flex flex-col gap-4 tablet:flex-row tablet:items-center tablet:gap-6">
-            <div className="self-start rounded-[14px] border border-line bg-white p-2.5">
+            <div className="self-start rounded-[10px] border border-line bg-white p-2.5">
               {/* eslint-disable-next-line @next/next/no-img-element */}
               <img src={link.qr} alt="QR code to connect Telegram" width={192} height={192} className="block size-48 rounded-[6px]" />
             </div>
             <div className="flex min-w-0 flex-1 flex-col gap-3">
-              <p role="status" className="font-semibold text-ink">
+              <p role="status" className="text-[14px] font-semibold text-ink">
                 Scan with your phone, or open Telegram directly
               </p>
-              <p className={`${HINT} text-[0.875rem]`}>
+              <p className={HINT}>
                 Point your camera at the QR code and tap <b>Start</b> in {state.botUsername ? `@${state.botUsername}` : "Telegram"}. This page updates automatically once connected. Code expires in 15 minutes.
               </p>
               <div className="flex flex-wrap items-center gap-3">
-                <a href={link.url} target="_blank" rel="noopener noreferrer" className={buttonClass("primary", "min-h-11 inline-flex items-center no-underline")}>
+                <a href={link.url} target="_blank" rel="noopener noreferrer" className={LINEAR_BTN}>
                   Open in Telegram
                 </a>
                 <button type="button" onClick={() => void connect()} aria-disabled={connecting || undefined} className={TEXT_BUTTON}>
@@ -561,9 +560,9 @@ export function Telegram({ initial }: { initial: TelegramState | string }) {
           </div>
         ) : (
           <>
-            <p className="leading-[1.5] text-ink">Get the morning list, Nori&rsquo;s questions and what was sent in Telegram, and answer from there.</p>
+            <p className="text-[13px] leading-[1.5] text-ink-2">Get the morning list, Nori&rsquo;s questions and what was sent in Telegram, and answer from there.</p>
             {expired && <Status tone="error">The QR code expired. Generate a new one to connect.</Status>}
-            <button type="button" onClick={() => void connect()} aria-disabled={connecting || undefined} className={buttonClass("primary", "min-h-11 self-start")}>
+            <button type="button" onClick={() => void connect()} aria-disabled={connecting || undefined} className={`${LINEAR_BTN} self-start`}>
               {connecting ? "Creating QR code…" : "Connect Telegram"}
             </button>
           </>
@@ -571,22 +570,22 @@ export function Telegram({ initial }: { initial: TelegramState | string }) {
       ) : (
         v && (
           <>
-            <p className="text-ink">
-              <span className="inline-flex items-center gap-2 font-semibold text-accent">
-                <span aria-hidden="true" className="size-2 rounded-full bg-accent" />
+            <p className="text-[13px] text-ink">
+              <span className="inline-flex items-center gap-2 font-semibold text-success">
+                <span aria-hidden="true" className="size-2 rounded-full bg-success" />
                 Connected{state.linkedAt ? ` ${shortDate(state.linkedAt)}` : ""}
               </span>
               {state.botUsername && <span className="text-ink-2"> · @{state.botUsername}</span>}
             </p>
             <div className="grid grid-cols-1 gap-4 tablet:grid-cols-2">
-              <div className="flex flex-col gap-2">
-                <label htmlFor="tg-morning" className="text-ui font-semibold text-ink">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="tg-morning" className="text-[13px] font-medium text-ink">
                   Morning list at
                 </label>
-                <div className="flex flex-wrap items-center gap-2 text-ink">
+                <div className="flex flex-wrap items-center gap-2 text-[13px] text-ink">
                   <input id="tg-morning" type="time" value={v.dailyTime} onChange={(e) => set({ dailyTime: e.target.value })} className={time} />
                   with
-                  <select aria-label="How many jobs" value={v.count} onChange={(e) => set({ count: Number(e.target.value) })} className="h-12 rounded-input border-[1.5px] border-line-strong bg-surface px-3 text-body text-ink">
+                  <select aria-label="How many jobs" value={v.count} onChange={(e) => set({ count: Number(e.target.value) })} className={LINEAR_INPUT}>
                     {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
                       <option key={n} value={n}>
                         {n}
@@ -596,18 +595,18 @@ export function Telegram({ initial }: { initial: TelegramState | string }) {
                   jobs
                 </div>
               </div>
-              <div className="flex flex-col gap-2">
-                <label htmlFor="tg-evening" className="text-ui font-semibold text-ink">
+              <div className="flex flex-col gap-1.5">
+                <label htmlFor="tg-evening" className="text-[13px] font-medium text-ink">
                   Evening summary at
                 </label>
                 <input id="tg-evening" type="time" value={v.summaryTime} onChange={(e) => set({ summaryTime: e.target.value })} className={time} />
               </div>
-              <div className="flex flex-col gap-2">
-                <label className="flex items-center gap-2.5 text-ui font-semibold text-ink">
-                  <input type="checkbox" checked={v.quietHours.enabled} onChange={(e) => set({ quietHours: { ...v.quietHours, enabled: e.target.checked } })} className="size-5 accent-accent" />
+              <div className="flex flex-col gap-1.5">
+                <label className="flex items-center gap-2 text-[13px] font-medium text-ink">
+                  <input type="checkbox" checked={v.quietHours.enabled} onChange={(e) => set({ quietHours: { ...v.quietHours, enabled: e.target.checked } })} className="size-4 accent-info" />
                   Quiet hours
                 </label>
-                <div className={`flex flex-wrap items-center gap-2 text-ink ${v.quietHours.enabled ? "" : "opacity-45"}`}>
+                <div className={`flex flex-wrap items-center gap-2 text-[13px] text-ink ${v.quietHours.enabled ? "" : "opacity-45"}`}>
                   <input type="time" aria-label="Quiet from" disabled={!v.quietHours.enabled} value={v.quietHours.start} onChange={(e) => set({ quietHours: { ...v.quietHours, start: e.target.value } })} className={time} />
                   to
                   <input type="time" aria-label="Quiet until" disabled={!v.quietHours.enabled} value={v.quietHours.end} onChange={(e) => set({ quietHours: { ...v.quietHours, end: e.target.value } })} className={time} />
@@ -616,19 +615,19 @@ export function Telegram({ initial }: { initial: TelegramState | string }) {
               <SelectField id="tg-zone" label="Time zone" value={v.timezone} onChange={(timezone) => set({ timezone })} options={[...new Set([v.timezone, ...zones()])].map((z) => ({ value: z, label: z.replace(/_/g, " ") }))} />
             </div>
             <fieldset className="flex flex-col gap-1">
-              <legend className="mb-1.5 text-ui font-semibold text-ink">Messages to get</legend>
+              <legend className="mb-1.5 text-[13px] font-medium text-ink">Messages to get</legend>
               <div className="grid grid-cols-1 gap-x-4 tablet:grid-cols-2">
                 {EVENTS.map(([k, label]) => (
-                  <label key={k} className="flex min-h-11 items-center gap-2.5 text-[0.9375rem] text-ink">
-                    <input type="checkbox" checked={v.events[k]} onChange={(e) => set({ events: { ...v.events, [k]: e.target.checked } })} className="size-5 accent-accent" />
+                  <label key={k} className="flex min-h-9 items-center gap-2 text-[13px] text-ink">
+                    <input type="checkbox" checked={v.events[k]} onChange={(e) => set({ events: { ...v.events, [k]: e.target.checked } })} className="size-4 accent-info" />
                     {label}
                   </label>
                 ))}
               </div>
             </fieldset>
             {askingDisconnect ? (
-              <div role="alertdialog" aria-labelledby="tg-ask" className="flex flex-wrap items-center gap-2.5 rounded-[12px] bg-tint p-3">
-                <p id="tg-ask" className="flex-[1_1_220px] font-semibold text-ink">
+              <div role="alertdialog" aria-labelledby="tg-ask" className="flex flex-wrap items-center gap-2.5 rounded-[8px] bg-tint p-3">
+                <p id="tg-ask" className="flex-[1_1_220px] text-[13px] font-semibold text-ink">
                   Disconnect Telegram? You&rsquo;ll need to scan a new QR code to connect again.
                 </p>
                 <button type="button" onClick={() => void disconnect()} className={DANGER_BUTTON}>
@@ -639,11 +638,11 @@ export function Telegram({ initial }: { initial: TelegramState | string }) {
                 </button>
               </div>
             ) : (
-              <div className="flex flex-wrap items-center gap-4">
-                <button type="button" onClick={() => void save()} aria-disabled={busy || undefined} className={buttonClass("primary", "min-h-11")}>
+              <div className="flex flex-wrap items-center gap-3">
+                <button type="button" onClick={() => void save()} aria-disabled={busy || undefined} className={LINEAR_BTN}>
                   {busy ? "Saving…" : "Save"}
                 </button>
-                <button type="button" onClick={() => setAskingDisconnect(true)} className={DANGER_BUTTON}>
+                <button type="button" onClick={() => setAskingDisconnect(true)} className={`${DANGER_BUTTON} ml-auto`}>
                   Disconnect
                 </button>
               </div>

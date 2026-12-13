@@ -32,12 +32,12 @@ const ORDER = [
 const rank = (id: string) => (ORDER.indexOf(id) + 1 || ORDER.length + 1) - 1;
 
 const TONE: Record<string, string> = {
-  started: "var(--color-ink)",
+  started: "var(--color-ink-2)",
   sent: "var(--color-info)",
-  interview: "var(--color-accent)",
-  replied: "var(--color-info)",
-  offer: "var(--color-accent)",
-  interviewing: "var(--color-accent)",
+  interview: "var(--color-success)",
+  replied: "#38bdf8",
+  offer: "var(--color-success)",
+  interviewing: "var(--color-success)",
   rejected: "var(--color-danger)",
   rejected_after_interview: "var(--color-danger)",
   needs_you: "var(--color-needs)",
@@ -211,17 +211,17 @@ function BreakdownCard({ title, subtitle, rows }: { title: string; subtitle: str
                   <span className="truncate font-medium text-ink">{r.key}</span>
                   <span className="flex flex-none items-center gap-2 font-mono text-[12px] tabular-nums">
                     <span className="text-ink-2">{r.applications} sent</span>
-                    <span className="font-semibold text-accent">{respPct}% reply</span>
-                    {r.interviews > 0 && <span className="text-info">{intPct}% int</span>}
+                    <span className="font-semibold text-info">{respPct}% reply</span>
+                    {r.interviews > 0 && <span className="font-semibold text-success">{intPct}% int</span>}
                   </span>
                 </div>
                 <div className="relative h-2 w-full overflow-hidden rounded-full bg-tint">
                   <div
-                    className="absolute inset-y-0 left-0 rounded-full bg-info/45 transition-all duration-200"
+                    className="absolute inset-y-0 left-0 rounded-full bg-info/55 transition-all duration-200"
                     style={{ width: `${Math.max(respPct > 0 ? 6 : 0, respPct)}%` }}
                   />
                   <div
-                    className="absolute inset-y-0 left-0 rounded-full bg-accent transition-all duration-200"
+                    className="absolute inset-y-0 left-0 rounded-full bg-success transition-all duration-200"
                     style={{ width: `${Math.max(intPct > 0 ? 4 : 0, intPct)}%` }}
                   />
                 </div>
@@ -335,7 +335,7 @@ export function Tracker() {
                 Nori adjusts match rankings automatically based on which roles earn replies.
               </p>
             </div>
-            <span className="rounded-full bg-accent-tint px-2.5 py-0.5 font-mono text-[12px] font-medium text-accent">
+            <span className="rounded-full bg-success-tint px-2.5 py-0.5 font-mono text-[12px] font-medium text-success">
               Active · {summary.data.learning.resolved} resolved
             </span>
           </div>
@@ -344,7 +344,7 @@ export function Tracker() {
               <div key={`${n.dimension}-${n.value}`} className="flex items-center gap-2 rounded-[7px] border border-line bg-bg px-3 py-1.5 text-[12px]">
                 <span className="text-ink-2">{n.dimension}:</span>
                 <span className="font-medium text-ink">{n.value}</span>
-                <span className="font-mono font-semibold text-accent">+{Math.round(n.delta * 100)}%</span>
+                <span className="font-mono font-semibold text-success">+{Math.round(n.delta * 100)}%</span>
               </div>
             ))}
           </div>

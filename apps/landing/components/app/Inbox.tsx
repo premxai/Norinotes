@@ -3,7 +3,6 @@
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { buttonClass } from "@/components/Button";
 import { FormError } from "@/components/auth/fields";
 import { api, type InboxKind, type InboxMessage, type InboxSettings } from "@/lib/api";
 import { fullTime, shortDate } from "@/lib/app-state";
@@ -11,7 +10,6 @@ import { noriReact } from "@/lib/auth-flow";
 import { usePolling } from "@/lib/use-polling";
 import { safeHref } from "@/lib/safe-url";
 import { CompanyLogo } from "./CompanyLogo";
-import { PageHead } from "./PageHead";
 
 /* /inbox and /inbox/:id (4b spec section 5): the address and settings, the list, and the open message (a pane beside
    the list from 1024 px, its own page below that). It's the layout of both routes, so the list stays put as messages
@@ -26,7 +24,12 @@ const KIND: Record<InboxKind, string> = {
   offer: "Offer",
   other: "Other",
 };
-const KIND_CHIP: Partial<Record<InboxKind, string>> = { interview: "bg-peach-tint text-ink", offer: "bg-accent-tint text-accent", recruiter_reply: "bg-accent-tint text-accent", rejection: "bg-danger-tint text-ink" };
+const KIND_CHIP: Partial<Record<InboxKind, string>> = {
+  interview: "bg-peach-tint text-needs",
+  offer: "bg-success-tint text-success",
+  recruiter_reply: "bg-info-tint text-info",
+  rejection: "bg-danger-tint text-danger",
+};
 const REPLIES: InboxKind[] = ["recruiter_reply", "interview", "rejection", "offer"];
 const FILTERS = [
   { id: "all", label: "All" },
@@ -68,7 +71,7 @@ function CopyButton({ text, label, className = "" }: { text: string; label: stri
             // No clipboard access (an insecure page, or refused): the text is on screen to copy by hand.
           }
         }}
-        className={`min-h-11 rounded-full border-[1.5px] border-ink px-4 text-small font-semibold text-ink hover:bg-tint ${className}`}
+        className={`inline-flex h-8 items-center rounded-[7px] border border-line bg-surface px-3 text-[12px] font-medium text-ink transition-colors hover:bg-tint ${className}`}
       >
         {done ? "Copied" : label}
       </button>
@@ -91,18 +94,18 @@ function Settings({ initial, onSaved }: { initial: InboxSettings; onSaved: (s: I
   const modeLabel = initial.useInboxEmail !== false ? "Used on applications" : "Using your personal email";
   const summary = `${modeLabel} · ${initial.forwardEnabled && initial.forwardTo ? `Forwarding replies to ${initial.forwardTo}` : "Not forwarding"} · ${days === null ? "kept 90 days" : `kept ${days === 365 ? "a year" : `${days} days`}`}`;
   return (
-    <details className="group rounded-[14px] border-[1.5px] border-line bg-surface">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-2.5 [&::-webkit-details-marker]:hidden">
+    <details className="group rounded-[10px] border border-line bg-surface">
+      <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-3 px-4 py-2 text-[13px] [&::-webkit-details-marker]:hidden">
         <span>
-          <span className="font-semibold text-ink">Settings</span> <span className="text-small text-ink-2">· {summary}</span>
+          <span className="font-semibold text-ink">Settings</span> <span className="text-[12px] text-ink-2">· {summary}</span>
         </span>
-        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" className="flex-none transition-transform group-open:rotate-180">
+        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" className="flex-none text-ink-2 transition-transform group-open:rotate-180">
           <path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
         </svg>
       </summary>
       <form
         noValidate
-        className="flex flex-col gap-4 border-t-[1.5px] border-line px-4 pt-4 pb-4"
+        className="flex flex-col gap-3.5 border-t border-line px-4 pt-3.5 pb-4 text-[13px]"
         onSubmit={async (e) => {
           e.preventDefault();
           setFailure(null);
@@ -148,14 +151,14 @@ function Settings({ initial, onSaved }: { initial: InboxSettings; onSaved: (s: I
             autoComplete="email"
             value={to}
             onChange={(e) => setTo(e.target.value)}
-            className="h-11 max-w-[360px] rounded-input border-[1.5px] border-line-strong bg-bg px-3 text-body text-ink"
+            className="h-9 max-w-[360px] rounded-[7px] border border-line bg-bg px-3 text-[13px] text-ink focus:border-ink focus:outline-none"
           />
         </div>
         <div className="flex flex-col gap-1.5">
           <label htmlFor="keep-for" className="font-semibold text-ink">
             Keep messages for
           </label>
-          <select id="keep-for" value={keep} onChange={(e) => setKeep(e.target.value)} className="h-11 max-w-[200px] rounded-input border-[1.5px] border-line-strong bg-bg px-3 text-body text-ink">
+          <select id="keep-for" value={keep} onChange={(e) => setKeep(e.target.value)} className="h-9 max-w-[200px] rounded-[7px] border border-line bg-bg px-3 text-[13px] text-ink focus:border-ink focus:outline-none">
             {RETENTION.map((r) => (
               <option key={r.label} value={r.value}>
                 {r.label}
@@ -164,10 +167,10 @@ function Settings({ initial, onSaved }: { initial: InboxSettings; onSaved: (s: I
           </select>
         </div>
         <div className="flex items-center gap-3">
-          <button type="submit" aria-disabled={busy || undefined} className={buttonClass("primary", "min-h-11")}>
+          <button type="submit" aria-disabled={busy || undefined} className="inline-flex h-8 items-center rounded-[7px] bg-accent px-3.5 text-[13px] font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50">
             {busy ? "Saving…" : "Save"}
           </button>
-          <span role="status" className="text-small text-ink-2">
+          <span role="status" className="text-[12px] font-medium text-success">
             {saved ? "Saved." : ""}
           </span>
         </div>
@@ -182,16 +185,16 @@ function Settings({ initial, onSaved }: { initial: InboxSettings; onSaved: (s: I
 function RepliesSetup({ address, domains }: { address: string; domains: string[] }) {
   const filter = domains.length ? `from:(${domains.join(" OR ")})` : null;
   return (
-    <details className="group rounded-[14px] border-[1.5px] border-line bg-surface">
-      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-3 px-4 py-2.5 [&::-webkit-details-marker]:hidden">
+    <details className="group rounded-[10px] border border-line bg-surface">
+      <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-3 px-4 py-2 text-[13px] [&::-webkit-details-marker]:hidden">
         <span>
-          <span className="font-semibold text-ink">Connect my replies</span> <span className="text-small text-ink-2">· one-time Gmail filter</span>
+          <span className="font-semibold text-ink">Connect my replies</span> <span className="text-[12px] text-ink-2">· one-time Gmail filter</span>
         </span>
-        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" className="flex-none transition-transform group-open:rotate-180">
+        <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true" className="flex-none text-ink-2 transition-transform group-open:rotate-180">
           <path d="M2.5 4.5L6 8l3.5-3.5" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
         </svg>
       </summary>
-      <div className="flex flex-col gap-4 border-t-[1.5px] border-line px-4 pt-4 pb-4 text-ink">
+      <div className="flex flex-col gap-3.5 border-t border-line px-4 pt-3.5 pb-4 text-[13px] text-ink">
         <p className="text-body">
           Employers answer at your own email address. A filter in your Gmail forwards their replies here, so Nori records
           what happened &mdash; a reply, an interview, a rejection &mdash; on the right application. Only mail from the
@@ -268,23 +271,23 @@ function MessageView({ m, onPhone }: { m: InboxMessage; onPhone: boolean }) {
         <p className="text-small text-ink-2">{fullTime(m.receivedAt)}</p>
       </div>
 
-      {m.spam && <p className="rounded-[14px] border-2 border-warning px-4 py-3 text-small text-ink">Marked as spam. Nori doesn&rsquo;t use codes or links from it.</p>}
+      {m.spam && <p className="rounded-[8px] border border-warning bg-warning-tint px-3.5 py-2.5 text-[13px] text-ink">Marked as spam. Nori doesn&rsquo;t use codes or links from it.</p>}
 
       {m.code && (
-        <div className="flex flex-col gap-2.5 rounded-[14px] bg-surface-2 p-4">
-          <p className="text-small text-ink-2">The code</p>
+        <div className="flex flex-col gap-2.5 rounded-[10px] border border-line bg-bg p-4">
+          <p className="text-[12px] font-medium text-ink-2">Verification code</p>
           {/* Geist with tabular figures, not Mono: the mono font (70 KB) would load with the Inbox's first message. */}
-          <p className="text-[2rem] leading-none font-semibold tracking-[0.12em] text-ink tabular-nums">{m.code}</p>
+          <p className="text-[28px] leading-none font-semibold tracking-[0.12em] text-ink tabular-nums">{m.code}</p>
           <div className="flex flex-wrap items-center gap-3">
             <CopyButton text={m.code} label="Copy the code" />
             {used ? (
-              <span data-testid="code-used" className="inline-flex items-center gap-1.5 text-small font-semibold text-accent">
+              <span data-testid="code-used" className="inline-flex items-center gap-1.5 text-[13px] font-medium text-success">
                 {CHECK_ICON}
                 {used}
               </span>
             ) : (
               !m.spam && (
-                <span data-testid="code-unused" className="text-small text-ink-2">
+                <span data-testid="code-unused" className="text-[12px] text-ink-2">
                   Nori didn&rsquo;t use this code. Copy it if you need it.
                 </span>
               )
@@ -295,11 +298,11 @@ function MessageView({ m, onPhone }: { m: InboxMessage; onPhone: boolean }) {
 
       {safeHref(link) && !m.spam && (
         <div className="flex flex-wrap items-center gap-3">
-          <a href={safeHref(link)!} target="_blank" rel="noopener noreferrer" className={buttonClass("outline", "min-h-11")}>
+          <a href={safeHref(link)!} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center rounded-[7px] border border-line bg-surface px-3 text-[13px] font-medium text-ink no-underline hover:bg-tint">
             Confirm with the employer<span className="sr-only"> (opens in a new tab)</span>
           </a>
           {used && !m.code && (
-            <span data-testid="link-used" className="inline-flex items-center gap-1.5 text-small font-semibold text-accent">
+            <span data-testid="link-used" className="inline-flex items-center gap-1.5 text-[13px] font-medium text-success">
               {CHECK_ICON}
               {used}
             </span>
@@ -325,16 +328,16 @@ function MessageView({ m, onPhone }: { m: InboxMessage; onPhone: boolean }) {
       {m.application && !m.spam && (
         <Link
           href={`/applications/${m.application.id}`}
-          className="flex min-h-11 items-center gap-3.5 rounded-[14px] border-[1.5px] border-line bg-surface p-3 text-ink no-underline hover:border-line-strong"
+          className="flex min-h-11 items-center gap-3 rounded-[10px] border border-line bg-bg p-3 text-ink no-underline transition-colors hover:border-line-strong"
         >
           <CompanyLogo name={m.application.companyName} url={null} />
           <span className="min-w-0 flex-1">
-            <span className="block text-[0.8125rem] text-ink-2">Linked application</span>
-            <span className="block truncate font-semibold">
+            <span className="block text-[12px] text-ink-2">Linked application</span>
+            <span className="block truncate text-[13px] font-semibold">
               {m.application.jobTitle} · {m.application.companyName}
             </span>
           </span>
-          <span className="flex-none text-small font-semibold whitespace-nowrap">Open in Applications ›</span>
+          <span className="flex-none text-[12px] font-medium whitespace-nowrap text-info">Open in Applications ›</span>
         </Link>
       )}
     </article>
@@ -413,7 +416,7 @@ export function Inbox() {
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-ink">Private Inbox</h1>
-            <span className="rounded-full bg-accent-tint px-2 py-0.5 font-mono text-[12px] font-medium text-accent">
+            <span className="rounded-full bg-info-tint px-2 py-0.5 font-mono text-[12px] font-medium text-info">
               Zero Gmail OAuth
             </span>
           </div>
@@ -424,7 +427,7 @@ export function Inbox() {
         {address.data && configured && address.data.address && (
           <div className="flex flex-wrap items-center gap-2 rounded-[8px] border border-line bg-surface px-3 py-1.5">
             <span className="font-mono text-[12px] font-medium text-ink">{address.data.address}</span>
-            <CopyButton text={address.data.address} label="Copy" className="!min-h-7 !rounded-[6px] !border-line !px-2.5 !text-[12px]" />
+            <CopyButton text={address.data.address} label="Copy" className="!h-7 !px-2.5 !text-[12px]" />
           </div>
         )}
       </div>
@@ -436,33 +439,33 @@ export function Inbox() {
       </div>
 
       {address.data && !configured ? (
-        <div className="flex flex-col gap-2 rounded-card border-[1.5px] border-line bg-surface p-6">
-          <p className="font-serif text-[1.5rem] text-ink">Nori&rsquo;s inbox isn&rsquo;t switched on yet</p>
-          <p className="text-ink-2">Codes and replies go to your own email for now.</p>
+        <div className="flex flex-col gap-1.5 rounded-[10px] border border-line bg-surface p-6">
+          <p className="text-[16px] font-semibold text-ink">Nori&rsquo;s inbox isn&rsquo;t switched on yet</p>
+          <p className="text-[13px] text-ink-2">Codes and replies go to your own email for now.</p>
         </div>
       ) : !list.data ? (
         list.error && list.status !== 401 ? (
-          <div className="flex flex-col items-start gap-2 rounded-card border-[1.5px] border-line bg-surface p-6">
-            <p className="font-serif text-[1.5rem] text-ink">Couldn&rsquo;t reach Norinote</p>
-            <p className="text-ink-2">Check your connection; this page tries again by itself.</p>
-            <button type="button" onClick={() => void list.refresh()} className={buttonClass("outline", "mt-2 min-h-11")}>
+          <div className="flex flex-col items-start gap-2 rounded-[10px] border border-line bg-surface p-6">
+            <p className="text-[16px] font-semibold text-ink">Couldn&rsquo;t reach Norinote</p>
+            <p className="text-[13px] text-ink-2">Check your connection; this page tries again by itself.</p>
+            <button type="button" onClick={() => void list.refresh()} className="mt-2 inline-flex h-8 items-center rounded-[7px] border border-line bg-surface px-3 text-[13px] font-medium text-ink hover:bg-tint">
               Try again
             </button>
           </div>
         ) : (
           <ul aria-label="Loading your messages" className="flex flex-col gap-2 laptop:w-[380px]">
             {[0, 1, 2, 3].map((i) => (
-              <li key={i} aria-hidden="true" className="h-[92px] animate-pulse rounded-card border-[1.5px] border-line bg-surface" />
+              <li key={i} aria-hidden="true" className="h-[84px] animate-pulse rounded-[10px] border border-line bg-surface" />
             ))}
           </ul>
         )
       ) : list.data.length === 0 ? (
-        <div className="flex flex-col gap-2 rounded-card border-[1.5px] border-line bg-surface p-6">
-          <p className="font-serif text-[1.5rem] text-ink">Nothing here yet</p>
-          <p className="text-ink-2">Codes and replies from employers land here, and Nori uses them to finish applications.</p>
+        <div className="flex flex-col gap-1.5 rounded-[10px] border border-line bg-surface p-6">
+          <p className="text-[16px] font-semibold text-ink">Nothing here yet</p>
+          <p className="text-[13px] text-ink-2">Codes and replies from employers land here, and Nori uses them to finish applications.</p>
         </div>
       ) : (
-        <div className="laptop:grid laptop:grid-cols-[380px_minmax(0,1fr)] laptop:items-start laptop:gap-5">
+        <div className="laptop:grid laptop:grid-cols-[380px_minmax(0,1fr)] laptop:items-start laptop:gap-4">
           <div className={`flex flex-col gap-3 ${id ? "max-laptop:hidden" : ""}`}>
             <div role="group" aria-label="Show" className="flex gap-1.5">
               {FILTERS.map((f) => (
@@ -478,7 +481,7 @@ export function Inbox() {
               ))}
             </div>
             {shown.length ? (
-              <ul aria-label="Messages" className="flex flex-col gap-2 laptop:max-h-[calc(100svh-260px)] laptop:overflow-y-auto laptop:pr-1">
+              <ul aria-label="Messages" className="flex flex-col gap-1.5 laptop:max-h-[calc(100svh-260px)] laptop:overflow-y-auto laptop:pr-1">
                 {shown.map((m) => {
                   const fresh = isNew(m);
                   const on = m.id === id;
@@ -487,21 +490,21 @@ export function Inbox() {
                       <Link
                         href={`/inbox/${m.id}`}
                         aria-current={on ? "true" : undefined}
-                        className={`flex gap-3.5 rounded-[14px] border-[1.5px] p-3.5 no-underline tablet:pl-4 ${on ? "border-accent bg-accent-tint" : "border-line bg-surface hover:border-line-strong"}`}
+                        className={`flex gap-3 rounded-[10px] border p-3.5 no-underline transition-colors ${on ? "border-line-strong bg-tint" : "border-line bg-surface hover:border-line-strong"}`}
                       >
                         <CompanyLogo name={m.application?.companyName ?? m.fromName ?? m.fromAddress} url={null} />
                         <span className="flex min-w-0 flex-1 flex-col gap-1">
                         <span className="flex items-baseline justify-between gap-3">
-                          <span className={`flex min-w-0 items-center gap-2 truncate text-[0.9375rem] text-ink ${fresh ? "font-bold" : "font-medium"}`}>
-                            {fresh && <span aria-hidden="true" className="size-2 flex-none rounded-full bg-accent" />}
+                          <span className={`flex min-w-0 items-center gap-2 truncate text-[13px] text-ink ${fresh ? "font-semibold" : "font-medium"}`}>
+                            {fresh && <span aria-hidden="true" className="size-2 flex-none rounded-full bg-info" />}
                             <span className="truncate">{m.fromName ?? m.fromAddress}</span>
                             {fresh && <span className="sr-only">, new</span>}
                           </span>
-                          <span className="flex-none text-[0.8125rem] text-ink-2 tabular-nums">{listTime(m.receivedAt, now)}</span>
+                          <span className="flex-none font-mono text-[11px] text-ink-2 tabular-nums">{listTime(m.receivedAt, now)}</span>
                         </span>
-                        <span className={`truncate text-small text-ink ${fresh ? "font-bold" : ""}`}>{m.subject || "(no subject)"}</span>
-                        <span className="flex flex-wrap items-center gap-2 text-[0.8125rem] text-ink-2">
-                          <span className={`rounded-full px-2 py-0.5 text-[0.75rem] font-medium ${m.spam ? "border border-line text-ink-2" : (KIND_CHIP[m.kind] ?? "bg-tint text-ink")}`}>{m.spam ? "Spam" : KIND[m.kind]}</span>
+                        <span className={`truncate text-[13px] text-ink ${fresh ? "font-semibold" : ""}`}>{m.subject || "(no subject)"}</span>
+                        <span className="flex flex-wrap items-center gap-2 text-[12px] text-ink-2">
+                          <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${m.spam ? "border border-line text-ink-2" : (KIND_CHIP[m.kind] ?? "bg-tint text-ink-2")}`}>{m.spam ? "Spam" : KIND[m.kind]}</span>
                           {m.application && (
                             <span className="truncate">
                               {m.application.jobTitle} · {m.application.companyName}
@@ -515,13 +518,13 @@ export function Inbox() {
                 })}
               </ul>
             ) : (
-              <p className="rounded-card border-[1.5px] border-dashed border-line px-4 py-6 text-center text-ink-2">{filter === "codes" ? "No codes yet." : "No replies yet."}</p>
+              <p className="rounded-[10px] border border-dashed border-line px-4 py-6 text-center text-[13px] text-ink-2">{filter === "codes" ? "No codes yet." : "No replies yet."}</p>
             )}
           </div>
 
           <section
             aria-label={open ? `Message: ${open.subject || "no subject"}` : "Message"}
-            className={`rounded-card border-[1.5px] border-line bg-surface p-4 tablet:p-6 ${id ? "" : "max-laptop:hidden"} laptop:sticky laptop:top-6`}
+            className={`rounded-[10px] border border-line bg-surface p-5 ${id ? "" : "max-laptop:hidden"} laptop:sticky laptop:top-6`}
           >
             {id && (
               <Link href="/inbox" className="-ml-1 mb-3 inline-flex min-h-10 items-center px-1 text-small font-semibold text-ink no-underline laptop:hidden">

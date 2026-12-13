@@ -2,12 +2,11 @@
 
 import Link from "next/link";
 import { useEffect, useState, type FormEvent } from "react";
-import { buttonClass } from "@/components/Button";
 import { Field } from "@/components/auth/fields";
 import { ChipsInput } from "@/components/onboarding/controls";
 import { api, type Lane, type Profile } from "@/lib/api";
 import { noriReact } from "@/lib/auth-flow";
-import { CARD, H2, HINT, Status, Switch } from "./YouTabs";
+import { CARD, H2, HINT, LINEAR_BTN, LINEAR_OUTLINE, Status, Switch } from "./YouTabs";
 
 /* /settings/search (dashboard v2 plan section 8): the job search basics the Nori chat doesn't handle. Places and
    remote apply to every role (they are stored per role, so saving sets them on each); the minimum salary is the
@@ -86,7 +85,7 @@ function AddCompany() {
         <div className="flex-1">
           <Field id="add-company" label="Company name or careers page" placeholder="Acme, or acme.com/careers" value={query} maxLength={2000} onChange={(e) => (setQuery(e.target.value), setMsg(null))} />
         </div>
-        <button type="submit" aria-disabled={busy || undefined} className={buttonClass("outline", "min-h-11")}>
+        <button type="submit" aria-disabled={busy || undefined} className={`${LINEAR_OUTLINE} h-9`}>
           {busy ? "Looking…" : "Add"}
         </button>
       </form>
@@ -154,14 +153,14 @@ export function JobSearch() {
         <p className={HINT}>{error}</p>
       </div>
     );
-  if (!data) return <div aria-hidden="true" className="h-[520px] animate-pulse rounded-card border-[1.5px] border-line bg-surface" />;
+  if (!data) return <div aria-hidden="true" className="h-[520px] animate-pulse rounded-[10px] border border-line bg-surface" />;
 
   return (
     <>
-      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[14px] bg-tint px-4 py-3 text-[0.9375rem] text-ink">
+      <p className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-[10px] border border-line bg-surface px-4 py-3 text-[13px] text-ink-2">
         Roles, the daily cap, the threshold score and the schedule are set by talking to Nori.
-        <Link href="/nori" className="font-semibold text-ink underline underline-offset-[3px]">
-          Open Nori
+        <Link href="/nori" className="font-medium text-info no-underline hover:underline">
+          Open Auto-Apply
         </Link>
       </p>
 
@@ -204,7 +203,7 @@ export function JobSearch() {
       </section>
 
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" onClick={() => void save()} aria-disabled={busy || undefined} className={buttonClass("primary", "min-h-11")}>
+        <button type="button" onClick={() => void save()} aria-disabled={busy || undefined} className={LINEAR_BTN}>
           {busy ? "Saving…" : "Save"}
         </button>
         {dirty && !msg && <span className={HINT}>Unsaved changes</span>}

@@ -180,7 +180,7 @@ export function NoriV2() {
       </div>
 
       {notice && (
-        <div className="flex items-center justify-between rounded-[8px] border border-line bg-accent-tint px-3 py-2 text-[13px] text-accent">
+        <div className="flex items-center justify-between rounded-[8px] border border-info/25 bg-info-tint px-3 py-2 text-[13px] text-info">
           <span>{notice}</span>
           <button type="button" onClick={() => setNotice(null)}>
             <XIcon size={13} />
@@ -214,7 +214,7 @@ export function NoriV2() {
           </div>
           <div className="h-1.5 w-full overflow-hidden rounded-full bg-tint">
             <div
-              className="h-full rounded-full bg-accent transition-all duration-300"
+              className="h-full rounded-full bg-info transition-all duration-300"
               style={{
                 width: `${Math.min(100, Math.round(((activeBatch.counts.sent + activeBatch.counts.working * 0.5) / Math.max(1, activeBatch.counts.total)) * 100))}%`,
               }}
@@ -259,13 +259,13 @@ export function NoriV2() {
                       <div className="mt-1 flex flex-wrap items-center gap-1.5 border-t border-line/60 pt-1.5">
                         {m.actions.map((act, idx) => (
                           <div key={idx} className="inline-flex items-center gap-2 rounded-full bg-surface px-2.5 py-0.5 text-[12px] text-ink">
-                            <CheckIcon size={11} className="text-accent" />
+                            <CheckIcon size={11} className="text-success" />
                             <span>{act.summary}</span>
                             {act.undoId && (
                               <button
                                 type="button"
                                 onClick={() => void undoAction(act.undoId!)}
-                                className="font-semibold text-accent underline underline-offset-2"
+                                className="font-semibold text-info underline underline-offset-2"
                               >
                                 Undo
                               </button>
@@ -390,7 +390,7 @@ export function NoriV2() {
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="text-[13px] font-semibold text-ink">{d.company}</span>
-                          <span className="rounded-full bg-accent-tint px-2 py-0.5 font-mono text-[12px] font-semibold text-accent tabular-nums">
+                          <span className="rounded-full bg-info-tint px-2 py-0.5 font-mono text-[12px] font-semibold text-info tabular-nums">
                             {Math.round(d.fit * 100)}%
                           </span>
                         </div>
@@ -504,7 +504,9 @@ export function NoriV2() {
           <section className="flex flex-col gap-2.5 rounded-[10px] border border-line bg-surface p-4">
             <div className="flex items-center justify-between">
               <h2 className="text-[15px] font-semibold text-ink">Schedule</h2>
-              <span className="font-mono text-[12px] text-accent">{schedule?.enabled && !schedule.paused ? "Active" : "Off"}</span>
+              <span className={`font-mono text-[12px] ${schedule?.enabled && !schedule.paused ? "text-success" : "text-ink-2"}`}>
+                {schedule?.enabled && !schedule.paused ? "Active" : "Off"}
+              </span>
             </div>
             <p className="text-[13px] text-ink-2">
               {schedule

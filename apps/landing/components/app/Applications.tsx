@@ -2,7 +2,6 @@
 
 import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from "react";
-import { buttonClass } from "@/components/Button";
 import { FormError } from "@/components/auth/fields";
 import { API_URL, api, type Application, type ApplicationDetail, type ApplicationRow, type Job, type OutcomeKind, type Outcomes, type ResumeContent, type ResumeView } from "@/lib/api";
 import { isCancelled, isMoving, shortDate } from "@/lib/app-state";
@@ -13,7 +12,6 @@ import { setOutcomes } from "@/lib/use-outcomes";
 import { CompanyLogo } from "./CompanyLogo";
 import { ApplicationBody, CancelAction, useApplication } from "./LivePanel";
 import { MakeResume } from "./MakeResume";
-import { PageHead } from "./PageHead";
 import { ListDetail } from "./v2/ListDetail";
 import { StatusChip, type ChipTone } from "./v2/StatusChip";
 
@@ -124,7 +122,7 @@ function Row({ row, open, onPick }: { row: ApplicationRow; open: boolean; onPick
         onClick={pick}
         aria-current={open ? "true" : undefined}
         data-app={a.id}
-        className={`flex min-h-[72px] items-center gap-3 rounded-row border-[1.5px] px-3 py-2.5 no-underline ${open ? "border-accent bg-accent-tint" : "border-transparent hover:bg-tint"}`}
+        className={`flex min-h-[68px] items-center gap-3 rounded-[8px] border px-3 py-2.5 no-underline transition-colors ${open ? "border-line-strong bg-tint" : "border-transparent hover:bg-tint/60"}`}
       >
         <CompanyLogo name={row.job.companyName} url={row.job.companyLogoUrl} />
         <span className="min-w-0 flex-1">
@@ -165,7 +163,7 @@ function Optimizing({ detail, refresh }: { detail: ApplicationDetail; refresh: (
           <path d="M7 3h7l4 4v14H7z M14 3v4h4 M10 12h5 M10 16h5" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" strokeLinecap="round" />
         </svg>
       </span>
-      <p role="status" className="font-serif text-[1.5rem] leading-[1.15] text-ink tablet:text-[1.75rem]">
+      <p role="status" className="text-[18px] leading-[1.25] font-semibold tracking-[-0.02em] text-ink">
         Optimizing your resume for {detail.job.companyName}
       </p>
       <p className="max-w-[34rem] text-ink-2">
@@ -228,20 +226,20 @@ function WhatHappened({ id }: { id: string }) {
   }
 
   return (
-    <section aria-labelledby="mark-title" className="flex flex-col gap-3 rounded-card border-[1.5px] border-line p-4">
-      <h3 id="mark-title" className="text-[1.0625rem] font-semibold text-ink">
+    <section aria-labelledby="mark-title" className="flex flex-col gap-3 rounded-[10px] border border-line bg-bg/50 p-4">
+      <h3 id="mark-title" className="text-[14px] font-semibold text-ink">
         What happened?
       </h3>
       {outcomes.length > 0 && (
         <ul aria-label="What came of it, newest first" className="flex flex-col gap-1.5">
           {[...outcomes].sort((x, y) => y.at.localeCompare(x.at)).map((o) => (
-            <li key={o.id} className="flex flex-wrap items-center gap-x-2 text-small text-ink">
+            <li key={o.id} className="flex flex-wrap items-center gap-x-2 text-[13px] text-ink">
               <span className="font-semibold">{KIND_LABEL[o.kind]}</span>
               <span className="text-ink-2">
-                · {shortDate(o.at)} · {o.source === "manual" ? "Marked by you" : o.messageId ? <Link href={`/inbox/${o.messageId}`} className="underline underline-offset-[3px]">From Nori&rsquo;s inbox</Link> : "From Nori’s inbox"}
+                · {shortDate(o.at)} · {o.source === "manual" ? "Marked by you" : o.messageId ? <Link href={`/inbox/${o.messageId}`} className="text-info hover:underline">From Nori&rsquo;s inbox</Link> : "From Nori’s inbox"}
               </span>
               {o.id === marked && (
-                <button type="button" onClick={() => void undo(o.id)} aria-disabled={busy || undefined} className="min-h-10 px-1 font-semibold text-ink underline underline-offset-[3px]">
+                <button type="button" onClick={() => void undo(o.id)} aria-disabled={busy || undefined} className="h-7 px-1 text-[12px] font-medium text-info hover:underline">
                   Undo
                 </button>
               )}
@@ -251,12 +249,12 @@ function WhatHappened({ id }: { id: string }) {
       )}
       <div className="grid grid-cols-2 gap-2 tablet:flex tablet:flex-wrap">
         {(["reply", "interview", "offer", "rejection"] as OutcomeKind[]).map((k) => (
-          <button key={k} type="button" onClick={() => void mark(k)} aria-disabled={busy || undefined} className={buttonClass("outline", "min-h-11 px-5")}>
+          <button key={k} type="button" onClick={() => void mark(k)} aria-disabled={busy || undefined} className="h-8 rounded-[7px] border border-line bg-surface px-3 text-[12px] font-medium text-ink transition-colors hover:bg-tint disabled:opacity-50">
             {KIND_LABEL[k]}
           </button>
         ))}
       </div>
-      <p className="text-small text-ink-2">Replies that go to your own email don&rsquo;t reach Nori&rsquo;s inbox, so you can mark them here.</p>
+      <p className="text-[12px] text-ink-2">Replies that go to your own email don&rsquo;t reach Nori&rsquo;s inbox, so you can mark them here.</p>
       {failure && <FormError>{failure}</FormError>}
       <p role="status" className="sr-only">
         {said}
@@ -276,7 +274,7 @@ function Shot({ url, onBack }: { url: string; onBack: () => void }) {
       </button>
       <figure className="m-0 flex flex-col gap-2">
         <figcaption className="text-small font-semibold text-ink">The page after Submit</figcaption>
-        <div className="relative min-h-[200px] overflow-hidden rounded-[12px] border-[1.5px] border-line bg-surface-2">
+        <div className="relative min-h-[200px] overflow-hidden rounded-[8px] border border-line bg-bg">
           {img.url ? (
             // eslint-disable-next-line @next/next/no-img-element -- an object URL of a fetched artifact; next/image has nothing to optimise
             <img src={img.url} alt="The employer’s page after Nori pressed Submit" className="block h-auto w-full" />
@@ -301,11 +299,11 @@ function Applied({ detail, onResume }: { detail: ApplicationDetail; onResume: ()
   const took = a.approvedAt && a.submittedAt ? Math.max(0, Math.round((Date.parse(a.submittedAt) - Date.parse(a.approvedAt)) / 1000)) : null;
   const changes = detail.resume?.changes.length ?? 0;
   if (shot && path) return <Shot url={path} onBack={() => setShot(false)} />;
-  const card = "flex min-h-[96px] flex-col items-start justify-between gap-2 rounded-card border-[1.5px] border-line bg-surface-2 p-4 text-left hover:border-line-strong";
+  const card = "flex min-h-[84px] flex-col items-start justify-between gap-1.5 rounded-[8px] border border-line bg-bg p-3.5 text-left transition-colors hover:border-line-strong";
   return (
     <div className="flex flex-col gap-4">
       <div>
-        <p className="font-serif text-[1.5rem] leading-[1.15] text-ink">
+        <p className="text-[18px] leading-[1.25] font-semibold tracking-[-0.02em] text-ink">
           {a.submittedAt ? `Sent ${shortDate(a.submittedAt)}` : "Sent"}
           {took !== null && ` in ${took} ${took === 1 ? "second" : "seconds"}`}
         </p>
@@ -346,7 +344,7 @@ function ResumeMissing({ detail, refresh }: { detail: ApplicationDetail; refresh
   const making = a.status === "queued" || a.status === "preparing";
   const locked = a.status === "applying" || a.status === "awaiting_code" || a.status === "submitted";
   return (
-    <div className="flex flex-col items-start gap-3 rounded-card border-[1.5px] border-line bg-surface-2 p-4 text-small leading-[1.55] text-ink">
+    <div className="flex flex-col items-start gap-3 rounded-[10px] border border-line bg-bg p-4 text-[13px] leading-[1.55] text-ink">
       <p className="font-semibold text-ink">No resume for this job yet</p>
       {making ? (
         <p className="text-ink-2">Nori is making it now. It shows here when it’s ready.</p>
@@ -368,7 +366,7 @@ function Bullets({ items, changed }: { items: { id: string; text: string }[]; ch
     <ul className="mt-1 flex flex-col gap-1 pl-4">
       {items.map((b, i) => (
         <li key={b.id || i} className="list-disc text-small leading-[1.5] text-ink">
-          {changed.has(b.text) || (b.id && changed.has(b.id)) ? <mark className="rounded-[4px] bg-accent-tint px-0.5 text-ink">{b.text}</mark> : b.text}
+          {changed.has(b.text) || (b.id && changed.has(b.id)) ? <mark className="rounded-[4px] bg-info-tint px-1 text-ink">{b.text}</mark> : b.text}
         </li>
       ))}
     </ul>
@@ -379,23 +377,23 @@ function ResumeDoc({ resume, company }: { resume: ResumeView; company: string })
   const changed = new Set(resume.changes.flatMap((c) => [c.after, ...(c.bulletId ? [c.bulletId] : [])]));
   const n = resume.changes.length;
   const c: ResumeContent | undefined = resume.content;
-  const heading = "mt-4 border-b-[1.5px] border-line pb-1 text-[0.75rem] font-semibold tracking-[0.08em] text-ink-2 uppercase";
+  const heading = "mt-4 border-b border-line pb-1 text-[11px] font-semibold tracking-[0.08em] text-ink-2 uppercase";
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-small text-ink-2">
+        <p className="text-[13px] text-ink-2">
           Tailored for {company}
           {n > 0 && ` · ${n} ${n === 1 ? "line" : "lines"} changed${c ? " (highlighted)" : ""}`}
         </p>
         {resume.id && (
-          <a href={`${API_URL}/api/resumes/${resume.id}.pdf`} target="_blank" rel="noreferrer" className={buttonClass("outline", "min-h-10")}>
+          <a href={`${API_URL}/api/resumes/${resume.id}.pdf`} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center rounded-[7px] border border-line bg-surface px-3 text-[12px] font-medium text-ink no-underline hover:bg-tint">
             Download PDF<span className="sr-only"> (opens in a new tab)</span>
           </a>
         )}
       </div>
       {c ? (
-        <article aria-label="The tailored resume" className="rounded-card border-[1.5px] border-line bg-bg p-4 tablet:p-6">
-          <p className="font-serif text-[1.375rem] leading-[1.15] text-ink">{c.name}</p>
+        <article aria-label="The tailored resume" className="rounded-[10px] border border-line bg-bg p-4 tablet:p-5">
+          <p className="text-[18px] leading-[1.2] font-semibold tracking-[-0.02em] text-ink">{c.name}</p>
           {contactLine(c.contact).length > 0 && <p className="mt-1 text-small break-words text-ink-2">{contactLine(c.contact).join(" · ")}</p>}
           {c.summary && <p className="mt-3 text-small leading-[1.55] text-ink">{c.summary}</p>}
           {c.experience.length > 0 && (
@@ -451,7 +449,7 @@ function ResumeDoc({ resume, company }: { resume: ResumeView; company: string })
         <ul className="flex flex-col gap-2.5">
           {resume.changes.map((x, i) => (
             <li key={i} className="flex flex-col gap-0.5 text-small">
-              <mark className="self-start rounded-[4px] bg-accent-tint px-0.5 text-ink">{x.after}</mark>
+              <mark className="self-start rounded-[4px] bg-info-tint px-1 text-ink">{x.after}</mark>
               {x.reason && <span className="text-[0.8125rem] text-ink-2">{x.reason}</span>}
             </li>
           ))}
@@ -468,7 +466,7 @@ function JobDetails({ job }: { job: Job }) {
       <p className="text-small text-ink-2">{[`${job.title} at ${job.companyName}`, place(job)].filter(Boolean).join(" · ")}</p>
       {text ? <div className="text-small leading-[1.6] whitespace-pre-line text-ink">{text}</div> : <p className="text-small text-ink-2">The listing&rsquo;s text isn&rsquo;t stored for this job.</p>}
       {safeHref(job.applyUrl) && (
-        <a href={safeHref(job.applyUrl)!} target="_blank" rel="noopener noreferrer" className={buttonClass("outline", "min-h-11 self-start")}>
+        <a href={safeHref(job.applyUrl)!} target="_blank" rel="noopener noreferrer" className="inline-flex h-8 items-center self-start rounded-[7px] border border-line bg-surface px-3 text-[13px] font-medium text-ink no-underline hover:bg-tint">
           Open the job posting<span className="sr-only"> (opens in a new tab)</span>
         </a>
       )}
@@ -491,7 +489,7 @@ function Detail({ id, row, heading }: { id: string; row: ApplicationRow | undefi
       <div className="flex flex-col items-start gap-3 p-4 tablet:p-6">
         {missing ? (
           <>
-            <h2 ref={heading} tabIndex={-1} className="font-serif text-[1.5rem] leading-[1.15] text-ink outline-none">
+            <h2 ref={heading} tabIndex={-1} className="text-[18px] leading-[1.25] font-semibold tracking-[-0.02em] text-ink outline-none">
               That application isn&rsquo;t here.
             </h2>
             <p className="text-ink-2">It may have been removed, or the link is wrong.</p>
@@ -501,8 +499,8 @@ function Detail({ id, row, heading }: { id: string; row: ApplicationRow | undefi
         ) : (
           <>
             <h2 className="sr-only">Loading the application</h2>
-            <div aria-hidden="true" className="h-16 w-full animate-pulse rounded-card bg-tint" />
-            <div aria-hidden="true" className="h-[240px] w-full animate-pulse rounded-card bg-tint" />
+            <div aria-hidden="true" className="h-16 w-full animate-pulse rounded-[10px] bg-tint" />
+            <div aria-hidden="true" className="h-[240px] w-full animate-pulse rounded-[10px] bg-tint" />
           </>
         )}
       </div>
@@ -531,7 +529,7 @@ function Detail({ id, row, heading }: { id: string; row: ApplicationRow | undefi
           {s.label}
         </StatusChip>
       </div>
-      <div role="tablist" aria-label="About this application" className="mt-3 flex gap-1 overflow-x-auto border-b-[1.5px] border-line px-3 [scrollbar-width:none] tablet:px-5">
+      <div role="tablist" aria-label="About this application" className="mt-3 flex gap-1 overflow-x-auto border-b border-line px-3 [scrollbar-width:none] tablet:px-5">
         {tabs.map(([t, label, enabled]) => (
           <button
             key={t}
@@ -543,7 +541,7 @@ function Detail({ id, row, heading }: { id: string; row: ApplicationRow | undefi
             aria-disabled={!enabled || undefined}
             title={undefined}
             onClick={() => enabled && setTab(t)}
-            className={`-mb-[1.5px] min-h-11 flex-none border-b-2 px-3 text-small whitespace-nowrap ${shown === t ? "border-accent font-semibold text-ink" : "border-transparent font-medium text-ink-2"} ${enabled ? "hover:text-ink" : "cursor-not-allowed opacity-60"}`}
+            className={`-mb-px h-9 flex-none border-b-2 px-3 text-[13px] whitespace-nowrap ${shown === t ? "border-ink font-semibold text-ink" : "border-transparent font-medium text-ink-2"} ${enabled ? "hover:text-ink" : "cursor-not-allowed opacity-60"}`}
           >
             {label}
           </button>
@@ -556,14 +554,14 @@ function Detail({ id, row, heading }: { id: string; row: ApplicationRow | undefi
           resume ? (
             <ResumeDoc resume={resume} company={job.companyName} />
           ) : !detail ? (
-            <div aria-hidden="true" className="h-[240px] w-full animate-pulse rounded-card bg-tint" />
+            <div aria-hidden="true" className="h-[240px] w-full animate-pulse rounded-[10px] bg-tint" />
           ) : (
             <ResumeMissing detail={detail} refresh={poll.refresh} />
           )
         ) : shown === "job" ? (
           <JobDetails job={job} />
         ) : !detail ? (
-          <div aria-hidden="true" className="h-[240px] w-full animate-pulse rounded-card bg-tint" />
+          <div aria-hidden="true" className="h-[240px] w-full animate-pulse rounded-[10px] bg-tint" />
         ) : a.status === "queued" || a.status === "preparing" ? (
           <Optimizing detail={detail} refresh={poll.refresh} />
         ) : a.status === "submitted" ? (
@@ -660,20 +658,20 @@ export function Applications({ initialId = null }: { initialId?: string | null }
   let body: ReactNode;
   if (offline && !picked) {
     body = (
-      <div className="flex flex-col items-start gap-2 rounded-card border-[1.5px] border-line bg-surface p-6">
-        <p className="font-serif text-[1.5rem] text-ink">Couldn&rsquo;t reach Norinote</p>
-        <p className="text-ink-2">Check your connection; this page tries again by itself.</p>
-        <button type="button" onClick={() => void list.refresh()} className={buttonClass("outline", "mt-2 min-h-11")}>
+      <div className="flex flex-col items-start gap-2 rounded-[10px] border border-line bg-surface p-6">
+        <p className="text-[16px] font-semibold text-ink">Couldn&rsquo;t reach Norinote</p>
+        <p className="text-[13px] text-ink-2">Check your connection; this page tries again by itself.</p>
+        <button type="button" onClick={() => void list.refresh()} className="mt-2 inline-flex h-8 items-center rounded-[7px] border border-line bg-surface px-3 text-[13px] font-medium text-ink hover:bg-tint">
           Try again
         </button>
       </div>
     );
   } else if (list.data && rows.length === 0 && !picked) {
     body = (
-      <div className="flex flex-col items-start gap-2 rounded-card border-[1.5px] border-line bg-surface p-6">
-        <p className="font-serif text-[1.5rem] text-ink tablet:text-[1.75rem]">Nothing sent yet</p>
-        <p className="text-ink-2">Jobs you apply to, yourself or through Nori, show up here with where they are.</p>
-        <Link href="/jobs" className={buttonClass("outline", "mt-2 min-h-11")}>
+      <div className="flex flex-col items-start gap-2 rounded-[10px] border border-line bg-surface p-6">
+        <p className="text-[16px] font-semibold text-ink">Nothing sent yet</p>
+        <p className="text-[13px] text-ink-2">Jobs you apply to, yourself or through Nori, show up here with where they are.</p>
+        <Link href="/jobs" className="mt-2 inline-flex h-8 items-center rounded-[7px] bg-accent px-3 text-[13px] font-medium text-on-accent no-underline hover:bg-accent-hover">
           Find jobs
         </Link>
       </div>
@@ -713,10 +711,10 @@ export function Applications({ initialId = null }: { initialId?: string | null }
               />
               {oneStep >= 2 && (tab === "all" || tab === "in_progress") && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <button type="button" onClick={() => void finishAll()} aria-disabled={finishing || undefined} className={buttonClass("primary", "min-h-11")}>
+                  <button type="button" onClick={() => void finishAll()} aria-disabled={finishing || undefined} className="inline-flex h-8 items-center rounded-[7px] bg-accent px-3 text-[12px] font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50">
                     {finishing ? "Opening…" : `Finish all (${oneStep})`}
                   </button>
-                  <span className="text-small text-ink-2">One step left on each. You do it in Nori&rsquo;s live view.</span>
+                  <span className="text-[12px] text-ink-2">One step left on each. You do it in Nori&rsquo;s live view.</span>
                 </div>
               )}
               {finishError && <FormError>{finishError}</FormError>}
@@ -724,7 +722,7 @@ export function Applications({ initialId = null }: { initialId?: string | null }
             {!list.data ? (
               <ul aria-label="Loading your applications" className="flex flex-col gap-1.5 p-2">
                 {[0, 1, 2, 3, 4].map((i) => (
-                  <li key={i} aria-hidden="true" className="h-[72px] animate-pulse rounded-row bg-tint" />
+                  <li key={i} aria-hidden="true" className="h-[68px] animate-pulse rounded-[8px] bg-tint" />
                 ))}
               </ul>
             ) : shown.length ? (
@@ -734,7 +732,7 @@ export function Applications({ initialId = null }: { initialId?: string | null }
                 ))}
               </ul>
             ) : (
-              <p className="m-3 rounded-card border-[1.5px] border-dashed border-line px-4 py-6 text-center text-ink-2">{q ? "No applications match that." : "Nothing here right now."}</p>
+              <p className="m-3 rounded-[8px] border border-dashed border-line px-4 py-6 text-center text-[13px] text-ink-2">{q ? "No applications match that." : "Nothing here right now."}</p>
             )}
           </>
         }

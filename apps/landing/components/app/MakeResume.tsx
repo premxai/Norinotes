@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { buttonClass } from "@/components/Button";
 import { FormError } from "@/components/auth/fields";
 import { api } from "@/lib/api";
 
@@ -42,7 +41,11 @@ export function MakeResume({ id, refresh, label = "Make my resume" }: { id: stri
         onClick={() => void ask()}
         disabled={busy || asked}
         aria-disabled={busy || asked || undefined}
-        className={buttonClass(asked ? "outline" : "primary", "min-h-11")}
+        className={
+          asked
+            ? "inline-flex h-8 items-center justify-center rounded-[7px] border border-line bg-surface px-3 text-[13px] font-medium text-ink transition-colors hover:bg-tint disabled:opacity-50"
+            : "inline-flex h-8 items-center justify-center rounded-[7px] bg-accent px-3 text-[13px] font-medium text-on-accent transition-opacity hover:opacity-90 disabled:opacity-50"
+        }
       >
         {asked ? "Making it…" : busy ? "Asking…" : label}
       </button>
