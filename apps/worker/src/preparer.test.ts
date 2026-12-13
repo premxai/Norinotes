@@ -3,6 +3,7 @@ import { applications, companies, eq, jobs, runEvents, users } from "@norinote/d
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import type { PrepareFormResult } from "@norinote/apply";
 import { createPreparer, tailorForApplication } from "./preparer.js";
+import { checkJobLiveness } from "./liveness.js";
 
 let t: TestDb;
 beforeAll(async () => { t = await createTestDb(); });
@@ -19,6 +20,7 @@ async function seedApp(resumeId: string | null = null, applyUrl?: string) {
 }
 
 const noAnswers = (async () => ({ answers: {}, pending: [], sources: {}, skipped: [] })) as never;
+const alwaysLive = async () => ({ live: true as const });
 
 describe("createPreparer", () => {
   it("tailors, then reads the form; questions only the person can answer park it with the pending questions", async () => {
@@ -26,12 +28,33 @@ describe("createPreparer", () => {
     const calls: string[] = [];
     const pending = [{ id: "field:question_1", text: "Why us?", type: "textarea" as const, options: [], required: true }];
     const preparer = createPreparer(t.db, {
+      checkLiveness: alwaysLive,
       tailor: (async () => { calls.push("tailor"); return {} as never; }) as never,
       answer: noAnswers,
       form: async () => { calls.push("form"); return { outcome: "needs_user", reason: "The form asks 1 question only you can answer.", pending, timings: {} } satisfies PrepareFormResult; },
     });
     expect(await preparer.prepare(id)).toEqual({ outcome: "needs_user", reason: "The form asks 1 question only you can answer.", pending });
     expect(calls).toEqual(["tailor", "form"]);
+  });
+
+  it("skips tailoring and marks the job closed when pre-tailor liveness check detects a dead posting", async () => {
+    const id = await seedApp();
+    const calls: string[] = [];
+    const preparer = createPreparer(t.db, {
+      checkLiveness: async () => ({ live: false, status: 404, reason: "Employer returned HTTP 404 (posting closed)" }),
+      tailor: (async () => { calls.push("tailor"); return {} as never; }) as never,
+      answer: noAnswers,
+      form: async () => { calls.push("form"); return { outcome: "prepared", pending: [], timings: {} }; },
+    });
+    const res = await preparer.prepare(id);
+    expect(res.outcome).toBe("failed");
+    expect(res.outcome === "failed" ? res.error : "").toMatch(/404|closed/i);
+    expect(calls).toEqual([]);
+    const [app] = await t.db.select().from(applications).where(eq(applications.id, id));
+    const [job] = await t.db.select().from(jobs).where(eq(jobs.id, app!.jobId));
+    expect(job!.closedAt).not.toBeNull();
+    const steps = (await t.db.select().from(runEvents).where(eq(runEvents.applicationId, id))).map((e) => e.step);
+    expect(steps).toContain("prepare_closed");
   });
 
   it("parks a job Nori will not fill before tailoring anything, and says why", async () => {
@@ -90,5 +113,20 @@ describe("tailorForApplication", () => {
     const out = await tailorForApplication(t.db, id, { tailor: (async () => { throw new Error("No career points yet"); }) as never });
     expect(out.ok).toBe(false);
     expect(out.reason).toMatch(/Upload your resume/);
+  });
+});
+
+describe("checkJobLiveness", () => {
+  it("flags HTTP 404/410 and closed-posting copy as dead, and fails open on 403/network errors", async () => {
+    expect(await checkJobLiveness("https://example.test/job/1", (async () => new Response("Not Found", { status: 404 })) as never))
+      .toMatchObject({ live: false, status: 404 });
+    expect(await checkJobLiveness("https://example.test/job/2", (async () => new Response("<html><body>This job is no longer available.</body></html>", { status: 200, headers: { "content-type": "text/html" } })) as never))
+      .toMatchObject({ live: false, status: 200 });
+    expect(await checkJobLiveness("https://example.test/job/3", (async () => new Response("<html><body>Apply for Senior Engineer</body></html>", { status: 200, headers: { "content-type": "text/html" } })) as never))
+      .toEqual({ live: true });
+    expect(await checkJobLiveness("https://example.test/job/4", (async () => new Response("Cloudflare challenge", { status: 403 })) as never))
+      .toEqual({ live: true });
+    expect(await checkJobLiveness("https://example.test/job/5", (async () => { throw new Error("ETIMEDOUT"); }) as never))
+      .toMatchObject({ live: true });
   });
 });

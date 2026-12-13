@@ -21,6 +21,16 @@ export const PROBATION_RECHECK_MS = 12 * HOUR;
 /** Complete reads that must miss a job before it closes. */
 export const MISSING_READS_TO_CLOSE = 2;
 
+/** Lightweight JSON API ATS boards where frequent conditional polling is cheap and fast. */
+const FAST_JSON_ATS: ReadonlySet<AtsType> = new Set([
+  "greenhouse",
+  "ashby",
+  "lever",
+  "recruitee",
+  "pinpoint",
+  "teamtailor",
+]);
+
 /** The soonest a board of this system is polled again, however busy it is (its feed is heavy or strict). */
 const MIN_INTERVAL_MS: Partial<Record<AtsType, number>> = {
   workday: 6 * HOUR,
@@ -33,11 +43,18 @@ const MIN_INTERVAL_MS: Partial<Record<AtsType, number>> = {
   workable: 3 * HOUR,
 };
 const DEFAULT_MIN_INTERVAL_MS = 30 * 60_000;
+export const FAST_MIN_INTERVAL_MS = 10 * 60_000;
 
 /** A board whose jobs fit some user's enabled lanes is read at least this often. */
 export const LANE_INTERVAL_MS = 3 * HOUR;
+/** Fast-lane interval for lightweight JSON ATS boards with active lane demand (45 min). */
+export const FAST_LANE_INTERVAL_MS = 45 * 60_000;
 /** ...and this often when it posted at least `HOT_MATCHES_7D` lane-matching jobs in the last 7 days. */
 export const HOT_INTERVAL_MS = HOUR;
+/** First-mover fast-lane interval for hot JSON ATS boards (15 min). */
+export const FAST_HOT_INTERVAL_MS = 15 * 60_000;
+/** Boosted target-company fast-lane interval (10 min) when a user is actively watching the company. */
+export const BOOSTED_INTERVAL_MS = 10 * 60_000;
 export const HOT_MATCHES_7D = 3;
 
 export type NextPollInput = {
@@ -48,17 +65,34 @@ export type NextPollInput = {
   demand?: number;
   /** Of this company's jobs from the last 7 days, how many match an enabled lane. */
   matching7d?: number;
+  /** True when a user explicitly boosted / is watching this company. */
+  boosted?: boolean;
 };
 
 /**
- * How long until a healthy board is read again. Every board: `clamp(24h / (1 + new_jobs_7d / 7), 1h, 48h)`. A board
- * whose jobs fit some user's enabled lanes is read at least every 3 hours, and every hour when it often posts jobs that
- * fit (`HOT_MATCHES_7D` in 7 days). Never sooner than the job system allows (`MIN_INTERVAL_MS`).
+ * How long until a healthy board is read again.
+ * - Baseline: `clamp(24h / (1 + new_jobs_7d / 7), 1h, 48h)`.
+ * - Lane demand: 3h (or 45 min on lightweight JSON ATS boards: Greenhouse, Ashby, Lever, Recruitee, Pinpoint, Teamtailor).
+ * - Hot lane-matching boards (`HOT_MATCHES_7D` in 7 days): 1h (or 15 min on fast JSON ATS boards for first-mover edge).
+ * - Boosted company: 10 min (subject to the system's `MIN_INTERVAL_MS`).
+ * Never sooner than the job system allows (`MIN_INTERVAL_MS` / `FAST_MIN_INTERVAL_MS`).
  */
-export function pollIntervalMs({ atsType, newJobs7d, demand = 0, matching7d = 0 }: NextPollInput): number {
+export function pollIntervalMs({ atsType, newJobs7d, demand = 0, matching7d = 0, boosted = false }: NextPollInput): number {
+  const isFast = FAST_JSON_ATS.has(atsType);
   const base = Math.min(48 * HOUR, Math.max(HOUR, DAY / (1 + Math.max(0, newJobs7d) / 7)));
-  const target = demand > 0 ? Math.min(base, matching7d >= HOT_MATCHES_7D ? HOT_INTERVAL_MS : LANE_INTERVAL_MS) : base;
-  return Math.round(Math.max(target, MIN_INTERVAL_MS[atsType] ?? DEFAULT_MIN_INTERVAL_MS));
+  let target = base;
+  if (demand > 0) {
+    const hot = matching7d >= HOT_MATCHES_7D;
+    const laneTarget = isFast
+      ? (hot ? FAST_HOT_INTERVAL_MS : FAST_LANE_INTERVAL_MS)
+      : (hot ? HOT_INTERVAL_MS : LANE_INTERVAL_MS);
+    target = Math.min(target, laneTarget);
+  }
+  if (boosted) {
+    target = Math.min(target, BOOSTED_INTERVAL_MS);
+  }
+  const floor = MIN_INTERVAL_MS[atsType] ?? (isFast ? FAST_MIN_INTERVAL_MS : DEFAULT_MIN_INTERVAL_MS);
+  return Math.round(Math.max(target, floor));
 }
 
 /** Wait after the n-th consecutive failure (n >= 1): 30 min, 1 h, 2 h, 4 h, capped at 6 h. */

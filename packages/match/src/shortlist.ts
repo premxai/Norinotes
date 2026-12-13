@@ -239,11 +239,16 @@ export async function shortlistReading(db: Db, userId: string, jobIds: readonly 
 /** At most this much is added to the ranking key of a job posted just now, nothing at the 7-day limit (`MAX_JOB_AGE_HOURS`), so newer jobs rank a little higher. */
 const RECENCY_BONUS = 0.03;
 const RECENCY_HOURS = MAX_JOB_AGE_HOURS;
+/** Extra first-mover velocity boost for roles posted within the last 6 hours so users apply in the opening wave. */
+const FRESH_VELOCITY_BONUS = 0.035;
+const FRESH_VELOCITY_HOURS = 6;
 
-/** fit x confidence plus a small bonus for fresh postings. */
+/** fit x confidence plus a recency bonus and a 6-hour first-mover velocity boost for brand-new postings. */
 export function rankScore(fit: number, confidence: number, recency: Date | null | undefined, now: Date): number {
   const age = recency ? Math.max(0, (now.getTime() - recency.getTime()) / 3_600_000) : RECENCY_HOURS;
-  return Math.round((fit * confidence + RECENCY_BONUS * Math.max(0, 1 - age / RECENCY_HOURS)) * 10000) / 10000;
+  const baseRecency = RECENCY_BONUS * Math.max(0, 1 - age / RECENCY_HOURS);
+  const velocityBoost = age < FRESH_VELOCITY_HOURS ? FRESH_VELOCITY_BONUS * (1 - age / FRESH_VELOCITY_HOURS) : 0;
+  return Math.round((fit * confidence + baseRecency + velocityBoost) * 10000) / 10000;
 }
 
 /** Jobs with a real spec (read by the model from a real posting) come before the rest, whatever their score. */

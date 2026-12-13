@@ -168,10 +168,11 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
   const company = row;
   const demand = opts.demand ?? 0;
   const matching7d = opts.matching7d ?? 0;
+  const boosted = Boolean(company.boostUntil && company.boostUntil.getTime() > now.getTime());
 
   // 304: nothing changed. Only the poll times move.
   if (listed.notModified) {
-    const nextPollAt = after(now, pollIntervalMs({ atsType, newJobs7d: company.newJobs7d, demand, matching7d }));
+    const nextPollAt = after(now, pollIntervalMs({ atsType, newJobs7d: company.newJobs7d, demand, matching7d, boosted }));
     await db.update(companies).set({ lastPolledAt: now, lastSuccessAt: now, firstReadAt: company.firstReadAt ?? now, nextPollAt, errorStreak: 0 }).where(eq(companies.id, company.id));
     return {
       ...emptyResult(null), total: company.lastJobCount, notModified: true, status: company.status, previousStatus: company.status, nextPollAt,
@@ -241,7 +242,7 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
       status = now.getTime() - emptySince.getTime() >= EMPTY_DISABLE_MS ? "disabled" : "active";
     }
     // (an incomplete read with no jobs proves nothing: status stays as it was)
-    const nextPollAt = after(now, status === "disabled" ? RECHECK_MS : pollIntervalMs({ atsType, newJobs7d, demand, matching7d }));
+    const nextPollAt = after(now, status === "disabled" ? RECHECK_MS : pollIntervalMs({ atsType, newJobs7d, demand, matching7d, boosted }));
 
     await tx.update(companies).set({
       status, priority, emptySince, nextPollAt, newJobs7d,

@@ -2,6 +2,7 @@ import { applications, companies, eq, jobs, type Db } from "@norinote/db";
 import { applyYourselfReason, logEvent, prepareForm, saveAnswers, questionId, type BrowserPool, type PrepareFormDeps, type PrepareResult, type Preparer } from "@norinote/apply";
 import { answerQuestions } from "@norinote/answers";
 import { tailorResume, type RenderScorer } from "@norinote/tailor";
+import { checkJobLiveness, type LivenessResult } from "./liveness.js";
 import type { RenderLoopDeps } from "./render-score.js";
 import type { PendingQuestion } from "@norinote/shared";
 
@@ -30,6 +31,8 @@ export type PreparerDeps = {
   form?: (db: Db, applicationId: string, deps: PrepareFormDeps) => ReturnType<typeof prepareForm>;
   /** The fit-tuned render loop's settings and scorer factory (render-score.ts, wired from the worker config). */
   renderLoop?: RenderLoopDeps;
+  /** Pre-tailor HTTP liveness check; tests replace it so no outbound HTTP runs. */
+  checkLiveness?: (applyUrl: string) => Promise<LivenessResult>;
 };
 
 /** The tailor arguments the render loop adds, or empty when the loop is off (no settings, or no scorer for this pair). */
@@ -62,11 +65,27 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
 
       // A job whose form Nori never fills is parked first: tailoring it would spend the model budget on an application
       // nobody sends.
-      const [job] = await db.select({ applyUrl: jobs.applyUrl, atsType: jobs.atsType }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, app.jobId)).limit(1);
+      const [job] = await db.select({ applyUrl: jobs.applyUrl, atsType: jobs.atsType, closedAt: jobs.closedAt }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, app.jobId)).limit(1);
+      if (job?.closedAt) {
+        const msg = "This role closed before Nori could apply — skipped before tailoring.";
+        await logEvent(db, applicationId, "prepare_closed", msg, { level: "warn" });
+        return { outcome: "failed", error: msg };
+      }
       const applyYourself = job ? applyYourselfReason(job.applyUrl, job.atsType) : null;
       if (applyYourself) {
         await logEvent(db, applicationId, "prepare_parked", applyYourself, { level: "warn" });
         return { outcome: "needs_user", reason: applyYourself };
+      }
+
+      // Pre-tailor liveness check: verify the posting is still live before spending LLM tokens on tailoring.
+      if (!app.resumeId && job?.applyUrl) {
+        const probe = await (deps.checkLiveness ?? checkJobLiveness)(job.applyUrl);
+        if (!probe.live) {
+          await db.update(jobs).set({ closedAt: new Date() }).where(eq(jobs.id, app.jobId));
+          const msg = `${probe.reason} — skipped before tailoring.`;
+          await logEvent(db, applicationId, "prepare_closed", msg, { level: "warn" });
+          return { outcome: "failed", error: msg };
+        }
       }
 
       // Preparing again after the person answered questions: the tailored resume is already there.

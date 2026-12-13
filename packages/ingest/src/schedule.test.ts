@@ -12,14 +12,16 @@ describe("pollIntervalMs", () => {
     expect(pollIntervalMs({ atsType: "greenhouse", newJobs7d: 100000 })).toBe(HOUR);
   });
 
-  it("reads a board with lane demand every 3 hours, and hourly when it often posts jobs that fit", () => {
-    expect(pollIntervalMs({ atsType: "greenhouse", newJobs7d: 0, demand: 1 })).toBe(3 * HOUR);
-    expect(pollIntervalMs({ atsType: "greenhouse", newJobs7d: 0, demand: 5, matching7d: 2 })).toBe(3 * HOUR);
-    expect(pollIntervalMs({ atsType: "greenhouse", newJobs7d: 3, demand: 1, matching7d: 3 })).toBe(HOUR);
+  it("uses fast-lane polling on lightweight JSON ATS boards (45m lane demand, 15m hot, 10m boosted)", () => {
+    const MIN = 60_000;
+    expect(pollIntervalMs({ atsType: "greenhouse", newJobs7d: 0, demand: 1 })).toBe(45 * MIN);
+    expect(pollIntervalMs({ atsType: "ashby", newJobs7d: 0, demand: 5, matching7d: 2 })).toBe(45 * MIN);
+    expect(pollIntervalMs({ atsType: "lever", newJobs7d: 3, demand: 1, matching7d: 3 })).toBe(15 * MIN);
+    expect(pollIntervalMs({ atsType: "greenhouse", newJobs7d: 0, boosted: true })).toBe(10 * MIN);
     // Matching jobs without an enabled lane (demand 0) change nothing.
     expect(pollIntervalMs({ atsType: "greenhouse", newJobs7d: 0, matching7d: 10 })).toBe(24 * HOUR);
-    // A busy board is never read less often because of demand.
-    expect(pollIntervalMs({ atsType: "greenhouse", newJobs7d: 100000, demand: 1 })).toBe(HOUR);
+    // A busy board with demand still respects the faster interval.
+    expect(pollIntervalMs({ atsType: "greenhouse", newJobs7d: 100000, demand: 1 })).toBe(45 * MIN);
   });
 
   it("never goes below the job system's minimum", () => {
