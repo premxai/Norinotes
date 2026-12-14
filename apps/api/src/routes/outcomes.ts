@@ -1,13 +1,15 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import {
-  OUTCOME_KINDS, addManualOutcome, buildCalibrationReport, conversionSegments, listOutcomeLedger, listOutcomes, loadOutcomeHistory,
-  ownedInboxMailSource, pooledConversionCounts, refreshOutcomeLearning, removeOutcome, removeOutcomesOfKind,
-  resolveApplication, summarizeOutcomes, syncInboxOutcomes, syncMailSignals, type OutcomeLearning, type OutcomeRow,
+  OUTCOME_KINDS, addManualOutcome, annualizePay, buildCalibrationReport, buildPipelinePatterns, conversionSegments, ghostRepostCounts,
+  listOutcomeLedger, listOutcomes, loadOutcomeHistory, ownedInboxMailSource, pooledConversionCounts, refreshOutcomeLearning,
+  removeOutcome, removeOutcomesOfKind, resolveApplication, summarizeOutcomes, syncInboxOutcomes, syncMailSignals,
+  type OutcomeLearning, type OutcomeRow, type PatternRow,
 } from "@norinote/match";
+import { eq, inArray, jobs, profiles, sql, type Db } from "@norinote/db";
 import { requireUser } from "../auth/session.js";
-import type { Db } from "@norinote/db";
 import { HttpError, intParam, iso, notFound, parseBody, uuidParam } from "../http.js";
+import { PAY_SQL_PATTERN, parsePay } from "../listing-facts.js";
 import type { AppEnv, Ctx } from "../types.js";
 import { ownedApplication } from "./applications.js";
 
@@ -137,6 +139,64 @@ export function outcomeRoutes(ctx: Ctx): Hono<AppEnv> {
     await syncAllMailOutcomes(db, userId);
     const history = await loadOutcomeHistory(db, { userId });
     return c.json(buildCalibrationReport(history));
+  });
+
+  /** Pipeline signals: ATS advance rates, rejection patterns, ghost/repost exposure, and salary gap vs target. */
+  r.get("/patterns", auth, async (c) => {
+    const userId = c.get("user").id;
+    await syncAllMailOutcomes(db, userId);
+    const history = await loadOutcomeHistory(db, { userId });
+    const jobIds = [...new Set(history.map((h) => h.jobId))];
+
+    const [profileRow] = await db
+      .select({ salaryExpectation: profiles.salaryExpectation })
+      .from(profiles)
+      .where(eq(profiles.userId, userId))
+      .limit(1);
+
+    const rawSal = profileRow?.salaryExpectation as { amount?: unknown; currency?: unknown; period?: unknown } | undefined;
+    const targetPay =
+      rawSal && typeof rawSal.amount === "number"
+        ? annualizePay({
+            min: rawSal.amount,
+            max: rawSal.amount,
+            currency: typeof rawSal.currency === "string" ? rawSal.currency : "USD",
+            period: rawSal.period === "hour" || rawSal.period === "month" ? rawSal.period : "year",
+          })
+        : null;
+
+    const metaMap = new Map<string, { closedAt: Date | null; payText: string | null }>();
+    if (jobIds.length > 0) {
+      const metaRows = await db
+        .select({
+          id: jobs.id,
+          closedAt: jobs.closedAt,
+          payText: sql<string | null>`substring(${jobs.descriptionText} from ${PAY_SQL_PATTERN})`,
+        })
+        .from(jobs)
+        .where(inArray(jobs.id, jobIds));
+      for (const m of metaRows) metaMap.set(m.id, { closedAt: m.closedAt, payText: m.payText });
+    }
+    const ghostMap = await ghostRepostCounts(db, jobIds);
+
+    const patternRows: PatternRow[] = history.map((h) => {
+      const meta = metaMap.get(h.jobId);
+      const parsed = parsePay(meta?.payText ?? null);
+      const ann = parsed ? annualizePay(parsed) : null;
+      return {
+        system: h.system,
+        roleFamily: h.roleFamily,
+        seniority: h.seniority,
+        fit: h.fit,
+        outcomes: h.outcomes,
+        ghostReposts: ghostMap.get(h.jobId) ?? 0,
+        closedAt: meta?.closedAt ?? null,
+        payMin: ann?.min ?? null,
+        payMax: ann?.max ?? null,
+      };
+    });
+
+    return c.json(buildPipelinePatterns(patternRows, targetPay?.midpoint ?? null));
   });
 
   return r;

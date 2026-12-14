@@ -3,6 +3,7 @@ import { and, companies, eq, isNull, jobs, sql } from "@norinote/db";
 import { notInArray } from "drizzle-orm";
 import type { CompanyStatus, Db } from "@norinote/db";
 import { isBlockedBoard, isBlockedCompany } from "./blocklist.js";
+import { autoCloseDeadApplications } from "./closed-feed.js";
 import { getConnector } from "./connectors/index.js";
 import { BlockedByHostError } from "./connectors/workday.js";
 import { feedHost, RateLimitedError } from "./http.js";
@@ -193,6 +194,7 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
       } else if (gone) {
         const rows = await tx.update(jobs).set({ closedAt: now }).where(and(eq(jobs.companyId, company.id), isNull(jobs.closedAt))).returning({ id: jobs.id });
         closed = rows.length;
+        if (rows.length > 0) await autoCloseDeadApplications(tx as unknown as Db, rows.map((r) => r.id), now);
         status = "dead";
         nextPollAt = after(now, RECHECK_MS);
       } else {
@@ -218,8 +220,10 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
       const rows = await tx.update(jobs).set({
         missingReads: sql`${jobs.missingReads} + 1`,
         closedAt: sql`case when ${jobs.missingReads} + 1 >= ${MISSING_READS_TO_CLOSE} then ${now.toISOString()}::timestamptz else null end`,
-      }).where(unseen).returning({ closedAt: jobs.closedAt });
-      closed = rows.filter((r) => r.closedAt !== null).length;
+      }).where(unseen).returning({ id: jobs.id, closedAt: jobs.closedAt });
+      const closedIds = rows.filter((r) => r.closedAt !== null).map((r) => r.id);
+      closed = closedIds.length;
+      if (closedIds.length > 0) await autoCloseDeadApplications(tx as unknown as Db, closedIds, now);
     }
 
     const cutoff = after(now, -7 * 24 * 3_600_000).toISOString();

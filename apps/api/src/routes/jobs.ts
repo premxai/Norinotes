@@ -1,14 +1,15 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { MAX_JOB_AGE_HOURS, and, companies, desc, eq, jobBookmarks, jobSpecs, jobs, savedJobs, shortlist } from "@norinote/db";
-import { BlockedSourceError, JobNotFoundError, UnsafeUrlError, UnsupportedJobUrlError, addJobByUrl } from "@norinote/ingest";
-import { loadCurrentSpec } from "@norinote/match";
+import { MAX_JOB_AGE_HOURS, and, companies, desc, eq, isNull, jobBookmarks, jobSpecs, jobs, savedJobs, shortlist, sql } from "@norinote/db";
+import { BlockedSourceError, JobNotFoundError, UnsafeUrlError, UnsupportedJobUrlError, addJobByUrl, listClosedRolesSince } from "@norinote/ingest";
+import { loadCurrentSpec, summarizeSalaryBenchmarks } from "@norinote/match";
 import { JOBS } from "@norinote/queue";
 import { JobSpec } from "@norinote/shared";
 import { requireUser } from "../auth/session.js";
-import { HttpError, notFound, parseBody, parseWith, uuidParam } from "../http.js";
+import { HttpError, intParam, notFound, parseBody, parseWith, uuidParam } from "../http.js";
 import { jobPreview } from "../job-preview.js";
 import { jobLocations, jobsSummary, listJobs, type JobListParams } from "../jobs-query.js";
+import { PAY_SQL_PATTERN, parsePay } from "../listing-facts.js";
 import { brandfetchLogo, companyLogoDomain, toJob, toMatch } from "../serialize.js";
 import { enqueueSoft, limitUser, type AppEnv, type Ctx } from "../types.js";
 
@@ -69,6 +70,34 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
   });
 
   r.get("/locations", auth, async (c) => c.json({ locations: await jobLocations(db, ctx.now()) }));
+
+  /** Closed-roles-since-date feed: roles closed on or after `since` (default last 7d), with 60-day repost & ghost flags. */
+  r.get("/closed", auth, async (c) => {
+    const rawSince = c.req.query("since");
+    const since = rawSince ? new Date(rawSince) : new Date(ctx.now().getTime() - 7 * 86_400_000);
+    if (Number.isNaN(since.getTime())) throw new HttpError(400, "Invalid request", "since: must be a valid ISO date");
+    const limit = intParam(c.req.query("limit"), 100, 1, 500);
+    const roles = await listClosedRolesSince(db, since, limit);
+    return c.json({ since: since.toISOString(), count: roles.length, roles });
+  });
+
+  /** Salary benchmarks (p25 / median / p75 / p90, sample size, % disclosing) for open US roles matching an optional query. */
+  r.get("/salary-benchmarks", auth, async (c) => {
+    const q = (c.req.query("q") ?? "").trim().slice(0, 100);
+    const cutoff = new Date(ctx.now().getTime() - MAX_JOB_AGE_HOURS * 3_600_000).toISOString();
+    const where = and(
+      isNull(jobs.closedAt),
+      eq(jobs.us, true),
+      sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt}) >= ${cutoff}::timestamptz`,
+      q ? sql`${jobs.title} ILIKE ${`%${q}%`}` : undefined,
+    );
+    const rows = await db
+      .select({ payText: sql<string | null>`substring(${jobs.descriptionText} from ${PAY_SQL_PATTERN})` })
+      .from(jobs)
+      .where(where)
+      .limit(500);
+    return c.json(summarizeSalaryBenchmarks(rows.map((row) => parsePay(row.payText))));
+  });
 
   /** The Review tab: the form's questions, which Nori can answer and which it would ask. Read only, no AI. */
   r.get("/:id/preview", auth, async (c) => {

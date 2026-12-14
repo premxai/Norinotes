@@ -349,7 +349,7 @@ export async function tailorResume(db: Db, input: TailorInput): Promise<TailorRe
   }
   for (const b of gated.blocked) {
     changes.push({
-      kind: b.section === "summary" ? "summary" : "rewrite",
+      kind: b.section === "summary" ? "summary" : "bullet",
       before: b.before,
       after: b.after,
       reason: `Blocked by fact-check gate (${b.issues.map((i) => i.detail).join("; ")})`,

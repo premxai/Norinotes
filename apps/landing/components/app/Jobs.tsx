@@ -108,6 +108,46 @@ function cardTriage(item: JobListItem): CardTriage {
   return { verdict: "stretch", label: "Stretch", reason: ageDays != null ? `Posted ${ageDays}d ago — check if still active` : "Review requirements" };
 }
 
+type FeedSalaryBench = {
+  totalJobs: number;
+  sampleSize: number;
+  disclosingPct: number;
+  p25: number | null;
+  median: number | null;
+  p90: number | null;
+};
+
+function computeSalaryBenchmarks(rows: readonly JobListItem[]): FeedSalaryBench {
+  const mids: number[] = [];
+  for (const r of rows) {
+    const p = r.job.pay;
+    if (!p || p.currency.toUpperCase() !== "USD") continue;
+    const lo = p.min ?? p.max;
+    const hi = p.max ?? p.min;
+    if (lo == null || hi == null || lo <= 0 || hi <= 0) continue;
+    const mult = p.period === "hour" ? 2080 : p.period === "month" ? 12 : 1;
+    const mid = Math.round(((lo + hi) / 2) * mult);
+    if (mid >= 15_000 && mid <= 2_000_000) mids.push(mid);
+  }
+  mids.sort((a, b) => a - b);
+  const pct = (q: number) => {
+    if (mids.length === 0) return null;
+    if (mids.length === 1) return mids[0]!;
+    const idx = (mids.length - 1) * q;
+    const lo = Math.floor(idx);
+    const hi = Math.ceil(idx);
+    return Math.round(mids[lo]! * (1 - (idx - lo)) + mids[hi]! * (idx - lo));
+  };
+  return {
+    totalJobs: rows.length,
+    sampleSize: mids.length,
+    disclosingPct: rows.length > 0 ? Math.round((mids.length / rows.length) * 100) : 0,
+    p25: pct(0.25),
+    median: pct(0.5),
+    p90: pct(0.9),
+  };
+}
+
 export function Jobs() {
   const { open, panel } = usePanel();
   const topRef = useRef<HTMLDivElement | null>(null);
@@ -464,6 +504,37 @@ export function Jobs() {
           </button>
         </div>
       )}
+
+      {/* Salary Benchmarks Strip (p25 / Median / p90, sample size, % disclosing) */}
+      {rows.length > 0 && (() => {
+        const b = computeSalaryBenchmarks(rows);
+        const fmtK = (n: number | null) => (n != null ? `$${Math.round(n / 1000)}k` : "—");
+        return (
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-[9px] border border-line bg-surface px-3.5 py-2 text-[12px]">
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <span className="font-medium text-ink">Salary data</span>
+              {b.sampleSize > 0 ? (
+                <>
+                  <span className="text-ink-2">
+                    p25 <strong className="font-mono text-ink tabular-nums">{fmtK(b.p25)}</strong>
+                  </span>
+                  <span className="text-ink-2">
+                    Median <strong className="font-mono text-info tabular-nums">{fmtK(b.median)}</strong>
+                  </span>
+                  <span className="text-ink-2">
+                    p90 <strong className="font-mono text-ink tabular-nums">{fmtK(b.p90)}</strong>
+                  </span>
+                </>
+              ) : (
+                <span className="text-ink-2">No USD salary ranges disclosed in this view</span>
+              )}
+            </div>
+            <span className="font-mono text-[11px] text-ink-2 tabular-nums">
+              {b.disclosingPct}% disclosing · n={b.sampleSize}/{b.totalJobs}
+            </span>
+          </div>
+        );
+      })()}
 
       {/* Side-by-Side Responsive Job Card Grid */}
       {!jobsRes.data && tab !== "applied" ? (

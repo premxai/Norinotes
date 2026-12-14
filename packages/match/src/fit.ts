@@ -45,7 +45,7 @@ export type Requirement = {
   /** The behaviour class a descriptive requirement asks for (key into SOFT_BEHAVIOURS), or null. */
   soft?: string | null;
   /** Provenance of this requirement: verbatim JD wording, structured posting field, or heuristic estimate. */
-  source: RequirementSource;
+  source?: RequirementSource;
 };
 
 export type FitEvidence = "exact" | "related" | "semantic" | "words" | "behaviour" | "none";

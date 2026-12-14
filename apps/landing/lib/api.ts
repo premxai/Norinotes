@@ -246,6 +246,82 @@ export type CalibrationReport = {
   summary: string;
 };
 
+export type AtsAdvanceRow = {
+  ats: string;
+  sent: number;
+  replies: number;
+  interviews: number;
+  rejections: number;
+  ghosted: number;
+  replyRate: number | null;
+  advanceRate: number | null;
+  rejectionRate: number | null;
+};
+
+export type RejectionPattern = {
+  dimension: "role_family" | "seniority" | "ats" | "fit_band";
+  label: string;
+  rejections: number;
+  sent: number;
+  rejectionRate: number;
+};
+
+export type PipelinePatternsReport = {
+  totalSent: number;
+  byAts: AtsAdvanceRow[];
+  rejectionPatterns: RejectionPattern[];
+  ghostExposure: {
+    totalSent: number;
+    repostedGhost: number;
+    silentlyClosed: number;
+    wastedTotal: number;
+    wastedPct: number | null;
+  };
+  salaryGap: {
+    targetAnnualUsd: number | null;
+    totalJobs: number;
+    disclosed: number;
+    undisclosed: number;
+    disclosedPct: number | null;
+    belowTarget: number;
+    inRange: number;
+    aboveTarget: number;
+    medianMidpoint: number | null;
+    gapPct: number | null;
+  };
+};
+
+export type SalaryBenchmark = {
+  currency: "USD";
+  totalJobs: number;
+  sampleSize: number;
+  disclosingPct: number;
+  p25: number | null;
+  median: number | null;
+  p75: number | null;
+  p90: number | null;
+};
+
+export type ClosedRoleItem = {
+  id: string;
+  companyId: string;
+  companyName: string;
+  atsType: string;
+  title: string;
+  location: string | null;
+  applyUrl: string;
+  firstSeenAt: string;
+  closedAt: string;
+  repostCount: number;
+  isGhost: boolean;
+};
+
+export type ClosedRolesFeed = {
+  since: string;
+  count: number;
+  roles: ClosedRoleItem[];
+};
+
 export type OutcomeSummary = {
   overall: OutcomeStats;
   bySystem: OutcomeStats[];
@@ -595,6 +671,10 @@ export const api = {
   removeOutcome: (id: string, outcomeId: string) => call<Outcomes & { ok: true }>(`/applications/${encodeURIComponent(id)}/outcomes/${encodeURIComponent(outcomeId)}`, { method: "DELETE" }),
   summary: () => call<OutcomeSummary>("/outcomes/summary"),
   calibration: () => call<CalibrationReport>("/outcomes/calibration"),
+  patterns: () => call<PipelinePatternsReport>("/outcomes/patterns"),
+  salaryBenchmarks: (q?: string) => call<SalaryBenchmark>(`/jobs/salary-benchmarks${q ? `?q=${encodeURIComponent(q)}` : ""}`),
+  closedJobs: (since?: string, limit = 50) =>
+    call<ClosedRolesFeed>(`/jobs/closed?limit=${limit}${since ? `&since=${encodeURIComponent(since)}` : ""}`),
   flow: (days: 7 | 30 | 90 | null) => call<Flow>(`/applications/flow${days ? `?days=${days}` : ""}`),
   /** Overview's graph: applications sent per local day in `tz`, every day listed oldest first (0 when none). */
   activity: (days: number, tz: string) =>

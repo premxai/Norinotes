@@ -14,6 +14,11 @@
 
 export type { Connector, ConnectorCapabilities, HttpOptions, ListOptions, ListResult, NormalizedJob } from "./types.js";
 export { toListResult } from "./list-result.js";
+export {
+  AUTO_CLOSE_STATUSES, CLOSED_GHOST_REPOSTS, CLOSED_GHOST_WINDOW_DAYS, CLOSED_ROLE_ERROR,
+  autoCloseDeadApplications, listClosedRolesSince,
+} from "./closed-feed.js";
+export type { ClosedRoleItem } from "./closed-feed.js";
 
 export {
   CONNECTORS, SUPPORTED_ATS_TYPES, getConnector, isSupportedAts, matchJobUrl,

@@ -21,6 +21,10 @@ export {
 export type { CalibrationBand, CalibrationReport, CalibrationRow } from "./calibration.js";
 export { triageJob, TRIAGE_APPLY_FIT, TRIAGE_FRESH_DAYS, TRIAGE_GHOST_REPOSTS, TRIAGE_SKIP_FIT, TRIAGE_STALE_DAYS } from "./triage.js";
 export type { TriageInput, TriageResult, TriageVerdict } from "./triage.js";
+export { buildPipelinePatterns } from "./analytics.js";
+export type { AtsAdvanceRow, GhostExposure, PatternRow, PipelinePatternsReport, RejectionPattern, SalaryGapSummary } from "./analytics.js";
+export { annualizePay, summarizeSalaryBenchmarks } from "./salary.js";
+export type { PayLike, SalaryBenchmark } from "./salary.js";
 export { HYBRID_DENSE_ALPHA, HYBRID_OVERSAMPLE, corpus, normaliseScores, queryText, scoreBm25, specDocument } from "./bm25.js";
 export type { FitComponents, FitEvidence, FitMapItem, FitResult, QualityLevel, Requirement, ScoreFitArgs, SofteningOptions, SpecQuality } from "./fit.js";
 export {

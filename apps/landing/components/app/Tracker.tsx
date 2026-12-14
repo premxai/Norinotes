@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { api, type CalibrationReport, type Flow, type FlowNode, type OutcomeStats, type OutcomeSummary } from "@/lib/api";
+import { api, type CalibrationReport, type Flow, type FlowNode, type OutcomeStats, type OutcomeSummary, type PipelinePatternsReport } from "@/lib/api";
 import { usePolling } from "@/lib/use-polling";
 
 type Days = 7 | 30 | 90 | null;
@@ -239,6 +239,7 @@ export function Tracker() {
   const flow = usePolling(`flow-${days ?? "all"}`, () => api.flow(days), 60_000);
   const summary = usePolling("outcomes-summary", api.summary, 120_000);
   const calibration = usePolling<CalibrationReport>("outcomes-calibration", api.calibration, 120_000);
+  const patterns = usePolling<PipelinePatternsReport>("outcomes-patterns", api.patterns, 120_000);
   const overall: OutcomeStats | undefined = summary.data?.overall;
 
   return (
@@ -376,6 +377,90 @@ export function Tracker() {
             ))}
           </div>
         </section>
+      )}
+
+      {/* Pipeline Signals: ATS Advance Rates, Rejection Patterns, Ghost Exposure & Salary Gap */}
+      {patterns.data && (
+        <div className="grid grid-cols-1 gap-4 laptop:grid-cols-2">
+          {/* ATS Advance Rate & Rejection Patterns */}
+          <section className="rounded-[10px] border border-line bg-surface p-4">
+            <h3 className="text-[15px] font-semibold text-ink">Advance rate by ATS &amp; rejection patterns</h3>
+            <p className="mt-0.5 text-[12px] text-ink-2">
+              Interview advance rate per board and where rejections cluster.
+            </p>
+            {patterns.data.byAts.length === 0 ? (
+              <p className="py-6 text-[13px] text-ink-2">Submit a few applications to unlock ATS advance rates.</p>
+            ) : (
+              <div className="mt-3 space-y-2">
+                {patterns.data.byAts.slice(0, 5).map((row) => (
+                  <div key={row.ats} className="flex items-center justify-between rounded-[7px] border border-line bg-bg px-3 py-2 text-[12px]">
+                    <span className="font-medium capitalize text-ink">{row.ats}</span>
+                    <div className="flex items-center gap-3 font-mono tabular-nums">
+                      <span className="text-ink-2">{row.sent} sent</span>
+                      <span className="text-info">{row.replyRate != null ? `${Math.round(row.replyRate * 100)}% reply` : `${row.replies} reply`}</span>
+                      <span className="text-success">{row.advanceRate != null ? `${Math.round(row.advanceRate * 100)}% adv` : `${row.interviews} int`}</span>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+            {patterns.data.rejectionPatterns.length > 0 && (
+              <div className="mt-3 border-t border-line pt-3">
+                <p className="text-[12px] font-medium text-ink-2">Top rejection clusters</p>
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {patterns.data.rejectionPatterns.slice(0, 4).map((p) => (
+                    <span key={`${p.dimension}-${p.label}`} className="rounded-full border border-line bg-bg px-2.5 py-0.5 font-mono text-[11px] text-ink">
+                      {p.label} · {Math.round(p.rejectionRate * 100)}% ({p.rejections}/{p.sent})
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+          </section>
+
+          {/* Ghost/Repost Exposure & Salary Gap */}
+          <section className="rounded-[10px] border border-line bg-surface p-4">
+            <h3 className="text-[15px] font-semibold text-ink">Ghost exposure &amp; salary gap</h3>
+            <p className="mt-0.5 text-[12px] text-ink-2">
+              Pipeline share lost to ghost/closed listings and pay alignment vs. your target.
+            </p>
+            <div className="mt-3 grid grid-cols-2 gap-2.5">
+              <div className="rounded-[8px] border border-line bg-bg p-3">
+                <p className="text-[12px] text-ink-2">Ghost / dead exposure</p>
+                <p className="mt-1 font-mono text-[20px] font-semibold text-ink tabular-nums">
+                  {patterns.data.ghostExposure.wastedPct != null ? `${patterns.data.ghostExposure.wastedPct}%` : "—"}
+                </p>
+                <p className="mt-0.5 text-[11px] text-ink-2">
+                  {patterns.data.ghostExposure.repostedGhost} reposted 3× · {patterns.data.ghostExposure.silentlyClosed} closed silently
+                </p>
+              </div>
+
+              <div className="rounded-[8px] border border-line bg-bg p-3">
+                <p className="text-[12px] text-ink-2">Salary vs. target</p>
+                <p className="mt-1 font-mono text-[20px] font-semibold text-ink tabular-nums">
+                  {patterns.data.salaryGap.gapPct != null
+                    ? `${patterns.data.salaryGap.gapPct >= 0 ? "+" : ""}${patterns.data.salaryGap.gapPct}%`
+                    : patterns.data.salaryGap.medianMidpoint != null
+                      ? `$${Math.round(patterns.data.salaryGap.medianMidpoint / 1000)}k`
+                      : "—"}
+                </p>
+                <p className="mt-0.5 text-[11px] text-ink-2">
+                  {patterns.data.salaryGap.disclosedPct != null
+                    ? `${patterns.data.salaryGap.disclosedPct}% disclosing (${patterns.data.salaryGap.disclosed}/${patterns.data.salaryGap.totalJobs})`
+                    : "No disclosed ranges yet"}
+                </p>
+              </div>
+            </div>
+            {patterns.data.salaryGap.targetAnnualUsd != null && patterns.data.salaryGap.disclosed > 0 && (
+              <p className="mt-2.5 text-[12px] text-ink-2">
+                Target ${Math.round(patterns.data.salaryGap.targetAnnualUsd / 1000)}k:{" "}
+                <span className="font-mono text-ink">{patterns.data.salaryGap.aboveTarget}</span> above ·{" "}
+                <span className="font-mono text-ink">{patterns.data.salaryGap.inRange}</span> in range ·{" "}
+                <span className="font-mono text-ink">{patterns.data.salaryGap.belowTarget}</span> below
+              </p>
+            )}
+          </section>
+        </div>
       )}
 
       {/* Outcome Learning Signal */}
