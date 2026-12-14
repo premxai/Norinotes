@@ -20,8 +20,8 @@ kill_timeout = "30s"
   MAIL_FROM = "Norinote <hello@norinote.xyz>"
   INBOUND_EMAIL_DOMAIN = "in.norinote.xyz"
   LANDING_URL = "https://norinote.xyz"
-  # "Apply for me" batches send through Greenhouse only for now (the demo); empty = every job system.
-  BATCH_ATS = "greenhouse"
+  # "Apply for me" batches send through Greenhouse, Lever, and Ashby; empty = every job system.
+  BATCH_ATS = "greenhouse,lever,ashby"
   # The engine: show Greenhouse, Lever, and Ashby jobs.
   ENGINE_ATS = "greenhouse,lever,ashby"
   # Mirrors fly.worker.toml so GET /api/agent/status reports liveSubmit accurately (the API itself never submits forms).

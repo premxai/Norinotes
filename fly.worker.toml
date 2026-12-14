@@ -10,8 +10,8 @@ kill_timeout = "60s"
   build-target = "worker"
 
 [env]
-  # Scheduled (autopilot) and chat batches send through Greenhouse only for now; empty = every job system.
-  BATCH_ATS = "greenhouse"
+  # Scheduled (autopilot) and chat batches send through Greenhouse, Lever, and Ashby; empty = every job system.
+  BATCH_ATS = "greenhouse,lever,ashby"
   # The engine: Greenhouse, Lever, and Ashby collected, read, and matched (~12.5k active boards).
   ENGINE_ATS = "greenhouse,lever,ashby"
   # Read up to 120 boards (at most 60 per ATS host) every 3 minutes (~12.5k boards revisited every ~5–6 hours).
