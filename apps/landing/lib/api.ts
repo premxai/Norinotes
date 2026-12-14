@@ -322,6 +322,47 @@ export type ClosedRolesFeed = {
   roles: ClosedRoleItem[];
 };
 
+export type FollowUpItem = {
+  applicationId: string;
+  jobId: string;
+  companyName: string;
+  title: string;
+  daysSinceSubmit: number;
+  stage: "gentle_nudge" | "second_touch" | "close_loop";
+  actionLabel: string;
+  draft: string;
+};
+
+export type CompanyRedFlag = {
+  companyName: string;
+  severity: "high" | "medium";
+  flags: string[];
+  sent: number;
+  replies: number;
+};
+
+export type FollowUpsResponse = {
+  followUps: FollowUpItem[];
+  redFlags: CompanyRedFlag[];
+};
+
+export type InterviewStory = {
+  id: string;
+  careerPointId: string;
+  title: string;
+  company: string | null;
+  competencies: string[];
+  situation: string;
+  action: string;
+  result: string;
+  skills: string[];
+  metrics: string[];
+};
+
+export type StoriesResponse = {
+  stories: InterviewStory[];
+};
+
 export type OutcomeSummary = {
   overall: OutcomeStats;
   bySystem: OutcomeStats[];
@@ -672,6 +713,8 @@ export const api = {
   summary: () => call<OutcomeSummary>("/outcomes/summary"),
   calibration: () => call<CalibrationReport>("/outcomes/calibration"),
   patterns: () => call<PipelinePatternsReport>("/outcomes/patterns"),
+  followups: () => call<FollowUpsResponse>("/outcomes/followups"),
+  stories: () => call<StoriesResponse>("/outcomes/stories"),
   salaryBenchmarks: (q?: string) => call<SalaryBenchmark>(`/jobs/salary-benchmarks${q ? `?q=${encodeURIComponent(q)}` : ""}`),
   closedJobs: (since?: string, limit = 50) =>
     call<ClosedRolesFeed>(`/jobs/closed?limit=${limit}${since ? `&since=${encodeURIComponent(since)}` : ""}`),

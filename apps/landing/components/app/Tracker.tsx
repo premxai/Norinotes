@@ -2,7 +2,17 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { api, type CalibrationReport, type Flow, type FlowNode, type OutcomeStats, type OutcomeSummary, type PipelinePatternsReport } from "@/lib/api";
+import {
+  api,
+  type CalibrationReport,
+  type Flow,
+  type FlowNode,
+  type FollowUpsResponse,
+  type OutcomeStats,
+  type OutcomeSummary,
+  type PipelinePatternsReport,
+  type StoriesResponse,
+} from "@/lib/api";
 import { usePolling } from "@/lib/use-polling";
 
 type Days = 7 | 30 | 90 | null;
@@ -240,6 +250,9 @@ export function Tracker() {
   const summary = usePolling("outcomes-summary", api.summary, 120_000);
   const calibration = usePolling<CalibrationReport>("outcomes-calibration", api.calibration, 120_000);
   const patterns = usePolling<PipelinePatternsReport>("outcomes-patterns", api.patterns, 120_000);
+  const followups = usePolling<FollowUpsResponse>("outcomes-followups", api.followups, 120_000);
+  const stories = usePolling<StoriesResponse>("outcomes-stories", api.stories, 300_000);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
   const overall: OutcomeStats | undefined = summary.data?.overall;
 
   return (
@@ -461,6 +474,128 @@ export function Tracker() {
             )}
           </section>
         </div>
+      )}
+
+      {/* Follow-Up Cadence & Company Red-Flag Detector */}
+      {followups.data && (followups.data.followUps.length > 0 || followups.data.redFlags.length > 0) && (
+        <div className="grid grid-cols-1 gap-4 laptop:grid-cols-2">
+          <section className="rounded-[10px] border border-line bg-surface p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-[15px] font-semibold text-ink">Follow-up cadence</h3>
+                <p className="mt-0.5 text-[12px] text-ink-2">
+                  Silent applications due for a 7d check-in, 14d follow-up, or 24d close-the-loop note.
+                </p>
+              </div>
+              <span className="rounded-full bg-tint px-2 py-0.5 font-mono text-[11px] font-medium text-ink-2 tabular-nums">
+                {followups.data.followUps.length} due
+              </span>
+            </div>
+            {followups.data.followUps.length === 0 ? (
+              <p className="py-5 text-[13px] text-ink-2">No silent applications due for follow-up today.</p>
+            ) : (
+              <div className="mt-3 space-y-2">
+                {followups.data.followUps.slice(0, 5).map((item) => (
+                  <div key={item.applicationId} className="rounded-[8px] border border-line bg-bg p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="truncate text-[13px] font-medium text-ink">{item.companyName} · {item.title}</p>
+                        <p className="font-mono text-[11px] text-ink-2">{item.actionLabel}</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard?.writeText(item.draft);
+                          setCopiedId(item.applicationId);
+                          setTimeout(() => setCopiedId((cur) => (cur === item.applicationId ? null : cur)), 2000);
+                        }}
+                        className="flex-none rounded-[6px] border border-line bg-surface px-2.5 py-1 text-[11px] font-medium text-ink hover:border-line-strong"
+                      >
+                        {copiedId === item.applicationId ? "Copied" : "Copy draft"}
+                      </button>
+                    </div>
+                    <p className="mt-1.5 line-clamp-2 text-[12px] text-ink-2">{item.draft}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+
+          <section className="rounded-[10px] border border-line bg-surface p-4">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h3 className="text-[15px] font-semibold text-ink">Company red-flag detector</h3>
+                <p className="mt-0.5 text-[12px] text-ink-2">
+                  Employers showing ghost repost churn, silent closures, or near-zero reply rates.
+                </p>
+              </div>
+              <span className="rounded-full bg-tint px-2 py-0.5 font-mono text-[11px] font-medium text-ink-2 tabular-nums">
+                {followups.data.redFlags.length} flagged
+              </span>
+            </div>
+            {followups.data.redFlags.length === 0 ? (
+              <p className="py-5 text-[13px] text-ink-2">No company red flags detected in your application history.</p>
+            ) : (
+              <div className="mt-3 space-y-2">
+                {followups.data.redFlags.slice(0, 5).map((rf) => (
+                  <div key={rf.companyName} className="rounded-[8px] border border-line bg-bg px-3 py-2.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[13px] font-medium text-ink">{rf.companyName}</span>
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-mono text-[10px] font-semibold uppercase ${
+                          rf.severity === "high" ? "bg-danger-tint text-danger" : "bg-tint text-ink-2"
+                        }`}
+                      >
+                        {rf.severity}
+                      </span>
+                    </div>
+                    <p className="mt-1 text-[12px] text-ink-2">{rf.flags.join(" · ")}</p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        </div>
+      )}
+
+      {/* STAR Interview Story Bank (grounded in Career Graph) */}
+      {stories.data && stories.data.stories.length > 0 && (
+        <section className="rounded-[10px] border border-line bg-surface p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-[15px] font-semibold text-ink">Interview story bank</h3>
+              <p className="mt-0.5 text-[12px] text-ink-2">
+                STAR stories extracted directly from your Career Graph — zero fabricated metrics.
+              </p>
+            </div>
+            <span className="rounded-full bg-tint px-2.5 py-0.5 font-mono text-[11px] font-medium text-ink-2 tabular-nums">
+              {stories.data.stories.length} stories
+            </span>
+          </div>
+          <div className="mt-3 grid grid-cols-1 gap-3 tablet:grid-cols-2 laptop:grid-cols-3">
+            {stories.data.stories.slice(0, 6).map((s) => (
+              <article key={s.id} className="flex flex-col justify-between rounded-[8px] border border-line bg-bg p-3">
+                <div>
+                  <p className="text-[13px] font-semibold text-ink">{s.title}</p>
+                  {s.company && <p className="text-[12px] text-ink-2">{s.company}</p>}
+                  <div className="mt-2 flex flex-wrap gap-1">
+                    {s.competencies.map((c) => (
+                      <span key={c} className="rounded-full bg-info-tint px-2 py-0.5 text-[10px] font-medium text-info">
+                        {c}
+                      </span>
+                    ))}
+                  </div>
+                  <p className="mt-2 line-clamp-3 text-[12px] text-ink-2">{s.action}</p>
+                </div>
+                {s.metrics.length > 0 && (
+                  <p className="mt-2 border-t border-line pt-2 font-mono text-[11px] text-success">
+                    {s.metrics.join(" · ")}
+                  </p>
+                )}
+              </article>
+            ))}
+          </div>
+        </section>
       )}
 
       {/* Outcome Learning Signal */}

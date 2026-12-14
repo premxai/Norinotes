@@ -1,12 +1,13 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import {
-  OUTCOME_KINDS, addManualOutcome, annualizePay, buildCalibrationReport, buildPipelinePatterns, conversionSegments, ghostRepostCounts,
-  listOutcomeLedger, listOutcomes, loadOutcomeHistory, ownedInboxMailSource, pooledConversionCounts, refreshOutcomeLearning,
-  removeOutcome, removeOutcomesOfKind, resolveApplication, summarizeOutcomes, syncInboxOutcomes, syncMailSignals,
-  type OutcomeLearning, type OutcomeRow, type PatternRow,
+  OUTCOME_KINDS, addManualOutcome, annualizePay, buildCalibrationReport, buildPipelinePatterns, buildStoryBankFromGraph,
+  computeFollowUpCadence, conversionSegments, detectCompanyRedFlags, ghostRepostCounts, listOutcomeLedger, listOutcomes,
+  loadOutcomeHistory, ownedInboxMailSource, pooledConversionCounts, refreshOutcomeLearning, removeOutcome,
+  removeOutcomesOfKind, resolveApplication, summarizeOutcomes, syncInboxOutcomes, syncMailSignals,
+  type CompanySignalInput, type OutcomeLearning, type OutcomeRow, type PatternRow,
 } from "@norinote/match";
-import { eq, inArray, jobs, profiles, sql, type Db } from "@norinote/db";
+import { careerPoints, eq, inArray, jobs, profiles, sql, type Db } from "@norinote/db";
 import { requireUser } from "../auth/session.js";
 import { HttpError, intParam, iso, notFound, parseBody, uuidParam } from "../http.js";
 import { PAY_SQL_PATTERN, parsePay } from "../listing-facts.js";
@@ -197,6 +198,75 @@ export function outcomeRoutes(ctx: Ctx): Hono<AppEnv> {
     });
 
     return c.json(buildPipelinePatterns(patternRows, targetPay?.midpoint ?? null));
+  });
+
+  /** Post-apply follow-up cadence (7d / 14d / 24d silent) + empirical company red-flag detector. */
+  r.get("/followups", auth, async (c) => {
+    const userId = c.get("user").id;
+    const now = ctx.now();
+    await syncAllMailOutcomes(db, userId);
+    const history = await loadOutcomeHistory(db, { userId });
+    const jobIds = [...new Set(history.map((h) => h.jobId))];
+
+    const closedMap = new Map<string, Date | null>();
+    if (jobIds.length > 0) {
+      const rows = await db.select({ id: jobs.id, closedAt: jobs.closedAt }).from(jobs).where(inArray(jobs.id, jobIds));
+      for (const row of rows) closedMap.set(row.id, row.closedAt);
+    }
+    const ghostMap = await ghostRepostCounts(db, jobIds);
+
+    const followUps = computeFollowUpCadence(
+      history.map((h) => ({
+        applicationId: h.applicationId,
+        jobId: h.jobId,
+        companyName: h.companyName,
+        title: h.title,
+        submittedAt: h.submittedAt,
+        closedAt: closedMap.get(h.jobId) ?? null,
+        outcomes: h.outcomes,
+      })),
+      now,
+    );
+
+    const byCompany = new Map<string, CompanySignalInput>();
+    for (const h of history) {
+      const cur = byCompany.get(h.companyName) ?? {
+        companyName: h.companyName,
+        sent: 0,
+        replies: 0,
+        ghostRepostJobs: 0,
+        closedWithoutReply: 0,
+      };
+      cur.sent++;
+      const hasReply = h.outcomes.some((o) => o.kind === "reply" || o.kind === "interview" || o.kind === "offer");
+      if (hasReply) cur.replies++;
+      if ((ghostMap.get(h.jobId) ?? 0) >= 3) cur.ghostRepostJobs++;
+      if (!hasReply && h.outcomes.length === 0 && closedMap.get(h.jobId) != null) cur.closedWithoutReply++;
+      byCompany.set(h.companyName, cur);
+    }
+
+    return c.json({
+      followUps,
+      redFlags: detectCompanyRedFlags([...byCompany.values()]),
+    });
+  });
+
+  /** Fact-grounded STAR interview story bank extracted from the signed-in user's Career Graph. */
+  r.get("/stories", auth, async (c) => {
+    const userId = c.get("user").id;
+    const pts = await db
+      .select({
+        id: careerPoints.id,
+        kind: careerPoints.kind,
+        title: careerPoints.title,
+        org: careerPoints.org,
+        text: careerPoints.text,
+        skills: careerPoints.skills,
+        metrics: careerPoints.metrics,
+      })
+      .from(careerPoints)
+      .where(eq(careerPoints.userId, userId));
+    return c.json({ stories: buildStoryBankFromGraph(pts) });
   });
 
   return r;

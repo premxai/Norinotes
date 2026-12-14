@@ -25,6 +25,22 @@ export { buildPipelinePatterns } from "./analytics.js";
 export type { AtsAdvanceRow, GhostExposure, PatternRow, PipelinePatternsReport, RejectionPattern, SalaryGapSummary } from "./analytics.js";
 export { annualizePay, summarizeSalaryBenchmarks } from "./salary.js";
 export type { PayLike, SalaryBenchmark } from "./salary.js";
+export {
+  FOLLOWUP_CLOSE_DAYS, FOLLOWUP_NUDGE_DAYS, FOLLOWUP_SECOND_DAYS,
+  buildStoryBankFromGraph, computeFollowUpCadence, detectCompanyRedFlags,
+} from "./followups.js";
+export type {
+  CompanyRedFlag, CompanySignalInput, CompetencyTag, FollowUpAppInput, FollowUpItem, FollowUpStage,
+  InterviewStory, StoryCareerPoint,
+} from "./followups.js";
+export {
+  FOLLOWUP_CLOSE_DAYS, FOLLOWUP_NUDGE_DAYS, FOLLOWUP_SECOND_DAYS,
+  buildStoryBankFromGraph, computeFollowUpCadence, detectCompanyRedFlags,
+} from "./followups.js";
+export type {
+  CompanyRedFlag, CompanySignalInput, CompetencyTag, FollowUpAppInput, FollowUpItem, FollowUpStage,
+  InterviewStory, StoryCareerPoint,
+} from "./followups.js";
 export { HYBRID_DENSE_ALPHA, HYBRID_OVERSAMPLE, corpus, normaliseScores, queryText, scoreBm25, specDocument } from "./bm25.js";
 export type { FitComponents, FitEvidence, FitMapItem, FitResult, QualityLevel, Requirement, ScoreFitArgs, SofteningOptions, SpecQuality } from "./fit.js";
 export {

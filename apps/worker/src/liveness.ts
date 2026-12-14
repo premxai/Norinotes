@@ -1,9 +1,18 @@
+import { createFirecrawlClient } from "@norinote/ingest";
+
 /**
  * Lightweight pre-tailor / pre-apply liveness check.
  * Skips definitely dead postings (404/410 or explicit closed-posting phrases) before spending LLM tokens on tailoring
  * or launching a Playwright apply session. Always fails OPEN on timeouts, 403/429 bot walls, or transient 5xx so live
- * postings behind Cloudflare/WAF are never falsely dropped.
+ * postings behind Cloudflare/WAF are never falsely dropped. When FIRECRAWL_API_KEY is configured, uses a budget-capped
+ * Firecrawl fallback only on 403/JS-blocked responses.
  */
+
+const sharedFirecrawl = createFirecrawlClient({
+  apiKey: process.env.FIRECRAWL_API_KEY,
+  maxCreditsPerCall: 1,
+  sessionCreditBudget: Number(process.env.FIRECRAWL_SESSION_BUDGET ?? 50),
+});
 
 export type LivenessResult =
   | { live: true; reason?: string }
@@ -50,6 +59,12 @@ export async function checkJobLiveness(
 
     if (res.url && CLOSED_URL_RE.test(res.url)) {
       return { live: false, status: res.status, reason: "Redirected to closed/not-found page" };
+    }
+
+    // Optional budget-capped Firecrawl fallback on 403 bot walls when FIRECRAWL_API_KEY is configured
+    if (res.status === 403 && sharedFirecrawl.enabled) {
+      const fb = await sharedFirecrawl.checkLivenessFallback(applyUrl);
+      if (!fb.live) return { live: false, status: 403, reason: fb.reason ?? "Firecrawl detected closed posting" };
     }
 
     // Only inspect body on 200 OK; fail open on 403/429/5xx (bot walls / rate limits)
