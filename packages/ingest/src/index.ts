@@ -21,8 +21,6 @@ export {
 export type { ClosedRoleItem } from "./closed-feed.js";
 export { createFirecrawlClient } from "./firecrawl.js";
 export type { FirecrawlClientOptions, FirecrawlScrapeResult } from "./firecrawl.js";
-export { createFirecrawlClient } from "./firecrawl.js";
-export type { FirecrawlClientOptions, FirecrawlScrapeResult } from "./firecrawl.js";
 
 export {
   CONNECTORS, SUPPORTED_ATS_TYPES, getConnector, isSupportedAts, matchJobUrl,
