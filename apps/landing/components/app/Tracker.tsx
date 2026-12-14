@@ -2,7 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
-import { api, type Flow, type FlowNode, type OutcomeStats, type OutcomeSummary } from "@/lib/api";
+import { api, type CalibrationReport, type Flow, type FlowNode, type OutcomeStats, type OutcomeSummary } from "@/lib/api";
 import { usePolling } from "@/lib/use-polling";
 
 type Days = 7 | 30 | 90 | null;
@@ -238,6 +238,7 @@ export function Tracker() {
   const [days, setDays] = useState<Days>(30);
   const flow = usePolling(`flow-${days ?? "all"}`, () => api.flow(days), 60_000);
   const summary = usePolling("outcomes-summary", api.summary, 120_000);
+  const calibration = usePolling<CalibrationReport>("outcomes-calibration", api.calibration, 120_000);
   const overall: OutcomeStats | undefined = summary.data?.overall;
 
   return (
@@ -324,6 +325,58 @@ export function Tracker() {
           rows={summary.data?.byRoleFamily ?? []}
         />
       </div>
+
+      {/* Empirical Fit Score Calibration Report */}
+      {calibration.data && (
+        <section className="rounded-[10px] border border-line bg-surface p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 className="text-[15px] font-semibold text-ink">Fit score calibration</h3>
+              <p className="mt-0.5 text-[12px] text-ink-2">{calibration.data.summary}</p>
+            </div>
+            <span
+              className={`rounded-full px-2.5 py-0.5 font-mono text-[12px] font-medium ${
+                calibration.data.verdict === "predictive"
+                  ? "bg-success-tint text-success"
+                  : calibration.data.verdict === "inverted"
+                    ? "bg-danger-tint text-danger"
+                    : "bg-tint text-ink-2"
+              }`}
+            >
+              {calibration.data.verdict === "predictive"
+                ? `Predictive · +${calibration.data.liftPoints ?? 0} pts`
+                : calibration.data.verdict === "inverted"
+                  ? `Inverted · ${calibration.data.liftPoints ?? 0} pts`
+                  : calibration.data.verdict === "flat"
+                    ? "Flat signal"
+                    : `${calibration.data.totalScored}/${calibration.data.minSample} scored`}
+            </span>
+          </div>
+
+          <div className="mt-3 grid grid-cols-2 gap-2.5 tablet:grid-cols-4">
+            {calibration.data.bands.map((b) => (
+              <div key={b.id} className="rounded-[8px] border border-line bg-bg px-3 py-2.5">
+                <div className="flex items-center justify-between text-[12px]">
+                  <span className="font-mono font-semibold text-ink">{b.label}</span>
+                  <span className="font-mono text-ink-2 tabular-nums">{b.sent} sent</span>
+                </div>
+                <div className="mt-2 flex items-baseline justify-between text-[12px]">
+                  <span className="text-ink-2">Reply</span>
+                  <span className="font-mono font-semibold text-info tabular-nums">
+                    {b.replyRate != null ? `${Math.round(b.replyRate * 100)}%` : `${b.replies}`}
+                  </span>
+                </div>
+                <div className="mt-0.5 flex items-baseline justify-between text-[12px]">
+                  <span className="text-ink-2">Interview</span>
+                  <span className="font-mono font-semibold text-success tabular-nums">
+                    {b.interviewRate != null ? `${Math.round(b.interviewRate * 100)}%` : `${b.interviews}`}
+                  </span>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Outcome Learning Signal */}
       {summary.data?.learning?.active && summary.data.learning.nudges.length > 0 && (

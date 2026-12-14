@@ -224,6 +224,28 @@ export type OutcomeLearning = {
   computedAt: string;
   nudges: { dimension: string; value: string; positive: number; resolved: number; delta: number }[];
 };
+export type CalibrationBand = {
+  id: "85+" | "75-84" | "65-74" | "<65";
+  label: string;
+  min: number;
+  max: number;
+  sent: number;
+  replies: number;
+  interviews: number;
+  offers: number;
+  replyRate: number | null;
+  interviewRate: number | null;
+};
+
+export type CalibrationReport = {
+  totalScored: number;
+  minSample: number;
+  bands: CalibrationBand[];
+  liftPoints: number | null;
+  verdict: "predictive" | "flat" | "inverted" | "insufficient";
+  summary: string;
+};
+
 export type OutcomeSummary = {
   overall: OutcomeStats;
   bySystem: OutcomeStats[];
@@ -572,6 +594,7 @@ export const api = {
   addOutcome: (id: string, kind: OutcomeKind) => call<Outcomes & { outcome: Outcome; created: boolean }>(`/applications/${encodeURIComponent(id)}/outcomes`, { json: { kind } }),
   removeOutcome: (id: string, outcomeId: string) => call<Outcomes & { ok: true }>(`/applications/${encodeURIComponent(id)}/outcomes/${encodeURIComponent(outcomeId)}`, { method: "DELETE" }),
   summary: () => call<OutcomeSummary>("/outcomes/summary"),
+  calibration: () => call<CalibrationReport>("/outcomes/calibration"),
   flow: (days: 7 | 30 | 90 | null) => call<Flow>(`/applications/flow${days ? `?days=${days}` : ""}`),
   /** Overview's graph: applications sent per local day in `tz`, every day listed oldest first (0 when none). */
   activity: (days: number, tz: string) =>

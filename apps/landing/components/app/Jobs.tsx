@@ -79,6 +79,35 @@ function ago(job: Job) {
   return `${Math.floor(h / 24)}d ago`;
 }
 
+type CardTriage = { verdict: "apply" | "stretch" | "skip"; label: "Apply" | "Stretch" | "Skip"; reason: string };
+
+/** Cheap client-side triage verdict (Apply / Stretch / Skip) with 1-line reason before full fit eval. */
+function cardTriage(item: JobListItem): CardTriage {
+  const iso = item.job.postedAt ?? item.job.firstSeenAt ?? null;
+  const ageDays = iso ? Math.max(0, Math.floor((Date.now() - Date.parse(iso)) / 86_400_000)) : null;
+  const fit = item.match?.score ?? null;
+  const reasons = item.match?.explanation.reasons ?? [];
+  const gap = reasons.find((r) => r.startsWith("Gap:")) ?? null;
+  const top = reasons[0] ?? null;
+
+  if (ageDays != null && ageDays > 45) {
+    return { verdict: "skip", label: "Skip", reason: `Posted ${ageDays}d ago — likely filled` };
+  }
+  if (fit != null && fit < 0.55) {
+    return { verdict: "skip", label: "Skip", reason: gap ? `Low match (${Math.round(fit * 100)}%) · ${gap}` : `Low match (${Math.round(fit * 100)}%)` };
+  }
+  const freshTag = ageDays != null && ageDays <= 7 ? (ageDays === 0 ? "Posted today" : `Posted ${ageDays}d ago`) : null;
+  if (fit != null && fit >= 0.75 && !gap) {
+    return { verdict: "apply", label: "Apply", reason: top ?? (freshTag ? `${Math.round(fit * 100)}% fit · ${freshTag}` : `${Math.round(fit * 100)}% fit`) };
+  }
+  if (fit == null && (ageDays == null || ageDays <= 14)) {
+    return { verdict: "apply", label: "Apply", reason: freshTag ? `Matches target lane · ${freshTag}` : "Matches target lane" };
+  }
+  if (gap) return { verdict: "stretch", label: "Stretch", reason: gap };
+  if (fit != null) return { verdict: "stretch", label: "Stretch", reason: top ?? `${Math.round(fit * 100)}% fit — borderline match` };
+  return { verdict: "stretch", label: "Stretch", reason: ageDays != null ? `Posted ${ageDays}d ago — check if still active` : "Review requirements" };
+}
+
 export function Jobs() {
   const { open, panel } = usePanel();
   const topRef = useRef<HTMLDivElement | null>(null);
@@ -483,7 +512,7 @@ export function Jobs() {
             const place = item.job.location ?? item.locationNames?.[0] ?? (item.job.remote ? "Remote (US)" : "United States");
             const extraLocs = Math.max(0, (item.locations ?? item.locationNames?.length ?? 1) - 1);
             const pay = payText(item.job.pay);
-            const reason = item.match?.explanation.reasons[0] ?? null;
+            const triage = cardTriage(item);
 
             return (
               <article
@@ -565,11 +594,20 @@ export function Jobs() {
                     {pay && <span className="font-mono text-[12px] font-medium text-ink">{pay}</span>}
                   </div>
 
-                  {reason && (
-                    <p className="mt-2.5 line-clamp-1 rounded-[6px] bg-bg px-2.5 py-1.5 text-[12px] text-ink-2">
-                      {reason}
-                    </p>
-                  )}
+                  <div className="mt-2.5 flex items-center gap-2 rounded-[6px] bg-bg px-2.5 py-1.5 text-[12px]">
+                    <span
+                      className={`flex-none rounded-full px-1.5 py-0.5 text-[10px] font-semibold tracking-wide uppercase ${
+                        triage.verdict === "apply"
+                          ? "bg-success-tint text-success"
+                          : triage.verdict === "skip"
+                            ? "bg-tint text-ink-3"
+                            : "bg-tint text-ink-2"
+                      }`}
+                    >
+                      {triage.label}
+                    </span>
+                    <span className="min-w-0 truncate text-ink-2">{triage.reason}</span>
+                  </div>
                 </div>
 
                 {/* Card Footer CTAs */}

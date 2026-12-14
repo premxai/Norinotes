@@ -246,4 +246,44 @@ describe("descriptive requirements: the phrase evidence path", () => {
     expect(row.evidence).toBe("none");
     expect(row.note).toMatch(/Nothing in your history shows this yet/);
   });
+
+  it("labels requirement sources (jd_wording / structure / estimate) and caps estimate-only matches below the top band", () => {
+    const jdSpec = baseSpec({
+      mustHaves: ["3+ years of TypeScript"],
+      niceToHaves: ["Experience with GraphQL"],
+      skills: [
+        { name: "TypeScript", level: "advanced", required: true, years: 3 },
+        { name: "PostgreSQL", level: "working", required: true, years: null },
+        { name: "Docker", level: "basic", required: false, years: null },
+      ],
+    });
+    const jdReqs = buildRequirements(jdSpec);
+    expect(jdReqs.find((r) => r.text === "3+ years of TypeScript")?.source).toBe("jd_wording");
+    expect(jdReqs.find((r) => r.text === "Experience with GraphQL")?.source).toBe("jd_wording");
+    expect(jdReqs.find((r) => r.text === "PostgreSQL")?.source).toBe("structure");
+
+    const heuristicReqs = buildRequirements(jdSpec, undefined, { heuristic: true });
+    expect(heuristicReqs.every((r) => r.source === "estimate")).toBe(true);
+
+    // Even with a strong candidate profile, an estimate-only (heuristic) spec cannot reach the top band (>= 0.80)
+    const strongCandidate = [
+      point({
+        startDate: "2020-01",
+        endDate: null,
+        title: "Senior Backend Engineer",
+        text: "Built TypeScript, GraphQL, PostgreSQL, and Docker systems serving 5M users.",
+        skills: ["typescript", "graphql", "postgresql", "docker"],
+        metrics: { users: "5M" },
+      }),
+    ];
+    const estimated = scoreFit({
+      spec: jdSpec,
+      points: strongCandidate,
+      similarity: 0.55,
+      quality: { heuristic: true, descriptionChars: 800 },
+      now: NOW,
+    });
+    expect(estimated.fitMap.every((e) => e.source === "estimate")).toBe(true);
+    expect(estimated.fit).toBeLessThan(0.8);
+  });
 });

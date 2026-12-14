@@ -1,4 +1,4 @@
-import type { FitMapEntry } from "@norinote/shared";
+import type { FitMapEntry, RequirementSource } from "@norinote/shared";
 import { softOf, keyPhraseOf, SOFT_BEHAVIOURS, containsPhrase } from "@norinote/shared";
 import { calibrateFit } from "./calibration.js";
 import type { StoredJobSpec } from "./understand.js";
@@ -44,6 +44,8 @@ export type Requirement = {
   keyPhrase?: string | null;
   /** The behaviour class a descriptive requirement asks for (key into SOFT_BEHAVIOURS), or null. */
   soft?: string | null;
+  /** Provenance of this requirement: verbatim JD wording, structured posting field, or heuristic estimate. */
+  source: RequirementSource;
 };
 
 export type FitEvidence = "exact" | "related" | "semantic" | "words" | "behaviour" | "none";
@@ -188,7 +190,12 @@ function namedInTexts(name: string, texts: readonly string[]): boolean {
 }
 
 /** Requirements of a spec: must-haves, nice-to-haves, and listed skills that no requirement text already names. */
-export function buildRequirements(spec: StoredJobSpec, skills: SkillMap = DEFAULT_SKILL_MAP): Requirement[] {
+export function buildRequirements(
+  spec: StoredJobSpec,
+  skills: SkillMap = DEFAULT_SKILL_MAP,
+  options?: { heuristic?: boolean },
+): Requirement[] {
+  const isHeuristic = options?.heuristic === true;
   const weights = spec.requirementWeights ?? {};
   const specYears = new Map(spec.skills.map((s) => [canonicalSkill(s.name, skills), s.years ?? LEVEL_YEARS[s.level] ?? null] as const));
   const out: Requirement[] = [];
@@ -211,9 +218,10 @@ export function buildRequirements(spec: StoredJobSpec, skills: SkillMap = DEFAUL
     for (const f of found) named.add(f);
     const weight = clamp(weights[text] ?? fallbackWeight);
     const soft = softOf(text);
+    const source: RequirementSource = isHeuristic ? "estimate" : "jd_wording";
     out.push({
       text, mustHave: mustHave && !postHire, weight: postHire ? Math.min(weight, DEFAULT_NICE_WEIGHT) : weight, skills: found, years: years && years > 0 ? years : null,
-      keyPhrase: keyPhraseOf(text, soft), soft: soft?.key ?? null,
+      keyPhrase: keyPhraseOf(text, soft), soft: soft?.key ?? null, source,
     });
   };
   for (const t of spec.mustHaves) add(t, true, DEFAULT_MUST_WEIGHT);
@@ -224,10 +232,13 @@ export function buildRequirements(spec: StoredJobSpec, skills: SkillMap = DEFAUL
     if (named.has(key) || namedInTexts(s.name, texts)) continue;
     named.add(key);
     const years = s.years ?? LEVEL_YEARS[s.level] ?? null;
+    const source: RequirementSource = isHeuristic
+      ? "estimate"
+      : (s.required || s.years != null || s.level != null ? "structure" : "estimate");
     out.push({
       // Known skills by their canonical name; others as the posting wrote them, so acronyms (BLS, ACLS) stay recognisable.
       text: skills.display.has(key) ? skillDisplayName(key, skills) : s.name.trim(), mustHave: s.required, weight: s.required ? 0.8 : 0.3, skills: [key], years: years && years > 0 ? years : null,
-      keyPhrase: null, soft: null,
+      keyPhrase: null, soft: null, source,
     });
   }
   // Keep the heaviest when a posting is very long: must-haves first, then by weight.
@@ -565,7 +576,7 @@ export function relevantYears(points: readonly EvidencePoint[], jobTitle: string
 
 export function scoreFit(args: ScoreFitArgs): FitResult {
   const skills = args.skills ?? DEFAULT_SKILL_MAP;
-  const reqs = buildRequirements(args.spec, skills);
+  const reqs = buildRequirements(args.spec, skills, { heuristic: args.quality?.heuristic === true });
   const simScore = similarityScore(args.similarity);
   // A no-evidence profile (no career points) scores zero on every requirement, which is the honest answer.
   // The resume text joins as a word-only evidence point: licences and certifications the career points may have missed.
@@ -597,6 +608,7 @@ export function scoreFit(args: ScoreFitArgs): FitResult {
       weight: req.weight,
       evidence: s.best ? s.best.via : "none",
       note,
+      source: req.source,
     };
     return { req, s, cov, entry };
   });
@@ -651,12 +663,14 @@ export function scoreFit(args: ScoreFitArgs): FitResult {
   fit = Math.min(fit, quality.cap);
 
   const lacking = musts.filter((r) => r.cov < LACKING).sort((a, b) => b.req.weight - a.req.weight)[0];
+  const estimateOnly = rows.length > 0 && rows.every((r) => r.req.source === "estimate");
   const hold: StrongHold = {
     mustHave: lacking ? lacking.req.text : null,
     above: level.direction === "above" && level.score < 1,
     function: alignment != null && alignment < OWN_FUNCTION,
+    estimateOnly,
   };
-  const held = round(clamp(fit)) >= STRONG_FIT && (hold.mustHave != null || hold.above || hold.function);
+  const held = round(clamp(fit)) >= STRONG_FIT && (hold.mustHave != null || hold.above || hold.function || hold.estimateOnly);
   if (held) fit = HELD_FIT;
 
   const fitMap = rows.map((r) => r.entry).sort((a, b) => Number(b.mustHave) - Number(a.mustHave) || b.weight - a.weight);
@@ -671,8 +685,8 @@ export function scoreFit(args: ScoreFitArgs): FitResult {
   };
 }
 
-/** What keeps a job out of the strong band: a clearly lacking must-have, a level above the user's, or a neighbouring function. */
-type StrongHold = { mustHave: string | null; above: boolean; function: boolean };
+/** What keeps a job out of the strong band: a clearly lacking must-have, a level above the user's, a neighbouring function, or estimate-only requirements. */
+type StrongHold = { mustHave: string | null; above: boolean; function: boolean; estimateOnly: boolean };
 
 function reasonsFor(fitMap: readonly FitMapItem[], args: ScoreFitArgs, simScore: number, alignment: number | null, level: SeniorityFit, years: number | null, hold: StrongHold | null): string[] {
   const reasons: string[] = [];
@@ -695,6 +709,7 @@ function reasonsFor(fitMap: readonly FitMapItem[], args: ScoreFitArgs, simScore:
   } else if (level.direction === "below" && level.score < 0.85) {
     gaps.push("Gap: more junior than your experience");
   }
+  if (hold?.estimateOnly) gaps.push("Gap: requirements are estimated rather than confirmed from JD wording");
   // Keep room for the most important gaps.
   if (gaps.length > 1 && reasons.length > 1) reasons.length = 1;
   reasons.push(...gaps);

@@ -18,6 +18,10 @@ export const SKIP_REASON_LABELS: Record<SkipReason, string> = {
   other: "Other",
 };
 
+/** Where a job requirement came from: verbatim JD wording, structured posting fields, or heuristic estimate. */
+export const RequirementSource = z.enum(["jd_wording", "structure", "estimate"]);
+export type RequirementSource = z.infer<typeof RequirementSource>;
+
 /** One requirement of a job matched against the user's career points. */
 export const FitMapEntry = z.object({
   requirement: z.string(),
@@ -25,6 +29,7 @@ export const FitMapEntry = z.object({
   /** 0 to 1. */
   score: z.number().min(0).max(1),
   careerPointIds: z.array(z.string()),
+  source: RequirementSource.optional(),
 });
 export type FitMapEntry = z.infer<typeof FitMapEntry>;
 

@@ -458,3 +458,142 @@ export function validateContent(
   if (!content.name) issues.push({ section: "summary", rule: "name", detail: "the resume has no name" });
   return issues;
 }
+
+export interface BlockedFact {
+  section: ContentSection;
+  bulletId?: string;
+  before: string;
+  after: string | null;
+  issues: ContentCheck[];
+}
+
+export interface FactCheckGateResult {
+  content: ResumeContent;
+  blocked: BlockedFact[];
+  summaryBlocked: boolean;
+}
+
+/**
+ * Hard fact-check gate run before PDF rendering: blocks or reverts any tailored bullet, skill,
+ * or summary that introduces numbers, tools, titles, or proper nouns not backed by the user's
+ * source career points.
+ */
+export function enforceFactCheckGate(
+  content: ResumeContent,
+  baseline: ResumeContent,
+  points: readonly CareerPoint[],
+  jobTitle?: string,
+): FactCheckGateResult {
+  const byId = new Map(points.map((p) => [p.id, p]));
+  const corpus = supportOf(points.map(pointCorpus));
+  const vocab = buildVocab({
+    userSkills: points.flatMap((p) => [...p.skills, ...(p.kind === "skill" ? [p.title] : [])]),
+    specSkills: [],
+    orgs: points.flatMap((p) => (p.org ? [p.org] : [])),
+    titles: points.filter((p) => p.kind === "role").map((p) => p.title),
+  });
+  const knownNoun = (noun: string) =>
+    vocab.skills.some((s) => mentionsSkill(noun, s))
+    || vocab.orgs.some((o) => containsTerm(noun, o) || containsTerm(o, noun))
+    || vocab.titles.some((t) => containsTerm(noun, t) || containsTerm(t, noun));
+
+  const baselineBulletById = new Map<string, string>();
+  for (const e of baseline.experience) for (const b of e.bullets) baselineBulletById.set(b.id, b.text);
+  for (const pr of baseline.projects) for (const b of pr.bullets) baselineBulletById.set(b.id, b.text);
+
+  const blocked: BlockedFact[] = [];
+
+  const checkText = (section: ContentSection, label: string, text: string, support: Support): ContentCheck[] => {
+    const found: ContentCheck[] = [];
+    for (const n of newNumbers(text, support)) {
+      found.push({ section, rule: "number", detail: `${label}: ${n} is not in the cited career point` });
+    }
+    for (const t of vocab.skills.filter((s) => mentionsSkill(text, s) && !mentionsSkill(support.text, s))) {
+      found.push({ section, rule: "tool", detail: `${label}: ${t} is not in the cited career point` });
+    }
+    for (const noun of unsupportedProperNouns(text, support).filter((x) => !knownNoun(x))) {
+      found.push({ section, rule: "proper_noun", detail: `${label}: ${noun} is not in the cited career point` });
+    }
+    return found;
+  };
+
+  const gateBullets = (
+    section: "experience" | "projects",
+    bullets: ResumeContent["experience"][number]["bullets"],
+    support: Support,
+    labelOf: (text: string) => string,
+  ) => {
+    const kept: typeof bullets = [];
+    for (const b of bullets) {
+      const issues = checkText(section, labelOf(b.text), b.text, support);
+      if (issues.length === 0) {
+        kept.push(b);
+        continue;
+      }
+      const fallback = baselineBulletById.get(b.id);
+      const fallbackOk = fallback != null && fallback !== b.text && checkText(section, labelOf(fallback), fallback, support).length === 0;
+      if (fallbackOk) {
+        blocked.push({ section, bulletId: b.id, before: b.text, after: fallback, issues });
+        kept.push({ ...b, text: fallback });
+      } else {
+        blocked.push({ section, bulletId: b.id, before: b.text, after: null, issues });
+      }
+    }
+    return kept;
+  };
+
+  const experience = content.experience.map((e) => {
+    const p = byId.get(e.careerPointId);
+    if (!p) return e;
+    const support = supportOf([pointCorpus(p)]);
+    return { ...e, bullets: gateBullets("experience", e.bullets, support, (t) => t.slice(0, 40)) };
+  });
+
+  const projects = content.projects.map((pr) => {
+    const p = byId.get(pr.careerPointId);
+    if (!p) return pr;
+    const support = supportOf([pointCorpus(p)]);
+    return { ...pr, bullets: gateBullets("projects", pr.bullets, support, () => pr.name) };
+  });
+
+  const skills = content.skills
+    .map((group) => {
+      const items = group.items.filter((item) => {
+        const held = points.some(
+          (p) => p.skills.some((s) => sameSkill(s, item)) || (p.kind === "skill" && sameSkill(p.title, item)) || mentionsSkill(pointCorpus(p), item),
+        );
+        if (!held) {
+          blocked.push({
+            section: "skills",
+            before: item,
+            after: null,
+            issues: [{ section: "skills", rule: "skill", detail: `${item} is not in any career point` }],
+          });
+        }
+        return held;
+      });
+      return { ...group, items };
+    })
+    .filter((group) => group.items.length > 0);
+
+  let summary = content.summary;
+  let summaryBlocked = false;
+  if (summary) {
+    const issues = checkText("summary", "the summary", summary, corpus);
+    if (jobTitle) {
+      const title = untruthfulTitle(summary, jobTitle, points.filter((p) => p.kind === "role").map((p) => p.title));
+      if (title) issues.push({ section: "summary", rule: "title", detail: `claims to be "${title}", a title the history does not show` });
+    }
+    if (issues.length > 0) {
+      blocked.push({ section: "summary", before: summary, after: null, issues });
+      summary = undefined;
+      summaryBlocked = true;
+    }
+  }
+
+  return {
+    content: { ...content, experience, projects, skills, summary },
+    blocked,
+    summaryBlocked,
+  };
+}

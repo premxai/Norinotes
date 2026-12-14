@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import {
-  OUTCOME_KINDS, addManualOutcome, conversionSegments, listOutcomeLedger, listOutcomes, loadOutcomeHistory,
+  OUTCOME_KINDS, addManualOutcome, buildCalibrationReport, conversionSegments, listOutcomeLedger, listOutcomes, loadOutcomeHistory,
   ownedInboxMailSource, pooledConversionCounts, refreshOutcomeLearning, removeOutcome, removeOutcomesOfKind,
   resolveApplication, summarizeOutcomes, syncInboxOutcomes, syncMailSignals, type OutcomeLearning, type OutcomeRow,
 } from "@norinote/match";
@@ -129,6 +129,14 @@ export function outcomeRoutes(ctx: Ctx): Hono<AppEnv> {
     await syncAllMailOutcomes(db, userId);
     const pooled = await pooledConversionCounts(db, { now, days });
     return c.json(await conversionSegments(db, userId, { now, days, pooled }));
+  });
+
+  /** Empirical fit-score calibration report: do higher fit scores actually predict higher reply & interview rates? */
+  r.get("/calibration", auth, async (c) => {
+    const userId = c.get("user").id;
+    await syncAllMailOutcomes(db, userId);
+    const history = await loadOutcomeHistory(db, { userId });
+    return c.json(buildCalibrationReport(history));
   });
 
   return r;

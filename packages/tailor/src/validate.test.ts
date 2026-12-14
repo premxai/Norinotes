@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { ResumeContent } from "./types.js";
-import { buildVocab, gateBullet, newNumbers, supportOf, untruthfulTitle, validateBullet, validateContent, validateSummary, yearClaims, yearsVerdict, type GateContext } from "./validate.js";
+import { buildVocab, enforceFactCheckGate, gateBullet, newNumbers, supportOf, untruthfulTitle, validateBullet, validateContent, validateSummary, yearClaims, yearsVerdict, type GateContext } from "./validate.js";
 
 const original = "Built REST APIs in TypeScript serving 2M requests per day";
 const roleText = `Backend Engineer\nAcme\n${original}\nMigrated the billing service to PostgreSQL, cutting query time by 40%\nTypeScript, PostgreSQL, REST`;
@@ -299,5 +299,38 @@ describe("validateContent (the whole-resume provenance lint)", () => {
   it("flags a bullet or an education entry with no career point behind it", () => {
     const orphan = content({ experience: [{ careerPointId: "ghost", title: "Backend Engineer", company: "Fjord", bullets: [{ id: "b1", text: "Migrated the deploy fleet to Kubernetes.", careerPointIds: ["ghost"], weight: 1 }] }] });
     expect(validateContent(orphan, points)).toEqual([expect.objectContaining({ rule: "trace", section: "experience" })]);
+  });
+
+  it("hard fact-check gate reverts bullets with fabricated numbers, strips unbacked skills, and blocks fabricated summaries", () => {
+    const base = content();
+    const fabricated = content({
+      summary: "Principal Backend Engineer with 12 years scaling Kubernetes clusters by 900%.",
+      experience: [{
+        careerPointId: "r1",
+        title: "Backend Engineer",
+        company: "Fjord",
+        start: "2021-01",
+        end: "2023-06",
+        bullets: [
+          { id: "b1", text: "Migrated the deploy fleet to Kubernetes and cut latency by 42 percent.", careerPointIds: ["r1"], weight: 1 },
+          { id: "b2", text: "Launched Snowflake pipelines saving $5M annually.", careerPointIds: ["r1"], weight: 0.8 },
+        ],
+      }],
+      skills: [{ group: "Core", items: ["Kubernetes", "Go", "Snowflake"] }],
+    });
+
+    const res = enforceFactCheckGate(fabricated, base, points, "Principal Backend Engineer");
+    // b1 had a valid baseline -> reverted to baseline text
+    expect(res.content.experience[0]!.bullets).toHaveLength(1);
+    expect(res.content.experience[0]!.bullets[0]!.text).toBe("Migrated the deploy fleet to Kubernetes.");
+    // b2 had no valid baseline -> dropped completely
+    expect(res.blocked.some((b) => b.bulletId === "b2" && b.after === null)).toBe(true);
+    // Unbacked skill stripped
+    expect(res.content.skills[0]!.items).toEqual(["Kubernetes", "Go"]);
+    // Fabricated summary blocked
+    expect(res.summaryBlocked).toBe(true);
+    expect(res.content.summary).toBeUndefined();
+    // Resulting content passes whole-resume provenance cleanly
+    expect(validateContent(res.content, points, "Principal Backend Engineer")).toEqual([]);
   });
 });

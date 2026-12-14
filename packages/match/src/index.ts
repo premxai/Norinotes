@@ -15,7 +15,12 @@ export type {
 } from "./shortlist.js";
 export { DEFAULT_MIN_FIT, RESUME_POINT_ID, buildRequirements, coverageOf, qualityOf, relevantYears, requirementTexts, requirementWords, scoreFit, scoreRequirement, similarityToRelevance } from "./fit.js";
 export { MAYBE_LIMIT, MAYBE_MIN_FIT, MAYBE_SENIORITY_GRACE, MAYBE_SOFTENING, MAYBE_TENURE_GRACE_YEARS, scoreMaybeFit } from "./maybe.js";
-export { CALIBRATION, CALIBRATION_GLOBAL, calibrateFit, calibrationPool } from "./calibration.js";
+export {
+  CALIBRATION, CALIBRATION_GLOBAL, CALIBRATION_MIN_SAMPLE, buildCalibrationReport, calibrateFit, calibrationPool,
+} from "./calibration.js";
+export type { CalibrationBand, CalibrationReport, CalibrationRow } from "./calibration.js";
+export { triageJob, TRIAGE_APPLY_FIT, TRIAGE_FRESH_DAYS, TRIAGE_GHOST_REPOSTS, TRIAGE_SKIP_FIT, TRIAGE_STALE_DAYS } from "./triage.js";
+export type { TriageInput, TriageResult, TriageVerdict } from "./triage.js";
 export { HYBRID_DENSE_ALPHA, HYBRID_OVERSAMPLE, corpus, normaliseScores, queryText, scoreBm25, specDocument } from "./bm25.js";
 export type { FitComponents, FitEvidence, FitMapItem, FitResult, QualityLevel, Requirement, ScoreFitArgs, SofteningOptions, SpecQuality } from "./fit.js";
 export {

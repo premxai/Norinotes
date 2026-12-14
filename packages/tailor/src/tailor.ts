@@ -20,7 +20,7 @@ import { joinList, numbersIn, wordCount } from "./text.js";
 import { cleanStrength, roleFamily, roleHead, roleNoun, summarySkills } from "./summary.js";
 import { openerTense } from "./phrases.js";
 import type { AtsReport, FontId, PageSize, ResumeBullet, ResumeChange, ResumeContact, ResumeContent, ResumeTemplate, TailoringReport } from "./types.js";
-import { buildVocab, supportOf, validateBullet, validateContent, type ContentCheck, type Support, type Vocab } from "./validate.js";
+import { buildVocab, enforceFactCheckGate, supportOf, validateBullet, validateContent, type ContentCheck, type Support, type Vocab } from "./validate.js";
 
 export { MAX_REWRITES };
 export type { RejectedRewrite };
@@ -333,6 +333,31 @@ export async function tailorResume(db: Db, input: TailorInput): Promise<TailorRe
     }
   }
 
+  // 3.5. Hard fact-check gate: revert or drop any bullet, skill, or summary whose numbers, tools, titles,
+  // or proper nouns are not backed by the user's source career points — before rendering the PDF.
+  const baseline = baselineContent(points, contact);
+  const gated = enforceFactCheckGate(content, baseline, points, jobRow.title);
+  content = gated.content;
+  if (gated.summaryBlocked) {
+    const fallback = factsSummary(points, selection, spec, jobRow.title);
+    if (fallback) {
+      content.summary = fallback;
+      summarySource = "facts";
+    } else {
+      summarySource = "none";
+    }
+  }
+  for (const b of gated.blocked) {
+    changes.push({
+      kind: b.section === "summary" ? "summary" : "rewrite",
+      before: b.before,
+      after: b.after,
+      reason: `Blocked by fact-check gate (${b.issues.map((i) => i.detail).join("; ")})`,
+      careerPointIds: [],
+      bulletId: b.bulletId,
+    });
+  }
+
   // 4. Render, trimming to one page.
   const rendered = await renderResumePdf(content, { template: input.template, font: input.font, size: input.size, browser: input.browser, renderer: input.renderer });
   for (const b of rendered.dropped) {
@@ -340,7 +365,7 @@ export async function tailorResume(db: Db, input: TailorInput): Promise<TailorRe
   }
   const finalContent = rendered.content;
   const provenanceIssues = validateContent(finalContent, points, jobRow.title);
-  const report = buildReport(evidence, baselineContent(points, contact), selected, finalContent, opt, summarySource, renderLoop, provenanceIssues);
+  const report = buildReport(evidence, baseline, selected, finalContent, opt, summarySource, renderLoop, provenanceIssues);
   const ats: AtsReport = { ...atsChecks(finalContent, rendered.html, spec, rendered.pages), tailoring: report };
 
   const resumeId = randomUUID();
