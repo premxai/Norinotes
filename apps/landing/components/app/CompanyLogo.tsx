@@ -1,29 +1,60 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+
+function extractBrandfetchDomain(url: string): string | null {
+  const m = /\/domain\/([a-z0-9.-]+\.[a-z]{2,24})\//i.exec(url);
+  return m?.[1]?.toLowerCase() ?? null;
+}
+
+function buildLogoCandidates(url: string | null | undefined): Array<{ src: string; isFavicon: boolean }> {
+  if (!url) return [];
+  const out: Array<{ src: string; isFavicon: boolean }> = [{ src: url, isFavicon: false }];
+  if (url.includes("/type/icon")) {
+    out.push({ src: url.replace("/type/icon", "/type/symbol"), isFavicon: false });
+  }
+  const domain = extractBrandfetchDomain(url);
+  if (domain) {
+    out.push({
+      src: `https://www.google.com/s2/favicons?domain=${encodeURIComponent(domain)}&sz=128`,
+      isFavicon: true,
+    });
+  }
+  return out;
+}
 
 /*
- * A company's logo, or a letter tile in the same box (4a spec section 6, 4b spec section 6). `companyLogoUrl` is a
- * Brandfetch CDN address, which may only be shown in a plain <img>: no next/image, no proxying, no copies. It's null for
- * most companies (no known domain), and the CDN answers 404 when it has no logo, so the error event falls back too. The
- * name is always text beside it, so both are hidden from screen readers.
+ * A company's logo with a 3-tier fallback chain (Brandfetch icon -> Brandfetch symbol -> high-res Google Favicon ->
+ * crisp letter tile). `companyLogoUrl` is loaded directly in a plain <img> (no proxying, no copies). For the favicon
+ * fallback, naturalWidth < 32 rejects Google's generic 16x16 globe placeholder so it drops cleanly to the letter tile.
  */
 export function CompanyLogo({ name, url, round = false, box: sized }: { name: string; url: string | null | undefined; round?: boolean; box?: string }) {
-  const [failed, setFailed] = useState<string | null>(null);
-  // 36 px on phones, 40 px from 768: the same box for the logo and the tile, so nothing shifts when one gives way.
-  // `round`: Today's cards, a 44 / 48 px circle. `box`: another size, radius and letter size (the Jobs page's tiles).
+  const candidates = useMemo(() => buildLogoCandidates(url), [url]);
+  const [idx, setIdx] = useState(0);
+
+  useEffect(() => {
+    setIdx(0);
+  }, [url]);
+
   const box = sized ?? (round ? "size-11 rounded-full text-[1.0625rem] tablet:size-12" : "size-9 rounded-[10px] text-base tablet:size-10");
-  if (url && failed !== url) {
+  const current = candidates[idx];
+
+  if (current) {
     return (
       // eslint-disable-next-line @next/next/no-img-element -- Brandfetch's terms allow only a plain <img> of their CDN
       <img
-        src={url}
+        src={current.src}
         alt=""
         width={40}
         height={40}
         loading="lazy"
         decoding="async"
-        onError={() => setFailed(url)}
+        onError={() => setIdx((n) => n + 1)}
+        onLoad={(e) => {
+          if (current.isFavicon && e.currentTarget.naturalWidth < 32) {
+            setIdx((n) => n + 1);
+          }
+        }}
         // Logos are drawn for light backgrounds, so their tile stays light in both themes.
         className={`${box} flex-none border-[1.5px] border-line bg-[#fffdf8] object-contain ${round ? "p-2" : "p-1"}`}
       />

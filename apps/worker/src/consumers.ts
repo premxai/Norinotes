@@ -312,7 +312,11 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
     return (findingLogos ??= (async () => {
       const started = Date.now();
       try {
-        const r = await resolveLogoDomains(db, { now: now(), batchSize: config.logoDomainsBatch });
+        const r = await resolveLogoDomains(db, {
+          now: now(),
+          batchSize: config.logoDomainsBatch,
+          brandfetchClientId: config.brandfetchClientId,
+        });
         log.info("companies.logo-domains", { ok: true, ms: Date.now() - started, ...r });
         return r.found;
       } catch (err) {

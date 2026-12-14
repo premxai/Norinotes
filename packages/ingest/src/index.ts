@@ -73,7 +73,7 @@ export { sweepStaleJobs, SWEEP_BATCH_SIZE, SWEEP_MAX_BATCHES, SWEEP_GRACE_HOURS 
 export type { SweepOptions, SweepResult } from "./sweep.js";
 export type { UpsertOptions, UpsertResult } from "./store.js";
 
-export { logoDomainFromPostings, registrableDomain, resolveLogoDomains, LOGO_BATCH_SIZE, LOGO_RECHECK_DAYS } from "./logo-domain.js";
+export { logoDomainFromPostings, lookupBrandfetchDomain, registrableDomain, resolveLogoDomains, LOGO_BATCH_SIZE, LOGO_RECHECK_DAYS } from "./logo-domain.js";
 export type { LogoDomainOptions, LogoDomainResult } from "./logo-domain.js";
 
 export { addJobByUrl, UnsupportedJobUrlError, JobNotFoundError } from "./add-job.js";

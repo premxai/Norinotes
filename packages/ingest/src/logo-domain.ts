@@ -108,21 +108,71 @@ export type LogoDomainOptions = {
   batchSize?: number;
   recheckDays?: number;
   postingsPerCompany?: number;
+  /** Optional Brandfetch Client ID for Stage-2 domain resolution when postings don't mention the company's domain. */
+  brandfetchClientId?: string;
+  /** Max external Brandfetch Brand Search lookups per run (default 40). */
+  maxBrandfetchLookups?: number;
+  fetch?: typeof globalThis.fetch;
 };
 
-export type LogoDomainResult = { checked: number; found: number };
+export type LogoDomainResult = { checked: number; found: number; fromBrandfetch?: number };
+
+const BRANDFETCH_SEARCH_TIMEOUT_MS = 4_000;
+
+/**
+ * Resolves a company's web domain via Brandfetch's free Brand Search API (`v2/search/{name}?c={clientId}`).
+ * Only accepts a returned domain when its brand name or domain label matches the company name, preventing wrong logos.
+ */
+export async function lookupBrandfetchDomain(
+  companyName: string,
+  clientId: string,
+  fetchFn: typeof globalThis.fetch = globalThis.fetch,
+): Promise<string | null> {
+  const cleanName = companyName.trim();
+  const keys = nameKeys(cleanName);
+  if (!cleanName || keys.size === 0 || !clientId) return null;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), BRANDFETCH_SEARCH_TIMEOUT_MS);
+  try {
+    const res = await fetchFn(
+      `https://api.brandfetch.io/v2/search/${encodeURIComponent(cleanName)}?c=${encodeURIComponent(clientId)}`,
+      { signal: ctrl.signal, headers: { Accept: "application/json" } },
+    );
+    if (!res.ok) return null;
+    const data = (await res.json()) as unknown;
+    if (!Array.isArray(data)) return null;
+    for (const item of data.slice(0, 5)) {
+      if (!item || typeof item !== "object") continue;
+      const rec = item as { name?: unknown; domain?: unknown };
+      if (typeof rec.domain !== "string") continue;
+      const r = registrableDomain(rec.domain);
+      if (!r) continue;
+      const domainMatch = labelKeys(r.label).some((k) => keys.has(k));
+      const brandKeys = typeof rec.name === "string" ? nameKeys(rec.name) : new Set<string>();
+      const nameMatch = [...brandKeys].some((k) => keys.has(k));
+      if (domainMatch || nameMatch) return r.domain;
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
 
 /**
  * Fills `companies.logo_domain` for companies that have fresh jobs (the ones users can see), companies on someone's
- * shortlist first. Reads only our own postings: no outside lookups, and nothing from a logo service is stored (their
- * terms ask for live lookups). Companies with a seed-known `domain` are skipped; the API uses that one. A company with
- * no match is looked at again after `recheckDays`.
+ * shortlist first. Stage 1 reads our own postings (zero network); Stage 2 falls back to Brandfetch Brand Search when
+ * `brandfetchClientId` is provided. Companies with a seed-known `domain` are skipped; the API uses that one.
  */
 export async function resolveLogoDomains(db: Db, opts: LogoDomainOptions = {}): Promise<LogoDomainResult> {
   const now = opts.now ?? new Date();
   const batchSize = Math.max(1, Math.floor(opts.batchSize ?? LOGO_BATCH_SIZE));
   const perCompany = Math.max(1, Math.floor(opts.postingsPerCompany ?? LOGO_POSTINGS_PER_COMPANY));
   const recheck = new Date(now.getTime() - (opts.recheckDays ?? LOGO_RECHECK_DAYS) * 86_400_000);
+  const clientId = opts.brandfetchClientId?.trim() || undefined;
+  const maxLookups = Math.max(0, Math.floor(opts.maxBrandfetchLookups ?? 40));
+  const fetchFn = opts.fetch ?? globalThis.fetch;
 
   const due = await db.select({ id: companies.id, name: companies.name }).from(companies)
     .where(and(
@@ -156,13 +206,20 @@ export async function resolveLogoDomains(db: Db, opts: LogoDomainOptions = {}): 
   }
 
   let found = 0;
+  let fromBrandfetch = 0;
+  let lookups = 0;
   const missed: string[] = [];
   for (const c of due) {
-    const domain = logoDomainFromPostings(c.name, byCompany.get(c.id) ?? []);
+    let domain = logoDomainFromPostings(c.name, byCompany.get(c.id) ?? []);
+    if (!domain && clientId && lookups < maxLookups) {
+      lookups++;
+      domain = await lookupBrandfetchDomain(c.name, clientId, fetchFn);
+      if (domain) fromBrandfetch++;
+    }
     if (!domain) { missed.push(c.id); continue; }
     await db.update(companies).set({ logoDomain: domain, logoCheckedAt: now }).where(eq(companies.id, c.id));
     found++;
   }
   if (missed.length) await db.update(companies).set({ logoCheckedAt: now }).where(inArray(companies.id, missed));
-  return { checked: due.length, found };
+  return fromBrandfetch > 0 ? { checked: due.length, found, fromBrandfetch } : { checked: due.length, found };
 }

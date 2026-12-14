@@ -43,6 +43,8 @@ export type WorkerConfig = {
   logoDomainsEveryMs: number;
   /** Companies searched per run. Default 500. */
   logoDomainsBatch: number;
+  /** Optional Brandfetch Client ID used by the worker to resolve missing company domains via Brand Search. */
+  brandfetchClientId: string | undefined;
   /**
    * How often board discovery verifies due candidates (board_candidates) and promotes the good ones, in ms. 0 = off,
    * the default: the maintainer turns it on (DISCOVERY_EVERY_MINUTES) after loading candidates.
@@ -100,6 +102,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     jobSweepBatch: int(env.JOB_SWEEP_BATCH, 500, 1),
     logoDomainsEveryMs: int(env.LOGO_DOMAINS_EVERY_MINUTES, 15) * 60_000,
     logoDomainsBatch: int(env.LOGO_DOMAINS_BATCH, 500, 1),
+    brandfetchClientId: env.BRANDFETCH_CLIENT_ID?.trim() || undefined,
     catchUpEveryMs: int(env.AI_CATCH_UP_EVERY_MINUTES, 10) * 60_000,
     discoveryEveryMs: int(env.DISCOVERY_EVERY_MINUTES, 0) * 60_000,
     discoveryBatch: int(env.DISCOVERY_BATCH, 30, 1),

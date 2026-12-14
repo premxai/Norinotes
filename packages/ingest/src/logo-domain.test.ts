@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { companies, eq, jobs, shortlist, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
-import { logoDomainFromPostings, registrableDomain, resolveLogoDomains } from "./logo-domain.js";
+import { logoDomainFromPostings, lookupBrandfetchDomain, registrableDomain, resolveLogoDomains } from "./logo-domain.js";
 
 const post = (applyUrl: string, descriptionText = "") => ({ applyUrl, descriptionText });
 
@@ -129,5 +129,23 @@ describe("resolveLogoDomains", () => {
     expect(await resolveLogoDomains(t.db, { now: NOW, batchSize: 1 })).toEqual({ checked: 1, found: 1 });
     expect((await row(listed)).logoDomain).toBe("beta.com");
     expect((await row(first)).logoDomain).toBeNull();
+  });
+});
+
+describe("lookupBrandfetchDomain", () => {
+  it("resolves a verified matching domain and rejects unrelated brands", async () => {
+    const fakeFetch: typeof fetch = async (url) => {
+      const s = String(url);
+      if (s.includes("Scale%20AI")) {
+        return new Response(JSON.stringify([{ name: "Scale AI", domain: "scale.com" }]), { status: 200 });
+      }
+      if (s.includes("Obscure%20Co")) {
+        return new Response(JSON.stringify([{ name: "Totally Different Corp", domain: "unrelated.com" }]), { status: 200 });
+      }
+      return new Response("[]", { status: 200 });
+    };
+
+    expect(await lookupBrandfetchDomain("Scale AI", "bf-client", fakeFetch)).toBe("scale.com");
+    expect(await lookupBrandfetchDomain("Obscure Co", "bf-client", fakeFetch)).toBeNull();
   });
 });
