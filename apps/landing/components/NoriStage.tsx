@@ -14,7 +14,8 @@ import { isAppPath, isAuthPath, isLegalPath, isOnboardingPath, isOpsPath } from 
  */
 export function NoriStage() {
   const path = usePathname();
-  if (isOpsPath(path)) return null;
+  // The homepage film animates its own Nori sprites; skip the global pet there.
+  if (path === "/" || path === "/cinematic" || isOpsPath(path)) return null;
   return <MountedNoriStage path={path} />;
 }
 
@@ -61,7 +62,13 @@ function MountedNoriStage({ path }: { path: string }) {
     const offPet = pet.on("pet", () => {
       if (choreo?.section() === "hero") dispatchEvent(new Event("norinote:note"));
     });
+    const onPocketAction = (e: Event) => {
+      const detail = (e as CustomEvent<{ cue?: string; say?: string }>).detail;
+      if (detail?.cue) pet.react(detail.cue as Parameters<typeof pet.react>[0], detail.say ? { say: detail.say } : {});
+    };
+    addEventListener("norinote:pocket-action", onPocketAction);
     return () => {
+      removeEventListener("norinote:pocket-action", onPocketAction);
       choreo?.destroy();
       offPet();
     };

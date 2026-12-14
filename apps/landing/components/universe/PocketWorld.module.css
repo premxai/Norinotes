@@ -1,0 +1,208 @@
+.pocket {
+  background: radial-gradient(ellipse at 77% 56%, #ffdaad, transparent 55%), #fff1dc;
+  color: #26362b;
+  padding: clamp(64px, 8vw, 126px) 5%;
+}
+
+.layout {
+  max-width: 1220px;
+  margin: auto;
+  display: grid;
+  grid-template-columns: 4fr 5fr;
+  gap: 32px 5%;
+}
+
+.copy { align-self: end; }
+
+.copy h2 {
+  margin: 0;
+  font: 400 clamp(39px, 4.6vw, 66px)/1.04 var(--font-geist-serif-triangle), serif;
+  letter-spacing: -.055em;
+}
+
+.copy p {
+  max-width: 38ch;
+  margin: 24px 0 0;
+  font-size: clamp(17px, 1.42vw, 20px);
+  letter-spacing: -.018em;
+  line-height: 1.55;
+}
+
+.stage {
+  position: relative;
+  container-type: inline-size;
+  grid-area: 1 / 2 / 3;
+  align-self: center;
+  aspect-ratio: 4 / 3;
+  overflow: hidden;
+  border-radius: 36% 36% 7% 7% / 40% 40% 9% 9%;
+  background: #ecc699 url("/scenes/desk-1280.webp") center / cover;
+  box-shadow: 0 20px 38px -22px #92441369, inset 0 0 24px #8a410b28;
+}
+
+.note {
+  position: absolute;
+  top: 13%;
+  left: 35%;
+  width: 38%;
+  padding: 2.8cqw 0 2.1cqw;
+  display: grid;
+  justify-items: center;
+  gap: .55cqw;
+  color: #4a3728;
+  background: linear-gradient(150deg, #fffbea, #ffecc9);
+  border-radius: 2% 2% 6% 2%;
+  box-shadow: 0 .3cqw .6cqw #6d390927, .6cqw 1.2cqw 1.8cqw #81481030;
+  transform: rotate(3deg);
+  animation: pin .38s ease-out;
+  font-size: max(11px, 2.35cqw);
+  line-height: 1.25;
+  letter-spacing: -.025em;
+}
+
+.note::before {
+  content: "";
+  position: absolute;
+  width: 38%;
+  height: 21%;
+  top: -11%;
+  left: 31%;
+  background: repeating-linear-gradient(45deg, #c36b48b3 0 1cqw, #e08759bd 1cqw 2cqw);
+  transform: rotate(-8deg);
+}
+
+.note strong { font-size: 1.24em; font-weight: 600; }
+
+.note svg, .tasks svg {
+  width: 1.35em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+}
+
+.note svg { color: #9c4929; }
+
+.pet {
+  position: absolute;
+  width: 27%;
+  aspect-ratio: 1;
+  bottom: 25%;
+  transform: translateX(-50%);
+  transition-property: left;
+  transition-timing-function: linear;
+}
+
+.pet::before {
+  content: "";
+  position: absolute;
+  inset: 89% 9% -2%;
+  background: #542b17a1;
+  border-radius: 50%;
+  filter: blur(.8cqw);
+}
+
+.sprite {
+  position: absolute;
+  inset: 0;
+  background-size: auto 100%;
+  background-repeat: no-repeat;
+  filter: drop-shadow(.45cqw .6cqw .55cqw #60381142);
+  animation: frames 1.65s steps(6, jump-none) infinite;
+}
+
+.sprite[data-row^="walk"] { animation: frames .8s steps(8, jump-none) infinite; }
+.sprite[data-row="check-mail"] { animation: frames 1.55s steps(4, jump-none) infinite; }
+
+.glint {
+  position: absolute;
+  top: 4%;
+  right: -3%;
+  color: #fffcd2;
+  font-size: 4cqw;
+  text-shadow: 0 0 1cqw #ffbd4a;
+  animation: shine 2s ease-in-out infinite alternate;
+}
+
+.sprite[data-row^="walk"] + .glint { display: none; }
+
+@keyframes frames {
+  to { background-position: 100% 0; }
+}
+
+@keyframes shine {
+  from { transform: rotate(-30deg) scale(.35); opacity: .3; }
+  to { transform: rotate(15deg); }
+}
+
+@keyframes pin {
+  from { transform: translateY(-1cqw) rotate(-4deg); opacity: .4; }
+}
+
+.pocket button {
+  cursor: pointer;
+  color: inherit;
+  font: inherit;
+  border-radius: 99px;
+  background: #fffaf0;
+  border: 1px solid #72442235;
+}
+
+.pocket button:focus-visible { outline: 3px solid #a74324; outline-offset: 3px; }
+.pocket button:hover { background: #ffe0b7; }
+
+.pause {
+  position: absolute;
+  bottom: 4%;
+  right: 3%;
+  padding: 10px;
+}
+
+.pause svg { display: block; width: 20px; }
+
+.tasks {
+  display: flex;
+  flex-wrap: wrap;
+  align-self: start;
+  gap: 8px;
+  font-size: clamp(14px, 1.1vw, 16px);
+  font-weight: 500;
+}
+
+.tasks button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 12px;
+  letter-spacing: -.025em;
+}
+
+.tasks button[aria-pressed="true"] {
+  color: #fff7e9;
+  background: #324b37;
+}
+
+.stage[data-paused="true"] * { animation: none; transition: none; }
+
+@media (max-width: 860px) {
+  .layout { grid-template-columns: 1fr; max-width: 600px; gap: 24px; }
+  .copy { text-align: center; }
+  .copy h2 { font-size: clamp(34px, 9.5vw, 56px); }
+  .copy p { margin: 18px auto 0; }
+  .stage { grid-area: auto; }
+  .tasks { justify-content: center; }
+}
+
+@media (max-width: 510px) {
+  .tasks { display: grid; grid-template-columns: repeat(3, 1fr); font-size: 13px; }
+  .tasks button { flex-direction: column; padding: 12px 4px; border-radius: 18px; text-wrap: balance; }
+  .note { left: 30%; width: 48%; top: 9%; }
+  .pet { width: 25%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pocket .stage * { animation: none; transition: none; }
+  .pause { display: none; }
+}

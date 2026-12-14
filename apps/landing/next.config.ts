@@ -16,7 +16,7 @@ const CSP = [
   "frame-ancestors 'none'",
   "object-src 'none'",
   // Company logos come from Brandfetch's CDN, shown as plain <img> (dashboard 4a and 4b specs, CompanyLogo).
-  "img-src 'self' data: blob: https://cdn.brandfetch.io",
+  "img-src 'self' data: blob: https://cdn.brandfetch.io https://www.google.com https://*.gstatic.com",
   "font-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,

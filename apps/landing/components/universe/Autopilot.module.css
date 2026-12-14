@@ -1,0 +1,66 @@
+.sequence {height:300svh;min-height:1560px}
+.scene {
+  position:sticky;top:0;isolation:isolate;height:100svh;min-height:520px;overflow:clip;
+  background:linear-gradient(#fffdf8 2%,#fff5e4 50%,#efc69b 80%,#f5dfc5 81%,#fffbf2);
+  color:#183b2c;text-align:center;
+}
+.scene::before,.dusk {position:absolute;content:"";inset:0;z-index:-1;pointer-events:none}
+.scene::before {
+  background:linear-gradient(#fffdf8 0%,#fffdf8db 24%,#fffaec26 70%),url('/scenes/career-valley.webp') center/cover;
+  bottom:19%;
+}
+.dusk {
+  background:linear-gradient(#03201fa6,#061f27a6 80%,#284041 81%,#142e32),url('/scenes/valley-dusk.webp') center/cover;
+}
+.copy {position:absolute;inset:5% 4% auto;animation:enter .3s ease-out}
+@keyframes enter {from{opacity:0;transform:translateY(6px)}}
+.copy>span {font-size:13px;font-weight:550;letter-spacing:.02em}
+.copy h2 {font:400 min(6vw,8.1svh,92px)/.99 var(--display);letter-spacing:-.047em;margin:1.8svh auto}
+.copy h2 em {font-style:normal;color:#426f51}
+.copy p {margin:auto;max-width:560px;font-size:clamp(15px,1.3vw,19px);text-wrap:balance}
+.scene[data-dark=true] {color:#fffaf1}
+.copy a {display:inline-flex;align-items:center;min-height:44px;padding:0 20px;background:#173f30;border-radius:28px;font-size:15px;color:white}
+.computer {position:absolute;left:50%;bottom:18%;translate:-50%;width:min(61vw,64svh,820px);aspect-ratio:1.51;perspective:1600px;perspective-origin:50% 77%}
+.lid {
+  position:absolute;inset:0;transform-origin:center bottom;
+  padding:1.9% 1.35% 2.3%;border-radius:3.5% 3.5% 1% 1% / 5% 5% 1% 1%;
+  background:#121513;box-shadow:0 0 0 1px #080907,0 0 0 3px #9c9c98,0 0 0 4px #eeeae2,0 9px 32px #22190336;
+}
+.lid img {width:100%;height:100%;border-radius:1.6% 1.6% 0 0}
+.lid::after {content:"";position:absolute;top:0;left:44%;width:12%;height:4%;border-radius:0 0 6px 6px;background:#121513}
+.base,.edge {position:absolute;inset:auto -10% -3.5%;height:4%;border-radius:1px 1px 3% 3% / 0 0 95% 95%;background:linear-gradient(#f6f6f6,#c6c7c7 32%,#aaa 70%,#515356);box-shadow:0 6px 9px #22160852,0 15px 32px #39270d4d}
+.base::before {content:"";position:absolute;left:43%;width:14%;height:43%;border-radius:0 0 10px 10px;background:linear-gradient(90deg,#888,#d4d4d4 19%,#dedede 80%,#888)}
+.edge {bottom:.5%;height:2%;background:linear-gradient(#eee,#9a9d9b);border-radius:5px 5px 0 0}
+.pet {position:absolute;width:24%;aspect-ratio:1;background-repeat:no-repeat;filter:drop-shadow(0 6px 3px #1b160633);animation:animate 1.25s infinite}
+@keyframes animate {to{background-position:var(--last) center}}
+.log {margin:4svh auto 0;width:min(460px,88vw);text-align:left;font-size:clamp(14px,2.1svh,19px)}
+.log li {display:flex;align-items:center;gap:22px;padding:1.65svh 0;border-bottom:1px solid #ffffff36;animation:enter .26s ease-out}
+.log time {min-width:8ch;font: .84em var(--font-geist-mono),monospace;color:#ffdfae}
+.controls,.next {position:absolute;bottom:5%;display:flex;align-items:center;height:48px;font-size:14px;font-weight:550}
+.controls {left:50%;translate:-50%;background:#fffdf8ed;color:#183b2c;border-radius:36px;padding:4px;box-shadow:0 2px 15px #17332215}
+.controls button {height:100%;border-radius:24px;padding-inline:19px}
+.controls button[aria-pressed=true] {color:white;background:#1d4735}
+.next {right:6%;text-decoration:underline;text-underline-offset:5px}
+@media(max-width:760px) {
+  .copy {top:9%}
+  .copy h2 {font-size:min(9.6vw,7svh)}
+  .copy p {max-width:34ch}
+  .computer {width:min(72vw,54svh);bottom:24%}
+  .controls {bottom:3%}
+  .next {bottom:11%;left:50%;translate:-50%;right:auto;white-space:nowrap}
+  .log {font-size:14px;margin-top:2svh}
+  .log li {gap:10px;padding:1.25svh 0}
+}
+@media(max-height:640px) {
+  .copy {top:3%}
+  .copy h2 {margin:1svh auto;font-size:min(6.6svh,9vw)}
+  .copy p {font-size:14px}
+  .computer {width:min(66vw,54svh)}
+  .log {margin-top:1svh}
+  .controls {bottom:2%}
+}
+@media(prefers-reduced-motion:reduce),(max-height:519px) {
+  .sequence {height:auto;min-height:0}
+  .scene {position:relative}
+  .pet {animation:none}
+}

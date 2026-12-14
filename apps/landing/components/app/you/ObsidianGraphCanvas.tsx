@@ -108,6 +108,8 @@ function readPalette(el: HTMLElement): Palette {
 }
 
 interface Props {
+  /** On a long page, leave wheel scrolling and vertical swipes to the document. */
+  embedded?: boolean;
   nodes: GraphNode[];
   edges: GraphEdge[];
   selectedId: string | null;
@@ -117,7 +119,7 @@ interface Props {
 }
 
 export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(function ObsidianGraphCanvas(
-  { nodes, edges, selectedId, searchQuery, searchMatches, onSelect },
+  { nodes, edges, selectedId, searchQuery, searchMatches, onSelect, embedded = false },
   ref
 ) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -371,7 +373,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
   // Non-passive wheel listener for smooth Obsidian zoom-to-cursor
   useEffect(() => {
     const canvas = canvasRef.current;
-    if (!canvas) return;
+    if (!canvas || embedded) return;
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
       targetCamRef.current = null;
@@ -392,7 +394,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
     };
     canvas.addEventListener("wheel", onWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", onWheel);
-  }, []);
+  }, [embedded]);
 
   // Main 60fps simulation + render loop
   useEffect(() => {
@@ -694,8 +696,13 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
         ctx.textBaseline = "top";
         ctx.lineJoin = "round";
 
-        for (let i = 0; i < list.length; i++) {
-          const n = list[i]!;
+        // In a narrow embed, reserve label space for the selected path before
+        // drawing secondary labels. The full dashboard keeps its original layout.
+        const priority = (n: SimNode) => n.id === hoverId ? 4 : n.id === selId ? 3 :
+          focusNeighbors?.has(n.id) ? 2 : n.kind === "role" ? 1 : 0;
+        const labels = embedded ? [...list].sort((a,b) => priority(b) - priority(a)) : list;
+        const occupied: { left: number; right: number; y: number }[] = [];
+        for (const n of labels) {
           const isHover = hoverId === n.id;
           const isSel = selId === n.id;
           const isMatch = matches.has(n.id);
@@ -713,6 +720,14 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
           const r = n.baseR * scale;
           const shortLabel = n.label.length > 26 ? `${n.label.slice(0, 24)}…` : n.label;
           const ty = n.y + r + 5;
+          if (embedded) {
+            const half = ctx.measureText(shortLabel).width / 2 + 3;
+            const left = n.x - half, right = n.x + half;
+            if (!isHover && occupied.some(box =>
+              Math.abs(box.y - ty) < fontSize + 4 && box.left < right && box.right > left
+            )) continue;
+            occupied.push({ left, right, y: ty });
+          }
 
           ctx.globalAlpha = finalAlpha;
           ctx.strokeStyle = pal.surface;
@@ -734,9 +749,20 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
       raf = requestAnimationFrame(tick);
     };
 
-    raf = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(raf);
-  }, [computeFitCamera]);
+    if (!embedded) {
+      raf = requestAnimationFrame(tick);
+      return () => cancelAnimationFrame(raf);
+    }
+    const visibility = new IntersectionObserver(([entry]) => {
+      cancelAnimationFrame(raf);
+      if (entry?.isIntersecting) raf = requestAnimationFrame(tick);
+    }, { rootMargin: "160px" });
+    visibility.observe(canvas);
+    return () => {
+      visibility.disconnect();
+      cancelAnimationFrame(raf);
+    };
+  }, [computeFitCamera, embedded]);
 
   // Pointer event handlers
   const onPointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
@@ -842,7 +868,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
           node.vx = Math.max(-12, Math.min(12, drag.vx));
           node.vy = Math.max(-12, Math.min(12, drag.vy));
         }
-        onSelectRef.current(drag.nodeId);
+        if (e.type !== "pointercancel") onSelectRef.current(drag.nodeId);
       }
       dragRef.current = null;
     }
@@ -864,7 +890,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
       {/* Top Floating Controls */}
       <div className="pointer-events-none absolute top-3 right-3 left-3 z-10 flex items-start justify-between gap-2">
         <div className="pointer-events-auto flex items-center gap-2 rounded-[7px] border border-line bg-surface/90 px-2.5 py-1 text-[12px] text-ink-2 backdrop-blur-sm">
-          <span>Drag nodes · Scroll to zoom · Drag canvas to pan</span>
+          <span>{embedded ? "Tap or drag a dot" : "Drag nodes · Scroll to zoom · Drag canvas to pan"}</span>
           {forces.localOnly && (
             <span className="rounded bg-info-tint px-1.5 py-0.5 text-[11px] font-medium text-info">
               Local 1-hop
@@ -900,6 +926,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
           >
             <MaximizeIcon size={14} />
           </button>
+          {!embedded && <>
           <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
           <button
             type="button"
@@ -912,6 +939,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
           >
             <SlidersIcon size={14} />
           </button>
+          </>}
         </div>
       </div>
 
@@ -1040,9 +1068,9 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
         onPointerCancel={onPointerUp}
         onPointerLeave={onPointerLeave}
         className="absolute inset-0 block h-full w-full touch-none select-none"
-        style={{ cursor: cursorStyle }}
+        style={{ cursor: cursorStyle, touchAction: embedded ? "pan-y pinch-zoom" : undefined }}
         role="img"
-        aria-label="Interactive Obsidian-style force-directed career graph"
+        aria-label={embedded ? "Maya’s sample career graph" : "Interactive Obsidian-style force-directed career graph"}
       />
     </section>
   );

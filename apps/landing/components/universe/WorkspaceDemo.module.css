@@ -1,0 +1,186 @@
+.demo {
+  padding: clamp(28px, 6svh, 90px) 4%;
+  text-align: center;
+  text-wrap: balance;
+  background: radial-gradient(ellipse 68% 51% at 50% 54%, #e4efde, transparent), var(--paper);
+}
+.layout {
+  display: grid;
+  gap: 22px;
+  margin: auto;
+  justify-content: center;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+}
+
+.demo h2 {
+  font: 400 clamp(36px, 4.4vw, 64px)/1.04 var(--display);
+  letter-spacing: -.05em;
+}
+
+.intro {
+  margin: 12px auto 22px;
+  color: #506055;
+  font-size: clamp(16px, 1.4vw, 18px);
+}
+
+.tabs {
+  display: flex;
+  width: fit-content;
+  margin: auto;
+  padding: 5px;
+  border: 1px solid #203d291f;
+  border-radius: 36px;
+  background: #fffefa;
+  box-shadow: 0 4px 12px #172e190a;
+}
+
+.tabs button {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  padding: 0 clamp(12px, 1.6vw, 24px);
+  border-radius: 30px;
+  font-size: 14px;
+  font-weight: 550;
+  color: #415548;
+  transition: background-color .18s, color .18s;
+}
+
+.tabs button:hover { background: #edf3e9; }
+.tabs button[aria-selected="true"] {
+  background: var(--forest);
+  color: white;
+  box-shadow: inset 0 2px 2px #ffffff26, 0 3px 6px #06281422;
+}
+
+.tabs button:focus-visible, .panel:focus-visible {
+  outline: 2px solid var(--forest);
+  outline-offset: 3px;
+}
+
+.panel {
+  width: 100%;
+  max-width: min(1180px, 92svh);
+  margin: auto;
+  border-radius: 22px;
+}
+
+.caption {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  text-align: left;
+  gap: 16px;
+  margin-top: 12px;
+  min-height: 48px;
+  font-size: 14px;
+  color: #405447;
+}
+.caption button, .viewer button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 44px;
+  padding: 0 13px;
+  border-radius: 24px;
+  border: 1px solid #203d2926;
+  background: var(--paper);
+  font-size: 14px;
+  font-weight: 550;
+  flex: none;
+}
+.caption button:hover,.viewer button:hover { background: #edf3e9; }
+
+.capture {
+  display: block;
+  border-radius: 22px;
+  padding: clamp(5px, .8vw, 12px);
+  border: 1px solid #26473320;
+  background: #ffffff9e;
+  box-shadow: 0 28px 70px -28px #283b2838, 0 5px 12px #283b2808;
+}
+.capture > div { position: relative; }
+.shortcut {
+  position:absolute;
+  left:1%;
+  width:16%;
+  height:4.15%;
+  border-radius:6px;
+}
+.shortcut:hover, .shortcut:focus-visible {
+  background:#488d6e19;
+  outline:1px solid #488d6e;
+}
+
+.panel img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 13px;
+  outline: 1px solid #26473318;
+}
+
+.viewer {
+  width: min(96vw, 1920px);
+  max-width: none;
+  max-height: 95dvh;
+  margin: auto;
+  background: var(--paper);
+  color: var(--forest);
+  border-radius: 16px;
+  overflow: hidden;
+}
+.viewer::backdrop { background: #091d19cf; }
+.viewer header { display:flex; align-items:center; gap:8px; padding:8px 12px; }
+.viewer strong { margin-right:auto; font-size:14px; }
+.viewer header button:last-child { font-size:23px; width:44px; }
+.viewer > div { max-height: calc(95dvh - 60px); overflow:auto; overscroll-behavior:contain; }
+.viewer img { max-height:calc(95dvh - 60px); max-width:100%; margin:auto; }
+.viewer [data-zoom=true] img { width:max(145%, 1280px); max-width:none; max-height:none; }
+
+@media (min-width: 1000px) {
+  /* Fit the 1280 × 820 capture and caption within the available height. */
+  .layout {
+    grid-template-columns: clamp(245px, 22vw, 340px) minmax(0, min(1180px, max(540px, calc((88svh - 88px) * 1280 / 820))));
+    gap: clamp(28px, 4vw, 80px);
+  }
+  .sidebar { text-align:left; }
+  .sidebar h2 { font-size:clamp(40px, 3.65vw, 56px); }
+  .tabs { flex-direction:column; width:100%; border-radius:22px; }
+  .tabs button { justify-content:flex-start; border-radius:16px; padding-inline:18px; }
+  .panel { max-width:none; }
+}
+
+@media (max-width: 740px) {
+  .tabs {
+    width: min(100%, 440px);
+    flex-wrap: wrap;
+    justify-content: center;
+    border-radius: 24px;
+  }
+  .tabs button {
+    flex: 1 0 30%;
+    padding: 0 5px;
+    gap: 5px;
+    font-size: 13px;
+    white-space: nowrap;
+  }
+  .tabs button:nth-child(n+4) { flex-basis: 45%; }
+  .tabs button svg { width: 15px; }
+  .panel { max-width:clamp(275px, 36svh, 410px); }
+  .caption { font-size:13px; gap:8px; }
+  .caption button { padding-inline:10px; }
+  .capture { border-radius: 18px; }
+  .shortcut { display:none; }
+}
+@media (max-width:740px) and (orientation:portrait) {
+  .viewer [data-zoom=true] img { width:160%; }
+}
+
+@media (max-width: 390px) {
+  .tabs button svg { display: none; }
+}

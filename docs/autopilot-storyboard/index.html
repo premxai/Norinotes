@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>While you sleep — Norinote storyboard</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#101a17;color:#faf8ed;font:15px/1.45 system-ui,sans-serif}
+main{width:min(94vw,calc((100svh - 192px)*16/9),1550px);min-width:min(94vw,540px);margin:auto}
+header,footer,nav{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{min-height:60px}
+header b{font-size:23px;letter-spacing:-.06em}
+small{color:#bfcec4}
+img{display:block;width:100%;aspect-ratio:16/9;border-radius:6px}
+nav{padding:14px 0;justify-content:center;gap:6px}
+button{background:none;color:inherit;cursor:pointer;font:inherit;border:1px solid #ffffff35;padding:8px 14px;border-radius:30px;min-height:42px}
+button:hover,button[aria-current=true]{color:#102f26;background:#f8edcf}
+nav button{flex:1;font-size:13px}
+footer{padding-bottom:12px}
+footer div{flex:1;text-align:center;max-width:76ch}
+#note{color:#cddbd3;font-size:14px}
+@media(max-width:740px){main{margin-top:4vh}nav button{font-size:12px;padding:5px}header small{font-size:11px}footer{align-items:start}}
+@media(min-width:741px) and (max-height:720px){header{min-height:46px}nav{padding:7px 0}footer{padding-bottom:4px}}
+</style>
+<main>
+  <header><b>norinote</b><small>Autopilot storyboard · Sample account</small></header>
+  <img id="frame" src="1.webp" alt="Norinote dashboard at the start of the evening">
+  <nav aria-label="Scenes"></nav>
+  <footer>
+    <button aria-label="Previous frame" id="prev">←</button>
+    <div aria-live="polite"><b id="heading"></b><div id="note"></div></div>
+    <button aria-label="Next frame" id="next">→</button>
+  </footer>
+</main>
+<script>
+const scenes=[
+  ['Start','8:30 PM · The dashboard','The headline fades. The cursor opens Auto-Apply and sets the schedule, daily limit and companies to skip.'],
+  ['Pull back','8:35 PM · The handoff','Pull back from the dashboard. Nori hops onto the desk just before Elena shuts the lid.'],
+  ['Night','9:02 PM · A match','The laptop stays closed. Elena’s phone lights up with a match from Linear. Follow a light out through the window.'],
+  ['Graph','9:03 PM · Why this job?','The stars become Elena’s Career Graph. Follow her sync project into the resume, then show the test application, email verification and confirmation.'],
+  ['Morning','7:30 AM · The recap','Return to the same desk at sunrise. Elena sees the confirmation on her phone and opens the laptop to review what still needs her attention.']
+];
+const nav=document.querySelector('nav');
+const frame=document.querySelector('#frame');
+let current=0;
+function show(index){
+  current=(index+scenes.length)%scenes.length;
+  const [,title,caption]=scenes[current];
+  frame.src=`${current+1}.webp`;
+  frame.alt=title+'. '+caption;
+  document.querySelector('#heading').textContent=title;
+  document.querySelector('#note').textContent=caption;
+  [...nav.children].forEach((button,i)=>button.setAttribute('aria-current',i===current));
+}
+scenes.forEach(([label],index)=>{
+  const button=document.createElement('button');
+  button.textContent=label;
+  button.onclick=()=>show(index);
+  nav.append(button);
+});
+document.querySelector('#next').onclick=()=>show(current+1);
+document.querySelector('#prev').onclick=()=>show(current-1);
+document.addEventListener('keydown',event=>{
+  if(event.key==='ArrowRight')show(current+1);
+  if(event.key==='ArrowLeft')show(current-1);
+});
+show(0);
+</script>
+</html>
