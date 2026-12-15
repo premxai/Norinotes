@@ -147,9 +147,9 @@ fly deploy -c fly.worker.toml  # Dockerfile target worker, after the API is up
   `SESSION_SECRET`, `OPENAI_API_KEY`, `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME`,
   `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY`; on the API additionally
   `RESEND_API_KEY`, `INBOUND_WEBHOOK_SECRET`, `BRANDFETCH_CLIENT_ID`.
-- Engine scope lives in the toml `[env]`: `ENGINE_ATS` and `BATCH_ATS` are currently
-  `"greenhouse"` on both apps; turning on more systems is written down in
-  [docs/job-collection.md](docs/job-collection.md#turning-lever-on-in-production).
+- Engine scope lives in the toml `[env]`: `ENGINE_ATS` and `BATCH_ATS` are
+  `greenhouse,lever,ashby,workable,rippling,workday` on both apps. Workday Autopilot
+  parks at the employer sign-in for Finish; the other five can send end to end.
 - `ALLOW_REAL_SUBMIT = "true"` is set on the worker in production deliberately (since 2026-11-07) —
   an application is only sent after the person approves it. See the safety rules below.
 - The production `OPENAI_API_KEY` was rotated 2026-12-03 and is current (job understanding runs on

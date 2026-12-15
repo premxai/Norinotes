@@ -20,10 +20,10 @@ kill_timeout = "30s"
   MAIL_FROM = "Nori <hello@norinote.xyz>"
   INBOUND_EMAIL_DOMAIN = "in.norinote.xyz"
   LANDING_URL = "https://norinote.xyz"
-  # "Apply for me" batches send through Greenhouse, Lever, and Ashby; empty = every job system.
-  BATCH_ATS = "greenhouse,lever,ashby"
-  # The engine: show Greenhouse, Lever, and Ashby jobs.
-  ENGINE_ATS = "greenhouse,lever,ashby"
+  # "Apply for me" / autopilot: GH, Lever, Ashby, Workable, Rippling + Workday (account wall → Finish).
+  BATCH_ATS = "greenhouse,lever,ashby,workable,rippling,workday"
+  # Engine: show the same six systems' jobs (keep in sync with fly.worker.toml).
+  ENGINE_ATS = "greenhouse,lever,ashby,workable,rippling,workday"
   # Mirrors fly.worker.toml so GET /api/agent/status reports liveSubmit accurately (the API itself never submits forms).
   ALLOW_REAL_SUBMIT = "true"
   # Generated files: written here, copied to Supabase Storage (S3 API). Both apps must use the same ARTIFACTS_DIR so

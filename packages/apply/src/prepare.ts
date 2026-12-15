@@ -60,7 +60,7 @@ export async function loadFormSchema(applyUrl: string, deps: PrepareFormDeps, at
     if (api && api.fields.length) return api;
   }
   if (!deps.pool || !driver) return null;
-  // A form behind a sign-in (Workday) cannot be read before the click: its pages are filled as they appear.
+  // A form that cannot be read before the click (no public schema): filled page by page at apply time.
   if (driver.readable === false) return null;
   const formUrl = driver.formUrl(applyUrl) ?? applyUrl;
   // A careers-site form sits on the company's own domain: robots.txt gates the read as it gates the walk.
@@ -78,8 +78,8 @@ export async function loadFormSchema(applyUrl: string, deps: PrepareFormDeps, at
 /**
  * Why Nori will not fill this form at all, decided from the apply URL alone: a job system it does not send through yet,
  * or a form with no driver. Null when the form is one Nori fills. `createPreparer` asks before it tailors, so a resume is
- * not tailored for a job Nori will only ever hand to the person. Workday is filled now: its form cannot be read ahead of
- * the click, but the driver fills the tenant's wizard after the person signs in. Workable is filled in the browser too.
+ * not tailored for a job Nori will only ever hand to the person. Workday, Workable and Rippling are fillable: Workday
+ * parks at the employer sign-in for Finish, then fills the wizard from the prepared plan.
  */
 export function applyYourselfReason(applyUrl: string, atsType?: string | null): string | null {
   // A job whose stored ATS Nori fills is fillable even when its address is the company's own page: the driver follows

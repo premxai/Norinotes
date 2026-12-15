@@ -175,10 +175,10 @@ describe("recipes and prepareForm (database)", () => {
     expect(await drafted()).toEqual([]);
   });
 
-  it("prepares a Workday application without reading its form: the wizard is behind the tenant's sign-in", async () => {
+  it("prepares a Workday application without a browser: questionnaire read needs the pool", async () => {
     const s = await seed("wd", "https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1");
     const r = await prepareForm(t.db, s.appId, {});
-    // No schema, no browser read and no questions: the driver fills the wizard's pages after the person signs in.
+    // Without a pool there is no questionnaire read; the click still fills after the person signs in.
     expect(r).toMatchObject({ outcome: "prepared", pending: [] });
     expect(r.schema).toBeUndefined();
     const events = await t.db.select().from(runEvents).where(eq(runEvents.applicationId, s.appId));

@@ -1,7 +1,6 @@
 /**
  * Typed stubs for job systems Nori does not fill yet. Each recognises its URLs (so the application is not mistaken for
- * an unknown form) and parks it with the person with a clear reason. (Workday has a driver of its own, drivers/workday.ts:
- * it fills the tenant's wizard and reports the sign-in page as kind "account".)
+ * an unknown form) and parks it with the person with a clear reason. Workday, Workable and Rippling have real drivers.
  */
 import type { Driver, DriverName, FillResult, SubmitResult } from "../types.js";
 import { parseHttpUrl } from "./util.js";
@@ -25,5 +24,4 @@ function stub(name: DriverName, display: string, host: RegExp, reason: string): 
 }
 
 export const smartRecruitersDriver = stub("smartrecruiters", "SmartRecruiters", /(^|\.)smartrecruiters\.com$/i, NOT_YET_REASON("SmartRecruiters"));
-export const workableDriver = stub("workable", "Workable", /(^|\.)workable\.com$/i, NOT_YET_REASON("Workable"));
 export const icimsDriver = stub("icims", "iCIMS", /(^|\.)icims\.com$/i, NOT_YET_REASON("iCIMS"));

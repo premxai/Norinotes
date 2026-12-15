@@ -6,6 +6,9 @@
  * and never types a password: the sign-in page parks as one step left (`ready_to_finish`, kind `account`), the person
  * signs in or creates the account in Nori's live view, and Nori goes on filling the wizard from the answer plan.
  *
+ * At prepare time the public questionnaire API is read (no account needed) so the answer bank and profile can cover
+ * tenant questions before Finish. Contact pages stay behind the wall and are filled after the person signs in.
+ *
  * Every tenant lays its wizard out its own way, so nothing here is a per-tenant field map. Each page is read with the
  * generic field discovery (labels, required marks, options), plus Workday's own widget shapes the generic discovery does
  * not cover: a button that opens a listbox (Workday's dropdowns) and a search prompt that picks an item. The answers come
@@ -455,12 +458,70 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
   return done({ status: "filled", strategies: all.strategies });
 }
 
+/** Map Workday questionnaire type descriptors onto discovery kinds. */
+function questionnaireKind(descriptor: string): DiscoveredField["kind"] {
+  const t = descriptor.toLowerCase();
+  if (/multi|check/.test(t)) return "checkbox";
+  if (/single|select|radio|drop/.test(t)) return "select";
+  if (/long|essay|paragraph|area/.test(t)) return "textarea";
+  if (/file|attach|upload/.test(t)) return "file";
+  return "text";
+}
+
+/**
+ * Prepare-time read: the posting's public questionnaire (no sign-in). Returns tenant Application Questions only —
+ * My Information still appears after the person signs in and is filled then.
+ */
+export async function readWorkdayForm(page: Page, url: string): Promise<DiscoveredField[]> {
+  const site = workdaySite(url);
+  if (!site) return [];
+  const posting = postingUrl(site);
+  await page.goto(posting, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
+  await page.locator("body").first().waitFor({ state: "attached", timeout: 15_000 }).catch(() => {});
+  const slug = site.jobPath.replace(/^(job|details)\//i, "");
+  const host = site.host;
+  const questionnaireId = await page.evaluate(async ({ host, tenant, siteName, slug }) => {
+    const r = await fetch(`https://${host}/wday/cxs/${tenant}/${siteName}/job/${slug}`, { headers: { accept: "application/json" } });
+    if (!r.ok) return null;
+    const j = await r.json() as { jobPostingInfo?: { questionnaireId?: string }; questionnaireId?: string };
+    return j?.jobPostingInfo?.questionnaireId ?? j?.questionnaireId ?? null;
+  }, { host, tenant: site.tenant, siteName: site.site, slug }).catch(() => null);
+  if (!questionnaireId) return [];
+  type WdQuestion = { id?: string; body?: string; required?: boolean; type?: { descriptor?: string }; possibleAnswers?: { answerText?: string }[] };
+  const raw = await page.evaluate(async ({ host, tenant, id }) => {
+    const r = await fetch(`https://${host}/wday/calypso/cxs/common/${tenant}/questionnaire/${id}`, { headers: { accept: "application/json" } });
+    return r.ok ? r.json() as Promise<{ questions?: WdQuestion[] }> : null;
+  }, { host, tenant: site.tenant, id: questionnaireId }).catch(() => null) as { questions?: WdQuestion[] } | null;
+  const questions = raw?.questions ?? [];
+  const fields: DiscoveredField[] = [];
+  for (const q of questions) {
+    if (!q.id) continue;
+    const label = String(q.body ?? "").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
+    if (!label) continue;
+    const options = (q.possibleAnswers ?? []).map((a) => (a.answerText ?? "").trim()).filter(Boolean);
+    const key = `primaryQuestionnaire--${q.id}`;
+    fields.push({
+      label,
+      kind: questionnaireKind(q.type?.descriptor ?? "Text"),
+      required: q.required !== false,
+      options,
+      selector: `[data-automation-id="${key}"]`,
+      key,
+      id: key,
+      name: key,
+    });
+  }
+  return fields;
+}
+
 export const workdayDriver: Driver = {
   name: "workday",
   detect: (url) => workdaySite(url) !== null,
-  // The form is behind the tenant's sign-in: it cannot be read ahead of the click, so the plan is filled as pages appear.
-  formUrl: () => null,
-  readable: false,
+  // Posting URL is enough for prepare: the public questionnaire API does not need the /apply path.
+  formUrl: (url) => (workdaySite(url) ? postingUrl(workdaySite(url)!) : null),
+  // Tenant questions are readable from the public API; the sign-in wall still parks the click until the person Finishes.
+  readable: true,
+  readForm: readWorkdayForm,
   fill: (page, ctx) => fillWorkday(page, ctx),
   submit: (page, ctx): Promise<SubmitResult> => submitFlow(page, ctx, { name: "workday" }),
 };

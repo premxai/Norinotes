@@ -19,16 +19,18 @@ export { smartRecruitersDriver, icimsDriver, NOT_YET_REASON } from "./stubs.js";
 export { workableDriver, workableFormUrl, workableSite } from "./workable.js";
 export { ripplingDriver, ripplingFormUrl, ripplingSite, ripplingFields } from "./rippling.js";
 export { careersSiteDriver, NO_FORM_REASON } from "./careers-site.js";
-export { workdayDriver, workdaySite, workdayApplyUrl, readWorkdayStep, workdayFields, WORKDAY_REASON, WORKDAY_SIGN_IN_REASON } from "./workday.js";
+export { workdayDriver, workdaySite, workdayApplyUrl, readWorkdayStep, workdayFields, readWorkdayForm, WORKDAY_REASON, WORKDAY_SIGN_IN_REASON } from "./workday.js";
 
 const PARKED: readonly Driver[] = [smartRecruitersDriver, icimsDriver];
+/** Systems a company careers walk can hand off to after Greenhouse or Ashby. */
+const CAREER_HANDOFF: readonly Driver[] = [workdayDriver, workableDriver, ripplingDriver, ...PARKED];
 /**
  * Ashby, following a posting kept on the company's own careers site (its Apply link, or the Ashby form it embeds) and
- * on to the form wherever it lands: Ashby itself, a Greenhouse page, Lever, Workday, or a parking stub.
+ * on to the form wherever it lands: Ashby itself, a Greenhouse page, Lever, Workday, Workable, Rippling, or a parking stub.
  */
-export const ashbyCompanyDriver: Driver = withCareerSites(ashbyDriver, [greenhouseHostedDriver, leverDriver, workdayDriver, ...PARKED], { follow: ashbyOffSite });
-/** Greenhouse, following a posting to the company's careers site and on to Lever, Ashby, Workday or a parking stub. */
-export const greenhouseDriver: Driver = withCareerSites(greenhouseHostedDriver, [leverDriver, ashbyCompanyDriver, workdayDriver, ...PARKED]);
+export const ashbyCompanyDriver: Driver = withCareerSites(ashbyDriver, [greenhouseHostedDriver, leverDriver, ...CAREER_HANDOFF], { follow: ashbyOffSite });
+/** Greenhouse, following a posting to the company's careers site and on to Lever, Ashby, Workday, Workable, Rippling or a stub. */
+export const greenhouseDriver: Driver = withCareerSites(greenhouseHostedDriver, [leverDriver, ashbyCompanyDriver, ...CAREER_HANDOFF]);
 
 /** Drivers that fill forms (Workday fills its wizard and parks its sign-in page as one step left; careers-site fills a
  *  company's own form, picked from the job's stored ATS by driverForPosting), then the typed stubs. The careers-site

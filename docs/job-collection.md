@@ -27,25 +27,25 @@ there is no per-user web search.
 - SmartRecruiters stays parked whatever we decide about the others: its robots.txt disallows every path for our
   User-Agent, so it has no registry entries either.
 
-## Turning Lever on in production
+## Engine and batch scope in production
 
-Lever's connector and form driver are ready, but production reads and sends only Greenhouse: `fly.api.toml` and
-`fly.worker.toml` both set `ENGINE_ATS = "greenhouse"`. Turning Lever on is the maintainer's job. It needs no new
-secret, no migration and no model key.
+Production `ENGINE_ATS` / `BATCH_ATS` on both apps are
+`greenhouse,lever,ashby,workable,rippling,workday`. Keep the two values the same across API and worker. Workday
+Autopilot parks at the employer sign-in (`account` → Finish); the other five can send end to end.
 
-1. Set `ENGINE_ATS = "greenhouse,lever"` in the `[env]` of **both** `fly.api.toml` and `fly.worker.toml`, then
-   redeploy both apps. On the worker, this setting decides which boards are polled, read, matched and caught up. On the
-   API, it decides which jobs the lists and counts show, and whether "Add a company" says a Lever board is read now. Keep
-   the two values the same. Otherwise people see jobs the worker never matches, or the worker matches jobs nobody sees.
-2. `BATCH_ATS` (on both apps) gates "Apply for me" batches, chat batches and autopilot schedules. It does not gate
-   Apply on a single job. Leave it at `"greenhouse"` until the first one-click Lever applications have been watched
-   from start to finish. Then set it to `"greenhouse,lever"` on both apps.
-3. Boards: the worker seeds the 20 Lever boards in `BOARD_REGISTRY` every time it starts. For more boards, run
-   `npx tsx scripts/import-seeds.mts --only lever --dry-run` and then the same command without `--dry-run`, against the
-   production database. They come in as `candidate` rows and are checked on their first poll (`VALIDATE_PER_RUN`).
-4. Nothing else needs to change. `HOST_BOARDS_PER_RUN` is a cap per host, so `api.lever.co` gets its own budget
-   alongside Greenhouse's. The request helpers (http.ts) obey robots.txt and Lever's `Crawl-delay: 1`. Lever has no form
-   API, so prepare reads each Lever form in the browser pool (`BROWSER_POOL_SIZE`) as well as filling it at the click.
+### Turning another system on
+
+A connector and form driver that are ready but gated off: change both tomls, then redeploy. No new secret or migration.
+
+1. Add the system to `ENGINE_ATS` in **both** `fly.api.toml` and `fly.worker.toml`, then redeploy. On the worker this
+   decides which boards are polled, read, matched and caught up. On the API it decides which jobs the lists show. Keep
+   the two values the same.
+2. `BATCH_ATS` gates "Apply for me" batches, chat batches and autopilot schedules. It does not gate Apply on a single
+   job. Add the system to `BATCH_ATS` on both apps once a few one-click applications have been watched end to end.
+3. Seed more boards if needed (`npx tsx scripts/import-seeds.mts --only <ats>`); they arrive as `candidate` and are
+   checked on first poll (`VALIDATE_PER_RUN`).
+
+### Lever dry-run notes
 
 What to expect, from a dry run on 2026-11-26 of 34 fresh US postings at 21 companies, using `scripts/eval/lever-targets.mts`
 and `scripts/eval/lever-live.mts` with the fictional applicant, no model key and no submission:

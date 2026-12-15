@@ -23,7 +23,9 @@ import { greenhouseHostedDriver } from "./greenhouse.js";
 import { ashbyDriver } from "./ashby.js";
 import { leverDriver } from "./lever.js";
 import { POSTING_GONE_REASON, otherSystemReason, OWN_FORM_REASON, ROBOTS_REASON } from "./career-site.js";
-import { icimsDriver, smartRecruitersDriver, workableDriver } from "./stubs.js";
+import { icimsDriver, smartRecruitersDriver } from "./stubs.js";
+import { ripplingDriver } from "./rippling.js";
+import { workableDriver } from "./workable.js";
 import { workdayDriver } from "./workday.js";
 import { parseHttpUrl } from "./util.js";
 
@@ -34,7 +36,7 @@ export const EMBEDDED_FORM_REASON = "The company's careers page embeds another s
 
 /** The job systems a careers-site walk hands its page to, by URL (the same set the Greenhouse walk delegates to). */
 const DELEGATES: readonly Driver[] = [
-  greenhouseHostedDriver, leverDriver, ashbyDriver, workdayDriver, smartRecruitersDriver, workableDriver, icimsDriver,
+  greenhouseHostedDriver, leverDriver, ashbyDriver, workdayDriver, workableDriver, ripplingDriver, smartRecruitersDriver, icimsDriver,
 ];
 
 const detect = (url: string): DriverName | null => DELEGATES.find((d) => d.detect(url))?.name ?? null;
