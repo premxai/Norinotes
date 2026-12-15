@@ -45,7 +45,7 @@ const ANSWERS = {
 const detect = (url: string): DriverName | null => (/\/lever\//.test(url) ? "lever" : null);
 
 describe("isGreenhouseEmbed", () => {
-  it("recognises the embed addresses Norinote never opens", () => {
+  it("recognises the embed addresses Nori never opens", () => {
     expect(isGreenhouseEmbed("https://boards.greenhouse.io/embed/job_app?for=acme&token=1")).toBe(true);
     expect(isGreenhouseEmbed("https://job-boards.greenhouse.io/embed/job_app?for=acme&token=1")).toBe(true);
     expect(isGreenhouseEmbed("https://job-boards.greenhouse.io/acme/jobs/1")).toBe(false);

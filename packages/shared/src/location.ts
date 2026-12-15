@@ -300,7 +300,7 @@ export function placeAllowed(place: ParsedLocation, allowed: ReadonlySet<string>
 const US_ONLY: ReadonlySet<string> = new Set(["US"]);
 
 /**
- * Is this a US job? Norinote shows US jobs only for now. Decided by `placeAllowed` for someone who can work in the US: a
+ * Is this a US job? Nori shows US jobs only for now. Decided by `placeAllowed` for someone who can work in the US: a
  * place naming the US among its countries is in, one naming only other countries or regions (`London`, `Remote -
  * Philippines`, `EMEA`) is out, and one that names no place at all (plain `Remote`, `2 Locations`, no text) is in.
  */

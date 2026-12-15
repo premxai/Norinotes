@@ -1,5 +1,5 @@
 /**
- * Typed stubs for job systems Norinote does not fill yet. Each recognises its URLs (so the application is not mistaken for
+ * Typed stubs for job systems Nori does not fill yet. Each recognises its URLs (so the application is not mistaken for
  * an unknown form) and parks it with the person with a clear reason. (Workday has a driver of its own, drivers/workday.ts:
  * it fills the tenant's wizard and reports the sign-in page as kind "account".)
  */

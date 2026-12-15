@@ -25,7 +25,7 @@ describe("createAiAlert", () => {
     expect(sent).toHaveLength(1);
     expect(sent[0]).toEqual({
       chatId: "12345",
-      text: "Norinote AI unavailable: auth (HTTP 401). Cooldown 300s. Check /api/health/ai and OPENAI_API_KEY.",
+      text: "Nori AI unavailable: auth (HTTP 401). Cooldown 300s. Check /api/health/ai and OPENAI_API_KEY.",
     });
 
     // Different reason alerts independently.

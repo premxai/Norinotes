@@ -417,7 +417,7 @@ export function OpsDashboard() {
             </div>
             <div>
               <h1 className="text-[15px] font-semibold" style={{ color: p.ink }}>
-                Norinote Ops Control
+                Nori Ops Control
               </h1>
               <p className="text-[12px]" style={{ color: p.muted }}>
                 Restricted operator telemetry

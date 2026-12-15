@@ -294,7 +294,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
 
   // A worker that died after clicking submit left the marker in the receipt: never click again on its own.
   if (submitMayHaveHappened(row)) {
-    const reason = "Submit was already clicked on an earlier run, so Norinote will not send it again. Check the employer's site or your email.";
+    const reason = "Submit was already clicked on an earlier run, so Nori will not send it again. Check the employer's site or your email.";
     return done("needs_user", await transitionApplication(db, id, "needs_user", { from: "applying", error: reason, message: reason }));
   }
 

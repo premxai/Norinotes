@@ -35,7 +35,7 @@ describe("profileFromRows", () => {
 });
 
 describe("loadApplyInputs", () => {
-  it("uses the private Norinote inbox address by default when assigned, and falls back to personal email when opted out", async () => {
+  it("uses the private Nori inbox address by default when assigned, and falls back to personal email when opted out", async () => {
     const [u] = await t.db.insert(users).values({ email: "login@example.test", passwordHash: "x" }).returning();
     await t.db.insert(profiles).values({ userId: u!.id, contact: { name: "Ada Lovelace", email: "ada@own-mail.test" } });
     const [c] = await t.db.insert(companies).values({ atsType: "greenhouse", atsToken: "acme-inputs", name: "Acme" }).returning();

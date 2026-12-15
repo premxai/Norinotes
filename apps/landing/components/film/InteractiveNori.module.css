@@ -1,0 +1,77 @@
+.nori {
+  position: absolute;
+  z-index: 5;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: grab;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+.nori[data-held] { cursor: grabbing; z-index: 8 }
+.nori[data-held] .sprite { filter: drop-shadow(0 14px 10px rgb(19 9 0 / 0.35)) }
+.nori:focus-visible {
+  outline: 2px solid #f6d7a0;
+  outline-offset: 2px;
+  border-radius: 40%;
+}
+.sprite {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background-repeat: no-repeat;
+  filter: drop-shadow(0 4px 3px rgb(19 9 0 / 0.45));
+  animation-name: play;
+  animation-fill-mode: forwards;
+  transition: transform 0.15s ease;
+}
+.nori:hover:not([data-held]) .sprite { transform: translateY(-2%) scale(1.04) }
+.nori:active .sprite { transform: scale(0.96) }
+@keyframes play {
+  from { background-position: 0% 0 }
+  to { background-position: 100% 0 }
+}
+
+/* What Nori says: a small speech bubble above its head, kept inside the screen. */
+.bubble {
+  position: absolute;
+  bottom: calc(100% + 6px);
+  left: 50%;
+  translate: -50% 0;
+  width: max-content;
+  max-width: min(240px, 70vw);
+  padding: 9px 13px;
+  border-radius: 16px;
+  background: #fffaf0;
+  color: #113d32;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.28), 0 0 0 1px rgb(17 61 50 / 0.12);
+  font: 500 14px/1.35 var(--font-geist-sans), system-ui, sans-serif;
+  letter-spacing: -0.01em;
+  text-align: left;
+  white-space: normal;
+  pointer-events: none;
+  animation: pop 0.22s cubic-bezier(0.2, 1.4, 0.4, 1) both;
+}
+.bubble::after {
+  content: "";
+  position: absolute;
+  top: 100%;
+  left: 50%;
+  margin-left: -7px;
+  border: 7px solid transparent;
+  border-top-color: #fffaf0;
+}
+.bubble[data-align="start"] { left: 0; translate: 0 0 }
+.bubble[data-align="start"]::after { left: 28px }
+.bubble[data-align="end"] { left: auto; right: 0; translate: 0 0 }
+.bubble[data-align="end"]::after { left: auto; right: 21px }
+@keyframes pop {
+  from { opacity: 0; transform: translateY(6px) scale(0.92) }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sprite { animation: none !important }
+  .bubble { animation: none }
+}

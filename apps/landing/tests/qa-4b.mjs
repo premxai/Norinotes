@@ -66,7 +66,7 @@ const RESUME = (appId) => ({
   changes: [{ bulletId: "b1", kind: "rewrite", before: "Led checkout research", after: "Led research and design for the checkout redesign", reason: "The role asks for end-to-end research", nodeIds: [] }],
 });
 // The worker's words when no typed code arrived in time (packages/apply EMAIL_CODE_REASON).
-const CODE_LATE = "The employer emailed you a verification code and none reached Norinote in time. Retry and type the code in Norinote when asked, or finish on the employer's page.";
+const CODE_LATE = "The employer emailed you a verification code and none reached Nori in time. Retry and type the code in Nori when asked, or finish on the employer's page.";
 /** APPS plus one run waiting for a typed code (a10), one whose wait ran out (a11) and one the person cancelled (a12). */
 const CODE_APPS = () => [
   ...APPS(),
@@ -543,7 +543,7 @@ async function flows(browser) {
     await context.close();
   }
   // Empty and offline.
-  for (const [label, o, text] of [["apps: empty: Nothing sent yet, Find jobs", { apps: [] }, "Nothing sent yet"], ["apps: offline: can't reach Norinote", { offline: true }, "Couldn’t reach Norinote"]]) {
+  for (const [label, o, text] of [["apps: empty: Nothing sent yet, Find jobs", { apps: [] }, "Nothing sent yet"], ["apps: offline: can't reach Nori", { offline: true }, "Couldn’t reach Nori"]]) {
     const { context, page } = await open(browser, "/applications", o);
     check(W, label, await page.locator("main", { hasText: text }).isVisible(), null);
     if (o.apps) check(W, "apps: Find jobs links to /jobs", (await page.locator("main a", { hasText: "Find jobs" }).getAttribute("href")) === "/jobs", null);
@@ -1025,7 +1025,7 @@ async function flows(browser) {
   }
   {
     const { context, page } = await open(browser, "/jobs", { jobsOffline: true });
-    check(W, "jobs: offline says so, with Try again", (await page.locator("main").innerText()).includes("Couldn’t reach Norinote") && (await page.getByRole("button", { name: "Try again" }).count()) === 1, null);
+    check(W, "jobs: offline says so, with Try again", (await page.locator("main").innerText()).includes("Couldn’t reach Nori") && (await page.getByRole("button", { name: "Try again" }).count()) === 1, null);
     await context.close();
   }
   {

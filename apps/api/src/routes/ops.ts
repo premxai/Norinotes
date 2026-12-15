@@ -10,10 +10,13 @@ import { ONBOARDING_STEPS } from "../profile-model.js";
 import { clientIp, enforce } from "../security.js";
 import type { AppEnv, Ctx } from "../types.js";
 
-type RawRes<T> = { rows?: T[] } & T[];
 const rowsOf = <T>(res: unknown): T[] => {
-  const r = res as RawRes<T>;
-  return Array.isArray(r) ? r : (r.rows ?? []);
+  if (Array.isArray(res)) return res as T[];
+  if (res && typeof res === "object" && "rows" in res) {
+    const rows = (res as { rows?: unknown }).rows;
+    if (Array.isArray(rows)) return rows as T[];
+  }
+  return [];
 };
 
 const isoOrNull = (v: string | Date | null | undefined): string | null =>

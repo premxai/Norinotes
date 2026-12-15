@@ -23,12 +23,12 @@ const docs = Object.fromEntries(
 
 const base = read("privacy");
 const broken = {
-  unsettledInProduction: throws(() => parseLegal("privacy", base.replace("Norinote is a job agent", "[[a gap]] Norinote is a job agent"), { production: true })),
-  unsettledInDevelopment: throws(() => parseLegal("privacy", base.replace("Norinote is a job agent", "[[a gap]] Norinote is a job agent"))),
+  unsettledInProduction: throws(() => parseLegal("privacy", base.replace("Nori is a job agent", "[[a gap]] Nori is a job agent"), { production: true })),
+  unsettledInDevelopment: throws(() => parseLegal("privacy", base.replace("Nori is a job agent", "[[a gap]] Nori is a job agent"))),
   subheading: throws(() => parseLegal("privacy", base.replace("## 2. What we collect", "### Extra\n\n## 2. What we collect"))),
   numberedList: throws(() => parseLegal("privacy", base.replace("## 3. Who else", "1. a numbered item\n\n## 3. Who else"))),
   gapInNumbers: throws(() => parseLegal("privacy", base.replace("## 3. Who else", "## 4. Who else"))),
-  badLink: throws(() => parseLegal("privacy", base.replace("Norinote is a job agent", "[x](http://example.com) Norinote is a job agent"))),
+  badLink: throws(() => parseLegal("privacy", base.replace("Nori is a job agent", "[x](http://example.com) Nori is a job agent"))),
   badDate: throws(() => parseLegal("privacy", base.replace(/Last updated: [\d-]+/, "Last updated: soon"))),
 };
 

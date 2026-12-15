@@ -13,7 +13,7 @@ function noriLine(status: number) {
   if (status === 409) return "You already have an account!";
   if (status === 429) return "Let's wait a little.";
   if (status === 400) return "That link is too old.";
-  if (status === 0) return "I can't reach Norinote.";
+  if (status === 0) return "I can't connect right now.";
   return "Something went wrong.";
 }
 

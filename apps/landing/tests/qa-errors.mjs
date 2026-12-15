@@ -112,7 +112,7 @@ async function statuses() {
     if (path === "/nowhere-at-all") {
       const html = await r.text();
       check(where, "the 404 is not indexed", /<meta name="robots" content="noindex/.test(html), html.match(/<meta name="robots"[^>]*>/)?.[0]);
-      check(where, "the 404's title", html.includes("<title>Page not found · Norinote</title>"), html.match(/<title>[^<]*<\/title>/)?.[0]);
+      check(where, "the 404's title", html.includes("<title>Page not found · Nori</title>"), html.match(/<title>[^<]*<\/title>/)?.[0]);
     }
   }
   check(where, "unknown addresses answer 404, outside and under each section", ["/nowhere-at-all", "/overview/old", "/you/settings", "/applications/a1/extra", "/inbox/m1/extra"].every((p) => codes[p] === 404), codes);
@@ -194,7 +194,7 @@ async function flows(browser) {
     const { context, page, fixed } = await open(browser, "/onboarding/done", { badLanes: true });
     check(W, "something broke: the full page", (await h1(page)) === BROKE && (await page.locator("main").innerText()).includes("It’s not you."), await h1(page));
     check(W, "focus moves to the heading", (await page.evaluate(() => document.activeElement?.tagName)) === "H1", await page.evaluate(() => document.activeElement?.tagName));
-    check(W, "the title", (await page.title()) === "Something went wrong · Norinote", await page.title());
+    check(W, "the title", (await page.title()) === "Something went wrong · Nori", await page.title());
     await page.waitForFunction(() => window.__rows.includes("comfort"), null, { timeout: 6000 }).catch(() => {});
     const rows = await played(page);
     check(W, "Nori: dizzy, then comfort", rows.includes("dizzy") && rows.indexOf("comfort") > rows.indexOf("dizzy"), rows);
@@ -249,7 +249,7 @@ async function axe(browser) {
 }
 
 async function keyboard(browser) {
-  for (const [path, o, order] of [["/nowhere-at-all", {}, ["Skip to content", "Norinote, home", "Go to the home page", "Open your dashboard"]], ["/onboarding/done", { badLanes: true }, ["Try again", "Go to the home page"]]]) {
+  for (const [path, o, order] of [["/nowhere-at-all", {}, ["Skip to content", "Nori, home", "Go to the home page", "Open your dashboard"]], ["/onboarding/done", { badLanes: true }, ["Try again", "Go to the home page"]]]) {
     const where = `chromium ${path} keyboard`;
     const { context, page } = await open(browser, path, o);
     const stops = [];
@@ -354,7 +354,7 @@ function globalError() {
     return fail(where, "it renders", String(e.message).slice(0, 300));
   }
   check(where, "its own document", html.startsWith("<html lang=\"en\">") && html.includes("<body>"), html.slice(0, 80));
-  check(where, "the words", ["Norinote couldn’t load", "Check your connection, then try again.", "Try again", "<title>Norinote</title>"].every((t) => html.includes(t)), html.slice(0, 600));
+  check(where, "the words", ["Nori couldn’t load", "Check your connection, then try again.", "Try again", "<title>Nori</title>"].every((t) => html.includes(t)), html.slice(0, 600));
   check(where, "loads nothing: no images, stylesheets, scripts or fonts", !/<img|<link|<script|url\(|@import|@font-face/.test(html), html.match(/<img|<link|<script|url\(|@import|@font-face/g));
   check(where, "the Dawn colours and system fonts", ["#FBF4EA", "#1F2A24", "#55605A", "#2F5D46", "system-ui"].every((t) => html.includes(t)), null);
   check(where, "not indexed", html.includes("<meta name=\"robots\" content=\"noindex\"/>"), html.match(/<meta[^>]*robots[^>]*>/)?.[0]);

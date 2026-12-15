@@ -37,21 +37,21 @@ const PAGE_CAP = 5;
 const CONFIRM_RE = /thank you|thanks for applying|application (has been |was )?(submitted|received)|we('ve| have) received your application/i;
 /**
  * A bot check that waits for a human (Cloudflare Turnstile's "Performing security verification", "Just a moment..."). The
- * person can pass it in Nori's live view; Norinote never solves or gets around it.
+ * person can pass it in Nori's live view; Nori never solves or gets around it.
  */
 export const BOT_CHECK_RE = /performing security verification|verify(ing)? you are (a )?human|checking (if the site connection is secure|your browser)|just a moment\.\.\.|are you a robot|press (&|and) hold|complete the security check/i;
-/** A page that turns automation away outright (Akamai's Access Denied, a WAF block). Norinote hands these to the person. */
+/** A page that turns automation away outright (Akamai's Access Denied, a WAF block). Nori hands these to the person. */
 export const BLOCKED_RE = /access denied|you don't have permission to access|access to this page has been denied|request (was )?blocked|sorry, you have been blocked|access is temporarily restricted|unusual activity from your (device|network)|automated \(bot\) activity/i;
 const BOT_CHECK_WAIT_MS = 8000;
 const FAIL_TEXT_RE = /(there (was|were) (an )?(error|problem)s?|please (correct|fix|complete) the (errors?|required|highlighted)|something went wrong|could not (be )?submit)/i;
 
-export const CAPTCHA_REASON = "The site showed a captcha. Norinote never solves or bypasses captchas: open the posting and finish the application yourself.";
+export const CAPTCHA_REASON = "The site showed a captcha. Nori never solves or bypasses captchas: open the posting and finish the application yourself.";
 export const BLOCKED_REASON = "This site blocks automated applications: open the posting and apply yourself.";
-export const ACCOUNT_REASON = "The site asks you to sign in or create an account. Norinote never does that: open the posting and apply yourself.";
+export const ACCOUNT_REASON = "The site asks you to sign in or create an account. Nori never does that: open the posting and apply yourself.";
 /** The same two walls when the application parks as ready_to_finish: everything else is done, the person does this one step. */
 export const FINISH_CAPTCHA_REASON = "One step left: the site shows a captcha. Press Finish, solve it in Nori's live view, and Nori sends the application.";
 export const FINISH_ACCOUNT_REASON = "One step left: the site asks you to sign in. Press Finish and sign in yourself in Nori's live view; Nori fills the form and sends it. Nori never stores your password.";
-export const EMAIL_CODE_REASON = "The employer emailed you a verification code and none reached Norinote in time. Retry and type the code in Norinote when asked, or finish on the employer's page.";
+export const EMAIL_CODE_REASON = "The employer emailed you a verification code and none reached Nori in time. Retry and type the code in Nori when asked, or finish on the employer's page.";
 
 /** The one and only place the submit gate is decided: not a dry run, and ALLOW_REAL_SUBMIT is exactly "true". */
 export function submitAllowed(ctx: Pick<DriverContext, "dryRun">): boolean {
@@ -215,7 +215,7 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
       await waitForHydration(page);
     }
     if (wall === "blocked") {
-      ctx.onEvent("needs_user", "The site turned automated access away; Norinote does not try to get around that", { status }, "warn");
+      ctx.onEvent("needs_user", "The site turned automated access away; Nori does not try to get around that", { status }, "warn");
       return needsUser("blocked", BLOCKED_REASON);
     }
     if (opts.beforeDiscover) await opts.beforeDiscover(page, ctx);
@@ -224,7 +224,7 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
     timings.openMs = Date.now() - t;
 
     if (await runScript<boolean>(page, PASSWORD_SCRIPT)) {
-      ctx.onEvent("needs_user", "The site asks for a password; Norinote never signs in or creates accounts", undefined, "warn");
+      ctx.onEvent("needs_user", "The site asks for a password; Nori never signs in or creates accounts", undefined, "warn");
       if (!(await handOff(ctx, "account"))) return needsUser("account", ACCOUNT_REASON);
       // The person signed in: open the form again, now with their session.
       await goto(page, ctx, target, firstField);
@@ -263,7 +263,7 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
       if (fields.length) break;
     }
     if (BLOCKED_RE.test(await bodyText(page))) {
-      ctx.onEvent("needs_user", "The site turned automated access away; Norinote does not try to get around that", undefined, "warn");
+      ctx.onEvent("needs_user", "The site turned automated access away; Nori does not try to get around that", undefined, "warn");
       return needsUser("blocked", BLOCKED_REASON);
     }
     if (i < targets.length - 1) ctx.onEvent("form_not_found", "No form at the derived address; trying the posting URL", { url: target }, "warn");
@@ -339,7 +339,7 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
     ctx.onEvent("needs_user", `${pending.length} question(s) need the user`, { pending: pending.map((p) => p.text), unresolved: all.unresolved }, "warn");
     const n = pending.length;
     const why = all.unresolved.length ? ` (${all.unresolved.length} could not be set on the page)` : "";
-    return needsUser("questions", `The form asks ${n} required question${n === 1 ? "" : "s"} Norinote has no answer for${why}.`, { formUrl, fields: filled, files, pending, ...extra });
+    return needsUser("questions", `The form asks ${n} required question${n === 1 ? "" : "s"} Nori has no answer for${why}.`, { formUrl, fields: filled, files, pending, ...extra });
   }
   return { status: "filled", formUrl, fields: filled, files, pending: [], ...extra, ...base(started) };
 }

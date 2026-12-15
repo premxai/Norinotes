@@ -1,4 +1,4 @@
-.reel { height: 900svh; background: #0f1c21 }
+.reel { height: 1100svh; background: #150a02 }
 .stage {
   position: sticky;
   top: 0;
@@ -6,6 +6,7 @@
   min-height: 480px;
   overflow: clip;
   isolation: isolate;
+  background: #150a02;
   color: #fffaf0;
   letter-spacing: -0.017em;
   --type: var(--font-geist-serif-triangle), Georgia, serif;
@@ -19,234 +20,132 @@
   outline-offset: 4px;
 }
 
-.camera,
-.room,
-.shade { position: absolute; inset: 0 }
-.camera { will-change: transform }
+/*
+ * The scene is the room picture at its own size (1280 × 720); everything on the desk is placed in its pixels and the
+ * camera moves the whole scene. Each room continues past the picture's top and bottom edges in its own wall and desk
+ * colors, for tall phone screens.
+ */
+.scene {
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1280px;
+  height: 720px;
+  transform-origin: 0 0;
+}
 .room {
-  background-position: center;
+  position: absolute;
+  inset: 0;
+  background-position: 0 0;
   background-repeat: no-repeat;
   background-size: 100% 100%;
 }
-.evening { background-image: url("/film/evening.webp") }
-.night { background-image: url("/film/midnight.webp") }
-.day { background-image: url("/film/sunrise.webp") }
-.shade {
-  background: linear-gradient(
-    180deg,
-    #081519d4,
-    #101b23b0 22%,
-    #10171608 52%,
-    transparent 70%,
-    #0b100ecc
-  );
-  pointer-events: none;
-}
-
-/* Laptop: hinge line is the top of .machine; lid opens upward, deck drops down. */
-.machine {
-  position: absolute;
-  left: 50%;
-  translate: -50% 0;
-  perspective-origin: 50% 0;
-  transform-style: preserve-3d;
-}
-.deck {
-  position: absolute;
-  top: -1px;
-  left: -12%;
-  width: 124%;
-  aspect-ratio: 838 / 164;
-  background: url("/film/keyboard.webp") center / 100% 100%;
-  filter: drop-shadow(0 8px 10px #130901a8);
-  transform: translateZ(0);
-}
-.hinge {
-  position: absolute;
-  top: -3px;
-  left: 3%;
-  z-index: 3;
-  width: 94%;
-  height: max(5px, 0.9%);
-  border-radius: 999px;
-  background: linear-gradient(180deg, #c9c4bb, #6f6b64 42%, #3f3d3a);
-  box-shadow: 0 1px 0 #ffffff55, 0 2px 4px #0006;
-}
-.lid {
+.room::before,
+.room::after {
+  content: "";
   position: absolute;
   left: 0;
-  bottom: 0;
-  width: 100%;
-  aspect-ratio: 100 / 67;
-  transform-origin: 50% 100%;
-  transform-style: preserve-3d;
-  will-change: transform;
+  right: 0;
+  height: 2400px;
 }
-.face,
-.back {
+.room::before { bottom: 100%; background: var(--wall) }
+.room::after { top: 100%; background: linear-gradient(var(--desk), #070300 40%) }
+.evening { background-image: url("/film/evening.webp"); --wall: rgb(21 10 2); --desk: rgb(21 13 5) }
+/* The night and sunrise pictures sit a few px lower than the evening one; line their desks up with it. */
+.night { background-image: url("/film/midnight.webp"); background-position: 0 -3px; --wall: rgb(11 5 2); --desk: rgb(12 6 1) }
+.day { background-image: url("/film/sunrise.webp"); background-position: 0 -1.5px; --wall: rgb(108 64 27); --desk: rgb(36 22 8) }
+
+/* Soft evening light: the low sun through the window and the lamp's pool on the desk. */
+.sun {
   position: absolute;
   inset: 0;
-  border-radius: 2.4% 2.4% 0.8% 0.8% / 3.6% 3.6% 0.8% 0.8%;
-  backface-visibility: hidden;
-  -webkit-backface-visibility: hidden;
-}
-.face {
-  background: #0d1010;
-  box-shadow:
-    0 0 0 1px #090909,
-    0 0 0 2px #b0aba2,
-    0 14px 28px #04080744;
-  padding: 1.9% 1.45% 2.5%;
-  overflow: hidden;
-  transform: translateZ(1px);
-}
-.face img,
-.viewport img {
-  display: block;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  object-position: top left;
-}
-.face img { border-radius: 1.2% 1.2% 0 0 }
-.face::after {
-  position: absolute;
-  content: "";
-  top: 0;
-  left: 45%;
-  width: 10%;
-  height: 2.8%;
-  background: #0d1010;
-  border-radius: 0 0 4px 4px;
-}
-.glass {
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(115deg, #ffecd42e 0%, transparent 38%, #42667b10 82%);
-  box-shadow: inset 0 0 28px #060b1128;
   pointer-events: none;
-}
-.back {
-  /* Must flip on X to match lid hinge, not Y */
-  transform: rotateX(180deg) translateZ(1px);
+  mix-blend-mode: screen;
   background:
-    linear-gradient(180deg, #9a9590 0%, transparent 18%),
-    linear-gradient(110deg, #8a847c, #5c5b60 30%, #47464a 62%, #7a736e);
-  box-shadow:
-    inset 0 0 0 2px #ffffff38,
-    inset 0 8px 18px #ffffff14,
-    0 -4px 0 #1c1b1a;
+    radial-gradient(48% 40% at 66% 24%, #ff9a5233, transparent 70%),
+    radial-gradient(30% 34% at 10% 62%, #ffc27a30, transparent 70%),
+    linear-gradient(180deg, transparent 55%, #ffb06a14 75%, transparent);
 }
 
-.nori {
+.shade {
   position: absolute;
-  z-index: 4;
-  aspect-ratio: 1;
-  filter: drop-shadow(0 4px 3px #13090070);
+  inset: 0;
+  background: linear-gradient(180deg, #08151ab0, #101b2370 24%, transparent 46%, transparent 78%, #0b100e8c);
   pointer-events: none;
 }
-.nori > div {
+
+.poster {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
-  background-repeat: no-repeat;
-  animation: act infinite;
+  pointer-events: none;
 }
-@keyframes act {
-  to { background-position: var(--last) center }
+.gl {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 3;
+  pointer-events: none;
 }
 
-.phone {
+/* Notifications rising from the phone on the desk: drawn on top, at a readable size whatever the zoom. */
+.notes {
   position: absolute;
-  left: 79%;
-  top: 78%;
-  width: min(148px, 13vw);
-  aspect-ratio: 9 / 19.2;
-  translate: -50% -50%;
-  border-radius: 18% / 9%;
-  background: linear-gradient(160deg, #2b2d31, #0c0d10 55%, #1a1c20);
-  box-shadow:
-    0 0 0 1px #000,
-    0 0 0 2px #6d6a66,
-    0 18px 40px #00000088,
-    0 0 60px #7ec8ff55;
-  overflow: hidden;
   z-index: 5;
+  display: grid;
+  gap: 8px;
+  translate: 0 -100%;
   pointer-events: none;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", var(--font-geist-sans), system-ui, sans-serif;
+  letter-spacing: -0.01em;
 }
-.phone::before {
-  content: "";
-  position: absolute;
-  top: 3.2%;
-  left: 50%;
-  translate: -50% 0;
-  width: 28%;
-  height: 2.4%;
-  border-radius: 999px;
-  background: #0a0a0a;
-  z-index: 2;
-}
-.phoneScreen {
-  position: absolute;
-  inset: 3.5% 5.5% 4%;
-  border-radius: 14% / 7%;
-  background:
-    radial-gradient(120% 80% at 50% 0%, #1c3d55, transparent 55%),
-    linear-gradient(180deg, #15202b, #0b1218);
-  color: #f7fbff;
-  padding: 14% 7% 8%;
-  display: flex;
-  flex-direction: column;
-  gap: 5%;
-  font-size: clamp(8px, 0.85vw, 11px);
-  line-height: 1.25;
-}
-.lockMeta {
-  text-align: center;
-  margin-bottom: 4%;
-  opacity: 0.92;
-}
-.lockMeta strong {
-  display: block;
-  font-size: 1.85em;
-  font-weight: 560;
-  letter-spacing: -0.04em;
-}
-.lockMeta span { font-size: 0.85em; opacity: 0.75 }
 .banner {
   display: grid;
   grid-template-columns: auto 1fr;
-  gap: 0.55em;
-  align-items: start;
-  padding: 0.55em 0.65em;
-  border-radius: 0.85em;
-  background: #ffffffd8;
-  color: #142923;
-  box-shadow: 0 6px 16px #00000033;
-  backdrop-filter: blur(10px);
+  gap: 11px;
+  align-items: center;
+  padding: 11px 14px 12px 11px;
+  border-radius: 20px;
+  background: rgb(246 246 248 / 0.82);
+  backdrop-filter: blur(22px) saturate(1.8);
+  -webkit-backdrop-filter: blur(22px) saturate(1.8);
+  color: #111;
+  box-shadow: 0 10px 34px rgb(0 0 0 / 0.38), 0 0 0 0.5px rgb(255 255 255 / 0.5) inset;
+  transform-origin: 50% 100%;
 }
-.banner img {
-  width: 1.55em;
-  height: 1.55em;
-  border-radius: 0.35em;
+.appIcon {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 9px;
+  background: #fbf4ea;
+  box-shadow: 0 0 0 0.5px rgb(0 0 0 / 0.12);
 }
+.appIcon img { width: 30px; height: 30px }
 .banner header {
   display: flex;
   justify-content: space-between;
-  gap: 0.4em;
-  font-size: 0.78em;
-  opacity: 0.7;
-  margin-bottom: 0.1em;
+  gap: 8px;
+  font-size: 12.5px;
+  color: rgb(60 60 67 / 0.66);
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
 }
 .banner strong {
   display: block;
-  font-size: 0.95em;
-  font-weight: 650;
-  color: #0f2a22;
+  margin-top: 1px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.25;
 }
 .banner p {
-  margin: 0.15em 0 0;
-  font-size: 0.86em;
-  color: #243832;
+  margin: 1px 0 0;
+  font-size: 14.5px;
+  line-height: 1.3;
+  color: #1c1c1e;
 }
 
 .header,
@@ -259,18 +158,19 @@
   position: absolute;
   top: 0;
   width: 100%;
-  padding: clamp(14px, 2.6vh, 28px) 5vw;
+  padding: clamp(12px, 2.2vh, 24px) 5vw;
   justify-content: space-between;
   font-size: 15px;
   z-index: 6;
 }
-.logo { gap: 8px; font-size: 26px; font-weight: 620; letter-spacing: -0.06em }
-.logo img { width: 32px; height: 32px }
-.header nav { gap: 30px }
+.logo { gap: 8px; font-size: 24px; font-weight: 620; letter-spacing: -0.06em }
+.logo img { width: 30px; height: 30px }
+.header nav { gap: 28px }
 .header nav a:last-child {
-  padding: 8px 18px;
+  padding: 7px 17px;
   border: 1px solid #fff7;
   border-radius: 30px;
+  backdrop-filter: blur(6px);
 }
 .header a:hover,
 .skip:hover { color: #ffda9f }
@@ -285,25 +185,33 @@
   z-index: 6;
   pointer-events: none;
 }
-.hero { top: clamp(56px, 8vh, 84px) }
+.hero { top: clamp(60px, 8.5vh, 88px) }
 .hero h1 {
-  font: 400 clamp(2rem, 5.2vw, 4.4rem) / 1.02 var(--type);
+  font: 400 clamp(1.9rem, 3.7vw, 3.25rem) / 1.02 var(--type);
   letter-spacing: -0.045em;
-  text-shadow: 0 3px 24px #0c0d1059;
+  text-shadow: 0 3px 24px #0c0d1080;
   text-wrap: balance;
 }
 .hero em { color: #ffdfae; font-style: normal }
+.kicker {
+  margin: 0 0 1.1svh;
+  font-size: clamp(0.95rem, 1.35vw, 1.2rem);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  color: #f5ece0;
+  text-shadow: 0 1px 12px #0c0d10b0;
+}
 .actions {
   justify-content: center;
   gap: 12px;
-  margin-top: 1.6svh;
+  margin-top: 1.5svh;
   pointer-events: auto;
 }
 .actions > * {
   justify-content: center;
   gap: 10px;
   white-space: pre;
-  min-height: clamp(42px, 5.4svh, 52px);
+  min-height: clamp(42px, 5.2svh, 50px);
   border-radius: 32px;
   padding-inline: 22px;
   font-size: 15px;
@@ -311,7 +219,7 @@
 }
 .actions a { background: #ffefd2; color: #143b30 }
 .actions button {
-  background: #102c28bd;
+  background: #102c28a8;
   border: 1px solid #ffffff80;
   backdrop-filter: blur(10px);
 }
@@ -330,19 +238,26 @@
 .scroll {
   left: 50%;
   translate: -50%;
-  bottom: 1%;
+  bottom: 0.5%;
+  padding-inline: 14px;
+  white-space: nowrap;
   text-shadow: 0 1px 4px black;
+  animation: nudge 2.4s ease-in-out infinite;
 }
-.skip { top: 2.4%; right: 3% }
+@keyframes nudge {
+  50% { transform: translateY(3px) }
+}
+.skip { top: 2.4%; right: 3%; text-shadow: 0 1px 4px #0008 }
 
-/* Captions stay in the sky band — never over the laptop */
+/* Captions stay in the band above the desk — never over the laptop */
 .caption {
   top: clamp(10px, 1.8vh, 22px);
   max-height: 18svh;
   padding: 1.2svh 1.5rem 1.6svh;
   border-radius: 18px;
-  background: linear-gradient(#0d1a20e8, #0d1a20a8 70%, transparent);
+  background: linear-gradient(#0d1a20e0, #0d1a20a0 70%, transparent);
 }
+.caption small span { opacity: 0.7 }
 .caption small {
   display: block;
   margin-bottom: 0.45svh;
@@ -353,7 +268,7 @@
 .caption h2 {
   margin: 0 auto;
   max-width: 34ch;
-  font: 400 clamp(1.05rem, 2.2vw, 1.85rem) / 1.18 var(--type);
+  font: 400 clamp(1.05rem, 2.1vw, 1.75rem) / 1.18 var(--type);
   letter-spacing: -0.03em;
   text-wrap: balance;
 }
@@ -362,15 +277,12 @@
   background: linear-gradient(#fff6e9f2, #fff6e9cc 65%, transparent);
   color: #133e33;
 }
-.stage[data-light="true"] .caption h2 { text-shadow: none }
+.stage[data-light="true"] .skip { text-shadow: none }
 
 .workspace {
   position: absolute;
-  top: 48%;
   left: 50%;
-  width: min(78vw, 74svh);
-  aspect-ratio: 128 / 82;
-  border-radius: 14px;
+  border-radius: 12px;
   box-shadow:
     0 0 0 4px #f2f8f82e,
     0 22px 70px #010c16b0,
@@ -379,48 +291,48 @@
   background: #fff;
   z-index: 4;
 }
+.workspace img { animation: fade 0.3s ease-out }
 .viewport { position: absolute; inset: 0 }
 
 .pointer {
   position: absolute;
-  width: 28px;
-  height: 28px;
-  translate: -20% -8%;
+  width: 22px;
+  height: 22px;
   z-index: 5;
   pointer-events: none;
-  filter: drop-shadow(0 1px 1px #0006);
 }
 .pointer svg {
   display: block;
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
+  margin: -2px 0 0 -5px;
+  transform-origin: 5px 2px;
+  filter: drop-shadow(0 1px 1.5px rgb(0 0 0 / 0.4));
 }
 .pointer i {
   position: absolute;
-  left: 2px;
-  top: 2px;
-  width: 14px;
-  height: 14px;
+  left: 0;
+  top: 0;
+  width: 26px;
+  height: 26px;
   border-radius: 50%;
-  border: 1.5px solid #1118;
-  background: #1112;
-  transform: scale(0.4);
+  border: 2px solid #1b6cff;
+  background: rgb(27 108 255 / 0.12);
   opacity: 0;
-  pointer-events: none;
 }
 
 .transport {
   position: absolute;
-  width: min(560px, 90%);
-  bottom: 2%;
+  width: min(480px, 90%);
+  bottom: max(10px, 1.4%);
   left: 50%;
   translate: -50%;
-  gap: 12px;
-  padding: 2px 8px;
+  gap: 8px;
+  padding: 0 6px;
   border-radius: 40px;
-  background: #0c211fdb;
+  background: #0c211fd0;
   color: white;
-  border: 1px solid #fff4;
+  border: 1px solid #fff3;
   backdrop-filter: blur(12px);
   z-index: 7;
 }
@@ -430,7 +342,7 @@
   place-items: center;
   min-width: 44px;
   min-height: 44px;
-  font-size: 20px;
+  font-size: 18px;
   border-radius: 35px;
 }
 .transport .play,
@@ -458,27 +370,17 @@
 }
 .caption { animation: fade 0.28s ease-out }
 
-@media (max-aspect-ratio: 6 / 5) {
-  .room { background-size: 144% 100% }
-  .phone { left: 90% }
-}
-
 @media (max-width: 739px) {
   .header { font-size: 13px; padding: 14px 5% }
   .header nav { gap: 12px }
   .header nav a:last-child { padding: 6px 12px }
   .logo { font-size: 21px; gap: 4px }
   .logo img { width: 25px; height: 25px }
-  .hero { top: 12% }
+  .hero { top: 11% }
   .hero h1 { font-size: clamp(1.7rem, 8vw, 2.4rem) }
+  .kicker { font-size: 0.95rem; margin-bottom: 0.8svh }
   .actions { gap: 8px }
   .actions > * { padding-inline: 14px; font-size: 13px }
-  .room {
-    background-size: 150% 83%;
-    background-position: 50% 100%;
-    mask-image: linear-gradient(transparent 14%, black 28%);
-  }
-  .shade { background: linear-gradient(#101e26, #101e2699 40%, transparent 70%, #110f0c85) }
   .caption {
     top: 8%;
     max-height: none;
@@ -490,28 +392,31 @@
     background: linear-gradient(#fff0da 70%, transparent);
   }
   .skip { top: 1%; right: 4% }
+  .stage[data-light="true"] .skip { color: #fffaf0; text-shadow: 0 1px 4px #0009 }
   .transport { gap: 4px }
-  .workspace {
-    width: 92%;
-    top: 50%;
-    aspect-ratio: 1.25;
-  }
   .viewport {
     width: 125%;
     height: 100%;
     left: -12.5%;
   }
-  .phone {
-    left: 78%;
-    top: 72%;
-    width: min(150px, 38vw);
-  }
-  .nori { filter: drop-shadow(0 3px 2px #1005) }
+}
+
+/*
+ * Portrait screens see far more height than the 16:9 room has. These versions of the rooms extend the window upward
+ * (560 px of sky added above the glass, desk unchanged), so the wall above the laptop is window, not a blank band.
+ */
+@media (max-aspect-ratio: 4 / 5) {
+  .room { inset: -560px 0 0 }
+  .evening { background-image: url("/film/evening-tall.webp") }
+  .night { background-image: url("/film/midnight-tall.webp") }
+  .day { background-image: url("/film/sunrise-tall.webp") }
 }
 
 @media (prefers-reduced-motion: reduce), (max-height: 480px) {
   .reel { height: auto }
   .stage { position: relative }
   .nori > div,
-  .caption { animation: none }
+  .caption,
+  .scroll,
+  .workspace img { animation: none }
 }

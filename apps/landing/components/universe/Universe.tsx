@@ -27,7 +27,7 @@ function Brand() {
       <path fill="#fffdf8" d="M5 23Q13 5 20 5t15 18q3 9-9 9v-7H14v7Q2 32 5 23" />
       <circle cx="14" cy="18" r="1.6"/><circle cx="26" cy="18" r="1.6"/>
       <path d="M18 19q2 3 4 0" stroke="currentColor" fill="none" strokeWidth="1.4"/>
-    </svg>norinote
+    </svg>nori
   </Link>;
 }
 
@@ -136,7 +136,7 @@ function JobRecording() {
       }}>
       <div>
         <header>
-          <h2 id="tour-heading">A job search in Norinote · Sample data</h2>
+          <h2 id="tour-heading">A job search in Nori · Sample data</h2>
           <button aria-label="Close recording" onClick={() => dialog.current?.close()}>×</button>
         </header>
         <video width={1280} height={820} ref={video} src="/tour/job-search.mp4" controls playsInline muted preload="none" aria-describedby="tour-summary"/>
@@ -161,7 +161,7 @@ function Hero({ onExplore }: { onExplore: (index: number) => void }) {
     select(i === selected ? null : i);
     setPet(false);
   }
-  return <section id="hero" className={s.hero} aria-label="Meet Norinote">
+  return <section id="hero" className={s.hero} aria-label="Meet Nori">
     <header className={s.header} onKeyDown={e => { if (e.key === "Escape") setMenu(false); }}>
       <Brand />
       <nav id="home-links" className={menu ? s.open : undefined} aria-label="Main">
@@ -360,6 +360,6 @@ export function Universe({ jobs, workspace, story }: Props) {
         <Nori pose="celebrate"/>
       </section>
     </main>
-    <footer className={s.footer}><Brand/><a href="#demo">Demo</a><a href="#faq">FAQ</a><Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link><span>© Norinote</span></footer>
+    <footer className={s.footer}><Brand/><a href="#demo">Demo</a><a href="#faq">FAQ</a><Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link><span>© Nori</span></footer>
   </div>;
 }

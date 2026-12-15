@@ -401,10 +401,10 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Brand header + collapse button */}
       <div className={`flex h-11 items-center ${isCompact ? "justify-center" : "justify-between px-1.5"}`}>
         {!isCompact && (
-          <Link href="/overview" className="flex items-center gap-2 no-underline" aria-label="Norinote Home">
+          <Link href="/overview" className="flex items-center gap-2 no-underline" aria-label="Nori Home">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/icon-32.png" alt="" width={22} height={22} className="size-[22px] rounded-[6px]" />
-            <span className="text-[14px] font-semibold tracking-[-0.02em] text-ink">Norinote</span>
+            <span className="text-[14px] font-semibold tracking-[-0.02em] text-ink">Nori</span>
             <span className="rounded-[4px] border border-line bg-surface px-1.5 py-0.5 font-mono text-[12px] font-medium text-ink-2">
               BETA
             </span>
@@ -542,7 +542,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               <Link href="/overview" className="flex items-center gap-2 no-underline">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src="/icon-32.png" alt="" width={20} height={20} className="size-5 rounded-[5px]" />
-                <span className="text-[14px] font-semibold tracking-[-0.02em] text-ink">Norinote</span>
+                <span className="text-[14px] font-semibold tracking-[-0.02em] text-ink">Nori</span>
               </Link>
             </div>
             <Link

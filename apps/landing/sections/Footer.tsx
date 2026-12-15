@@ -23,7 +23,7 @@ export function Footer() {
         <Link href="/" className="flex items-center gap-2.5 text-ink no-underline">
           {/* eslint-disable-next-line @next/next/no-img-element -- a 32 px static icon */}
           <img src="/icon-32.png" alt="" width={32} height={32} className="size-8" />
-          <span className="font-bold">Norinote</span>
+          <span className="font-bold">Nori</span>
         </Link>
         <nav aria-label="Footer" className="grid grid-cols-2 gap-x-8 gap-y-3 text-[0.9375rem] tablet:flex tablet:flex-wrap tablet:gap-7">
           {LINKS.map((l) => (

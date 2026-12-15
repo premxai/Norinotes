@@ -177,7 +177,7 @@ export const jobs = pgTable("jobs", {
   /** Normalised company + title + location, so the same job on two boards is stored once. */
   dedupeKey: text("dedupe_key").notNull(),
   /**
-   * In the US (`isUsPlace` on the location when the job is written). Norinote shows US jobs only, so `freshJobSql` requires
+   * In the US (`isUsPlace` on the location when the job is written). Nori shows US jobs only, so `freshJobSql` requires
    * it. Rows written before this column default to true until their board is read again.
    */
   us: boolean("us").notNull().default(true),
@@ -337,7 +337,7 @@ export const shortlist = pgTable("shortlist", {
 
 /**
  * Jobs a user added themselves by pasting a link. These always show for that user, whatever their age or lane fit: the
- * 7-day limit is for jobs Norinote finds, not ones the user picked.
+ * 7-day limit is for jobs Nori finds, not ones the user picked.
  */
 export const savedJobs = pgTable("saved_jobs", {
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -394,7 +394,7 @@ export const applications = pgTable("applications", {
   confirmedAt: ts("confirmed_at"),
   /**
    * The addresses employer replies may surface at for this application: the one submitted from (the contact email, or
-   * the account email) and the person's Norinote inbox address, each lower-cased with its plus-tag-free variant. Stamped
+   * the account email) and the person's Nori inbox address, each lower-cased with its plus-tag-free variant. Stamped
    * when the application is submitted; the outcome engine maps forwarded employer mail to applications by matching a
    * message's recipient headers against these keys (docs/outcomes.md).
    */

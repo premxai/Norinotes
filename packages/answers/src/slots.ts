@@ -334,7 +334,7 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
       const said = kind && given && typeof given === "object" ? (given as Record<string, unknown>)[kind] : undefined;
       const what = kind ? ATTESTATION_WHAT[kind] : "this statement";
       if (typeof said !== "boolean") {
-        return f.required ? { status: "pending", reason: `The form asks you to agree to ${what}; Norinote only agrees where you said so` } : { status: "skip", reason: "optional attestation" };
+        return f.required ? { status: "pending", reason: `The form asks you to agree to ${what}; Nori only agrees where you said so` } : { status: "skip", reason: "optional attestation" };
       }
       if (said) return ready(f.options.length ? (f.options.find((o) => isYes(o) || /agree|consent|accept|acknowledge|certify|\bconfirm\b/i.test(o)) ?? null) : "Yes", what);
       const no = f.options.find((o) => isNo(o) || /do not|don'?t|decline|disagree/i.test(o));

@@ -6,7 +6,7 @@ import { assertPublicUrl, type HostLookup } from "./ssrf.js";
 import { ensureCompany, upsertJobs } from "./store.js";
 import type { HttpOptions } from "./types.js";
 
-/** The link is not a posting on a job system Norinote can read (unknown host, or a company board rather than one job). */
+/** The link is not a posting on a job system Nori can read (unknown host, or a company board rather than one job). */
 export class UnsupportedJobUrlError extends Error {
   constructor(message: string) {
     super(message);
@@ -59,7 +59,7 @@ export async function addJobByUrl(db: Db, url: string, opts: AddJobOptions = {})
   const match = matchJobUrl(parsed.toString());
   if (!match) {
     throw new UnsupportedJobUrlError(
-      `${parsed.hostname} is not a job system Norinote can read yet. Supported: ${SUPPORTED_ATS_TYPES.join(", ")}.`,
+      `${parsed.hostname} is not a job system Nori can read yet. Supported: ${SUPPORTED_ATS_TYPES.join(", ")}.`,
     );
   }
   if (!match.externalId) {

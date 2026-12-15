@@ -1,5 +1,5 @@
 /**
- * The engine scope (ENGINE_ATS, e.g. "greenhouse"): the job systems Norinote runs end to end, from collection to the
+ * The engine scope (ENGINE_ATS, e.g. "greenhouse"): the job systems Nori runs end to end, from collection to the
  * submitted form. While a scope is set, every fresh job of those systems is read and embedded (not only the ones whose
  * title fits someone's role), a person is matched against all of them in their places (ranked by how close the job is to
  * their career graph, then scored on evidence), and the lists show only those jobs. A Greenhouse job whose posting lives

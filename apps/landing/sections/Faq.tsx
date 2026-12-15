@@ -12,7 +12,7 @@ const FAQ = [
   },
   {
     q: "Which job sites does it work with?",
-    a: "It applies on Greenhouse, Lever and Ashby today. Workday needs an account with each employer, which Norinote never creates, so those jobs come to you. More systems are on the way.",
+    a: "It applies on Greenhouse, Lever and Ashby today. Workday needs an account with each employer, which Nori never creates, so those jobs come to you. More systems are on the way.",
   },
   {
     q: "What happens with captchas and account walls?",

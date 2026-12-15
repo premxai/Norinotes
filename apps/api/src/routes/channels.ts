@@ -61,7 +61,7 @@ export function channelRoutes(ctx: Ctx): Hono<AppEnv> {
     const chatId = await unlinkUser(db, c.get("user").id);
     if (chatId && runtime) {
       // Best effort: tell the chat it is no longer connected.
-      await runtime.queue.run(chatId, () => runtime.client.sendMessage({ chat_id: chatId, text: "Disconnected from Norinote. Connect again any time from Settings." }))
+      await runtime.queue.run(chatId, () => runtime.client.sendMessage({ chat_id: chatId, text: "Disconnected from Nori. Connect again any time from Settings." }))
         .catch((err) => ctx.log(`[telegram] goodbye message failed: ${err instanceof Error ? err.message : String(err)}`));
     }
     return c.json({ ok: true, linked: false });

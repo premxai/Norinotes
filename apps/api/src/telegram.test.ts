@@ -48,7 +48,7 @@ describe("webhook", () => {
     fake.clear();
     await hook(textUpdate(9999, "hello"));
     expect(fake.sent()).toHaveLength(1);
-    expect(fake.lastSent()!.text).toMatch(/not connected to Norinote/);
+    expect(fake.lastSent()!.text).toMatch(/not connected to Nori/);
   });
 });
 

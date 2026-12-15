@@ -19,13 +19,13 @@ describe("Resend forwarder", () => {
 
   it("sends from the verified sender, with the employer as Reply-To and threading headers", async () => {
     const calls: Array<{ url: string; init: RequestInit }> = [];
-    const fwd = createResendForwarder({ apiKey: "re_test", from: "Norinote <hello@example.test>", fetch: (async (url: string, init: RequestInit) => { calls.push({ url, init }); return new Response("{}", { status: 200 }); }) as unknown as typeof fetch });
+    const fwd = createResendForwarder({ apiKey: "re_test", from: "Nori <hello@example.test>", fetch: (async (url: string, init: RequestInit) => { calls.push({ url, init }); return new Response("{}", { status: 200 }); }) as unknown as typeof fetch });
     await fwd.send(mail);
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe("https://api.resend.com/emails");
     expect((calls[0]!.init.headers as Record<string, string>).Authorization).toBe("Bearer re_test");
     expect(JSON.parse(String(calls[0]!.init.body))).toEqual({
-      from: "Norinote inbox <hello@example.test>", to: ["ada@example.com"], reply_to: "recruiter@acme.example", subject: "Fwd: Next steps", text: "Hello",
+      from: "Nori inbox <hello@example.test>", to: ["ada@example.com"], reply_to: "recruiter@acme.example", subject: "Fwd: Next steps", text: "Hello",
       headers: { "In-Reply-To": "<m1@acme.example>", References: "<m1@acme.example>" },
     });
   });

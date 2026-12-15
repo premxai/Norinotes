@@ -27,7 +27,7 @@ kill_timeout = "60s"
   ALLOW_REAL_SUBMIT = "true"
   INBOUND_EMAIL_DOMAIN = "in.norinote.xyz"
   # Sender for forwarded inbox mail (Resend, domain verified); RESEND_API_KEY is a secret.
-  MAIL_FROM = "Norinote <hello@norinote.xyz>"
+  MAIL_FROM = "Nori <hello@norinote.xyz>"
   BROWSER_POOL_SIZE = "2"
   # First full pass over the seed boards: 200 new boards a run (default 50) now the database is on Small compute.
   VALIDATE_PER_RUN = "200"

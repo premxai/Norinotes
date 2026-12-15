@@ -17,7 +17,7 @@ kill_timeout = "30s"
   # The app is one site now: apps/landing serves the landing page, sign-in, onboarding and the dashboard.
   WEB_URL = "https://norinote.xyz"
   API_URL = "https://api.norinote.xyz"
-  MAIL_FROM = "Norinote <hello@norinote.xyz>"
+  MAIL_FROM = "Nori <hello@norinote.xyz>"
   INBOUND_EMAIL_DOMAIN = "in.norinote.xyz"
   LANDING_URL = "https://norinote.xyz"
   # "Apply for me" batches send through Greenhouse, Lever, and Ashby; empty = every job system.

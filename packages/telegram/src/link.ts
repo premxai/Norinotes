@@ -73,7 +73,7 @@ export async function unlinkChat(db: Db, chatId: string): Promise<boolean> {
 
 /**
  * Stops outbound delivery for a Telegram chat (e.g. user tapped /stop or deleted/blocked the bot in Telegram)
- * while remembering which Norinote account owned `chatId` so tapping /start again reconnects automatically.
+ * while remembering which Nori account owned `chatId` so tapping /start again reconnects automatically.
  */
 export async function pauseChat(db: Db, chatId: string, now: Date = new Date()): Promise<boolean> {
   const active = await channelForChat(db, chatId);

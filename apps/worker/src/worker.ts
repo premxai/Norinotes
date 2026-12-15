@@ -81,7 +81,7 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
   const apply: ApplyDeps = {
     pool,
     preparer: opts.preparer ?? createPreparer(db, { artifactsDir: config.artifactsDir, pool, renderLoop: renderLoopDeps(db, config, now) }),
-    // A code reaches the waiting run from the person's private Nori inbox (or typed in Norinote). A link, or no code in time, parks the application.
+    // A code reaches the waiting run from the person's private Nori inbox (or typed in Nori). A link, or no code in time, parks the application.
     verification: (args) => awaitVerification({ ...args, db }),
     codeTimeoutMs: config.codeWaitMs,
     // "Watch Nori apply": the latest picture of the employer's page, for the owner's dashboard (GET /api/applications/:id/live).

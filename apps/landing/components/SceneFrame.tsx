@@ -66,10 +66,10 @@ export function SceneFrame({ scene, seat, aside, layout = "centred", children }:
       <div className="flex min-h-svh flex-col">
         <header className="flex h-14 flex-none items-center justify-between px-[var(--page-x)] tablet:h-[72px] laptop:px-12">
           {/* No prefetch: the home page's payload carries the hero's image preloads, which this page doesn't need. */}
-          <Link href="/" prefetch={false} className="flex min-h-11 items-center gap-2 no-underline" aria-label="Norinote, home">
+          <Link href="/" prefetch={false} className="flex min-h-11 items-center gap-2 no-underline" aria-label="Nori, home">
             {/* eslint-disable-next-line @next/next/no-img-element -- a 32 px static icon; next/image adds nothing here */}
             <img src="/icon-32.png" alt="" width={28} height={28} className="size-7" />
-            <span className="text-[1.0625rem] font-bold text-ink">Norinote</span>
+            <span className="text-[1.0625rem] font-bold text-ink">Nori</span>
           </Link>
           {aside}
         </header>

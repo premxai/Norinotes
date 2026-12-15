@@ -3,7 +3,7 @@ import { AutopilotFilm } from "@/components/film/AutopilotFilm";
 import { FilmEnd } from "@/components/film/FilmEnd";
 
 export const metadata: Metadata = {
-  title: { absolute: "Norinote — Close your laptop. Nori keeps applying." },
+  title: { absolute: "Nori — Close your laptop. Nori keeps applying." },
   description:
     "Set your preferences once, close your laptop, and Nori finds jobs, tailors your resume, and applies while you sleep.",
 };

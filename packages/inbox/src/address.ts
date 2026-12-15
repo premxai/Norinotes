@@ -74,7 +74,7 @@ export async function getInboxAddress(db: Db, userId: string): Promise<string | 
 export const DEFAULT_RETENTION_DAYS = 90;
 
 export type InboxSettings = {
-  /** Put the user's private Norinote inbox address on applications (default true: zero Gmail access required). */
+  /** Put the user's private Nori inbox address on applications (default true: zero Gmail access required). */
   useInboxEmail: boolean;
   /** Forward employer replies (never spam or verification codes) to this address. Defaults to the user's personal email. */
   forwardTo: string | null;
@@ -95,7 +95,7 @@ function validPersonalEmail(raw: unknown, inboundDomain?: string): string | null
 }
 
 /**
- * The user's inbox settings. By default (`useInboxEmail: true`), applications carry the user's private Norinote inbox
+ * The user's inbox settings. By default (`useInboxEmail: true`), applications carry the user's private Nori inbox
  * address so verification codes and recruiter replies arrive with zero Gmail access, and employer replies are forwarded
  * automatically to `defaults.defaultForwardTo` (their personal email) unless they turned forwarding off.
  */
@@ -137,7 +137,7 @@ export async function updateInboxSettings(db: Db, userId: string, patch: Partial
   if (patch.forwardTo !== undefined) {
     const to = patch.forwardTo?.trim().toLowerCase() || null;
     if (to && !EMAIL.test(to)) throw new Error("Forwarding address is not a valid email address");
-    if (to && opts.inboundDomain && to.endsWith(`@${opts.inboundDomain.toLowerCase()}`)) throw new Error("Forwarding address cannot be a Norinote inbox address");
+    if (to && opts.inboundDomain && to.endsWith(`@${opts.inboundDomain.toLowerCase()}`)) throw new Error("Forwarding address cannot be a Nori inbox address");
     next.forwardTo = to;
   }
   if (patch.forwardEnabled !== undefined) next.forwardEnabled = patch.forwardEnabled;

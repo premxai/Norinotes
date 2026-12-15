@@ -27,15 +27,15 @@ export default function GlobalError() {
   return (
     <html lang="en">
       <head>
-        <title>Norinote</title>
+        <title>Nori</title>
         <meta name="robots" content="noindex" />
         <style>{CSS}</style>
       </head>
       <body>
         <main>
           <div className="box">
-            <p className="name">Norinote</p>
-            <h1>Norinote couldn&rsquo;t load</h1>
+            <p className="name">Nori</p>
+            <h1>Nori couldn&rsquo;t load</h1>
             <p className="lead">Check your connection, then try again.</p>
             <button
               type="button"

@@ -42,7 +42,7 @@ async function statuses() {
     const res = await fetch(`${BASE}/${n}`);
     const html = await res.text();
     check(where, "200", res.status === 200, res.status);
-    check(where, "title", html.includes(`<title>${parsed.docs[n].title} · Norinote</title>`), html.match(/<title>[^<]*/)?.[0]);
+    check(where, "title", html.includes(`<title>${parsed.docs[n].title} · Nori</title>`), html.match(/<title>[^<]*/)?.[0]);
     check(where, "canonical", new RegExp(`<link rel="canonical" href="[^"]*/${n}"`).test(html), html.match(/<link rel="canonical"[^>]*>/)?.[0]);
     check(where, "indexable (no robots noindex)", !/<meta name="robots"[^>]*noindex/.test(html), html.match(/<meta name="robots"[^>]*>/)?.[0]);
     check(where, "a description", /<meta name="description" content="[^"]{40,}"/.test(html), html.match(/<meta name="description"[^>]*>/)?.[0]);
@@ -257,7 +257,7 @@ async function keyboard(browser) {
     }));
   }
   const seen = stops.filter(Boolean);
-  const order = ["Skip to content", "Norinote, home", "How it works", "Pricing", "FAQ", "Sign in", "Get started", "Who we are", "What we collect and why"];
+  const order = ["Skip to content", "Nori, home", "How it works", "Pricing", "FAQ", "Sign in", "Get started", "Who we are", "What we collect and why"];
   let last = -1;
   const inOrder = order.every((nm) => {
     const j = seen.findIndex((s, k) => k > last && s.name.startsWith(nm));

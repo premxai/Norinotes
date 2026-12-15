@@ -1,5 +1,5 @@
 /**
- * The owned-inbox MailSource provider (docs/outcomes.md): employer replies forwarded to the person's Norinote address,
+ * The owned-inbox MailSource provider (docs/outcomes.md): employer replies forwarded to the person's Nori address,
  * mapped to applications by headers. The provider yields; `syncMailSignals` writes, with the seam's own idempotency.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";

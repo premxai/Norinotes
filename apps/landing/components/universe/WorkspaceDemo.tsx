@@ -50,7 +50,7 @@ export function WorkspaceDemo() {
       <div className={s.layout}>
       <div className={s.sidebar}>
       <h2 id="demo-title">Your search, in one place.</h2>
-      <p className={s.intro}>Explore the real Norinote dashboard with Elena’s sample data.</p>
+      <p className={s.intro}>Explore the real Nori dashboard with Elena’s sample data.</p>
       <div ref={tabs} className={s.tabs} role="tablist" aria-label="Dashboard tour">
         {views.map(({ id, label, Icon }, i) => (
           <button key={id} id={`demo-tab-${id}`} role="tab" type="button"

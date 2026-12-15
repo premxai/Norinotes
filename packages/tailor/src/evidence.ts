@@ -108,11 +108,27 @@ export function wordShare(words: readonly string[], text: string): { share: numb
 
 /** All the text of a career point that evidence may come from. */
 export function pointCorpus(p: CareerPoint): string {
-  return [
+  const parts = [
     p.title, p.org ?? "", p.text, p.skills.join(", "), p.sourceQuote ?? "",
+    p.startDate ?? "", p.endDate ?? "",
     ...Object.entries(p.metrics ?? {}).map(([k, v]) => `${k} ${typeof v === "object" ? JSON.stringify(v) : String(v)}`),
     ...Object.entries(p.scope ?? {}).map(([k, v]) => `${k} ${typeof v === "object" ? JSON.stringify(v) : String(v)}`),
-  ].filter(Boolean).join("\n");
+  ];
+  // Whole-year tenure so summaries can say "5 years" when the role dates support it.
+  // Floor/round/ceil cover boundary drift between "now" in tests vs production.
+  if (p.kind === "role" && p.startDate) {
+    const start = Date.parse(p.startDate.length === 4 ? `${p.startDate}-01-01` : p.startDate);
+    const end = p.endDate
+      ? Date.parse(p.endDate.length === 4 ? `${p.endDate}-12-31` : p.endDate)
+      : Date.now();
+    if (Number.isFinite(start) && Number.isFinite(end) && end >= start) {
+      const exact = (end - start) / (365.25 * 86_400_000);
+      for (const years of new Set([Math.floor(exact), Math.round(exact), Math.ceil(exact)])) {
+        if (years > 0) parts.push(`${years} years`);
+      }
+    }
+  }
+  return parts.filter(Boolean).join("\n");
 }
 
 /** Requirements of a job: must-haves, nice-to-haves, then listed skills no requirement already names; fit-map rows otherwise. */

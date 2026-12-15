@@ -8,7 +8,7 @@ export type VerificationResult =
   | { type: "code"; code: string; messageId: string; receivedAt: Date; from: string; source: CodeSource }
   | { type: "link"; link: string; messageId: string; receivedAt: Date; from: string; source: CodeSource };
 
-/** Where the mail came from: the person's connected Gmail, a code they typed in Norinote, or mail sent to their address. */
+/** Where the mail came from: the person's connected Gmail, a code they typed in Nori, or mail sent to their address. */
 export type CodeSource = "gmail" | "typed" | "email";
 const sourceOf = (externalId: string | null): CodeSource =>
   externalId?.startsWith("gmail:") ? "gmail" : externalId?.startsWith("typed:") ? "typed" : "email";

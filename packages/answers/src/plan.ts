@@ -100,7 +100,7 @@ function skillAsked(label: string): string | null {
 export function pickProblem(f: SlotField, evidence: string | null | undefined, facts: string): string | null {
   const norm = (x: string) => x.toLowerCase().replace(/[^\p{L}\p{N}+#.]+/gu, " ").trim();
   const quote = norm(evidence ?? "");
-  if (quote.length < 8 || !norm(facts).includes(quote)) return "Norinote could not point to a fact that answers this";
+  if (quote.length < 8 || !norm(facts).includes(quote)) return "Nori could not point to a fact that answers this";
   const skill = skillAsked(f.label);
   if (skill && !norm(facts).includes(norm(skill))) return `Your profile does not mention ${skill}`;
   return null;
@@ -343,7 +343,7 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
       else set(f, slot, { status: v.status, reason: v.reason });
       continue;
     }
-    if (f.type === "file") { unresolved(f, slot, "The form asks for a file Norinote does not have"); continue; }
+    if (f.type === "file") { unresolved(f, slot, "The form asks for a file Nori does not have"); continue; }
     if (NEVER_DRAFT.test(f.label.toLowerCase())) { unresolved(f, slot, "Only you can answer this"); continue; }
     custom.push(f);
   }
@@ -432,10 +432,10 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
         } else {
           learned[normalizeQuestion(f.label)] = "custom";
         }
-        if (r.decision !== "answer") { unresolved(f, slot, "Norinote is not sure how you would answer this"); continue; }
+        if (r.decision !== "answer") { unresolved(f, slot, "Nori is not sure how you would answer this"); continue; }
         if (isChoice(f) && f.options.length) {
           const picked = r.options.map((o) => matchOption(o, f.options)).filter((o): o is string => o !== null);
-          if (!picked.length || (!isMulti(f) && picked.length > 1)) { unresolved(f, slot, "No offered option fits what Norinote knows"); continue; }
+          if (!picked.length || (!isMulti(f) && picked.length > 1)) { unresolved(f, slot, "No offered option fits what Nori knows"); continue; }
           // A choice is the model's word alone: only a fact it quotes, and the skill the question names, can carry it.
           const why = pickProblem(f, r.evidence, facts);
           if (why) { unresolved(f, slot, why); continue; }

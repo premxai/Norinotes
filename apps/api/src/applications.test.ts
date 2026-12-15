@@ -237,7 +237,7 @@ describe("applications", () => {
     const { job } = await seedJob(api.db, { company: "Late Code Co" });
     const app = await seedApplication(api.db, userId, job.id, {
       status: "needs_user", approvedAt: new Date(), preparedAt: new Date(), resumeId: null, attempts: 1,
-      receipt: { submitClicked: true, awaitingCode: false, codeMissing: true }, error: "The employer emailed you a verification code and none reached Norinote in time.",
+      receipt: { submitClicked: true, awaitingCode: false, codeMissing: true }, error: "The employer emailed you a verification code and none reached Nori in time.",
     });
     const res = await api.call("POST", `/api/applications/${app.id}/retry`, { cookie });
     expect(res.status).toBe(200);

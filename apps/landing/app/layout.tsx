@@ -7,19 +7,20 @@ import { GeistMono } from "./fonts";
 import "./globals.css";
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3400";
-const TITLE = "Norinote: a few jobs you're likely to get, every morning";
-const DESCRIPTION = "Nori finds jobs you're likely to get, tailors your resume and applies when you say so, in about 20 seconds each.";
+const TITLE = "Nori: Close your laptop. Nori keeps applying.";
+const DESCRIPTION =
+  "Set your preferences once, close your laptop, and Nori finds jobs, tailors your resume, and applies within the limits you set.";
 
 const THEME_SCRIPT = `try{var t=localStorage.getItem("norinote-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-app-theme",t)}catch(e){}`;
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE),
-  title: { default: TITLE, template: "%s · Norinote" },
+  title: { default: TITLE, template: "%s · Nori" },
   description: DESCRIPTION,
-  applicationName: "Norinote",
+  applicationName: "Nori",
   // The same file the nav's logo uses, so the browser fetches it once (app/icon.png would add a second, hashed URL).
   icons: { icon: { url: "/icon-32.png", sizes: "32x32", type: "image/png" } },
-  openGraph: { type: "website", siteName: "Norinote", title: TITLE, description: DESCRIPTION },
+  openGraph: { type: "website", siteName: "Nori", title: TITLE, description: DESCRIPTION },
   twitter: { card: "summary_large_image", title: TITLE, description: DESCRIPTION },
 };
 

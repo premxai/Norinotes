@@ -31,7 +31,7 @@ export function VerifyEmail() {
         void noriReact({ row: "deflated" }).then(() => noriReact({ row: "comfort" }));
       } else {
         setAnswer({ kind: "failed", error: r.error });
-        void noriReact({ event: "auth-failed", say: r.status === 0 ? "I can't reach Norinote." : "Something went wrong." });
+        void noriReact({ event: "auth-failed", say: r.status === 0 ? "I can't connect right now." : "Something went wrong." });
       }
     });
     return () => {

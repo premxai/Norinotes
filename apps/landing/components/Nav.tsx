@@ -40,10 +40,10 @@ export function Nav({ onHome = true }: { onHome?: boolean }) {
     >
       <div className="wrap flex h-full items-center justify-between gap-4">
         {/* No prefetch: on the home page it would fetch the page it's already on (9 KB of the first screen). */}
-        <Link href="/" prefetch={false} className="flex items-center gap-2.5 text-ink no-underline" aria-label="Norinote, home">
+        <Link href="/" prefetch={false} className="flex items-center gap-2.5 text-ink no-underline" aria-label="Nori, home">
           {/* eslint-disable-next-line @next/next/no-img-element -- a 32 px static icon; next/image adds nothing here */}
           <img src="/icon-32.png" alt="" width={32} height={32} className="size-8" />
-          <span className="text-[1.125rem] font-bold tracking-[-0.01em]">Norinote</span>
+          <span className="text-[1.125rem] font-bold tracking-[-0.01em]">Nori</span>
         </Link>
 
         <nav aria-label="Main" className="hidden items-center gap-7 laptop:flex">
@@ -83,7 +83,7 @@ export function Nav({ onHome = true }: { onHome?: boolean }) {
       <dialog ref={menu} className="sheet h-svh max-h-svh" aria-label="Menu" onClick={(e) => e.target === menu.current && close()}>
         <div className="flex h-full flex-col gap-8 bg-bg px-4 pt-4 pb-8">
           <div className="flex items-center justify-between">
-            <span className="text-[1.125rem] font-bold">Norinote</span>
+            <span className="text-[1.125rem] font-bold">Nori</span>
             <button type="button" onClick={close} aria-label="Close menu" className="grid size-11 place-items-center rounded-input border-[1.5px] border-ink text-[1.25rem] leading-none">
               <span aria-hidden="true">×</span>
             </button>

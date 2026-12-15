@@ -446,7 +446,7 @@ export function Inbox() {
       ) : !list.data ? (
         list.error && list.status !== 401 ? (
           <div className="flex flex-col items-start gap-2 rounded-[10px] border border-line bg-surface p-6">
-            <p className="text-[16px] font-semibold text-ink">Couldn&rsquo;t reach Norinote</p>
+            <p className="text-[16px] font-semibold text-ink">Couldn&rsquo;t reach Nori</p>
             <p className="text-[13px] text-ink-2">Check your connection; this page tries again by itself.</p>
             <button type="button" onClick={() => void list.refresh()} className="mt-2 inline-flex h-8 items-center rounded-[7px] border border-line bg-surface px-3 text-[13px] font-medium text-ink hover:bg-tint">
               Try again

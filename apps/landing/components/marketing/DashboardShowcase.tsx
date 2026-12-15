@@ -51,7 +51,7 @@ export function DashboardShowcase() {
       <p className={s.intro}>Pick a job to see why it fits, compare resume edits, and review the application.</p>
       <div className={s.dashboard}>
         <div className={s.bar}>
-          <strong>Norinote</strong>
+          <strong>Nori</strong>
           <span>Sample workspace</span>
           <span className={s.avatar}>AP</span>
         </div>

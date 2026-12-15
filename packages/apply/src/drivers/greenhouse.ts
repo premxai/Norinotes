@@ -10,7 +10,7 @@ export const GREENHOUSE_FORM_SELECTORS = ["form#application-form", "#application
 /**
  * The hosted posting page, which carries the form: `job-boards.greenhouse.io/{company}/jobs/{id}` for both the old
  * boards.greenhouse.io and the new job-boards host (EU kept). An `/embed/job_app?for=&token=` link maps to the same page:
- * /embed/ is disallowed by robots.txt, so Norinote never opens it.
+ * /embed/ is disallowed by robots.txt, so Nori never opens it.
  */
 export function greenhouseFormUrl(url: string): string | null {
   const u = parseHttpUrl(url);

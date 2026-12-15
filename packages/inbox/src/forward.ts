@@ -8,7 +8,7 @@ import type { InboxMeta } from "./receive.js";
  */
 export type ForwardEnvelope = {
   to: string;
-  /** The user's Norinote address; the sending domain must be set up for outbound mail. */
+  /** The user's Nori address; the sending domain must be set up for outbound mail. */
   from: string;
   replyTo: string;
   subject: string;
@@ -40,7 +40,7 @@ const RESEND_URL = "https://api.resend.com/emails";
 
 /**
  * Sends forwarded mail through Resend. `from` must be on a domain verified in Resend (the inbox subdomain is not), so the
- * message comes from "Norinote inbox" on that domain with the original sender as Reply-To: replying
+ * message comes from "Nori inbox" on that domain with the original sender as Reply-To: replying
  * in the user's mail client answers the employer directly. A failed send throws with the status only.
  */
 export function createResendForwarder(opts: { apiKey: string; from: string; fetch?: typeof fetch; timeoutMs?: number }): Forwarder {
@@ -53,7 +53,7 @@ export function createResendForwarder(opts: { apiKey: string; from: string; fetc
         method: "POST",
         headers: { Authorization: `Bearer ${opts.apiKey}`, "Content-Type": "application/json" },
         body: JSON.stringify({
-          from: `Norinote inbox <${address}>`, to: [mail.to], reply_to: mail.replyTo, subject: mail.subject, text: mail.text,
+          from: `Nori inbox <${address}>`, to: [mail.to], reply_to: mail.replyTo, subject: mail.subject, text: mail.text,
           ...(mail.inReplyTo ? { headers: { "In-Reply-To": mail.inReplyTo, References: mail.inReplyTo } } : {}),
         }),
         signal: AbortSignal.timeout(opts.timeoutMs ?? 10_000),
@@ -76,7 +76,7 @@ export async function forwardMessage(db: Db, messageId: string, forwarder: Forwa
   const meta = (row.meta ?? {}) as InboxMeta;
   if (meta.forwardedAt) return { forwarded: false, reason: "already" };
   if (meta.spam) return { forwarded: false, reason: "spam" };
-  // Codes are for Norinote to type in, never forwarded back out to the user's personal inbox.
+  // Codes are for Nori to type in, never forwarded back out to the user's personal inbox.
   if (row.kind === "verification_code") return { forwarded: false, reason: "code" };
   const from = await getInboxAddress(db, row.userId);
   if (!from) return { forwarded: false, reason: "disabled" };

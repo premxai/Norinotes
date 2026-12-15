@@ -517,6 +517,13 @@ export function enforceFactCheckGate(
     return found;
   };
 
+  const supportFor = (sectionSupport: Support, text: string): Support => {
+    // Achievements nested under a role still belong to their own career point — use that
+    // point (or any point that already contains this wording) so verbatim user lines pass.
+    const owners = points.filter((p) => pointCorpus(p).includes(text));
+    return owners.length ? supportOf(owners.map(pointCorpus)) : sectionSupport;
+  };
+
   const gateBullets = (
     section: "experience" | "projects",
     bullets: ResumeContent["experience"][number]["bullets"],
@@ -525,16 +532,19 @@ export function enforceFactCheckGate(
   ) => {
     const kept: typeof bullets = [];
     for (const b of bullets) {
-      const issues = checkText(section, labelOf(b.text), b.text, support);
+      const bulletSupport = supportFor(support, b.text);
+      const issues = checkText(section, labelOf(b.text), b.text, bulletSupport);
       if (issues.length === 0) {
         kept.push(b);
         continue;
       }
       const fallback = baselineBulletById.get(b.id);
-      const fallbackOk = fallback != null && fallback !== b.text && checkText(section, labelOf(fallback), fallback, support).length === 0;
+      const fallbackSupport = fallback != null ? supportFor(support, fallback) : support;
+      const fallbackOk = fallback != null && fallback !== b.text
+        && checkText(section, labelOf(fallback), fallback, fallbackSupport).length === 0;
       if (fallbackOk) {
         blocked.push({ section, bulletId: b.id, before: b.text, after: fallback, issues });
-        kept.push({ ...b, text: fallback });
+        kept.push({ ...b, text: fallback! });
       } else {
         blocked.push({ section, bulletId: b.id, before: b.text, after: null, issues });
       }

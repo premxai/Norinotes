@@ -26,7 +26,7 @@ describe("job URLs", () => {
     expect(canonicalJobUrl("https://careers.acme.com/jobs/42/apply?utm=1")).toBe("https://careers.acme.com/jobs/42");
   });
 
-  it("parks the systems Norinote does not fill with typed stubs", () => {
+  it("parks the systems Nori does not fill with typed stubs", () => {
     expect(detectDriver("https://acme.wd1.myworkdayjobs.com/External/job/X_1")?.name).toBe("workday");
     expect(detectDriver("https://jobs.smartrecruiters.com/Acme/743999-engineer")?.name).toBe("smartrecruiters");
     expect(detectDriver("https://apply.workable.com/acme/j/ABC123/")?.name).toBe("workable");

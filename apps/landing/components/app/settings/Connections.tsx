@@ -87,7 +87,7 @@ function PrivateInbox({ initial }: { initial: InboxAddressState | string }) {
       ) : (
         <>
           <p className="max-w-[64ch] text-[13px] leading-[1.5] text-ink-2">
-            Norinote never asks for access to your personal Gmail or email account. Instead, you get a dedicated private
+            Nori never asks for access to your personal Gmail or email account. Instead, you get a dedicated private
             address for job applications: verification codes are read automatically so Nori finishes applying, and
             recruiter replies are tracked and forwarded straight to your personal email.
           </p>

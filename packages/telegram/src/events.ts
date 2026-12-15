@@ -44,11 +44,11 @@ export async function needsUserEvents(db: Db, userId: string, since: Date, webUr
   const out: EventMessage[] = [];
   for (const { app, title, company, applyUrl } of await appRows(db, userId, "needs_user", since)) {
     if (app.pendingQuestions.length > 0) continue;
-    const reason = app.error ?? "Norinote needs you to finish this application.";
+    const reason = app.error ?? "Nori needs you to finish this application.";
     const text = [`<b>Needs you</b>: ${esc(clip(title, 90))} at ${esc(clip(company, 60))}`, esc(clip(reason, 400))].join("\n");
     out.push({
       kind: "needs_user", dedupeKey: `needs_user:${app.id}:${app.attempts}:${shortHash(reason)}`, applicationId: app.id,
-      payload: { text, keyboard: { inline_keyboard: [[{ text: "Finish in Norinote", url: appLink(webUrl, app.id) }, { text: "Open the posting", url: applyUrl }]] } },
+      payload: { text, keyboard: { inline_keyboard: [[{ text: "Finish in Nori", url: appLink(webUrl, app.id) }, { text: "Open the posting", url: applyUrl }]] } },
       urgent: !!app.approvedAt,
     });
   }
@@ -76,12 +76,12 @@ export async function finishEvents(db: Db, userId: string, since: Date, webUrl: 
   const ids = rows.map(({ app }) => app.id).sort().join(",");
   return [{
     kind: "needs_user", dedupeKey: `finish:${shortHash(ids)}`, applicationId: n === 1 ? rows[0]!.app.id : null, urgent: rows.some(({ app }) => !!app.approvedAt),
-    payload: { text, keyboard: button("Finish in Norinote", n === 1 ? appLink(webUrl, rows[0]!.app.id) : `${webUrl}/applications?show=in-progress`) },
+    payload: { text, keyboard: button("Finish in Nori", n === 1 ? appLink(webUrl, rows[0]!.app.id) : `${webUrl}/applications?show=in-progress`) },
   }];
 }
 
 /**
- * Applications waiting on the page for the code the employer just emailed the person: type it in Norinote before the
+ * Applications waiting on the page for the code the employer just emailed the person: type it in Nori before the
  * wait runs out. Urgent, once per wait.
  */
 export async function codeNeededEvents(db: Db, userId: string, since: Date, webUrl: string): Promise<EventMessage[]> {
@@ -91,7 +91,7 @@ export async function codeNeededEvents(db: Db, userId: string, since: Date, webU
   return rows.map(({ app, title, company }) => ({
     kind: "needs_user", dedupeKey: `code:${app.id}:${app.attempts}:${app.updatedAt.getTime()}`, applicationId: app.id, urgent: true,
     payload: {
-      text: [`<b>Type your code</b>: ${esc(clip(title, 90))} at ${esc(clip(company, 60))}`, "The employer just emailed you a verification code. Type it in Norinote in the next few minutes and Nori finishes the application."].join("\n"),
+      text: [`<b>Type your code</b>: ${esc(clip(title, 90))} at ${esc(clip(company, 60))}`, "The employer just emailed you a verification code. Type it in Nori in the next few minutes and Nori finishes the application."].join("\n"),
       keyboard: button("Type the code", appLink(webUrl, app.id)),
     },
   }));
@@ -158,7 +158,7 @@ export async function inboxEvents(db: Db, userId: string, since: Date, webUrl: s
     ];
     const snippet = clip(m.body, 220);
     if (snippet) lines.push(`<i>${esc(snippet)}</i>`);
-    out.push({ kind: "inbox", dedupeKey: `inbox:${m.id}`, applicationId: m.applicationId, payload: { text: lines.join("\n"), keyboard: button("Open in Norinote", `${webUrl}/inbox`) }, urgent: false });
+    out.push({ kind: "inbox", dedupeKey: `inbox:${m.id}`, applicationId: m.applicationId, payload: { text: lines.join("\n"), keyboard: button("Open in Nori", `${webUrl}/inbox`) }, urgent: false });
   }
   return out;
 }
@@ -182,6 +182,6 @@ export async function summaryEvent(db: Db, userId: string, dayStart: Date, date:
   ].filter(Boolean);
   return {
     kind: "summary", dedupeKey: `summary:${date}`, applicationId: null, urgent: false,
-    payload: { text: `<b>Today</b>: ${esc(parts.join(", "))}.`, keyboard: button("Open Norinote", `${webUrl}/overview`) },
+    payload: { text: `<b>Today</b>: ${esc(parts.join(", "))}.`, keyboard: button("Open Nori", `${webUrl}/overview`) },
   };
 }

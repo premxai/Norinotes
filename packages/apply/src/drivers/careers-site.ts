@@ -8,7 +8,7 @@
  *     groups, read-back, validation scan with one fix, revealed follow-ups, a multi-page loop). Every answer comes from
  *     the prepared plan, the profile slots and the recipe strategies — no model call per field, and a required question
  *     without an answer is a pending question, never a guess;
- *   - a page of a job system Norinote has a driver for (Lever, Ashby, Workday, a Greenhouse page, a parking stub): handed
+ *   - a page of a job system Nori has a driver for (Lever, Ashby, Workday, a Greenhouse page, a parking stub): handed
  *     to that driver for fill and submit;
  *   - a sign-in or create-account step: one step left (needs_user kind "account"), which the runner parks as
  *     ready_to_finish — the person signs in themselves, as on Workday. Nori never types a password;

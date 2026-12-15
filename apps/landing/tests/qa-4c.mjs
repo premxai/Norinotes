@@ -507,7 +507,7 @@ async function graphFlows(browser) {
     await add.getByRole("tab", { name: "Add a source" }).click();
     await shows(page, "Your sources");
     const src = await add.innerText();
-    check(W, "sources: reads only what you name, never searches by name, never reads LinkedIn", src.includes("Norinote reads only what you name here. It never searches for you by name.") && src.includes("Norinote never reads LinkedIn."), src);
+    check(W, "sources: reads only what you name, never searches by name, never reads LinkedIn", src.includes("Nori reads only what you name here. It never searches for you by name.") && src.includes("Nori never reads LinkedIn."), src);
     check(W, "sources: each with its status and facts added", src.includes("GitHub · alexr") && src.includes("1 fact added") && src.includes("LinkedIn · linkedin.com/in/alexrivera") && src.includes("Kept, never read") && src.includes("Removing a source removes every fact read from it."), src);
     check(W, "sources: LinkedIn has no Read again", (await add.getByRole("button", { name: "Read again, LinkedIn" }).count()) === 0, null);
     await page.fill("#source-github", "not a name!");

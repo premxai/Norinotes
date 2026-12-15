@@ -96,7 +96,8 @@ describe("scheduler", () => {
     await queue.drain();
     const rows = await t.db.select().from(companies);
     const wait = (token: string) => rows.find((r) => r.atsToken === token)!.nextPollAt!.getTime() - NOW.getTime();
-    expect(wait("wanted")).toBe(3 * HOUR);
+    // Greenhouse is a fast JSON ATS board: lane demand shortens the poll to 45 minutes.
+    expect(wait("wanted")).toBe(45 * 60_000);
     expect(wait("wanted")).toBeLessThan(wait("plain"));
     expect(wait("plain")).toBeGreaterThan(8 * HOUR);
   });

@@ -1,11 +1,11 @@
 /**
  * The owned-inbox MailSource provider: the real mail branch of the outcome engine, riding on the inbox the product already
- * owns (docs/outcomes.md, docs/inbox.md). The person's employer replies reach Norinote through their own mail: a filter in
- * their mailbox forwards ATS and company mail to their Norinote address, it arrives like any inbound mail (`storeInbound`),
+ * owns (docs/outcomes.md, docs/inbox.md). The person's employer replies reach Nori through their own mail: a filter in
+ * their mailbox forwards ATS and company mail to their Nori address, it arrives like any inbound mail (`storeInbound`),
  * and this provider reads what was stored - no OAuth, no tokens, nothing else in their mailbox.
  *
  * Mapping is matched by headers, keyed on what was stamped on the application at submission (`applications.reply_addresses`:
- * the submitted-from address and the person's Norinote inbox address) against the recipient headers kept on the message
+ * the submitted-from address and the person's Nori inbox address) against the recipient headers kept on the message
  * (`meta.recipients`). A message the inbox already linked to an application yields it directly (arrivals that link on the
  * spot record their outcome themselves; this provider is the catch-up pass, so a message is never recorded twice). A
  * message that arrived unlinked is mapped with the inbox's own linker (`linkApplication`), which now counts the recipient
@@ -27,7 +27,7 @@ import type { MailSignal, MailSource } from "./mail-source.js";
 export const MAIL_SIGNAL_WINDOW_DAYS = 120;
 
 /**
- * The provider for one person: employer replies that arrived at their Norinote address, mapped to their submitted
+ * The provider for one person: employer replies that arrived at their Nori address, mapped to their submitted
  * applications. Read-only; every write happens in `syncMailSignals`.
  */
 export function ownedInboxMailSource(db: Db, userId: string): MailSource {

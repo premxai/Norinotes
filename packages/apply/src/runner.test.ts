@@ -402,7 +402,7 @@ describe("applying", () => {
     const { driver, calls } = fakeDriver({
       fill: (ctx) => Object.keys(ctx.answers).length
         ? filled()
-        : { ...filled(), status: "needs_user", pending: [question], needsUser: { kind: "questions", reason: "The form asks 1 required question Norinote has no answer for." } },
+        : { ...filled(), status: "needs_user", pending: [question], needsUser: { kind: "questions", reason: "The form asks 1 required question Nori has no answer for." } },
     });
     const { app, d } = await prepared(deps({ driver }));
     await approveAndSubmit(t.db, app.id);
@@ -426,7 +426,7 @@ describe("applying", () => {
 
   it("parks a captcha as ready_to_finish (one step left), never submitting, with the receipt kept", async () => {
     process.env.ALLOW_REAL_SUBMIT = "true";
-    const reason = "A captcha is on the form. Norinote never solves or bypasses captchas: open the posting and apply yourself.";
+    const reason = "A captcha is on the form. Nori never solves or bypasses captchas: open the posting and apply yourself.";
     const { driver, calls } = fakeDriver({ fill: () => ({ ...filled(), status: "needs_user", needsUser: { kind: "captcha", reason } }) });
     const pool = fakePool();
     const { app, d } = await prepared(deps({ driver, pool: pool.pool }));
@@ -825,7 +825,7 @@ describe("the run log line for a code", () => {
   it("says where the code came from, never the code", async () => {
     const { codeFoundMessage } = await import("./runner.js");
     expect(codeFoundMessage("gmail", "Greenhouse <no-reply@us.greenhouse-mail.io>")).toBe("Found the code in your Gmail (from no-reply@us.greenhouse-mail.io); entering it");
-    expect(codeFoundMessage("typed", "you (typed in Norinote)")).toBe("Using the code you typed");
+    expect(codeFoundMessage("typed", "you (typed in Nori)")).toBe("Using the code you typed");
     expect(codeFoundMessage("email", undefined)).toBe("Code received by email; entering it");
   });
 });

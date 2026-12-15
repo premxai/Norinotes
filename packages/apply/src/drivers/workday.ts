@@ -2,7 +2,7 @@
  * Workday's candidate sites (`{tenant}.wd{n}.myworkdayjobs.com`, `wd{n}.myworkdaysite.com`).
  *
  * Workday needs an account per employer, so the application is a wizard behind a sign-in page: Create Account/Sign In,
- * My Information, My Experience, Application Questions, Voluntary Disclosures, Review. Norinote never creates an account
+ * My Information, My Experience, Application Questions, Voluntary Disclosures, Review. Nori never creates an account
  * and never types a password: the sign-in page parks as one step left (`ready_to_finish`, kind `account`), the person
  * signs in or creates the account in Nori's live view, and Nori goes on filling the wizard from the answer plan.
  *

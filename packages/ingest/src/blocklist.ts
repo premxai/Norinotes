@@ -1,5 +1,5 @@
 /**
- * Sources Norinote refuses to poll, seed or ingest because they are not employers: they repost other companies'
+ * Sources Nori refuses to poll, seed or ingest because they are not employers: they repost other companies'
  * openings (often scraped, often stale or already filled) under their own name. One reposting service can outweigh a
  * whole real board (Jobgether alone was about 10% of open rows in Nori), and every one of its postings sends the
  * candidate through a second funnel instead of the employer's own form.
@@ -61,7 +61,7 @@ export const isBlockedBoard = (_atsType: string, token: string): boolean => isBl
 /** Thrown when someone tries to ingest from a blocked source (a pasted link to an aggregator's posting). */
 export class BlockedSourceError extends Error {
   constructor(readonly token: string) {
-    super(`"${token}" is a job reposting aggregator, not an employer; Norinote does not ingest it.`);
+    super(`"${token}" is a job reposting aggregator, not an employer; Nori does not ingest it.`);
     this.name = "BlockedSourceError";
   }
 }

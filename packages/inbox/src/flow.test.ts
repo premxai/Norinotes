@@ -279,7 +279,7 @@ describe("settings, forwarding and retention", () => {
     expect(initial).toMatchObject({ useInboxEmail: true, forwardEnabled: true, retentionDays: null });
     expect(initial.forwardTo).toMatch(/@example\.test$/);
     await expect(updateInboxSettings(t.db, userId, { forwardTo: "not-an-email" })).rejects.toThrow(/valid email/);
-    await expect(updateInboxSettings(t.db, userId, { forwardTo: address }, { inboundDomain: "inbox.example.test" })).rejects.toThrow(/Norinote inbox/);
+    await expect(updateInboxSettings(t.db, userId, { forwardTo: address }, { inboundDomain: "inbox.example.test" })).rejects.toThrow(/Nori inbox/);
     expect(await updateInboxSettings(t.db, userId, { forwardTo: "Ada@Example.com", forwardEnabled: true, retentionDays: 30 })).toEqual({ useInboxEmail: true, forwardTo: "ada@example.com", forwardEnabled: true, retentionDays: 30 });
     const [p] = await t.db.select().from(profiles).where(eq(profiles.userId, userId));
     expect(p!.preferences).toMatchObject({ inbox: { useInboxEmail: true, forwardTo: "ada@example.com", forwardEnabled: true, retentionDays: 30 } });

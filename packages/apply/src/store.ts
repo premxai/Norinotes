@@ -59,7 +59,7 @@ export function emailKey(raw: string | null | undefined): string | null {
 /**
  * The addresses employer replies may surface at for this person (docs/outcomes.md): the one submitted from (the contact
  * email, kept exactly as filled - a plus tag carries the application's identity), the account email, and the person's
- * Norinote inbox address.
+ * Nori inbox address.
  */
 async function replyAddressKeys(db: Db, userId: string): Promise<string[]> {
   const [profile] = await db.select({ contact: profiles.contact }).from(profiles).where(eq(profiles.userId, userId)).limit(1);

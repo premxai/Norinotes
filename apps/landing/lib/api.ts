@@ -6,7 +6,7 @@ import { handleDevPreview, isDevPreview } from "./dev-preview";
  */
 export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000").replace(/\/+$/, "");
 
-export const OFFLINE = "Couldn't reach Norinote. Check your connection and try again.";
+export const OFFLINE = "Couldn't reach Nori. Check your connection and try again.";
 
 /**
  * A request that never got an answer. Against a local API that is almost never the person's connection: the API is not

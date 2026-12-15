@@ -162,7 +162,7 @@ export interface AiBrowserFallback {
 
 /**
  * The owned-inbox verification hook (packages/inbox, later): resolves with the emailed code or link sent since `since`,
- * or null after `timeoutMs`. Plugged into the runner through `ApplyDeps.verification`. Norinote asks for a code; a
+ * or null after `timeoutMs`. Plugged into the runner through `ApplyDeps.verification`. Nori asks for a code; a
  * verification link parks the application as needs_user (opening links automatically is a later decision).
  */
 export type AwaitVerification = (args: { applicationId: string; since: Date; timeoutMs: number; accept?: "code" | "link" | "any" }) =>

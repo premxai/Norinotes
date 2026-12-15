@@ -8,7 +8,7 @@ export type { ResumeTheme, SectionId } from "./theme.js";
 /** The section titles an ATS expects. A rendered heading outside this set fails the ATS heading check. */
 export const STANDARD_HEADINGS: ReadonlySet<string> = new Set(Object.values(SECTION_TITLES));
 
-/** ATS Standard is the only resume format Norinote uses. */
+/** ATS Standard is the only resume format Nori uses. */
 export const DEFAULT_TEMPLATE: ResumeTemplate = "ats";
 export const DEFAULT_FONT: FontId = ATS_THEME.font;
 export const DEFAULT_SIZE: PageSize = ATS_THEME.pageSize;

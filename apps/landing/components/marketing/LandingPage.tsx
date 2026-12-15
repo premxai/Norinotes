@@ -84,8 +84,8 @@ const FAQS = [
     a: "Never. Every tailored resume passes a hard pre-PDF fact-check gate that verifies every metric, tool, title, and proper noun against your Career Graph. Any unbacked line is automatically reverted or dropped before the PDF is rendered.",
   },
   {
-    q: "02. Which job boards and ATS platforms does Norinote pull from?",
-    a: "Norinote connects directly to real employer boards—Greenhouse, Lever, Ashby, Workday, Rippling, SmartRecruiters, and more—polling fast-lane JSON boards every 10–15 minutes so you apply in the first-mover window.",
+    q: "02. Which job boards and ATS platforms does Nori pull from?",
+    a: "Nori connects directly to real employer boards—Greenhouse, Lever, Ashby, Workday, Rippling, SmartRecruiters, and more—polling fast-lane JSON boards every 10–15 minutes so you apply in the first-mover window.",
   },
   {
     q: "03. Can I review applications before Nori submits them?",
@@ -96,11 +96,11 @@ const FAQS = [
     a: "Upload your resume once and Nori extracts your roles, projects, skills, and verified metrics into an interactive Obsidian-style Career Graph. Every match score, tailored bullet, and STAR interview story traces back to those nodes.",
   },
   {
-    q: "05. How does Norinote handle ghost jobs and dead postings?",
+    q: "05. How does Nori handle ghost jobs and dead postings?",
     a: "We track 60-day repost churn per company, auto-close queued applications when roles vanish from ATS boards, and run a live pre-tailor HTTP check so you never waste time on dead listings.",
   },
   {
-    q: "06. Is Norinote free to start?",
+    q: "06. Is Nori free to start?",
     a: "Yes—you can sign up, build your Career Graph, browse live ATS matches with triage verdicts and salary benchmarks, and test Nori before upgrading.",
   },
 ];
@@ -134,7 +134,7 @@ export function LandingPage() {
             <span className="grid size-7 place-items-center rounded-[7px] bg-[#111110] font-mono text-[12px] font-bold !text-[#ffffff]">
               N
             </span>
-            <span>Norinote</span>
+            <span>Nori</span>
           </Link>
 
           <nav aria-label="Primary" className="hidden items-center gap-7 text-[12px] font-medium tracking-[0.02em] text-[#555550] tablet:flex">
@@ -725,7 +725,7 @@ export function LandingPage() {
                 <span className="grid size-7 place-items-center rounded-[7px] bg-[#111110] font-mono text-[12px] font-bold !text-[#ffffff]">
                   N
                 </span>
-                <span>Norinote</span>
+                <span>Nori</span>
               </div>
               <p className="mt-3 text-[13px] leading-[1.6] text-[#5E5E58]">
                 Direct ATS matching, fact-checked resume tailoring, and a tiny pocket agent that runs your job search.
@@ -759,7 +759,7 @@ export function LandingPage() {
               aria-hidden="true"
               className="select-none text-center font-[family-name:var(--font-geist-serif-triangle)] text-[64px] leading-[0.88] tracking-[-0.04em] text-[#111110]/[0.07] tablet:text-[138px]"
             >
-              NORINOTE
+              NORI
             </p>
           </div>
         </div>

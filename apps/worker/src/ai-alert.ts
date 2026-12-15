@@ -41,7 +41,7 @@ export function createAiAlert(opts: AiAlertOptions): (event: string, fields: Rec
     lastSent.set(reason, t);
     const status = typeof fields.status === "number" ? ` (HTTP ${fields.status})` : "";
     const retry = typeof fields.cooldownSeconds === "number" ? ` Cooldown ${fields.cooldownSeconds}s.` : "";
-    const text = `Norinote AI unavailable: ${reason}${status}.${retry} Check /api/health/ai and OPENAI_API_KEY.`;
+    const text = `Nori AI unavailable: ${reason}${status}.${retry} Check /api/health/ai and OPENAI_API_KEY.`;
     void send(chatId, text).catch((err) => {
       opts.log?.warn("ai.alert_failed", { error: err instanceof Error ? err.message : String(err) });
     });

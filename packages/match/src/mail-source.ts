@@ -1,7 +1,7 @@
 /**
  * MailSource: where mail-derived outcome signals come from (Layer 3 of the flywheel, PRE-70; docs/outcomes.md).
  *
- * The live provider is `ownedInboxMailSource` (mail-source-inbox.ts): employer replies arriving at the person's Norinote
+ * The live provider is `ownedInboxMailSource` (mail-source-inbox.ts): employer replies arriving at the person's Nori
  * address by their own mail filter, mapped to applications by headers. The connected-Gmail employer-replies watcher
  * (packages/inbox, docs/inbox.md) stays as the future OAuth provider; the seam is the same, so it slots in when the
  * person's Google OAuth client exists.

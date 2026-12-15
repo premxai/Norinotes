@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-/** Every queue Norinote runs, from ARCHITECTURE.md. The values are the pg-boss queue names. */
+/** Every queue Nori runs, from ARCHITECTURE.md. The values are the pg-boss queue names. */
 export const JOBS = {
   ingestPollBoard: "ingest.poll-board",
   understandJob: "understand.job",

@@ -298,7 +298,7 @@ describe("events and quiet hours", () => {
     expect(sent[0]!.text).toContain("2 applications need one tap");
     expect(sent[0]!.text).toContain("Data Engineer");
     expect(sent[0]!.text).toContain("ML Engineer");
-    expect(sent[0]!.reply_markup!.inline_keyboard![0]![0]!).toMatchObject({ text: "Finish in Norinote", url: "https://app.test/applications?show=in-progress" });
+    expect(sent[0]!.reply_markup!.inline_keyboard![0]![0]!).toMatchObject({ text: "Finish in Nori", url: "https://app.test/applications?show=in-progress" });
     // Nothing new joined the set: no second message.
     await runTelegramTick(deps(fake, () => new Date()));
     expect(fake.sent().filter((m) => m.text.includes("one tap"))).toHaveLength(1);
@@ -322,7 +322,7 @@ describe("events and quiet hours", () => {
     await runTelegramTick(deps(fake, () => new Date()));
     // Active delivery stops right away
     expect(await channelForChat(db, "7201")).toBeNull();
-    // User reopens the bot in Telegram and taps /start: Norinote remembers and reconnects them automatically
+    // User reopens the bot in Telegram and taps /start: Nori remembers and reconnects them automatically
     const handle = createUpdateHandler({ ...deps(fake, () => new Date()), actions: { apply: async () => ({ ok: true, message: "" }), skip: async () => ({ ok: true, message: "" }), answer: async () => ({ ok: true }) } });
     await handle({ update_id: 901, message: { message_id: 1, date: 1, chat: { id: 7201, type: "private" }, text: "/start" } });
     expect((await channelForChat(db, "7201"))?.userId).toBe(u.id);

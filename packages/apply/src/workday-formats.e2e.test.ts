@@ -2,7 +2,7 @@
  * Three Workday tenants' application wizards, replayed locally (packages/apply/src/fixtures/workday-*.html).
  *
  * Every tenant lays its wizard out its own way, and the account step keeps the wizard itself out of reach without an
- * account, which Norinote never creates. These fixtures are the wizard as Workday renders it (a `div[data-automation-id=
+ * account, which Nori never creates. These fixtures are the wizard as Workday renders it (a `div[data-automation-id=
  * formField-*]` per field with its own `data-fkit-id`, a label ending in `*` when required, dropdowns that are a button
  * opening a listbox, search prompts, and a progress bar), with three different tenant shapes: six steps with an address
  * block, a source prompt and voluntary disclosures; five steps with no disclosures and different required fields; and

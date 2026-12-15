@@ -44,7 +44,7 @@ function useSave() {
     setBusy(false);
     if (!r.ok) {
       setFailure({ text: r.error });
-      void noriReact({ event: "auth-failed", say: r.status === 0 ? "I can't reach Norinote." : "That didn't save." });
+      void noriReact({ event: "auth-failed", say: r.status === 0 ? "I can't connect right now." : "That didn't save." });
       return;
     }
     after?.();

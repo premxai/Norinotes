@@ -10,7 +10,7 @@ const FullError = dynamic(() => import("@/components/ErrorPages").then((m) => m.
 /** An error thrown while showing a page outside the dashboard (error pages spec section 2). Its details stay out of the page. */
 export default function ErrorPage({ reset }: { error: Error & { digest?: string }; reset: () => void }) {
   useEffect(() => {
-    document.title = "Something went wrong · Norinote";
+    document.title = "Something went wrong · Nori";
   }, []);
   return <FullError kind="broke" reset={reset} />;
 }

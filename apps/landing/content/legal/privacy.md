@@ -2,7 +2,7 @@
 
 Last updated: 2026-12-04
 
-> **In short.** Norinote keeps what it needs to find jobs for you and apply with your OK: your account, your resume and
+> **In short.** Nori keeps what it needs to find jobs for you and apply with your OK: your account, your resume and
 > the career graph built from it, your profile and preferences, and a record of every application. A few services run
 > it for us, and employers see an application only after you've approved it, on its own or by starting Apply for me with
 > that job in it. There's no tracking, no advertising, and we
@@ -10,16 +10,16 @@ Last updated: 2026-12-04
 
 ## 1. Who we are
 
-Norinote is a job agent: Nori, its assistant, finds jobs that fit you, tailors your resume and answers from your own
-facts, and applies only with your OK. "We" and "us" in this policy mean Norinote, operated by Nori, 34010 10th Street, Union City, California 94587.
+Nori is a job agent: Nori, its assistant, finds jobs that fit you, tailors your resume and answers from your own
+facts, and applies only with your OK. "We" and "us" in this policy mean Nori, 34010 10th Street, Union City, California 94587.
 
-Norinote is offered to people in the United States. It isn't offered in the European Union or the United Kingdom yet.
+Nori is offered to people in the United States. It isn't offered in the European Union or the United Kingdom yet.
 
 Questions about this policy, or about your data, go to **support@norinote.xyz**.
 
 ## 2. What we collect and why
 
-Everything here comes from you, or from what Norinote does for you. We don't buy data about you or look you up
+Everything here comes from you, or from what Nori does for you. We don't buy data about you or look you up
 elsewhere.
 
 | What | Why | Kept |
@@ -37,8 +37,8 @@ elsewhere.
 | **Telegram, if you connect it:** your Telegram chat id | Sending you the messages you chose (the daily list, questions, updates) | Until you disconnect |
 
 Voluntary self-identification, using your private Nori inbox on applications, and Telegram are up to you: you can leave
-them out or change them any time in the app, which stops that use from then on. Norinote never asks for OAuth access to
-your personal Gmail or email inbox. We also use what's above to keep Norinote secure and prevent abuse, for example the
+them out or change them any time in the app, which stops that use from then on. Nori never asks for OAuth access to
+your personal Gmail or email inbox. We also use what's above to keep Nori secure and prevent abuse, for example the
 sessions list and limits on sign-in attempts.
 
 **In your browser.** The site keeps a few settings in your browser's local storage, such as the theme and which inbox
@@ -48,7 +48,7 @@ across other sites, there's nothing for a browser's Do Not Track signal to chang
 
 ## 3. Who else handles it
 
-A few companies run parts of Norinote for us. They handle your data only to provide their service to us, under their
+A few companies run parts of Nori for us. They handle your data only to provide their service to us, under their
 data processing terms.
 
 | Company | What for | Where |
@@ -62,7 +62,7 @@ data processing terms.
 | Telegram | Messages between you and Nori, only if you connect it | Telegram's own servers |
 
 **Company logos** on job cards load from Brandfetch's image server, which sees your IP address and that the request
-came from Norinote, as any website you visit would.
+came from Nori, as any website you visit would.
 
 **Employers.** When you approve an application (on its own, or by starting Apply for me with that job in it), what it sends (your answers, your tailored resume, and the profile
 details the form asks for) goes to that employer through its own application system (such as Greenhouse, Lever or
@@ -101,14 +101,14 @@ within 45 days, and we may ask you to confirm it's you.
 ## 6. Security
 
 Passwords are stored only as scrypt hashes. The session cookie can't be read by scripts on the page. Everything
-between your browser, Norinote and its providers is sent encrypted (HTTPS). Files are kept in a private store that
-only Norinote's servers can read, and the API gives each file only to the account it belongs to.
+between your browser, Nori and its providers is sent encrypted (HTTPS). Files are kept in a private store that
+only Nori's servers can read, and the API gives each file only to the account it belongs to.
 
 No system is perfectly secure. If a breach puts your data at risk, we'll tell you as the law requires.
 
 ## 7. AI
 
-Norinote uses OpenAI's models to read your resume and job posts, match you to jobs, tailor your resume, and draft
+Nori uses OpenAI's models to read your resume and job posts, match you to jobs, tailor your resume, and draft
 answers. What it sends is what that task needs: your resume, your career graph, a job post, or an application's
 questions. OpenAI's API terms say this isn't used to train their models; OpenAI may keep it for up to 30 days to check
 for abuse.
@@ -118,7 +118,7 @@ it's sent.
 
 ## 8. Children
 
-Norinote is for people 18 and older. If you think someone under 18 has an account, tell us and we'll delete it.
+Nori is for people 18 and older. If you think someone under 18 has an account, tell us and we'll delete it.
 
 ## 9. Changes
 

@@ -211,7 +211,7 @@ for (const size of [[390, 844], [360, 640]]) {
 }
 {
   const { context, page } = await open(browser, { offline: true }, [1440, 900]);
-  check("offline", "the cards say Norinote couldn't be reached", await page.getByText("Couldn’t reach Norinote").isVisible().catch(() => false));
+  check("offline", "the cards say Nori couldn't be reached", await page.getByText("Couldn’t reach Nori").isVisible().catch(() => false));
   await context.close();
 }
 

@@ -31,7 +31,7 @@ describe("backoffMs", () => {
 });
 
 describe("polite requests", () => {
-  it("sends the Norinote user agent", async () => {
+  it("sends the Nori user agent", async () => {
     const f = routeFetch({ "https://x.test/": () => json({ ok: true }) });
     await getJson("https://x.test/a", { fetch: f });
     const headers = (f.mock.calls[0]?.[1] as RequestInit).headers as Record<string, string>;

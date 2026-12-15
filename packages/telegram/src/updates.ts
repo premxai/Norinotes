@@ -21,17 +21,17 @@ export type TelegramActions = {
 
 export type UpdateDeps = TelegramDeps & { actions: TelegramActions };
 
-export const CONNECT_HINT = "This chat is not connected to Norinote. Open Norinote, go to Settings, and tap Connect Telegram.";
+export const CONNECT_HINT = "This chat is not connected to Nori. Open Nori, go to Settings, and tap Connect Telegram.";
 const HELP = [
-  "Norinote sends your daily shortlist here, asks the questions an application needs, and tells you when something is sent or needs you.",
+  "Nori sends your daily shortlist here, asks the questions an application needs, and tells you when something is sent or needs you.",
   "Use the buttons on each message. Reply to a question message to type an answer.",
   "/stop disconnects this chat.",
 ].join("\n\n");
 
 const LINK_ERRORS = {
-  invalid: "That link is not valid. Make a new one in Norinote: Settings, Connect Telegram.",
-  expired: "That link has expired (links last 15 minutes). Make a new one in Norinote: Settings, Connect Telegram.",
-  used: "That link was already used. Make a new one in Norinote if you want to connect this chat.",
+  invalid: "That link is not valid. Make a new one in Nori: Settings, Connect Telegram.",
+  expired: "That link has expired (links last 15 minutes). Make a new one in Nori: Settings, Connect Telegram.",
+  used: "That link was already used. Make a new one in Nori if you want to connect this chat.",
 } as const;
 
 /** Failed `/start <token>` attempts per chat in a window, so tokens cannot be guessed by brute force. */
@@ -81,12 +81,12 @@ export function createUpdateHandler(deps: UpdateDeps): (update: TgUpdate) => Pro
     }
 
     if (name === "start" && arg) {
-      if (limited(chatId)) { await say(chatId, "Too many attempts. Wait a few minutes, then use a new link from Norinote."); return; }
+      if (limited(chatId)) { await say(chatId, "Too many attempts. Wait a few minutes, then use a new link from Nori."); return; }
       const res = await consumeLinkToken(deps.db, arg, chatId, now());
       if (!res.ok) { fail(chatId); await say(chatId, LINK_ERRORS[res.reason]); return; }
       const [s, email] = await Promise.all([loadTelegramSettings(deps.db, res.userId), userEmail(res.userId)]);
       const who = email ? ` (${esc(email)})` : "";
-      await say(chatId, `<b>Connected${who}.</b> Your daily shortlist comes at ${s.dailyTime} (${esc(s.timezone)}); quiet hours ${s.quietHours.enabled ? `${s.quietHours.start} to ${s.quietHours.end}` : "off"}. Change this in Norinote: Settings, Connections.\n\n/stop pauses messages here.`);
+      await say(chatId, `<b>Connected${who}.</b> Your daily shortlist comes at ${s.dailyTime} (${esc(s.timezone)}); quiet hours ${s.quietHours.enabled ? `${s.quietHours.start} to ${s.quietHours.end}` : "off"}. Change this in Nori: Settings, Connections.\n\n/stop pauses messages here.`);
       return;
     }
 
@@ -107,13 +107,13 @@ export function createUpdateHandler(deps: UpdateDeps): (update: TgUpdate) => Pro
 
     if (name === "stop") {
       await pauseChat(deps.db, chatId, now());
-      await say(chatId, "Disconnected. Norinote will not message this chat again. Tap /start any time to reconnect, or disconnect permanently from Settings in Norinote.");
+      await say(chatId, "Disconnected. Nori will not message this chat again. Tap /start any time to reconnect, or disconnect permanently from Settings in Nori.");
       return;
     }
     if (name === "start") {
       const [s, email] = await Promise.all([loadTelegramSettings(deps.db, channel.userId), userEmail(channel.userId)]);
       const who = email ? ` (${esc(email)})` : "";
-      await say(chatId, `<b>Welcome back${who}.</b> This chat is connected to Norinote — your daily shortlist comes at ${s.dailyTime} (${esc(s.timezone)}).`);
+      await say(chatId, `<b>Welcome back${who}.</b> This chat is connected to Nori — your daily shortlist comes at ${s.dailyTime} (${esc(s.timezone)}).`);
       return;
     }
     if (name === "help" || name) { await say(chatId, HELP); return; }

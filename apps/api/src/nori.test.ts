@@ -165,7 +165,7 @@ describe("the Nori page API", () => {
     const c = await seedJob(api.db, { company: "Captcha Co" });
     const k = await seedJob(api.db, { company: "Code Co" });
     await seedApplication(api.db, userId, q.job.id, { status: "needs_user", resumeId: null, pendingQuestions: [{ id: "q1", text: "Why us?", type: "text", options: [], required: true }] });
-    await seedApplication(api.db, userId, c.job.id, { status: "needs_user", resumeId: null, error: "The site showed a captcha. Norinote never solves or bypasses captchas" });
+    await seedApplication(api.db, userId, c.job.id, { status: "needs_user", resumeId: null, error: "The site showed a captcha. Nori never solves or bypasses captchas" });
     const coded = await seedApplication(api.db, userId, k.job.id, { status: "needs_user", resumeId: null, receipt: { submitClicked: true, codeMissing: true } });
     const w = await seedJob(api.db, { company: "Workday Co" });
     await seedApplication(api.db, userId, w.job.id, { status: "needs_user", resumeId: null, error: "This form type is not supported yet: open the posting and apply yourself." });

@@ -234,7 +234,7 @@ async function flows(browser) {
     ["too large", { status: 413, body: { error: "That file is too large. Resumes up to 10 MB are accepted." } }, "That file is too large"],
     ["unreadable", { status: 422, body: { error: "We could not read that file. Upload a text-based PDF or DOCX, or paste the text." } }, "We could not read that file"],
     ["too many", { status: 429, body: { error: "Too many resume uploads. Try again in an hour." } }, "Too many resume uploads"],
-    ["offline", "abort", "Couldn't reach Norinote"],
+    ["offline", "abort", "Couldn't reach Nori"],
   ]) {
     const { context, page } = await open(browser, "/onboarding/resume", { answers: { "POST /profile/resume-file": answer } });
     await page.locator('input[type="file"]').setInputFiles(RESUME);

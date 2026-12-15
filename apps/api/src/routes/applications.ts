@@ -258,7 +258,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const at = ctx.now();
     await db.insert(inboxMessages).values({
       userId: user.id, applicationId: app.id, kind: "verification_code", code: code.replace(/[\s-]+/g, ""),
-      fromAddress: "you (typed in Norinote)", messageId: `typed:${app.id}:${at.getTime()}`, subject: "Code you typed",
+      fromAddress: "you (typed in Nori)", messageId: `typed:${app.id}:${at.getTime()}`, subject: "Code you typed",
       meta: { typed: true, trusted: true }, receivedAt: at,
     });
     await db.insert(runEvents).values({ applicationId: app.id, step: "code_typed", message: "You typed the verification code", ts: at });

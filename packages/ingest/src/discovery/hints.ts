@@ -251,7 +251,7 @@ const jsonFeed = (url: string, parse: (data: unknown) => ParsedHintFeed): HintFe
 
 const REMOTIVE_FEED: HintFeed = {
   id: "hint:remotive",
-  licence: "Remotive public API: free for developers; attribution asked when jobs are shown — Norinote shows none",
+  licence: "Remotive public API: free for developers; attribution asked when jobs are shown — Nori shows none",
   // Remotive publishes the API for developers, but its robots.txt disallows /api/* for every agent. robots.txt wins
   // here: the feed stays unread until their robots allow it again (checked 2026-12-03).
   off: () => "remotive.com robots.txt disallows /api/* for every agent (checked 2026-12-03)",
@@ -260,31 +260,31 @@ const REMOTIVE_FEED: HintFeed = {
 
 const REMOTEOK_FEED: HintFeed = {
   id: "hint:remoteok",
-  licence: "RemoteOK public API: free for developers; jobs are never republished by Norinote",
+  licence: "RemoteOK public API: free for developers; jobs are never republished by Nori",
   read: jsonFeed(REMOTEOK_URL, parseRemoteOk),
 };
 
 const JOBICY_FEED: HintFeed = {
   id: "hint:jobicy",
-  licence: "Jobicy public API: free, credited; jobs are never republished by Norinote",
+  licence: "Jobicy public API: free, credited; jobs are never republished by Nori",
   read: jsonFeed(JOBICY_URL, parseJobicy),
 };
 
 const ARBEITNOW_FEED: HintFeed = {
   id: "hint:arbeitnow",
-  licence: "Arbeitnow free job board API: attribution asked for display — Norinote displays none",
+  licence: "Arbeitnow free job board API: attribution asked for display — Nori displays none",
   read: jsonFeed(ARBEITNOW_URL, parseArbeitnow),
 };
 
 const MUSE_FEED: HintFeed = {
   id: "hint:muse",
-  licence: "The Muse public API: free with attribution; jobs are never republished by Norinote",
+  licence: "The Muse public API: free with attribution; jobs are never republished by Nori",
   read: jsonFeed(MUSE_URL, parseMuse),
 };
 
 const WWR_FEED: HintFeed = {
   id: "hint:weworkremotely",
-  licence: "We Work Remotely public RSS: free; jobs are never republished by Norinote",
+  licence: "We Work Remotely public RSS: free; jobs are never republished by Nori",
   async read(ctx, http) {
     const res = await getFeed(WWR_URL, { ...http, fetch: ctx.fetch }, { accept: "application/rss+xml, application/xml, text/xml" });
     if (res.status === 404) throw new Error(`hint feed ${WWR_URL} answered 404`);

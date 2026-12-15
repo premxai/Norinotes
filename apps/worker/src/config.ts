@@ -29,7 +29,7 @@ export type WorkerConfig = {
   engineAts: string[];
   /** How many jobs a person's daily list (Today) holds at most. Default 50. */
   shortlistSize: number;
-  /** How long a run waits on the page for an emailed code (from the private Nori inbox or typed in Norinote). Default 8 min. */
+  /** How long a run waits on the page for an emailed code (from the private Nori inbox or typed in Nori). Default 8 min. */
   codeWaitMs: number;
   /** Quiet time before understood jobs are matched as one batch, in ms (a batch is never held more than 5 s). Default 0.5 s. */
   matchBatchMs: number;

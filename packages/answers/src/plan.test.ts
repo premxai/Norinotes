@@ -191,7 +191,7 @@ describe("planForm", () => {
     expect(plan.usage).toMatchObject({ smallCalls: 0, largeCalls: 0 });
   });
 
-  it("puts the person's own email in the email field, not their Norinote inbox address", async () => {
+  it("puts the person's own email in the email field, not their Nori inbox address", async () => {
     const { userId } = await seedUser(t.db, "plan-inbox", { contact: { name: "Ada Lovelace", email: "ada@own-mail.test" } });
     const { jobId } = await seedJob(t.db, "plan-inbox");
     const before = await planForm(t.db, { userId, jobId, noModel: true, fields: [f("email", "Email")] });

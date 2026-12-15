@@ -8,7 +8,7 @@ export interface Mailer {
 const RESEND_URL = "https://api.resend.com/emails";
 
 /**
- * Sends through Resend's HTTP API. `from` must be on a domain verified in Resend (e.g. `Norinote <hello@norinote.xyz>`).
+ * Sends through Resend's HTTP API. `from` must be on a domain verified in Resend (e.g. `Nori <hello@norinote.xyz>`).
  * A failed send throws with the status only: the response may echo the body, which holds a one-time token.
  */
 export function createResendMailer(opts: { apiKey: string; from: string; fetch?: typeof fetch; timeoutMs?: number }): Mailer {
@@ -48,14 +48,14 @@ export function createConsoleMailer(opts: { production?: boolean; log?: (line: s
 
 export function verificationEmail(link: string): Pick<Mail, "subject" | "text"> {
   return {
-    subject: "Confirm your email for Norinote",
-    text: `Confirm your email address to finish setting up Norinote:\n\n${link}\n\nThe link works for 3 days. If you did not create an account, ignore this message.`,
+    subject: "Confirm your email for Nori",
+    text: `Confirm your email address to finish setting up Nori:\n\n${link}\n\nThe link works for 3 days. If you did not create an account, ignore this message.`,
   };
 }
 
 export function resetEmail(link: string): Pick<Mail, "subject" | "text"> {
   return {
-    subject: "Reset your Norinote password",
-    text: `Someone asked to reset the password for this Norinote account. To choose a new one, open:\n\n${link}\n\nThe link works for one hour and only once. If this was not you, ignore this message; your password stays as it is.`,
+    subject: "Reset your Nori password",
+    text: `Someone asked to reset the password for this Nori account. To choose a new one, open:\n\n${link}\n\nThe link works for one hour and only once. If this was not you, ignore this message; your password stays as it is.`,
   };
 }

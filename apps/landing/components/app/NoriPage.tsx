@@ -662,7 +662,7 @@ export function NoriPage() {
       </PageHead>
       {offline ? (
         <div className={card}>
-          <p className="font-serif text-[1.5rem] text-ink">Couldn&rsquo;t reach Norinote</p>
+          <p className="font-serif text-[1.5rem] text-ink">Couldn&rsquo;t reach Nori</p>
           <p className="text-ink-2">Check your connection; this page tries again by itself.</p>
         </div>
       ) : (

@@ -204,7 +204,9 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
           .returning();
         if (!created) return failRedirect("Could not create account. Please try again.");
         user = created;
-        const contact = info.name?.trim() ? { name: info.name.trim(), email: normalizedEmail } : { email: normalizedEmail };
+        const contact: Record<string, string> = { email: normalizedEmail };
+        const googleName = info.name?.trim();
+        if (googleName) contact.name = googleName;
         await db.insert(profiles).values({ userId: user.id, contact }).onConflictDoNothing();
       } else if (!user.emailVerifiedAt) {
         await db.update(users).set({ emailVerifiedAt: now }).where(eq(users.id, user.id));

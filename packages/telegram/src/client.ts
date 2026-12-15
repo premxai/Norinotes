@@ -1,6 +1,6 @@
 /**
  * A small typed client over the Telegram Bot API (https://core.telegram.org/bots/api), with fetch and nothing else.
- * Only the methods Norinote uses. Errors carry Telegram's `error_code`, `description` and, for 429, `retry_after`.
+ * Only the methods Nori uses. Errors carry Telegram's `error_code`, `description` and, for 429, `retry_after`.
  */
 
 export type InlineButton =

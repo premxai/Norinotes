@@ -1,7 +1,7 @@
 /**
  * Company career sites. About two in five Greenhouse postings send people to the company's own careers page instead of
  * Greenhouse's hosted form. From the posting URL this follows redirects and the page's Apply link or button (a few hops,
- * robots.txt checked for every page it opens) and says what is actually there: a form on a job system Norinote has a
+ * robots.txt checked for every page it opens) and says what is actually there: a form on a job system Nori has a
  * driver for, a Greenhouse form the company page embeds, another job system, a form of the company's own, a bot check,
  * or nothing. It never opens a boards.greenhouse.io/embed/ address itself, never solves or gets around a bot check, and
  * never types anything.
@@ -15,11 +15,11 @@ import { parseHttpUrl } from "./drivers/util.js";
 import type { DriverName, OnEvent } from "./types.js";
 
 export type CareerSiteKind =
-  /** The page is a posting on a job system Norinote has a driver (or a parking stub) for: Greenhouse, Lever, Ashby, Workday… */
+  /** The page is a posting on a job system Nori has a driver (or a parking stub) for: Greenhouse, Lever, Ashby, Workday… */
   | "known_ats"
   /** A Greenhouse application form inside an iframe on the company's own page. */
   | "greenhouse_iframe"
-  /** Another job system on its own host that Norinote has no driver for (Oracle, SuccessFactors, Taleo, Jobvite…). */
+  /** Another job system on its own host that Nori has no driver for (Oracle, SuccessFactors, Taleo, Jobvite…). */
   | "other_ats"
   /** A form of the company's own (fields on the company page, no known job system behind it). */
   | "custom_form"
@@ -64,7 +64,7 @@ export type FollowOptions = {
 
 const NAV_TIMEOUT = 30_000;
 
-/** Job systems Norinote has no driver for, by host. */
+/** Job systems Nori has no driver for, by host. */
 const OTHER_ATS: [RegExp, string][] = [
   [/(^|\.)oraclecloud\.com$/i, "Oracle"], [/(^|\.)successfactors\.(com|eu)$/i, "SuccessFactors"], [/(^|\.)taleo\.net$/i, "Taleo"],
   [/(^|\.)jobvite\.com$/i, "Jobvite"], [/(^|\.)rippling(-ats)?\.com$/i, "Rippling"], [/(^|\.)bamboohr\.com$/i, "BambooHR"],
@@ -272,7 +272,7 @@ export async function followToForm(page: Page, startUrl: string, opts: FollowOpt
   }
 }
 
-/** A boards.greenhouse.io/embed/ (or job-boards) address: robots.txt keeps these out, so Norinote never opens one itself. */
+/** A boards.greenhouse.io/embed/ (or job-boards) address: robots.txt keeps these out, so Nori never opens one itself. */
 export function isGreenhouseEmbed(url: string): boolean {
   const u = parseHttpUrl(url);
   return !!u && GH_EMBED_SRC.test(u.hostname) && /^\/embed\//i.test(u.pathname);

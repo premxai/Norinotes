@@ -39,7 +39,7 @@ const PAGES = [
   { path: "/reset-password?token=qa-token-123456", sizes: [[390, 844], [1440, 900]] },
   { path: "/verify-email?token=qa-token-123456", sizes: [[390, 844], [1440, 900]] },
 ];
-const OFFLINE = "Couldn't reach Norinote. Check your connection and try again.";
+const OFFLINE = "Couldn't reach Nori. Check your connection and try again.";
 
 mkdirSync(OUT, { recursive: true });
 const results = [];
@@ -364,7 +364,7 @@ async function keyboard(browser) {
       await page.keyboard.press("Shift+Tab");
       back.push(await page.evaluate(stopInfo));
     }
-    check(where, "before the form: the switch link, the logo, the skip link", back.map((b) => b?.name).join(" < ") === `${path === "/signup" ? "Sign in" : "Create an account"} < Norinote, home < Skip to content`, back.map((b) => b?.name));
+    check(where, "before the form: the switch link, the logo, the skip link", back.map((b) => b?.name).join(" < ") === `${path === "/signup" ? "Sign in" : "Create an account"} < Nori, home < Skip to content`, back.map((b) => b?.name));
     const forward = [];
     for (let i = 0; i < 9; i++) {
       await page.keyboard.press("Tab");

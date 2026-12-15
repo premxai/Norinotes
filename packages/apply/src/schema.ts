@@ -145,7 +145,7 @@ export async function fetchGreenhouseSchema(token: string, jobId: string, opts: 
 
 /**
  * Does this company keep its Greenhouse form on its own careers site? Greenhouse's hosted page then redirects there, and
- * the form is only an embed, which Norinote never fills. Null when it could not be told (network trouble): carry on.
+ * the form is only an embed, which Nori never fills. Null when it could not be told (network trouble): carry on.
  */
 export async function greenhouseFormIsOffsite(token: string, jobId: string, opts: { fetch?: typeof fetch } = {}): Promise<boolean | null> {
   const doFetch = opts.fetch ?? fetch;

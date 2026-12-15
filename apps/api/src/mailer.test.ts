@@ -13,11 +13,11 @@ function recordingFetch(status = 200) {
 describe("Resend mailer", () => {
   it("posts the message with the key as a bearer token", async () => {
     const { calls, fetch } = recordingFetch();
-    await createResendMailer({ apiKey: "re_test", from: "Norinote <hello@norinote.xyz>", fetch }).send({ to: "a@b.co", subject: "Hi", text: "Body" });
+    await createResendMailer({ apiKey: "re_test", from: "Nori <hello@norinote.xyz>", fetch }).send({ to: "a@b.co", subject: "Hi", text: "Body" });
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe("https://api.resend.com/emails");
     expect(new Headers(calls[0]!.init.headers).get("authorization")).toBe("Bearer re_test");
-    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({ from: "Norinote <hello@norinote.xyz>", to: ["a@b.co"], subject: "Hi", text: "Body" });
+    expect(JSON.parse(String(calls[0]!.init.body))).toEqual({ from: "Nori <hello@norinote.xyz>", to: ["a@b.co"], subject: "Hi", text: "Body" });
   });
 
   it("throws with the status only, never the response body", async () => {

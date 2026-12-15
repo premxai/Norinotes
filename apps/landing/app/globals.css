@@ -1,7 +1,7 @@
 @import "tailwindcss";
 
 /*
- * Norinote design tokens (Dawn). The source of truth is docs/landing-design-spec.md, sections 2 to 6 and 10; change it
+ * Nori design tokens (Dawn). The source of truth is docs/landing-design-spec.md, sections 2 to 6 and 10; change it
  * there first. The default Tailwind palette, fonts, radii, shadows, breakpoints and easings are cleared, so only these
  * exist. Spacing keeps Tailwind's 4 px step: p-1 = 4, p-2 = 8, p-3 = 12, p-4 = 16, p-6 = 24, p-8 = 32, p-12 = 48,
  * p-16 = 64, p-24 = 96, p-32 = 128 are the spec's space-1 to space-10.
