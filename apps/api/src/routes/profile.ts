@@ -7,7 +7,7 @@ import { parseContact } from "@norinote/graph";
 import { JOBS } from "@norinote/queue";
 import { accountName, ensureProfile, requireUser } from "../auth/session.js";
 import { HttpError, notFound, parseBody, uuidParam } from "../http.js";
-import { buildUpdate, ProfilePatch, toProfile } from "../profile-model.js";
+import { buildUpdate, validateStartDate, ProfilePatch, toProfile } from "../profile-model.js";
 import { ingestResume } from "../resume-ingest.js";
 import { userView } from "./auth.js";
 import { enqueueSoft, limitUser, type AppEnv, type Ctx } from "../types.js";
@@ -30,6 +30,7 @@ export function profileRoutes(ctx: Ctx): Hono<AppEnv> {
   r.put("/profile", auth, async (c) => {
     const user = c.get("user");
     const patch = await parseBody(c, ProfilePatch);
+    validateStartDate(patch.earliestStartDate, patch.timezoneOffset, ctx.now());
     if (patch.eeo && patch.eeoConsent !== true) throw new HttpError(400, "Consent is required to save self-identification answers");
     const current = await ensureProfile(db, user.id);
     const update = buildUpdate(current, patch);

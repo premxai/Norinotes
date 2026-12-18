@@ -1,3 +1,4 @@
+import { HttpError } from "./http.js";
 import { z } from "zod";
 import { ATTESTATIONS, type Attestation } from "@norinote/answers";
 import type { profiles } from "@norinote/db";
@@ -32,7 +33,15 @@ const list = z.array(z.string().trim().min(1).max(200)).max(100);
 const Seniority = z.enum(["intern", "entry", "mid", "senior", "staff", "manager"]);
 const TargetSeniorities = z.array(Seniority).max(Seniority.options.length).transform((levels) => [...new Set(levels)]);
 
+export function validateStartDate(value: string | null | undefined, offset = 0, now: Date) {
+  if (!value || !/^\d{4}-/.test(value)) return; // Legacy answers can be relative, e.g. "2 weeks".
+  const today = new Date(now.getTime() - offset * 60_000).toISOString().slice(0, 10);
+  if (!z.iso.date().safeParse(value).success || value < today)
+    throw new HttpError(400, "Choose today or a future date");
+}
+
 export const ProfilePatch = z.object({
+  timezoneOffset: z.number().int().min(-840).max(720).optional(),
   fullName: text(200), email: text(320), phone: text(50), location: text(200), city: text(100), state: text(100), country: text(100),
   linkedin: text(300), github: text(300), website: text(300), pronouns: text(50),
   workAuth: z.object({

@@ -50,6 +50,10 @@ describe("Picks before the first background match", () => {
     expect(await list("view=new&lanes=false&minScore=0.9")).toMatchObject([{ job: { id: job.id } }]);
     expect(await list("minScore=1")).toEqual([]);
     expect(await list("q=Chef")).toEqual([]);
+    for (const query of ["onsite=true", "ats=lever", "q=missing", "lanes=false&q=Skip"]) {
+      expect(await list(query)).toEqual([]);
+    }
+    expect(await list("ats=greenhouse&q=Senior")).toMatchObject([{ job: { id: basic.job.id } }]);
     expect(await api.db.select().from(shortlist).where(eq(shortlist.userId, user.id))).toHaveLength(1);
     const [profile] = await api.db.select().from(profiles).where(eq(profiles.userId, user.id));
     expect(profile?.preferences).toEqual({ ...preferences, seniority: ["senior", "mid"] });

@@ -12,6 +12,7 @@ describe("onboarding preference fields", () => {
     const save = (step: string, data: object) => api.call("PUT", "/api/onboarding", { cookie, body: { step, data } });
     expect((await save("screening", { earliestStartDate: "2000-01-01" })).status).toBe(400);
     expect((await save("screening", { earliestStartDate: "2099-02-30" })).status).toBe(400);
+    expect((await api.call("PUT", "/api/profile", { cookie, body: { earliestStartDate: "2000-01-01" } })).status).toBe(400);
     const today = new Date().toISOString().slice(0, 10);
     expect((await save("screening", { earliestStartDate: today, timezoneOffset: 0 })).status).toBe(200);
     expect((await save("preferences", { preferences: { titles: ["AI Engineer", "JGEYX"] } })).status).toBe(400);

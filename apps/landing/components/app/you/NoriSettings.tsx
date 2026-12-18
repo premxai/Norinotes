@@ -131,6 +131,8 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
   const toggle = (group: string) => (o: boolean) => setOpen((x) => ({ ...x, [group]: o }));
 
   const salaryText = profile.salaryExpectation ? `$${profile.salaryExpectation.amount.toLocaleString("en-US")} a ${profile.salaryExpectation.period ?? "year"}` : null;
+  const now = new Date();
+  const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
   const startText = profile.earliestStartDate ? new Date(`${profile.earliestStartDate}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : null;
   const wa = profile.workAuth;
   const workText = [wa.authorizedUS === true ? "Allowed to work in the US" : wa.authorizedUS === false ? "Not allowed to work in the US" : null, wa.needsSponsorship === true ? "needs sponsorship" : wa.needsSponsorship === false ? "no sponsorship" : null].filter(Boolean).join(" · ");
@@ -229,6 +231,7 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
           void save("std", {
             salaryExpectation: s.salary.trim() && amount > 0 ? { amount, currency: "USD", period: s.period } : null,
             earliestStartDate: clean(s.start),
+            timezoneOffset: new Date().getTimezoneOffset(),
             noticePeriodWeeks: Number.isFinite(weeks) && weeks >= 0 ? Math.min(weeks, 104) : null,
             securityClearance: s.clearance,
             over18: s.over18 ? s.over18 === "yes" : null,
@@ -243,7 +246,7 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
             <SelectField id="form-period" label="Per" value={s.period} onChange={(period) => (setS((x) => ({ ...x, period })), edited("std"))} options={[{ value: "year", label: "A year" }, { value: "month", label: "A month" }, { value: "hour", label: "An hour" }]} />
           </div>
           <div>
-            <Field id="form-start" label={<Label optional>Earliest start</Label>} type="date" value={s.start} onChange={(e) => (setS((x) => ({ ...x, start: e.target.value })), edited("std"))} />
+            <Field id="form-start" label={<Label optional>Earliest start</Label>} type="date" min={today} value={s.start} onChange={(e) => (setS((x) => ({ ...x, start: e.target.value })), edited("std"))} />
           </div>
           <div>
             <Field id="form-notice" label={<Label optional>Notice (weeks)</Label>} inputMode="numeric" value={s.notice} onChange={(e) => (setS((x) => ({ ...x, notice: e.target.value })), edited("std"))} />

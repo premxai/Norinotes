@@ -127,7 +127,7 @@ async function mockApi(context, o = {}) {
     }
     if (key === "GET /lanes") return reply(200, [{ id: "l1", name: "Product designer", titles: ["Product designer", "UX designer"], locations: ["New York, NY"], remote: true }]);
     if (key === "GET /inbox/address") return reply(200, o.inbox ? { address: "alex.r@inbox.norinote.test", configured: true } : { address: null, configured: false });
-    if (key === "GET /shortlist") return reply(200, o.shortlist ?? []);
+    if (key === "GET /jobs") return reply(200, o.shortlist ?? []);
     if (key === "GET /me") return reply(200, { user: { email: "qa@example.test", emailVerifiedAt: "2026-01-01" } });
     if (key === "GET /channels/telegram") return reply(200, { configured: true, botUsername: "TestBot", linked: !!state.linked });
     if (key === "POST /channels/telegram/link") {

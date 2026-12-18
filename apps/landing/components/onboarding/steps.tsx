@@ -333,7 +333,7 @@ export function DoneStep() {
     // The first shortlist: every 5 s for up to a minute.
     const started = Date.now();
     const poll = async () => {
-      const r = await api.shortlist();
+      const r = await api.jobs({ view: "best", limit: 100 });
       if (!live) return;
       if (r.ok && r.data.length) {
         setJobs(r.data.length);
@@ -343,7 +343,7 @@ export function DoneStep() {
       if (Date.now() - started >= POLL_FOR_MS) return setJobs("later");
       timer = window.setTimeout(poll, POLL_MS);
     };
-    let timer = window.setTimeout(poll, 1500);
+    let timer = window.setTimeout(poll, 0);
     return () => {
       live = false;
       clearTimeout(timer);
@@ -397,6 +397,7 @@ export function DoneStep() {
               </Row>
             )}
             <Row done={typeof jobs === "number"} live title={typeof jobs === "number" ? `${jobs} ${jobs === 1 ? "job fits" : "jobs fit"} you already` : "Finding your first jobs…"}>
+              <Link href="/jobs" className="font-semibold underline">Explore jobs</Link>{" "}
               {jobs === "later" ? "Nori is still looking. They'll be on your dashboard." : "They'll be on your dashboard as soon as they're in."}
             </Row>
             {telegram?.configured && (

@@ -104,7 +104,7 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     conds.push(or(sql`${jobs.title} ilike ${pattern}`, sql`${companies.name} ilike ${pattern}`, sql`${jobs.location} ilike ${pattern}`));
   }
   const picks = p.view === "best" && p.lanes && await hasEnabledLanes(db, userId);
-  const personalized = !ownList && ((p.view === "best" && p.lanes) || !!p.minScore);
+  const personalized = !ownList && (p.view === "best" || !!p.minScore);
   const skip = new Set<string>();
   if (personalized) {
     const [profile] = await db.select({ preferences: profiles.preferences }).from(profiles).where(eq(profiles.userId, userId));
