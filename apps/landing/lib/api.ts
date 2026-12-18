@@ -49,6 +49,7 @@ export type Profile = {
   yearsExperience?: number | null;
   seniority?: "intern" | "entry" | "mid" | "senior" | "staff" | "manager" | null;
   eeoConsent: boolean;
+  targetSeniorities?: NonNullable<Profile["seniority"]>[];
   eeo: Record<string, string>;
   securityClearance: string | null;
   over18: boolean | null;

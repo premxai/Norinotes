@@ -127,6 +127,23 @@ const byLength = (o: Record<string, unknown>) => Object.keys(o).sort((a, b) => b
 const COUNTRY_NAMES = byLength(COUNTRIES).filter((k) => k.length > 2);
 const REGION_NAMES = byLength(REGIONS).filter((k) => k.length > 3);
 const CITY_NAMES = byLength(CITIES);
+
+const aliases = new Map([["nyc", "new york"], ["new york city", "new york"], ["sf", "san francisco"], ["la", "los angeles"]]);
+const countryLabels = new Intl.DisplayNames(["en"], { type: "region" });
+const cityLabels = Object.entries(CITIES)
+  .filter(([city]) => !aliases.has(city))
+  .map(([city, place]) => {
+    const name = city.replace(/\b[a-z]/g, (letter) => letter.toUpperCase()).replace(/^Sf /, "SF ");
+    return `${name}, ${place.state ?? countryLabels.of(place.country)}`;
+  });
+
+export function suggestLocations(value: string): string[] {
+  const query = value.trim().toLowerCase();
+  if (!query) return [];
+  const prefix = aliases.get(query) ?? query;
+  // Suggest fully qualified names without inferring California from ambiguous job feed text.
+  return ["San Ramon, CA", "San Bruno, CA", ...cityLabels].filter((label) => label.toLowerCase().startsWith(prefix)).slice(0, 8);
+}
 const STATE_NAMES = byLength(US_STATES);
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");

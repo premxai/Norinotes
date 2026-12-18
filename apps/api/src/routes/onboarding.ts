@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { eq, lanes, profiles, sql } from "@norinote/db";
 import { parseContact } from "@norinote/graph";
+import { isJobTitle } from "@norinote/graph/job-titles";
 import { assignInboxAddress } from "@norinote/inbox";
 import { DEFAULT_MIN_FIT } from "@norinote/match";
 import { JOBS } from "@norinote/queue";
@@ -50,6 +51,15 @@ export function onboardingRoutes(ctx: Ctx): Hono<AppEnv> {
     const scoped = Object.fromEntries(Object.entries(patch).filter(([k]) => allowed.has(k))) as typeof patch;
     // Forms ask for it as a legal fact, so the person states it; it is never filled in for them.
     if (step === "authorization" && !skip && !scoped.workAuth?.status) throw new HttpError(400, "Choose your work status");
+
+    if (scoped.preferences?.titles?.some((title) => !isJobTitle(title)))
+      throw new HttpError(400, "Choose a recognized job title");
+    if (scoped.earliestStartDate && /^\d{4}-/.test(scoped.earliestStartDate)) {
+      const offset = parseWith(z.number().int().min(-840).max(720).default(0), data.timezoneOffset);
+      const today = new Date(ctx.now().getTime() - offset * 60_000).toISOString().slice(0, 10);
+      if (!z.iso.date().safeParse(scoped.earliestStartDate).success || scoped.earliestStartDate < today)
+        throw new HttpError(400, "Choose today or a future date");
+    }
 
     const fresh = await ensureProfile(db, user.id);
     const update = buildUpdate(fresh, scoped);

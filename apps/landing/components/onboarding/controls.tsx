@@ -96,7 +96,7 @@ export function StepFooter({ back, onContinue, label = "Continue", busy = false,
   );
 }
 
-/** A question answered with a few choices: real radios, styled as pills, in a fieldset. */
+/** Radio pills for a single choice, checkboxes for multiple choices. */
 export function ChoiceGroup<T extends string>({
   legend,
   name,
@@ -108,11 +108,12 @@ export function ChoiceGroup<T extends string>({
   legend: ReactNode;
   name: string;
   options: { value: T; label: string }[];
-  value: T | null;
+  value: T | null | T[];
   onChange: (v: T) => void;
   error?: string | null;
 }) {
   const note = useId();
+  const selected = (option: T) => Array.isArray(value) ? value.includes(option) : value === option;
   return (
     <fieldset aria-describedby={error ? note : undefined} className="flex flex-col gap-2.5">
       <legend className="mb-2.5 text-ui leading-[1.3] font-semibold text-ink">{legend}</legend>
@@ -120,9 +121,9 @@ export function ChoiceGroup<T extends string>({
         {options.map((o) => (
           <label
             key={o.value}
-            className={`flex min-h-10 cursor-pointer items-center gap-2 rounded-input border bg-surface px-3 text-small has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-3 has-[:focus-visible]:outline-ink ${value === o.value ? "border-accent" : error ? "border-danger" : "border-line-strong"}`}
+            className={`flex min-h-10 cursor-pointer items-center gap-2 rounded-input border bg-surface px-3 text-small has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-3 has-[:focus-visible]:outline-ink ${selected(o.value) ? "border-accent" : error ? "border-danger" : "border-line-strong"}`}
           >
-            <input type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} className="size-4 accent-accent outline-none" />
+            <input type={Array.isArray(value) ? "checkbox" : "radio"} name={name} value={o.value} checked={selected(o.value)} onChange={() => onChange(o.value)} className="size-4 accent-accent outline-none" />
             {o.label}
           </label>
         ))}
@@ -231,6 +232,8 @@ export function ChipsInput({
   onFocus,
   onBlur,
   after,
+  suggest,
+  validate,
 }: {
   id: string;
   label: ReactNode;
@@ -241,12 +244,25 @@ export function ChipsInput({
   onFocus?: () => void;
   onBlur?: () => void;
   after?: ReactNode;
+  suggest?: (text: string) => string[];
+  validate?: (text: string) => string | null;
 }) {
   const [text, setText] = useState("");
   const [said, setSaid] = useState("");
+  const [open, setOpen] = useState(false);
+  const [active, setActive] = useState(-1);
+  const [invalid, setInvalid] = useState<string | null>(null);
+  const contains = (v: string) => values.some((x) => x.toLowerCase() === v.toLowerCase());
+  const options = open && suggest ? suggest(text).filter((option) => !contains(option)) : [];
+  const message = invalid ?? error;
   const add = (raw: string) => {
-    const v = raw.trim().replace(/,$/, "").trim();
-    if (!v || values.some((x) => x.toLowerCase() === v.toLowerCase())) return setText("");
+    setOpen(false);
+    setActive(-1);
+    setInvalid(null);
+    const v = raw.trim().replace(/,$/, "").trim().replace(/\s+/g, " ");
+    if (!v || contains(v)) return setText("");
+    const problem = validate?.(v);
+    if (problem) return setInvalid(problem);
     onChange([...values, v]);
     setSaid(`Added ${v}`);
     setText("");
@@ -279,25 +295,57 @@ export function ChipsInput({
         id={id}
         value={text}
         placeholder={placeholder}
-        aria-invalid={error ? true : undefined}
-        aria-describedby={error ? note : undefined}
-        onChange={(e) => (e.target.value.endsWith(",") ? add(e.target.value) : setText(e.target.value))}
+        autoComplete="off"
+        role={suggest ? "combobox" : undefined}
+        aria-autocomplete={suggest ? "list" : undefined}
+        aria-expanded={suggest ? !!options.length : undefined}
+        aria-controls={options.length ? id + "-list" : undefined}
+        aria-activedescendant={options[active] ? id + "-option-" + active : undefined}
+        aria-invalid={message ? true : undefined}
+        aria-describedby={message ? note : undefined}
+        onChange={(e) => {
+          const next = e.target.value;
+          if (next.endsWith(",") && !suggest) return add(next);
+          setText(next);
+          setInvalid(null);
+          setOpen(true);
+          setActive(-1);
+        }}
         onKeyDown={(e) => {
-          if (e.key === "Enter") {
+          if (e.nativeEvent.isComposing) return;
+          if (options.length && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
             e.preventDefault();
-            add(text);
+            setActive(e.key === "ArrowDown" ? (active + 1) % options.length : active <= 0 ? options.length - 1 : active - 1);
+          } else if (e.key === "Escape") {
+            setOpen(false);
+            setActive(-1);
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            add(options[active] ?? text);
           } else if (e.key === "Backspace" && !text && values.length) remove(values[values.length - 1] ?? "");
         }}
-        onFocus={onFocus}
+        onFocus={() => { setOpen(true); onFocus?.(); }}
         onBlur={() => {
+          setOpen(false);
           if (text.trim()) add(text);
           onBlur?.();
         }}
         className="h-12 w-full rounded-input border-[1.5px] border-line-strong bg-surface px-3.5 text-body text-ink aria-invalid:border-danger"
       />
-      {error && (
-        <p id={note} className="text-small text-danger">
-          {error}
+      {!!options.length && (
+        <ul id={id + "-list"} role="listbox" aria-label="Suggestions" className="rounded-input border border-line-strong bg-surface py-1">
+          {options.map((option, i) => (
+            <li key={option} role="option" aria-selected={i === active} id={id + "-option-" + i}
+              className="cursor-pointer px-3.5 py-2 text-ui text-ink hover:bg-tint aria-selected:bg-tint"
+              onMouseDown={(e) => e.preventDefault()} onClick={() => add(option)}>
+              {option}
+            </li>
+          ))}
+        </ul>
+      )}
+      {message && (
+        <p id={note} role="alert" className="text-small text-danger">
+          {message}
         </p>
       )}
       {after}

@@ -6,6 +6,29 @@ let api: Api;
 beforeAll(async () => { api = await makeApi(); });
 afterAll(() => api.close());
 
+describe("onboarding preference fields", () => {
+  it("rejects past calendar dates and unknown job titles", async () => {
+    const { cookie } = await api.signup("dates@example.com");
+    const save = (step: string, data: object) => api.call("PUT", "/api/onboarding", { cookie, body: { step, data } });
+    expect((await save("screening", { earliestStartDate: "2000-01-01" })).status).toBe(400);
+    expect((await save("screening", { earliestStartDate: "2099-02-30" })).status).toBe(400);
+    const today = new Date().toISOString().slice(0, 10);
+    expect((await save("screening", { earliestStartDate: today, timezoneOffset: 0 })).status).toBe(200);
+    expect((await save("preferences", { preferences: { titles: ["AI Engineer", "JGEYX"] } })).status).toBe(400);
+  });
+
+  it("reads legacy seniority and round-trips multiple selections and clearing", async () => {
+    const { cookie } = await api.signup("levels@example.com");
+    const save = (data: object) => api.call("PUT", "/api/onboarding", { cookie, body: { step: "preferences", data } });
+    expect((await save({ seniority: "mid" })).json.profile.targetSeniorities).toEqual(["mid"]);
+    expect((await save({ targetSeniorities: ["mid", "senior", "mid"] })).status).toBe(200);
+    const saved = await api.call("GET", "/api/onboarding", { cookie });
+    expect(saved.json.profile).toMatchObject({ seniority: "mid", targetSeniorities: ["mid", "senior"] });
+    expect((await save({ targetSeniorities: ["unknown"] })).status).toBe(400);
+    expect((await save({ targetSeniorities: [] })).json.profile).toMatchObject({ seniority: null, targetSeniorities: [] });
+  });
+});
+
 describe("resume to career graph", () => {
   it("turns pasted resume text into career points and queues match.user", async () => {
     const { cookie, user } = await api.signup("resume@example.com");

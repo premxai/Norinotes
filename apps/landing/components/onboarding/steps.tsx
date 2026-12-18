@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import type * as JobTitles from "../../../../packages/graph/src/ontology/job-titles";
+import { suggestLocations } from "../../../../packages/shared/src/location";
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { buttonClass } from "@/components/Button";
@@ -150,14 +152,16 @@ const SENIORITY_OPTIONS: { value: Seniority; label: string }[] = [
   { value: "manager", label: "Manager+" },
 ];
 
-type Prefs = { titles: string[]; seniority: Seniority | null; locations: string[]; remote: "only" | "ok" | "no"; salaryMin: string; skip: string[] };
+type Prefs = { titles: string[]; seniority: Seniority[]; locations: string[]; remote: "only" | "ok" | "no"; salaryMin: string; skip: string[] };
 
-function PreferencesForm({ profile }: { profile: Profile }) {
+type Catalog = typeof JobTitles;
+
+function PreferencesForm({ profile, catalog }: { profile: Profile; catalog: Catalog }) {
   const s = useOnboarding();
   const p = profile.preferences;
   const [v, update] = useDraft<Prefs>("preferences", () => ({
     titles: p.titles ?? [],
-    seniority: profile.seniority ?? null,
+    seniority: profile.targetSeniorities ?? (profile.seniority ? [profile.seniority] : []),
     locations: p.locations ?? (profile.city ? [[profile.city, profile.state].filter(Boolean).join(", ")] : []),
     remote: p.remote ?? "ok",
     salaryMin: p.salaryMin ? String(p.salaryMin) : "",
@@ -167,10 +171,15 @@ function PreferencesForm({ profile }: { profile: Profile }) {
   const { busy, failure, save } = useSave();
   // Up to 3 role titles from the resume that aren't picked yet.
   const suggestions = [...new Set((s.nodes ?? []).filter((n) => n.type === "role").map((n) => n.props.title ?? "").filter(Boolean))]
-    .filter((t) => !v.titles.some((x) => x.toLowerCase() === t.toLowerCase()))
+    .filter((t) => catalog.isJobTitle(t) && !v.titles.some((x) => x.toLowerCase() === t.toLowerCase()))
     .slice(0, 3);
 
   function finish() {
+    const invalid = v.titles.find((title) => !catalog.isJobTitle(title));
+    if (invalid) {
+      setError(`Remove “${invalid}” and choose a recognized job title`);
+      return focusFirst(["prefs-titles"]);
+    }
     if (!v.titles.length) {
       setError("Add at least one job title");
       return focusFirst(["prefs-titles"]);
@@ -179,7 +188,7 @@ function PreferencesForm({ profile }: { profile: Profile }) {
     void save(
       "preferences",
       {
-        seniority: v.seniority,
+        targetSeniorities: v.seniority,
         preferences: { titles: v.titles, locations: v.locations, remote: v.remote, ...(min > 0 || p.salaryMin ? { salaryMin: min || 0 } : {}), excludeCompanies: v.skip },
       },
       DONE_PATH,
@@ -194,7 +203,9 @@ function PreferencesForm({ profile }: { profile: Profile }) {
           label="Job titles"
           values={v.titles}
           onChange={(titles) => (update({ titles }), setError(null))}
-          placeholder="Add a title and press Enter"
+          placeholder="Search for a job title"
+          suggest={catalog.suggestTitles}
+          validate={(title) => catalog.isJobTitle(title) ? null : "Choose a recognized job title, like Software Engineer"}
           error={error}
           onFocus={() => void noriReact({ row: "search" })}
           onBlur={() => void noriReact({ event: "idle" })}
@@ -211,7 +222,7 @@ function PreferencesForm({ profile }: { profile: Profile }) {
             )
           }
         />
-        <ChipsInput id="prefs-locations" label="Locations" values={v.locations} onChange={(locations) => update({ locations })} placeholder="Add a city or region" />
+        <ChipsInput id="prefs-locations" label="Locations" values={v.locations} onChange={(locations) => update({ locations })} suggest={suggestLocations} placeholder="Add a city or region" />
         <ChoiceGroup
           legend="Remote jobs"
           name="prefs-remote"
@@ -231,7 +242,7 @@ function PreferencesForm({ profile }: { profile: Profile }) {
               name="prefs-seniority"
               options={SENIORITY_OPTIONS}
               value={v.seniority}
-              onChange={(seniority) => update({ seniority })}
+              onChange={(level) => update({ seniority: v.seniority.includes(level) ? v.seniority.filter((x) => x !== level) : [...v.seniority, level] })}
             />
             <div className="grid grid-cols-1 gap-[18px] tablet:grid-cols-2 tablet:gap-4">
               <Field id="prefs-min" label={<Label optional>Minimum salary (USD/year)</Label>} inputMode="numeric" placeholder="100,000" value={v.salaryMin} onChange={(e) => update({ salaryMin: e.target.value })} />
@@ -246,18 +257,23 @@ function PreferencesForm({ profile }: { profile: Profile }) {
 
 export function PreferencesStep() {
   const s = useStepGuard(2);
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    void import("../../../../packages/graph/src/ontology/job-titles").then(setCatalog, () => setFailed(true));
+  }, []);
   // The role titles for suggestions come from the graph; read it if this visit hasn't.
   const needsGraph = s.status === "ready" && !s.nodes;
   useEffect(() => {
     if (needsGraph) void api.graph().then((r) => r.ok && setNodes(r.data.nodes));
   }, [needsGraph]);
-  if (s.status !== "ready" || !s.profile)
+  if (s.status !== "ready" || !s.profile || !catalog)
     return (
       <StepShell index={2} title="What are you looking for?" lead="Nori builds your first search from this. You can change it any time.">
-        <StepLoading />
+        {failed ? <p role="alert">Could not load job titles. Refresh to try again.</p> : <StepLoading />}
       </StepShell>
     );
-  return <PreferencesForm profile={s.profile} />;
+  return <PreferencesForm profile={s.profile} catalog={catalog} />;
 }
 
 // ---- Done -------------------------------------------------------------------------------------------------------------
