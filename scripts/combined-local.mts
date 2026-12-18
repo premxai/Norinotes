@@ -1,6 +1,7 @@
 // Disposable loopback sandbox. No worker: the test queue records requests but never runs them.
 import { serve } from "@hono/node-server";
-import { applications, eq } from "@norinote/db";
+import { applications, eq, jobSpecs } from "@norinote/db";
+import { heuristicSpec, SPEC_VERSION } from "@norinote/match";
 import { closeSharedBrowser, tailorResume } from "@norinote/tailor";
 import { fakeBotApi } from "@norinote/telegram/testing";
 import { makeApi, seedJob } from "../apps/api/src/testkit.js";
@@ -15,11 +16,12 @@ globalThis.fetch = offline;
 await api.signup("alex@example.test", "Local-only-2026!", "Alex Rivera");
 for (const company of ["Fern Studio", "Orbit Design", "Skip Labs", "City Design"]) {
   const remote = company !== "City Design";
-  await seedJob(api.db, {
-    company, title: "Product Designer", remote, location: remote ? "Remote - US" : "New York, NY",
-    description: "Requirements: Figma, prototyping, user research, design systems, usability testing, HTML and CSS. " +
-      "Design onboarding flows, interview customers and build accessible components for our product teams. ".repeat(10),
+  const { job } = await seedJob(api.db, {
+    company, title: "Software Engineer", remote, location: remote ? "Remote - US" : "New York, NY",
+    description: "Requirements: TypeScript, React, PostgreSQL, AWS and JavaScript. " +
+      "Build TypeScript and React dashboards and migrate PostgreSQL workloads to AWS. ".repeat(10),
   });
+  await api.db.insert(jobSpecs).values({ jobId: job.id, model: "test", version: SPEC_VERSION, spec: { ...heuristicSpec(job), seniority: "mid" } });
 }
 await seedJob(api.db, { company: "Kitchen", title: "Sous Chef" });
 
