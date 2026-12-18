@@ -4,6 +4,7 @@ import { countryOf, isUsPlace, parseLocation, placeAllowed, placeFactor, placeLa
 it("suggests canonical locations for aliases and city prefixes", () => {
   expect(suggestLocations(" NYC ")).toEqual(["New York, NY"]);
   expect(suggestLocations("toronto")).toEqual(["Toronto, Canada"]);
+  expect(isUsPlace("San Ramón, Costa Rica")).toBe(false);
   expect(suggestLocations("san")).toEqual(expect.arrayContaining(["San Francisco, CA", "San Ramon, CA", "San Bruno, CA"]));
   expect(suggestLocations("")).toEqual([]);
 });

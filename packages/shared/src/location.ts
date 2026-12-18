@@ -88,7 +88,6 @@ const REGION_COUNTRIES: Record<string, readonly string[]> = {
 
 /** Cities job feeds name without a country. US cities carry their state. */
 const CITIES: Record<string, { country: string; state?: string }> = {
-  "san ramon": { country: "US", state: "CA" }, "san bruno": { country: "US", state: "CA" },
   "new york": { country: "US", state: "NY" }, "new york city": { country: "US", state: "NY" }, nyc: { country: "US", state: "NY" }, brooklyn: { country: "US", state: "NY" },
   manhattan: { country: "US", state: "NY" }, "san francisco": { country: "US", state: "CA" }, "sf bay area": { country: "US", state: "CA" }, "bay area": { country: "US", state: "CA" },
   "los angeles": { country: "US", state: "CA" }, "san jose": { country: "US", state: "CA" }, "san diego": { country: "US", state: "CA" }, "san mateo": { country: "US", state: "CA" },
@@ -142,7 +141,8 @@ export function suggestLocations(value: string): string[] {
   const query = value.trim().toLowerCase();
   if (!query) return [];
   const prefix = aliases.get(query) ?? query;
-  return cityLabels.filter((label) => label.toLowerCase().startsWith(prefix)).slice(0, 8);
+  // Suggest fully qualified names without inferring California from ambiguous job feed text.
+  return ["San Ramon, CA", "San Bruno, CA", ...cityLabels].filter((label) => label.toLowerCase().startsWith(prefix)).slice(0, 8);
 }
 const STATE_NAMES = byLength(US_STATES);
 
