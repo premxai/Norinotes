@@ -230,7 +230,7 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
           const weeks = Number.parseInt(s.notice, 10);
           void save("std", {
             salaryExpectation: s.salary.trim() && amount > 0 ? { amount, currency: "USD", period: s.period } : null,
-            earliestStartDate: clean(s.start),
+            ...(s.start !== (profile.earliestStartDate ?? "") ? { earliestStartDate: clean(s.start) } : {}),
             timezoneOffset: new Date().getTimezoneOffset(),
             noticePeriodWeeks: Number.isFinite(weeks) && weeks >= 0 ? Math.min(weeks, 104) : null,
             securityClearance: s.clearance,
