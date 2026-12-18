@@ -29,11 +29,18 @@ for (const company of ["Fern Studio", "Orbit Design", "Skip Labs", "City Design"
 await seedJob(api.db, { company: "Kitchen", title: "Sous Chef" });
 
 const server = serve({
-  hostname: "127.0.0.1", port: demo ? 4101 : 4000,
+  hostname: "127.0.0.1", port: demo ? 4102 : 4000,
   fetch: async (request) => {
     const path = new URL(request.url).pathname;
     if (demo) {
       if (path === "/api/demo/start" && request.method === "GET") {
+        const existing = request.headers.get("cookie");
+        if (existing) {
+          const session = await api.call("GET", "/api/auth/session", { cookie: existing });
+          if (session.status === 200 && session.json.user) {
+            return new Response(null, { status: 303, headers: { Location: "/onboarding", "Cache-Control": "private, no-store" } });
+          }
+        }
         const { cookie } = await api.signup(`alex-${crypto.randomUUID()}@example.test`, crypto.randomUUID(), "Alex Rivera");
         return new Response(null, { status: 303, headers: {
           "Set-Cookie": `${cookie}; Path=/; HttpOnly; Secure; SameSite=Lax`,
