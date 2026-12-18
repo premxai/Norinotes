@@ -7,7 +7,8 @@ import {
 } from "@norinote/db";
 import { profileEmbedding } from "@norinote/graph";
 import { isSkippedCompany } from "@norinote/shared";
-import { matchTargetOf, widenedTooFar, type MatchTarget } from "./alignment.js";
+import { titleAlignment, matchTargetOf, widenedTooFar, type MatchTarget } from "./alignment.js";
+import { discoveryReason, dutyExplanation, dutyMatcher } from "./discovery.js";
 import { calibrateFit } from "./calibration.js";
 import { buildRequirements, relevantYears, requirementTexts, requirementWords, scoreFit, type FitMapItem, type FitResult, type QualityLevel } from "./fit.js";
 import { MAYBE_LIMIT, MAYBE_MIN_FIT, scoreMaybeFit } from "./maybe.js";
@@ -24,11 +25,11 @@ import { applyOutcomeLearning } from "./outcome-learning.js";
 import { placeFactor } from "./location.js";
 import { applySkipFeedback } from "./skip-feedback.js";
 import { loadMatchProfile, type MatchProfile } from "./profile.js";
-import { rolePool } from "./roles.js";
+import { roleFamilyOf, rolePool } from "./roles.js";
 import { DEFAULT_SKILL_MAP, type SkillMap } from "./skills.js";
 import { SPEC_VERSION, type StoredJobSpec } from "./understand.js";
 import {
-  WIDEN_MIN_FIT, WIDEN_TARGET, loadRemoteExcluded, loadTemporaryLane, widenedReason, wideningPlan, type SimpleLane, type WidenedBy, type WideningStep,
+  WIDEN_MIN_FIT, WIDEN_TARGET, loadTemporaryLane, widenedByOf, widenedReason, wideningPlan, type SimpleLane, type WidenedBy, type WideningStep,
 } from "./widen.js";
 
 /** At most this many pages of `candidates` vector-ranked lane jobs are scored before the shortlist widens. */
@@ -149,11 +150,11 @@ export function openAndFreshSql(now: Date) {
 /** The user has not already dismissed, applied to, or started an application for this job. A `maybe` row does not stop
  * the job being re-scored: the second look runs every time, so a job that reads above the lane floor later is promoted
  * out of the queue (`maybe -> new`). */
-function notActedOnSql(userId: SqlUser, unscoredOnly = false) {
+function notActedOnSql(userId: SqlUser, preview = false) {
   return and(
     notDismissedRoleSql(userId),
     sql`NOT EXISTS (SELECT 1 FROM ${shortlist} WHERE ${shortlist.userId} = ${userId} AND ${shortlist.jobId} = ${jobs.id}
-      ${unscoredOnly ? sql`` : sql`AND ${shortlist.status} <> 'new' AND ${shortlist.status} <> 'maybe'`})`,
+      ${preview ? sql`AND ${shortlist.status} <> 'maybe'` : sql`AND ${shortlist.status} <> 'new' AND ${shortlist.status} <> 'maybe'`})`,
     sql`NOT EXISTS (SELECT 1 FROM ${applications} WHERE ${applications.userId} = ${userId} AND ${applications.jobId} = ${jobs.id})`,
   );
 }
@@ -227,6 +228,43 @@ async function loadSpecs(db: Db, jobIds: readonly string[]): Promise<Map<string,
   // Ascending, so the newest version wins. A spec below the current version, or written without a model, is heuristic.
   for (const r of rows) out.set(r.jobId, { spec: r.spec as StoredJobSpec, heuristic: r.model === "heuristic" || r.version < SPEC_VERSION });
   return out;
+}
+
+/** Recheck saved recommendations against today's preferences, including rows saved
+ * before the last profile change. Read postings only when the stored spec is absent. */
+export async function eligibleRecommendations(db: Db, userId: string, now: Date, saved: { jobId: string; reasons: string[] }[]): Promise<Set<string>> {
+  const reasons = new Map(saved.map((r) => [r.jobId, r.reasons]));
+  const ids = [...reasons.keys()];
+  if (!ids.length) return new Set<string>();
+  const rows = await db.select({
+    id: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name,
+  }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
+    .where(and(inArray(jobs.id, ids), eq(companies.blocked, false), notActedOnSql(userId)));
+  return eligiblePage(db, await loadMatchProfile(db, userId, now), now, rows.map((r) => ({ ...r, reasons: reasons.get(r.id) ?? null })));
+}
+
+/** The caller has already removed blocked companies, applications and dismissals. */
+export async function eligiblePage(db: Db, profile: MatchProfile, now: Date, rows: (JobLike & { id: string; companyName: string; reasons: string[] | null })[], privateReasons?: Map<string, string[]>): Promise<Set<string>> {
+  const eligible = new Set<string>();
+  const specs = await loadSpecs(db, rows.map((r) => r.id));
+  const missing = rows.filter((r) => !specs.has(r.id));
+  const texts = missing.length ? await db.select({ id: jobs.id, text: sql<string>`left(${jobs.descriptionText}, 12000)` })
+    .from(jobs).where(inArray(jobs.id, missing.map((r) => r.id))) : [];
+  const byJob = new Map(texts.map((r) => [r.id, r.text]));
+  for (const row of rows) {
+    if (profile.skipCompanies && isSkippedCompany(profile.skipCompanies, row.companyName)) continue;
+    const spec = specs.get(row.id)?.spec ?? heuristicSpec({ ...row, descriptionText: byJob.get(row.id) ?? "" });
+    const widened = widenedByOf(row.reasons);
+    const remoteStep = row.remote && (widened === "remote" || widened === "role_pool");
+    const current = remoteStep ? { ...profile, lanes: profile.lanes.map((l) => ({ ...l, remote: true })) } : profile;
+    if (!checkGates(spec, current, row, { now }).ok) continue;
+    eligible.add(row.id);
+    if (privateReasons && row.reasons?.some((r) => r.startsWith("Similar duties in your history:"))) {
+      const hit = dutyMatcher(profile.points)(spec.responsibilities);
+      privateReasons.set(row.id, row.reasons.flatMap((r) => !r.startsWith("Similar duties in your history:") ? [r] : hit ? [dutyExplanation(hit)] : []));
+    }
+  }
+  return eligible;
 }
 
 /** Whether a person's listed jobs were read with the AI (`full`) or mostly without it (`basic`). */
@@ -345,34 +383,60 @@ type ScoredItem = ShortlistCandidate & { title: string; companyName: string | nu
 /** Maybe rows save as `maybe`, best first, at most `MAYBE_LIMIT` of them: a queue the person can actually read. */
 type MaybeRow = { jobId: string; fit: number; fitMap: FitMapItem[]; reasons: string[] };
 
-/** Read-only cold start. Scan only metadata, then read full postings for a bounded set of exact lane matches. */
-export async function previewMatches(db: Db, userId: string, now: Date, filter?: SQL): Promise<ShortlistRow[]> {
-  const profile = await loadMatchProfile(db, userId, now);
+/** Read-only discovery. Reserve space for unfamiliar titles, without letting them crowd out direct matches. */
+export async function previewMatches(db: Db, userId: string, now: Date, filter?: SQL, loaded?: MatchProfile): Promise<ShortlistRow[]> {
+  let profile = loaded ?? await loadMatchProfile(db, userId, now);
   if (!profile.points.length) return [];
   if (!profile.lanes.length) {
     const temporary = await loadTemporaryLane(db, userId, now);
     if (!temporary) return [];
-    profile.lanes = [temporary];
+    profile = { ...profile, lanes: [temporary] };
   }
   const recent = await db.select({
     jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, recency: recencySql(),
   }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
-    .where(and(openAndFreshSql(now), inlineLanesFitSql(profile.lanes), filter, notActedOnSql(userId, true)))
+    .where(and(openAndFreshSql(now), filter, notActedOnSql(userId, true)))
     .orderBy(desc(sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`), jobs.id).limit(2400);
-  const eligible = recent.filter((r) => matchingLanes(profile.lanes, r).length &&
-    !(profile.skipCompanies && isSkippedCompany(profile.skipCompanies, r.companyName))).slice(0, 100);
+  const target = matchTargetOf(profile, now);
+  const aligned = [];
+  const adjacent = [];
+  for (const row of recent) {
+    if (profile.requiredRemote != null && row.remote !== profile.requiredRemote) continue;
+    if (profile.skipCompanies && isSkippedCompany(profile.skipCompanies, row.companyName)) continue;
+    if (!profile.lanes.some((l) => locationFits(l, row))) continue;
+    const alignment = titleAlignment(row.title, target);
+    if (alignment != null && alignment >= 0.8) aligned.push(row);
+    else if (alignment == null || alignment >= 0.5 || roleFamilyOf(row.title).family === "unknown") adjacent.push(row);
+    if (aligned.length >= 100 && adjacent.length >= 40) break;
+  }
+  const eligible = [...aligned.slice(0, 100), ...adjacent.slice(0, 40)];
   if (!eligible.length) return [];
-  const texts = await db.select({ id: jobs.id, description: jobs.descriptionText }).from(jobs)
-    .where(inArray(jobs.id, eligible.map((r) => r.jobId)));
-  const descriptions = new Map(texts.map((r) => [r.id, r.description]));
-  const candidates = eligible.map((r) => ({ ...r, description: descriptions.get(r.jobId), similarity: 0, rankLexically: true }));
-  const result = await scoreCandidates(db, profile, candidates, { now }, { heuristic: true, preview: true });
+  // Only the bounded scoring window needs posting text. For structured postings
+  // transfer the length, not another copy of the description.
+  const details = await db.select({
+    id: jobs.id, version: jobSpecs.version, model: jobSpecs.model, spec: jobSpecs.spec,
+    descriptionChars: descriptionCharsSql(),
+    description: sql<string | null>`case when ${jobSpecs.jobId} is null then left(${jobs.descriptionText}, 12000) end`,
+  }).from(jobs).leftJoin(jobSpecs, eq(jobSpecs.jobId, jobs.id))
+    .where(inArray(jobs.id, eligible.map((r) => r.jobId))).orderBy(asc(jobSpecs.version));
+  const stored = new Map<string, LoadedSpec>();
+  const byId = new Map(details.map((r) => [r.id, r]));
+  for (const r of byId.values()) {
+    if (r.spec && r.version != null) stored.set(r.id, { spec: r.spec as StoredJobSpec, heuristic: r.model === "heuristic" || r.version < SPEC_VERSION });
+  }
+  const candidates = eligible.map((r) => ({
+    ...r, description: byId.get(r.jobId)?.description ?? undefined, descriptionChars: byId.get(r.jobId)?.descriptionChars,
+    similarity: 0, rankLexically: true,
+  }));
+  const result = await scoreCandidates(db, profile, candidates, { now }, { heuristic: true, preview: true, stored, privateReasons: !!loaded });
   return result.scored.map(({ jobId, fit, fitMap, reasons }) => ({ jobId, fit, fitMap, reasons }));
 }
 
 type ScoreOptions = {
   /** Read-only Jobs preview: no network calls or second-pass review queue. */
   preview?: boolean;
+  stored?: Map<string, LoadedSpec>;
+  privateReasons?: boolean;
   /** The profile the gates run against when the lanes in force differ from `profile.lanes` (temporary and widened lanes). */
   gateProfile?: MatchProfile;
   /**
@@ -398,7 +462,23 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
   const skills = opts.skills ?? DEFAULT_SKILL_MAP;
   const gateProfile = so.gateProfile ?? profile;
   const target: MatchTarget = matchTargetOf(profile, opts.now);
-  const stored = await loadSpecs(db, candidates.map((c) => c.jobId));
+  const stored = so.stored ?? await loadSpecs(db, candidates.map((c) => c.jobId));
+  // Old heuristic rows predate section-aware parsing. Refresh just their evidence,
+  // never replace eligibility facts or a model's structured requirements.
+  const legacy = candidates.filter((c) => {
+    const row = stored.get(c.jobId);
+    return row?.heuristic && !row.spec.preferredSkills && !row.spec.mustHaves.length && !row.spec.niceToHaves.length;
+  });
+  const missing = legacy.filter((c) => !c.description);
+  const texts = missing.length ? await db.select({ id: jobs.id, text: sql<string>`left(${jobs.descriptionText}, 12000)` })
+    .from(jobs).where(inArray(jobs.id, missing.map((c) => c.jobId))) : [];
+  const byJob = new Map(texts.map((r) => [r.id, r.text]));
+  for (const c of legacy) {
+    const descriptionText = c.description ?? byJob.get(c.jobId);
+    if (!descriptionText) continue;
+    const { skills: parsed, preferredSkills, responsibilities } = heuristicSpec({ ...c, descriptionText }, skills);
+    Object.assign(stored.get(c.jobId)!.spec, { skills: parsed, preferredSkills, responsibilities });
+  }
   const specs = new Map<string, LoadedSpec>();
   for (const c of candidates) {
     const spec = stored.get(c.jobId)
@@ -423,6 +503,7 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
     opts.embedFn ?? ((texts) => embed(texts)),
   );
   const lp = passed.some((c) => c.rankLexically) ? lexicalProfile(profile.points, skills) : null;
+  const matchDuties = dutyMatcher(profile.points);
   const laneFloor = Math.min(...profile.lanes.map((l) => l.minFit), 1);
   const widenFloor = Math.min(WIDEN_MIN_FIT, laneFloor);
   const freshSince = opts.now.getTime() - MAX_JOB_AGE_HOURS * 3_600_000;
@@ -444,7 +525,10 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
     } else {
       minFit = Math.min(...(fitLanes.length > 0 ? fitLanes : gateProfile.lanes).map((l) => l.minFit), 1);
     }
-    const similarity = c.rankLexically && lp ? lexicalSimilarity(lexicalOverlap({ title: c.title, spec }, lp, skills)) : c.similarity;
+    const duty = matchDuties(spec.responsibilities);
+    const similarity = c.rankLexically && lp
+      ? lexicalSimilarity(Math.max(duty ? 0.5 : 0, lexicalOverlap({ title: c.title, spec }, lp, skills)))
+      : c.similarity;
     const descriptionChars = c.descriptionChars ?? (c.description != null ? c.description.length : null);
     const result = scoreFit({
       spec, points: profile.points, vectors, similarity, experienceYears: profile.experienceYears,
@@ -455,7 +539,11 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
     // The lane floor reads the calibrated probability, not the raw score: 0.6 means "more likely than not a strong
     // candidate" (see calibration.ts and docs/eval/calibration-run1.md).
     const probability = calibrateFit(result.fit, spec.roleFamily);
-    if (probability < minFit) {
+    const reason = so.preview || duty ? discoveryReason(c.title, target, result.fitMap, duty?.point.title ?? null) : null;
+    if (so.preview && !reason) continue;
+    if (reason) result.reasons = withReason(result.reasons, so.privateReasons && duty ? dutyExplanation(duty) : reason, 1);
+    if (heuristic) result.reasons = withReason(result.reasons, "Estimated from the posting. Unverified skills are not necessarily missing.", 2);
+    if (!so.preview && probability < minFit) {
       out.belowMinFit++;
       out.belowMinFitIds.push(c.jobId);
       // Widened runs skip the maybe pass: the widening floor is already a maybe-level bar, and a lane job widening
@@ -488,6 +576,7 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
   if (!so.widened) {
     for (const c of maybePool) {
       const { spec, heuristic } = specs.get(c.jobId)!;
+      if (widenedTooFar(c.title, spec, target, null) === "other_function" && !matchDuties(spec.responsibilities)) continue;
       const similarity = c.rankLexically && lp ? lexicalSimilarity(lexicalOverlap({ title: c.title, spec }, lp, skills)) : c.similarity;
       const result = scoreMaybeFit({
         spec, points: profile.points, vectors, similarity, experienceYears: profile.experienceYears,
@@ -533,7 +622,7 @@ async function fuseDenseWithBm25(
     if (doc) docs.push(doc);
   }
   const stats = corpus(docs);
-  const profileQuery = queryText({ roleTitles: target.roleTitles, skills: [...lp.skills], pointTexts: [] });
+  const profileQuery = queryText({ roleTitles: target.roleTitles, skills: [...lp.skills], pointTexts: profile.points.slice(0, 12).map((p) => p.text.slice(0, 500)) });
   const queryTokens = requirementWords(profileQuery);
   const scores = rows.map((r) => {
     const doc = docOf.get(r.jobId);
@@ -618,7 +707,7 @@ export async function buildShortlist(db: Db, userId: string, opts: BuildShortlis
   const laneFilter = temporary
     ? inlineLanesFitSql(profile.lanes)
     : sql`EXISTS (SELECT 1 FROM ${lanes} WHERE ${lanes.userId} = ${userId} AND ${lanes.enabled} AND ${engine ? locationFitsSql() : laneFitsSql()})`;
-  const fitsUser = and(openAndFreshSql(opts.now), laneFilter, engine, notActedOnSql(userId));
+  const fitsUser = and(openAndFreshSql(opts.now), profile.requiredRemote == null ? undefined : eq(jobs.remote, profile.requiredRemote), laneFilter, engine, notActedOnSql(userId));
 
   const vectorPage = async (offset: number, count = limit): Promise<CandidateJob[]> => {
     if (!opts.profileEmbedding) return [];
@@ -751,7 +840,7 @@ type WidenState = { seen: Set<string>; have: number; target: number; roleKeys: S
  */
 async function widenShortlist(db: Db, userId: string, profile: MatchProfile, opts: BuildShortlistOptions, st: WidenState): Promise<Array<ScoredItem & { widenedBy: WidenedBy }>> {
   const out: Array<ScoredItem & { widenedBy: WidenedBy }> = [];
-  const remoteExcluded = await loadRemoteExcluded(db, userId);
+  const remoteExcluded = profile.requiredRemote === false;
   const lastRole = [...profile.points].filter((p) => p.kind === "role").sort((a, b) => (b.endDate ?? "9999").localeCompare(a.endDate ?? "9999") || (b.startDate ?? "").localeCompare(a.startDate ?? ""))[0];
   const plan = wideningPlan(profile.lanes, { remoteExcluded, extraTitles: lastRole ? [lastRole.title] : [] });
 
@@ -879,7 +968,7 @@ async function removeStaleRows(db: Db, profile: MatchProfile, laneFilter: SQL, e
     const minFit = Math.min(...(fitLanes.length > 0 ? fitLanes : profile.lanes).map((l) => l.minFit), 1);
     const skipped = profile.skipCompanies ? isSkippedCompany(profile.skipCompanies, r.companyName) : false;
     const floor = r.status === "maybe" ? Math.min(minFit, MAYBE_MIN_FIT) : minFit;
-    if (!r.fitsLanes || !fitsLanesExactly(profile.lanes, job, !!engine) || skipped || r.fit < floor || (spec && !checkGates(spec, profile, job, { now }).ok)) stale.push(r.jobId);
+    if ((profile.requiredRemote != null && profile.requiredRemote !== r.remote) || !r.fitsLanes || !fitsLanesExactly(profile.lanes, job, !!engine) || skipped || r.fit < floor || (spec && !checkGates(spec, profile, job, { now }).ok)) stale.push(r.jobId);
   }
   if (stale.length === 0) return;
   await db.delete(shortlist).where(and(eq(shortlist.userId, profile.userId), inArray(shortlist.status, ["new", "maybe"]), inArray(shortlist.jobId, stale)));
@@ -915,12 +1004,13 @@ async function rankLexically(db: Db, profile: MatchProfile, rows: readonly PairR
   const specs = await loadSpecs(db, rows.map((r) => r.jobId));
   const lp = lexicalProfile(profile.points, skills);
   const out: CandidateJob[] = [];
+  const matchDuties = dutyMatcher(profile.points);
   for (const r of rows) {
     const spec = specs.get(r.jobId)?.spec;
     if (!spec) continue;
     const overlap = lexicalOverlap({ title: r.title, spec }, lp, skills);
-    const similarity = lexicalSimilarity(overlap);
-    if (overlap > 0 && similarity >= minSimilarity) out.push({ ...r, similarity, lexical: true });
+    const similarity = lexicalSimilarity(matchDuties(spec.responsibilities) ? Math.max(overlap, 0.5) : overlap);
+    if (similarity > lexicalSimilarity(0) && similarity >= minSimilarity) out.push({ ...r, similarity, lexical: true });
   }
   return out.sort((a, b) => b.similarity - a.similarity);
 }

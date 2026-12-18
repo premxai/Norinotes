@@ -1,10 +1,10 @@
 import { Hono } from "hono";
 import { and, applications, careerPoints, companies, desc, eq, freshJobSql, inArray, isNull, jobs, profiles, shortlist, sql } from "@norinote/db";
 import { z } from "zod";
-import { SkipReason, companyKey, isSkippedCompany, readSkipCompanies } from "@norinote/shared";
+import { SkipReason, companyKey, readSkipCompanies } from "@norinote/shared";
 import {
   MATCHER_SKIP_REASONS, WIDENED_BY, clearSkipEffect, loadSkipEffects, personActionForShortlistChange, recordOutcomeEvent,
-  engineJobSql, previewMatches, shortlistReading, shortlistStatuses, widenedByOf, withoutWidenedReasons, type WidenedBy,
+  eligibleRecommendations, engineJobSql, previewMatches, shortlistReading, shortlistStatuses, widenedByOf, withoutWidenedReasons, type WidenedBy,
 } from "@norinote/match";
 import { JOBS } from "@norinote/queue";
 import { requireUser } from "../auth/session.js";
@@ -35,17 +35,12 @@ export function shortlistRoutes(ctx: Ctx): Hono<AppEnv> {
     .where(and(eq(shortlist.userId, userId), eq(shortlist.status, status), isNull(jobs.closedAt), eq(companies.blocked, false), freshJobSql(ctx.now())))
     .orderBy(sql`(EXISTS (SELECT 1 FROM unnest(${shortlist.reasons}) AS r WHERE r LIKE ${WIDENED_LIKE})) asc`, desc(shortlist.fit), desc(shortlist.createdAt)).limit(take);
 
-  /** The person's companies to skip, as keys. */
-  const skipKeys = async (userId: string) => {
-    const [p] = await db.select({ preferences: profiles.preferences }).from(profiles).where(eq(profiles.userId, userId)).limit(1);
-    return new Set(readSkipCompanies(p?.preferences).map(companyKey));
-  };
-
   /** One entry per company and role: keep the best-fitting posting, list the other cities. */
   async function loadEntries(userId: string, limit: number, status: "new" | "maybe" = "new"): Promise<Entry[]> {
     // Read extra rows: the same role posted in several cities collapses into one entry.
-    const skip = await skipKeys(userId);
-    const rows = (await loadRows(userId, limit * 4, status)).filter((r) => !isSkippedCompany(skip, r.companyName));
+    const saved = await loadRows(userId, limit * 4, status);
+    const eligible = await eligibleRecommendations(db, userId, ctx.now(), saved);
+    const rows = saved.filter((r) => eligible.has(r.jobId));
     if (rows.length === 0 && status === "new") await queueFirstRun(userId);
     const groups = new Map<string, Entry>();
     for (const s of rows) {

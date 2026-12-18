@@ -77,21 +77,23 @@ export function toRequirements(spec: JobSpec) {
   };
 }
 
-type FitMapLike = { requirement?: unknown; mustHave?: unknown; score?: unknown; careerPointIds?: unknown; note?: unknown; evidence?: unknown };
+type Priority = "required" | "preferred" | "unknown";
+type FitMapLike = { priority?: unknown; requirement?: unknown; mustHave?: unknown; score?: unknown; careerPointIds?: unknown; note?: unknown; evidence?: unknown };
 
 /** The user's fit for a job (a shortlist row) in the web's `Match` shape. */
 export function toMatch(jobId: string, row: { fit: number; fitMap: unknown[]; reasons: string[]; createdAt: Date }) {
-  const matched: { requirement: string; nodeId: string; label: string; required: boolean }[] = [];
-  const missing: { requirement: string; required: boolean }[] = [];
+  const matched: { requirement: string; nodeId: string; label: string; required: boolean; priority?: Priority }[] = [];
+  const missing: { requirement: string; required: boolean; priority?: Priority }[] = [];
   for (const raw of row.fitMap) {
     const e = rec(raw) as FitMapLike;
     const requirement = str(e.requirement);
     if (!requirement) continue;
     const required = e.mustHave === true;
+    const priority: Priority | undefined = required ? "required" : e.priority === "preferred" ? "preferred" : "unknown";
     const score = typeof e.score === "number" ? e.score : 0;
     if (score >= 0.5 && e.evidence !== "none") {
-      matched.push({ requirement, nodeId: strs(e.careerPointIds)[0] ?? "", label: str(e.note) || requirement, required });
-    } else missing.push({ requirement, required });
+      matched.push({ requirement, nodeId: strs(e.careerPointIds)[0] ?? "", label: str(e.note) || requirement, required, ...(e.priority ? { priority } : {}) });
+    } else missing.push({ requirement, required, ...(e.priority ? { priority } : {}) });
   }
   // `widenedBy` is set when the job is on the list because the shortlist was widened, not because a lane fits it.
   return { jobId, score: row.fit, explanation: { matched, missing, reasons: withoutWidenedReasons(row.reasons) }, widenedBy: widenedByOf(row.reasons), computedAt: row.createdAt.toISOString() };

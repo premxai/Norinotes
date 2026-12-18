@@ -21,7 +21,11 @@ export const HEURISTIC_SPEC_VERSION = 0;
  * nice-to-have matters (0 to 1, keyed by the exact requirement text). The shared contract only has strings for those
  * lists, so the weights ride along as an extra field that readers of plain `JobSpec` simply ignore.
  */
-export type StoredJobSpec = JobSpec & { requirementWeights?: Record<string, number> };
+export type StoredJobSpec = JobSpec & {
+  requirementWeights?: Record<string, number>;
+  /** Present on section-aware heuristic specs. Other non-required mentions have unknown priority. */
+  preferredSkills?: string[];
+};
 
 const Requirement = z.object({ text: z.string(), weight: z.number() });
 

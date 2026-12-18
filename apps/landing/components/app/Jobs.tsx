@@ -80,7 +80,11 @@ function ago(job: Job) {
   return `${Math.floor(h / 24)}d ago`;
 }
 
-type CardTriage = { verdict: "apply" | "stretch" | "skip"; label: "Apply" | "Stretch" | "Skip"; reason: string };
+type CardTriage = { verdict: "apply" | "stretch" | "skip"; label: "Apply" | "Stretch" | "Skip" | "Review"; reason: string };
+
+function priorityLabel(item: { required: boolean; priority?: string }) {
+  return item.required ? "Required" : item.priority === "preferred" ? "Preferred" : "Priority unknown";
+}
 
 /** Cheap client-side triage verdict (Apply / Stretch / Skip) with 1-line reason before full fit eval. */
 function cardTriage(item: JobListItem): CardTriage {
@@ -95,7 +99,7 @@ function cardTriage(item: JobListItem): CardTriage {
     return { verdict: "skip", label: "Skip", reason: `Posted ${ageDays}d ago — likely filled` };
   }
   if (fit != null && fit < 0.55) {
-    return { verdict: "skip", label: "Skip", reason: gap ? `Low match (${Math.round(fit * 100)}%) · ${gap}` : `Low match (${Math.round(fit * 100)}%)` };
+    return { verdict: "stretch", label: "Review", reason: gap ? `Low match (${Math.round(fit * 100)}%) · ${gap}` : `Low match (${Math.round(fit * 100)}%)` };
   }
   const freshTag = ageDays != null && ageDays <= 7 ? (ageDays === 0 ? "Posted today" : `Posted ${ageDays}d ago`) : null;
   if (fit != null && fit >= 0.75 && !gap) {
@@ -348,7 +352,7 @@ export function Jobs() {
 
   const hasFilters = Boolean(search.trim()) || workMode !== "all" || minFit > 0 || atsFilter !== "all";
   const drawerJob = detail?.job ?? activeItem?.job ?? null;
-  const drawerMatch = detail?.match ?? activeItem?.match ?? null;
+  const drawerMatch = activeItem?.match ?? detail?.match ?? null;
   const drawerApp = drawerJobId ? appByJob.get(drawerJobId) ?? null : null;
   const drawerSaved = drawerJobId
     ? (savedOverrides[drawerJobId] ?? detail?.job.saved ?? activeItem?.saved ?? false)
@@ -378,10 +382,8 @@ export function Jobs() {
             )}
           </div>
           <p className="mt-1 text-[13px] text-ink-2">
-            {jobsRes.preview
-              ? "Recent openings from All Jobs, not personalized picks."
-              : tab === "picks"
-              ? "Nori's Picks — highest-fit US roles ranked directly against your Career Graph and target lanes."
+            {tab === "picks"
+              ? "Picks match your roles or past duties. Any fit has no minimum score. Your automatic application settings still apply."
               : tab === "all"
                 ? "All open US roles indexed across Greenhouse, Ashby, and Lever."
                 : tab === "saved"
@@ -567,7 +569,7 @@ export function Jobs() {
       ) : pageRows.length === 0 ? (
         <div className="rounded-[10px] border border-line bg-surface p-10 text-center">
           <p className="text-[15px] font-semibold text-ink">
-            {jobsRes.preview ? "No recent openings for this search" : "No jobs match these filters"}
+            No jobs match these filters
           </p>
           <p className="mt-1 text-[13px] text-ink-2">Try widening your fit floor, work mode, or switching to All Jobs.</p>
           <div className="mt-4 flex items-center justify-center gap-2">
@@ -1032,11 +1034,11 @@ export function Jobs() {
               {detailTab === "insights" && (
                 <div className="flex flex-col gap-4">
                   <div>
-                    <p className="text-[12px] font-semibold tracking-[0.06em] text-ink-2 uppercase">Matched from your Career Graph</p>
+                    <p className="text-[12px] font-semibold tracking-[0.06em] text-ink-2 uppercase">Evidence from your profile</p>
                     <div className="mt-2 flex flex-col gap-2">
                       {(drawerMatch?.explanation.matched ?? []).map((m) => (
                         <div key={m.requirement} className="rounded-[8px] border border-line bg-bg p-3">
-                          <p className="text-[14px] font-medium text-ink">{m.requirement}</p>
+                          <p className="text-[14px] font-medium text-ink">{m.requirement} · {priorityLabel(m)}</p>
                           <p className="mt-0.5 text-[13px] text-info">{m.label}</p>
                         </div>
                       ))}
@@ -1044,11 +1046,11 @@ export function Jobs() {
                   </div>
                   {(drawerMatch?.explanation.missing ?? []).length > 0 && (
                     <div>
-                      <p className="text-[12px] font-semibold tracking-[0.06em] text-ink-2 uppercase">Gaps to note</p>
+                      <p className="text-[12px] font-semibold tracking-[0.06em] text-ink-2 uppercase">Not confirmed in your profile</p>
                       <div className="mt-2 flex flex-col gap-1.5">
                         {drawerMatch!.explanation.missing.map((g) => (
                           <div key={g.requirement} className="rounded-[8px] border border-line bg-peach-tint/40 px-3 py-2 text-[13px] text-ink">
-                            {g.requirement} {g.required ? "(required)" : "(nice to have)"}
+                            {g.requirement} · {priorityLabel(g)}
                           </div>
                         ))}
                       </div>

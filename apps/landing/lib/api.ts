@@ -107,10 +107,11 @@ export type JobPreview =
   | { available: false; ats: string | null; reason: string };
 
 /** How the person's profile meets a job (`toMatch` in apps/api): requirements they cover and don't, and the reasons. */
+export type MatchPriority = "required" | "preferred" | "unknown";
 export type Match = {
   jobId: string;
   score: number;
-  explanation: { matched: { requirement: string; label: string; required: boolean }[]; missing: { requirement: string; required: boolean }[]; reasons: string[] };
+  explanation: { matched: { requirement: string; label: string; required: boolean; priority?: MatchPriority }[]; missing: { requirement: string; required: boolean; priority?: MatchPriority }[]; reasons: string[] };
   widenedBy: string | null;
   computedAt: string;
 };

@@ -30,6 +30,7 @@ export const FitMapEntry = z.object({
   score: z.number().min(0).max(1),
   careerPointIds: z.array(z.string()),
   source: RequirementSource.optional(),
+  priority: z.enum(["required", "preferred", "unknown"]).optional(),
 });
 export type FitMapEntry = z.infer<typeof FitMapEntry>;
 

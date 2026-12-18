@@ -45,6 +45,7 @@ export type Requirement = {
   /** The behaviour class a descriptive requirement asks for (key into SOFT_BEHAVIOURS), or null. */
   soft?: string | null;
   /** Provenance of this requirement: verbatim JD wording, structured posting field, or heuristic estimate. */
+  priority?: "required" | "preferred" | "unknown";
   source?: RequirementSource;
 };
 
@@ -238,6 +239,7 @@ export function buildRequirements(
     out.push({
       // Known skills by their canonical name; others as the posting wrote them, so acronyms (BLS, ACLS) stay recognisable.
       text: skills.display.has(key) ? skillDisplayName(key, skills) : s.name.trim(), mustHave: s.required, weight: s.required ? 0.8 : 0.3, skills: [key], years: years && years > 0 ? years : null,
+      priority: s.required ? "required" : spec.preferredSkills?.includes(s.name) ? "preferred" : "unknown",
       keyPhrase: null, soft: null, source,
     });
   }
@@ -609,6 +611,7 @@ export function scoreFit(args: ScoreFitArgs): FitResult {
       evidence: s.best ? s.best.via : "none",
       note,
       source: req.source,
+      priority: req.priority ?? (req.mustHave ? "required" : "preferred"),
     };
     return { req, s, cov, entry };
   });
