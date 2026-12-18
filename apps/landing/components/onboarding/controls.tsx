@@ -41,24 +41,24 @@ export function StepShell({
     if (takeFocusNext()) heading.current?.focus();
   }, []);
   return (
-    <div className="flex flex-col gap-[22px] tablet:gap-6">
+    <div className="flex flex-col gap-5">
       {!done && (
         <div className="flex flex-col gap-2 tablet:gap-2.5">
           <p className="text-[0.8125rem] font-medium text-ink-2 tabular-nums">
             Step {index + 1} of {STEPS.length} · {STEPS[index]?.name}
           </p>
-          <div role="progressbar" aria-label="Onboarding progress" aria-valuemin={0} aria-valuemax={STEPS.length} aria-valuenow={index + 1} className="grid grid-cols-6 gap-1.5">
+          <div role="progressbar" aria-label="Onboarding progress" aria-valuemin={0} aria-valuemax={STEPS.length} aria-valuenow={index + 1} className="grid grid-cols-3 gap-1.5">
             {STEPS.map((s, i) => (
-              <span key={s.id} className={`h-1.5 rounded-full ${i <= index ? "bg-accent" : "bg-line"}`} />
+              <span key={s.id} className={`h-1 rounded-full ${i <= index ? "bg-accent" : "bg-line"}`} />
             ))}
           </div>
         </div>
       )}
       <div className="flex flex-col gap-2 tablet:gap-2.5">
-        <h1 ref={heading} tabIndex={-1} className="font-serif text-auth text-ink outline-none">
+        <h1 ref={heading} tabIndex={-1} className="text-h3 font-semibold text-ink outline-none">
           {title}
         </h1>
-        <p className="text-lead text-ink-2">{lead}</p>
+        <p className="text-small text-ink-2">{lead}</p>
       </div>
       {children}
       {failure && <FormError>{failure.text}</FormError>}
@@ -84,11 +84,11 @@ export function StepFooter({ back, onContinue, label = "Continue", busy = false,
       <div className="flex items-center gap-2.5 max-tablet:flex-[2]">
         {extra}
         {onSkip && (
-          <button type="button" onClick={onSkip} aria-disabled={busy || undefined} className={buttonClass("outline", "min-h-12 max-tablet:max-w-[45%] max-tablet:flex-1")}>
-            Fill in later
+          <button type="button" onClick={onSkip} aria-disabled={busy || undefined} className="min-h-10 px-2 text-small font-medium text-ink-2 hover:underline">
+            Skip
           </button>
         )}
-        <button type="button" onClick={onContinue} aria-disabled={busy || undefined} className={buttonClass("primary", `min-h-12 max-tablet:w-full ${busy ? "opacity-80" : ""}`)}>
+        <button type="button" onClick={onContinue} aria-disabled={busy || undefined} className={buttonClass("primary", `min-h-12 max-tablet:flex-1 ${busy ? "opacity-80" : ""}`)}>
           {busy ? "Saving…" : label}
         </button>
       </div>
@@ -120,7 +120,7 @@ export function ChoiceGroup<T extends string>({
         {options.map((o) => (
           <label
             key={o.value}
-            className={`flex min-h-11 cursor-pointer items-center gap-2 rounded-full border-[1.5px] bg-surface px-4 text-[0.9375rem] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-3 has-[:focus-visible]:outline-ink ${value === o.value ? "border-accent" : error ? "border-danger" : "border-line-strong"}`}
+            className={`flex min-h-10 cursor-pointer items-center gap-2 rounded-input border bg-surface px-3 text-small has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-3 has-[:focus-visible]:outline-ink ${value === o.value ? "border-accent" : error ? "border-danger" : "border-line-strong"}`}
           >
             <input type="radio" name={name} value={o.value} checked={value === o.value} onChange={() => onChange(o.value)} className="size-4 accent-accent outline-none" />
             {o.label}
