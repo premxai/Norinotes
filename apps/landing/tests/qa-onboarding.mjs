@@ -212,6 +212,15 @@ async function consentFlow(browser) {
   const W = "chromium consent";
   {
     const { context, page, calls } = await open(browser, "/settings/profile", { progress: "done" });
+    const standard = page.locator("details").filter({ hasText: "Standard questions" });
+    await standard.locator("summary").click();
+    await page.fill("#form-years", "0");
+    await page.fill("#form-heard", "Job board");
+    await standard.getByRole("button", { name: "Save" }).click();
+    await standard.getByText("Saved.", { exact: true }).waitFor();
+    const screening = lastBody(calls, "PUT /profile");
+    check(W, "Profile saves deferred screening answers", screening.yearsExperience === 0 && screening.heardAbout === "Job board", screening);
+    await standard.locator("summary").click();
     const group = page.locator("details").filter({ hasText: "Voluntary self-identification" });
     await group.locator("summary").click();
     const consent = group.getByRole("checkbox");
@@ -228,6 +237,8 @@ async function consentFlow(browser) {
     await group.getByText("Saved.", { exact: true }).waitFor();
     const cleared = lastBody(calls, "PUT /profile");
     check(W, "withdrawal sends no demographics", cleared.eeoConsent === false && !("eeo" in cleared), cleared);
+    await consent.check();
+    check(W, "re-enabling starts blank", !(await page.inputValue("#form-gender")), null);
     await context.close();
   }
 }
