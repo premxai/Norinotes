@@ -25,7 +25,7 @@ const API = arg("api", "http://localhost:4101");
 const E2E = arg("e2e", null);
 const ENGINES = { chromium, firefox, webkit };
 const BROWSERS = arg("browsers", "chromium,firefox,webkit").split(",");
-const ONLY = arg("only", "matrix,flows,axe,keyboard,spacing,performance,e2e").split(",");
+const ONLY = arg("only", "matrix,flows,telegram,axe,keyboard,spacing,performance,e2e").split(",");
 const AXE = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
 const ALL_SIZES = [
@@ -79,13 +79,13 @@ async function mockApi(context, o = {}) {
     if (a === "abort") return route.abort("connectionrefused");
     if (a) return reply(a.status, a.body, a.delay ?? 0);
     if (key === "GET /auth/session") return o.signedOut ? reply(401, { error: "Not signed in" }) : reply(200, { user: { id: "u1", email: "qa@example.test" } });
-    if (key === "GET /onboarding") return o.signedOut ? reply(401, { error: "Not signed in" }) : reply(200, { step: state.progress, profile: { ...state.profile, rawResumeText: state.rawResume ? "sample" : null } });
+    if (key === "GET /onboarding") return o.signedOut ? reply(401, { error: "Not signed in" }) : reply(200, { step: state.progress, skipped: [], profile: { ...state.profile, rawResumeText: state.rawResume ? "sample" : null } });
     if (key === "PUT /onboarding") {
       const { step, data } = JSON.parse(body ?? "{}");
       const at = Math.max(STEP_API.indexOf(state.progress === "done" ? "preferences" : state.progress) + (state.progress === "done" ? 1 : 0), STEP_API.indexOf(step) + 1);
       state.progress = at >= STEP_API.length ? "done" : STEP_API[at];
       state.profile = { ...state.profile, ...data };
-      return reply(200, { step: state.progress, profile: state.profile });
+      return reply(200, { step: state.progress, skipped: [], profile: state.profile });
     }
     if (key === "POST /profile/resume-file" || key === "POST /profile/resume") {
       state.rawResume = true;
@@ -95,6 +95,12 @@ async function mockApi(context, o = {}) {
     if (key === "GET /lanes") return reply(200, [{ id: "l1", name: "Product designer", titles: ["Product designer", "UX designer"], locations: ["New York, NY"], remote: true }]);
     if (key === "GET /inbox/address") return reply(200, o.inbox ? { address: "alex.r@inbox.norinote.test", configured: true } : { address: null, configured: false });
     if (key === "GET /shortlist") return reply(200, o.shortlist ?? []);
+    if (key === "GET /me") return reply(200, { user: { email: "qa@example.test", emailVerifiedAt: "2026-01-01" } });
+    if (key === "GET /channels/telegram") return reply(200, { configured: true, botUsername: "TestBot", linked: !!state.linked });
+    if (key === "POST /channels/telegram/link") {
+      const code = "TEST" + calls.length;
+      return reply(200, { code, botUsername: "TestBot", expiresAt: new Date(Date.now() + 900000).toISOString(), link: `https://t.me/TestBot?start=${code}` });
+    }
     return reply(200, { ok: true });
   });
   return { calls, state };
@@ -112,6 +118,35 @@ async function open(browser, path, o = {}, ctx = {}) {
   await page.goto(BASE + path, { waitUntil: "load" });
   await wait(o.settle ?? 1600);
   return { context, page, ...mock, errors };
+}
+
+async function telegram(browser) {
+  for (const width of [390, 1440]) {
+    const where = `Telegram pairing at ${width}px`;
+    const path = "/onboarding/done";
+    const { context, page, state, calls } = await open(browser, path, { progress: "done", shortlist: [{ id: "s1" }] }, { viewport: { width, height: 900 } });
+    try {
+      await page.getByText("1 job fits you already").waitFor();
+      const rows = await page.locator("main li").allTextContents();
+      check(where, "jobs precede the final Telegram row", rows.at(-2)?.includes("1 job fits") && rows.at(-1)?.includes("Connect Telegram"), rows);
+      check(where, "no token before click", !calls.some((c) => c.key === "POST /channels/telegram/link"));
+      await page.getByRole("button", { name: "Connect Telegram" }).click();
+      const qr = page.getByAltText("QR code to connect Telegram");
+      await qr.waitFor();
+      const src = await qr.getAttribute("src");
+      check(where, "local QR, no navigation", src.startsWith("data:image/png") && page.url() === BASE + path && context.pages().length === 1 && !(await page.locator('a[href*="t.me/"]').count()));
+      check(where, "no horizontal overflow", await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+      await page.screenshot({ path: join(OUT, `telegram-${width}.png`), fullPage: true });
+      await page.getByRole("button", { name: "New QR code" }).click();
+      await qr.waitFor();
+      check(where, "new token changes QR", (await qr.getAttribute("src")) !== src);
+      state.linked = true;
+      await page.getByText("Telegram connected", { exact: true }).waitFor({ timeout: 8000 });
+      check(where, "pairing hides code automatically", !(await qr.count()));
+    } finally {
+      await context.close();
+    }
+  }
 }
 
 const landsOn = (page, path) => page.waitForURL((u) => u.pathname === path, { timeout: 8000 }).then(() => true, () => false);
@@ -591,6 +626,7 @@ for (const name of BROWSERS) {
   if (ONLY.includes("matrix")) await matrix(name, browser);
   if (name === "chromium") {
     if (ONLY.includes("flows")) await flows(browser);
+    if (ONLY.includes("telegram")) await telegram(browser);
     if (ONLY.includes("axe")) await axe(browser);
     if (ONLY.includes("keyboard")) await keyboard(browser);
     if (ONLY.includes("spacing")) await textSpacing(browser);
