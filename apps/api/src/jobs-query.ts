@@ -1,5 +1,6 @@
-import { and, applications, companies, desc, eq, freshJobSql, inArray, isNotNull, isNull, jobBookmarks, jobs, lanes, ne, or, queryRows, savedJobs, shortlist, sql, type Db } from "@norinote/db";
-import { engineJobSql, inlineLanesFitSql, laneFitsSql, loadTemporaryLane, needsUsCitizenshipOrClearance } from "@norinote/match";
+import { and, applications, companies, desc, eq, freshJobSql, inArray, isNotNull, isNull, jobBookmarks, jobs, lanes, ne, or, profiles, queryRows, savedJobs, shortlist, sql, type Db } from "@norinote/db";
+import { engineJobSql, inlineLanesFitSql, laneFitsSql, loadTemporaryLane, needsUsCitizenshipOrClearance, notDismissedRoleSql, previewMatches } from "@norinote/match";
+import { companyKey, isSkippedCompany, readSkipCompanies } from "@norinote/shared";
 import type { SQL } from "drizzle-orm";
 import { PAY_SQL_PATTERN } from "./listing-facts.js";
 import { companyLogoDomain, toJob, toMatch, type LogoUrl } from "./serialize.js";
@@ -28,6 +29,8 @@ export type JobListParams = {
   location?: string;
   /** Remote jobs only. */
   remote?: boolean;
+  onsite?: boolean;
+  ats?: "greenhouse" | "ashby" | "lever";
   /** The engine scope: only these systems' jobs with a form Nori can fill. Saved and Applied keep everything. */
   engineAts?: readonly string[] | null;
 };
@@ -91,29 +94,36 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
   else if (applied) conds.push(isNotNull(applications.id));
   else conds.push(or(freshJobSql(now, today ? Math.min(24, p.maxAgeHours) : p.maxAgeHours), saved));
   if (p.status === "open" && !ownList) conds.push(isNull(jobs.closedAt));
-  if (p.view === "best") conds.push(or(isNull(shortlist.status), ne(shortlist.status, "dismissed")));
   if (!ownList) conds.push(engineJobSql(p.engineAts));
   if (p.location) conds.push(sql`${jobs.location} ilike ${likePattern(p.location)}`);
   if (p.remote) conds.push(eq(jobs.remote, true));
-  if (p.view === "best" && p.lanes && (await hasEnabledLanes(db, userId))) {
-    // With roles, Best match is the person's own matches (the shortlist, scored against those roles), plus jobs they
-    // added by link. Re-checking every fresh job against the roles here took seconds and starved the connection pool.
-    // Only the matches (no "or added by link"): the OR stopped Postgres from starting at the person's few shortlist rows,
-    // and the query scanned every fresh job (over a minute). Jobs added by link show in the New list.
-    conds.push(isNotNull(shortlist.id), eq(shortlist.status, "new"));
+  if (p.onsite) conds.push(eq(jobs.remote, false));
+  if (p.ats) conds.push(eq(jobs.atsType, p.ats));
+  if (p.q) {
+    const pattern = likePattern(p.q);
+    conds.push(or(sql`${jobs.title} ilike ${pattern}`, sql`${companies.name} ilike ${pattern}`, sql`${jobs.location} ilike ${pattern}`));
+  }
+  const picks = p.view === "best" && p.lanes && await hasEnabledLanes(db, userId);
+  const personalized = !ownList && (p.view === "best" || !!p.minScore);
+  const skip = new Set<string>();
+  if (personalized) {
+    const [profile] = await db.select({ preferences: profiles.preferences }).from(profiles).where(eq(profiles.userId, userId));
+    const remote = profile?.preferences.remote;
+    if (remote === "only" || remote === "no") conds.push(eq(jobs.remote, remote === "only"));
+    conds.push(notDismissedRoleSql(userId));
+    for (const name of readSkipCompanies(profile?.preferences)) skip.add(companyKey(name));
+  }
+  const stored: (SQL | undefined)[] = [];
+  if (p.view === "best" || (!ownList && p.minScore)) stored.push(or(isNull(shortlist.status), ne(shortlist.status, "dismissed")));
+  if (picks) {
+    // Keep the indexed shortlist query separate: OR-ing in lane matches scans the whole fresh index.
+    stored.push(isNotNull(shortlist.id), eq(shortlist.status, "new"));
   } else if (p.lanes && !ownList) {
     const fits = await laneCondition(db, userId, now);
     // Jobs on the user's own shortlist (including ones added by widening) always belong to Best match.
-    if (fits) conds.push(p.view === "best" ? or(fits, and(isNotNull(shortlist.id), eq(shortlist.status, "new")), saved) : or(fits, saved));
+    if (fits) stored.push(p.view === "best" ? or(fits, and(isNotNull(shortlist.id), eq(shortlist.status, "new")), saved) : or(fits, saved));
   }
-  if (p.q) {
-    // Title (trigram index) or one of the companies whose name matches (looked up first: the companies table is small).
-    const named = await db.select({ id: companies.id }).from(companies).where(sql`${companies.name} ilike ${likePattern(p.q)}`).limit(500);
-    conds.push(named.length
-      ? or(sql`${jobs.title} ilike ${likePattern(p.q)}`, inArray(jobs.companyId, named.map((c) => c.id)))
-      : sql`${jobs.title} ilike ${likePattern(p.q)}`);
-  }
-  if (p.minScore !== undefined) conds.push(sql`${shortlist.fit} >= ${p.minScore}`);
+  if (p.minScore) stored.push(sql`${shortlist.fit} >= ${p.minScore}`);
 
   const order = bookmarks
     ? [desc(jobBookmarks.createdAt), jobs.id]
@@ -127,23 +137,51 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
   const select = columns(needFullText ? jobs.descriptionText : sql<string>`left(${jobs.descriptionText}, ${LIST_DESCRIPTION_CHARS})`);
   const pageSize = needFullText || p.group ? Math.min(300, Math.max(60, p.limit * 3)) : p.limit;
 
-  const picked = new Map<string, Awaited<ReturnType<typeof fetchPage>>[number]>();
-  const fetchPage = (offset: number) => db.select(select).from(jobs)
+  const fetchPage = (offset: number, ids?: string[]) => db.select(select).from(jobs)
     .innerJoin(companies, eq(companies.id, jobs.companyId))
     .leftJoin(shortlist, and(eq(shortlist.jobId, jobs.id), eq(shortlist.userId, userId)))
     .leftJoin(applications, and(eq(applications.jobId, jobs.id), eq(applications.userId, userId)))
     .leftJoin(jobBookmarks, and(eq(jobBookmarks.jobId, jobs.id), eq(jobBookmarks.userId, userId)))
-    .where(and(...conds)).orderBy(...order).limit(pageSize).offset(offset);
+    .where(and(...conds, ids ? and(inArray(jobs.id, ids), isNull(shortlist.id), isNull(applications.id)) : and(...stored)))
+    .orderBy(...order).limit(ids?.length ?? pageSize).offset(offset);
 
-  for (let offset = 0; offset < MAX_SCAN && picked.size < p.limit; offset += pageSize) {
-    const page = await fetchPage(offset);
+  type Row = Awaited<ReturnType<typeof fetchPage>>[number];
+  const picked = new Map<string, Row>();
+  function collect(page: Row[]) {
     for (const row of page) {
       if (picked.size >= p.limit) break;
+      if (isSkippedCompany(skip, row.companyName)) continue;
       if (needFullText && needsUsCitizenshipOrClearance({ title: row.title, descriptionText: row.descriptionText })) continue;
       const key = p.group ? `${row.companyId}|${row.title.trim().toLowerCase()}` : row.id;
       if (!picked.has(key)) picked.set(key, row);
     }
+  }
+
+  for (let offset = 0; offset < MAX_SCAN && picked.size < p.limit; offset += pageSize) {
+    const page = await fetchPage(offset);
+    collect(page);
     if (page.length < pageSize) break;
+  }
+
+  const coldStart = p.view === "best" && p.lanes && ![...picked.values()].some((row) => row.fit !== null);
+  if (!ownList && (coldStart || (!picked.size && p.minScore))) {
+    const matches = await previewMatches(db, userId, now, and(...conds));
+    const scores = new Map(matches.filter((m) => m.fit >= (p.minScore ?? 0)).map((m) => [m.jobId, m]));
+    if (scores.size) {
+      const page = await fetchPage(0, [...scores.keys()]);
+      for (const row of page) {
+        const match = scores.get(row.id)!;
+        row.fit = match.fit;
+        row.fitMap = match.fitMap;
+        row.reasons = match.reasons;
+      }
+      if (p.sort === "best") page.sort((a, b) => b.fit! - a.fit!);
+      // A résumé-derived lane may have returned unscored listings. Prefer scored Picks when available.
+      const fallback = [...picked.values()];
+      picked.clear();
+      collect(page);
+      if (!picked.size) collect(fallback);
+    }
   }
 
   const rows = [...picked.entries()];

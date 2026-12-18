@@ -1,8 +1,5 @@
-import type { Metadata } from "next";
-import { AgreementsStep } from "@/components/onboarding/steps";
-
-export const metadata: Metadata = { title: "Step 5 of 6: Agreements", robots: { index: false, follow: false } };
+import { redirect } from "next/navigation";
 
 export default function Page() {
-  return <AgreementsStep />;
+  redirect("/onboarding");
 }

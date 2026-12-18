@@ -67,7 +67,8 @@ export function InteractiveNori({
   // A reaction plays once, then the next queued one, then Nori goes back to its work.
   useEffect(() => {
     if (!reaction) return;
-    if (reaction.say) setBubble({ text: reaction.say, id: reaction.id });
+    const say = reaction.say;
+    const bubbleTimer = say ? window.setTimeout(() => setBubble({ text: say, id: reaction.id }), 0) : undefined;
     const [, rowMs] = ROWS[reaction.pose];
     const ms = reaction.ms ?? (reaction.pose === "heart" ? rowMs * 1.5 : rowMs + 60);
     if (reaction.move && el.current) {
@@ -82,7 +83,7 @@ export function InteractiveNori({
       },
       ms,
     );
-    return () => clearTimeout(t);
+    return () => { clearTimeout(t); clearTimeout(bubbleTimer); };
   }, [reaction]);
 
   // While Nori is held on a touch screen, the finger moves Nori instead of scrolling the page.
@@ -123,10 +124,7 @@ export function InteractiveNori({
   // At ease, Nori turns toward a pointer that comes near.
   const free = AT_EASE.has(pose) && !reaction && !held;
   useEffect(() => {
-    if (!free) {
-      setLook(null);
-      return;
-    }
+    if (!free) return;
     let raf = 0;
     const onMove = (e: PointerEvent) => {
       if (e.pointerType !== "mouse" || raf) return;
@@ -145,6 +143,7 @@ export function InteractiveNori({
     return () => {
       window.removeEventListener("pointermove", onMove);
       cancelAnimationFrame(raf);
+      setLook(null);
     };
   }, [free]);
 

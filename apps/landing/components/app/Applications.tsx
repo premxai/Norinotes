@@ -1,9 +1,10 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { FormError } from "@/components/auth/fields";
-import { API_URL, api, type Application, type ApplicationDetail, type ApplicationRow, type Job, type OutcomeKind, type Outcomes, type ResumeContent, type ResumeView } from "@/lib/api";
+import { API_URL, api, type Application, type ApplicationDetail, type ApplicationRow, type Job, type OutcomeKind, type Outcomes, type ResumeView } from "@/lib/api";
 import { inputRequest, isCancelled, shortDate } from "@/lib/app-state";
 import { usePanel } from "./AppShell";
 import { noriReact } from "@/lib/auth-flow";
@@ -78,8 +79,8 @@ function useWide() {
   );
 }
 
-/** A file under the API's /artifacts, fetched with the session and shown through an object URL (the site's CSP). */
-function useArtifact(url: string | null) {
+/** A receipt image or resume PDF, fetched with the session and shown through an object URL (the site's CSP). */
+function useArtifact(url: string | null, kind: "image" | "pdf") {
   const [state, setState] = useState<{ url: string | null; failed: boolean }>({ url: null, failed: false });
   useEffect(() => {
     if (!url) return;
@@ -88,7 +89,8 @@ function useArtifact(url: string | null) {
     fetch(url, { credentials: "include" })
       .then(async (r) => {
         const type = r.headers.get("content-type") ?? "";
-        if (!r.ok || !type.startsWith("image/")) throw new Error(String(r.status));
+        const valid = kind === "pdf" ? type.split(";")[0] === "application/pdf" : type.startsWith("image/");
+        if (!r.ok || !valid) throw new Error(String(r.status));
         const blob = await r.blob();
         if (!live) return;
         made = URL.createObjectURL(blob);
@@ -99,7 +101,7 @@ function useArtifact(url: string | null) {
       live = false;
       if (made) URL.revokeObjectURL(made);
     };
-  }, [url]);
+  }, [url, kind]);
   return state;
 }
 
@@ -263,7 +265,7 @@ function WhatHappened({ id }: { id: string }) {
 }
 
 function Shot({ url, onBack }: { url: string; onBack: () => void }) {
-  const img = useArtifact(url);
+  const img = useArtifact(url, "image");
   const back = useRef<HTMLButtonElement>(null);
   useEffect(() => back.current?.focus(), []);
   return (
@@ -333,10 +335,6 @@ function Applied({ detail, onResume }: { detail: ApplicationDetail; onResume: ()
   );
 }
 
-const contactLine = (c: Record<string, unknown>) =>
-  ["location", "email", "phone", "linkedin", "github", "website"].map((k) => c[k]).filter((v): v is string => typeof v === "string" && !!v.trim());
-const dates = (start: string | null, end: string | null) => (start || end ? `${start ?? ""}${start && end ? " to " : ""}${end ?? (start ? " to now" : "")}` : null);
-
 /** The Resume tab before there is one: Nori skipped tailoring for a job you send yourself, or none was made yet. */
 function ResumeMissing({ detail, refresh }: { detail: ApplicationDetail; refresh: () => Promise<void> }) {
   const a = detail.application;
@@ -359,100 +357,48 @@ function ResumeMissing({ detail, refresh }: { detail: ApplicationDetail; refresh
   );
 }
 
-/** A resume's bullets, the lines tailored for this job highlighted. */
-function Bullets({ items, changed }: { items: { id: string; text: string }[]; changed: Set<string> }) {
-  return (
-    <ul className="mt-1 flex flex-col gap-1 pl-4">
-      {items.map((b, i) => (
-        <li key={b.id || i} className="list-disc text-small leading-[1.5] text-ink">
-          {changed.has(b.text) || (b.id && changed.has(b.id)) ? <mark className="rounded-[4px] bg-info-tint px-1 text-ink">{b.text}</mark> : b.text}
-        </li>
-      ))}
-    </ul>
-  );
-}
-
 function ResumeDoc({ resume, company }: { resume: ResumeView; company: string }) {
-  const changed = new Set(resume.changes.flatMap((c) => [c.after, ...(c.bulletId ? [c.bulletId] : [])]));
+  const pdfUrl = resume.id ? `${API_URL}/api/resumes/${encodeURIComponent(resume.id)}.pdf` : null;
+  const pdf = useArtifact(pdfUrl, "pdf");
   const n = resume.changes.length;
-  const c: ResumeContent | undefined = resume.content;
-  const heading = "mt-4 border-b border-line pb-1 text-[11px] font-semibold tracking-[0.08em] text-ink-2 uppercase";
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[13px] text-ink-2">
           Tailored for {company}
-          {n > 0 && ` · ${n} ${n === 1 ? "line" : "lines"} changed${c ? " (highlighted)" : ""}`}
+          {n > 0 && ` · ${n} ${n === 1 ? "line" : "lines"} changed`}
         </p>
-        {resume.id && (
-          <a href={`${API_URL}/api/resumes/${resume.id}.pdf`} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center rounded-[7px] border border-line bg-surface px-3 text-[12px] font-medium text-ink no-underline hover:bg-tint">
+        {pdfUrl && (
+          <a href={pdfUrl} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center rounded-[7px] border border-line bg-surface px-3 text-[12px] font-medium text-ink no-underline hover:bg-tint">
             Download PDF<span className="sr-only"> (opens in a new tab)</span>
           </a>
         )}
       </div>
-      {c ? (
-        <article aria-label="The tailored resume" className="rounded-[10px] border border-line bg-bg p-4 tablet:p-5">
-          <p className="text-[18px] leading-[1.2] font-semibold tracking-[-0.02em] text-ink">{c.name}</p>
-          {contactLine(c.contact).length > 0 && <p className="mt-1 text-small break-words text-ink-2">{contactLine(c.contact).join(" · ")}</p>}
-          {c.summary && <p className="mt-3 text-small leading-[1.55] text-ink">{c.summary}</p>}
-          {c.experience.length > 0 && (
-            <>
-              <p className={heading}>Experience</p>
-              {c.experience.map((e, i) => (
-                <div key={i} className="mt-2.5">
-                  <p className="text-small font-semibold text-ink">
-                    {[e.title, e.company].filter(Boolean).join(" · ")}
-                    {dates(e.start, e.end) && <span className="font-normal text-ink-2"> · {dates(e.start, e.end)}</span>}
-                  </p>
-                  <Bullets items={e.bullets} changed={changed} />
-                </div>
-              ))}
-            </>
-          )}
-          {c.projects.length > 0 && (
-            <>
-              <p className={heading}>Projects</p>
-              {c.projects.map((p, i) => (
-                <div key={i} className="mt-2.5">
-                  <p className="text-small font-semibold text-ink">{p.name}</p>
-                  <Bullets items={p.bullets} changed={changed} />
-                </div>
-              ))}
-            </>
-          )}
-          {c.education.length > 0 && (
-            <>
-              <p className={heading}>Education</p>
-              {c.education.map((e, i) => (
-                <p key={i} className="mt-2 text-small text-ink">
-                  <span className="font-semibold">{e.school}</span>
-                  {[e.degree, e.field].filter(Boolean).length > 0 && ` · ${[e.degree, e.field].filter(Boolean).join(", ")}`}
-                  {dates(e.start, e.end) && <span className="text-ink-2"> · {dates(e.start, e.end)}</span>}
-                </p>
-              ))}
-            </>
-          )}
-          {c.skills.length > 0 && (
-            <>
-              <p className={heading}>Skills</p>
-              {c.skills.map((s, i) => (
-                <p key={i} className="mt-1.5 text-small text-ink">
-                  {s.group && <span className="font-semibold">{s.group}: </span>}
-                  {s.items.join(", ")}
-                </p>
-              ))}
-            </>
-          )}
-        </article>
+      {pdf.url && navigator.pdfViewerEnabled === false ? (
+        <p role="status" className="text-small text-ink-2">This browser can’t preview PDFs. Use Download PDF to open the formatted resume.</p>
+      ) : pdf.url ? (
+        <iframe
+          src={`${pdf.url}#toolbar=1&navpanes=0&view=FitH`}
+          title={`Tailored resume PDF for ${company}`}
+          className="block h-[clamp(420px,70dvh,920px)] w-full rounded-[10px] border border-line bg-white"
+        />
       ) : (
-        <ul className="flex flex-col gap-2.5">
-          {resume.changes.map((x, i) => (
-            <li key={i} className="flex flex-col gap-0.5 text-small">
-              <mark className="self-start rounded-[4px] bg-info-tint px-1 text-ink">{x.after}</mark>
-              {x.reason && <span className="text-[0.8125rem] text-ink-2">{x.reason}</span>}
-            </li>
-          ))}
-        </ul>
+        <p role="status" className="rounded-[10px] border border-line bg-bg p-4 text-small text-ink-2">
+          {!pdfUrl ? "No PDF is available for this resume." : pdf.failed ? "The PDF preview couldn’t load. Try Download PDF." : "Loading the PDF…"}
+        </p>
+      )}
+      {n > 0 && (
+        <details>
+          <summary className="cursor-pointer text-small font-semibold text-ink">What changed</summary>
+          <ul className="flex flex-col gap-2.5 mt-2">
+            {resume.changes.map((x, i) => (
+              <li key={i} className="flex flex-col gap-0.5 text-small">
+                <mark className="self-start rounded-[4px] bg-info-tint px-1 text-ink">{x.after}</mark>
+                {x.reason && <span className="text-[0.8125rem] text-ink-2">{x.reason}</span>}
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
     </div>
   );
@@ -555,7 +501,7 @@ function Detail({ id, row, heading, onAction }: { id: string; row: ApplicationRo
       <div id="dtab-panel" role="tabpanel" tabIndex={0} aria-labelledby={`dtab-${shown}`} className="min-h-0 flex-1 overflow-y-auto p-4 tablet:p-6 [&_.font-mono]:font-sans [&_.font-mono]:tabular-nums">
         {shown === "resume" ? (
           resume ? (
-            <ResumeDoc resume={resume} company={job.companyName} />
+            <ResumeDoc key={resume.id} resume={resume} company={job.companyName} />
           ) : !detail ? (
             <div aria-hidden="true" className="h-[240px] w-full animate-pulse rounded-[10px] bg-tint" />
           ) : (
@@ -579,52 +525,38 @@ function Detail({ id, row, heading, onAction }: { id: string; row: ApplicationRo
 
 // ---- the page ---------------------------------------------------------------------------------------------------------
 
-function pathId(): string | null {
-  const m = location.pathname.match(/^\/applications\/([^/]+)\/?$/);
+function pathId(path: string): string | null {
+  const m = path.match(/^\/applications\/([^/]+)\/?$/);
   return m ? decodeURIComponent(m[1]!) : null;
 }
 
-export function Applications({ initialId = null }: { initialId?: string | null }) {
+export function Applications() {
   const { applications: list } = usePanel();
   const wide = useWide();
-  // The tab is kept in the URL (?show=in-progress), so Back and a shared link keep it. The tabs only render once the
-  // list has loaded, so reading the URL here can't differ from the prerendered page.
-  const [tab, setTab] = useState<Tab>(() => {
-    if (typeof window === "undefined") return "all";
-    const show = new URLSearchParams(location.search).get("show") ?? "";
-    return TABS.find(([, , u]) => u && u === show)?.[0] ?? OLD_SHOW[show] ?? "all";
-  });
+  const show = useSearchParams().get("show") ?? "";
+  const tab = TABS.find(([, , u]) => u && u === show)?.[0] ?? OLD_SHOW[show] ?? "all";
   const [query, setQuery] = useState("");
   // The open application is the address's (/applications/:id); rows change it without leaving the page.
-  const [picked, setPicked] = useState<string | null>(initialId);
+  const picked = pathId(usePathname());
   const pushed = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
 
-  useEffect(() => {
-    const onPop = () => setPicked(pathId());
-    addEventListener("popstate", onPop);
-    return () => removeEventListener("popstate", onPop);
-  }, []);
-
   function choose(t: Tab) {
-    setTab(t);
     const url = new URL(location.href);
     if (picked && openRow && !matches(openRow, t)) {
-      setPicked(null);
       url.pathname = "/applications";
     }
     const u = TABS.find(([id]) => id === t)![2];
     if (u) url.searchParams.set("show", u);
     else url.searchParams.delete("show");
-    history.replaceState(history.state, "", url.pathname + url.search);
+    history.replaceState(null, "", url.pathname + url.search);
   }
   function pick(id: string) {
     const to = `/applications/${encodeURIComponent(id)}${location.search}`;
     if (!picked) {
       history.pushState(null, "", to);
       pushed.current = true;
-    } else history.replaceState(history.state, "", to);
-    setPicked(id);
+    } else history.replaceState(null, "", to);
     // On a phone the application is a new screen: its title takes focus. Side by side, focus stays on the list.
     if (!wide) requestAnimationFrame(() => heading.current?.focus());
   }
@@ -633,8 +565,7 @@ export function Applications({ initialId = null }: { initialId?: string | null }
     if (pushed.current) {
       pushed.current = false;
       history.back();
-    } else history.replaceState(history.state, "", `/applications${location.search}`);
-    setPicked(null);
+    } else history.replaceState(null, "", `/applications${location.search}`);
     window.setTimeout(() => document.querySelector<HTMLElement>(`main [data-app="${CSS.escape(from ?? "")}"]`)?.focus(), 60);
   }
 

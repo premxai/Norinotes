@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import { FormError } from "@/components/auth/fields";
 import { api, type Application, type JobListItem } from "@/lib/api";
 import { usePolling } from "@/lib/use-polling";
+import { useJobFeed } from "@/lib/use-job-feed";
 import { usePanel } from "./AppShell";
 import { CompanyLogo } from "./CompanyLogo";
 import {
@@ -235,11 +236,14 @@ function GettingStartedChecklist({
   const [resent, setResent] = useState<string | null>(null);
 
   useEffect(() => {
-    try {
-      if (localStorage.getItem(CHECKLIST_DISMISSED_KEY) === "1") setDismissed(true);
-    } catch {
-      // ignore storage errors
-    }
+    const frame = requestAnimationFrame(() => {
+      try {
+        if (localStorage.getItem(CHECKLIST_DISMISSED_KEY) === "1") setDismissed(true);
+      } catch {
+        // ignore storage errors
+      }
+    });
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   const items = [
@@ -358,7 +362,7 @@ export function Overview() {
 
   const me = usePolling("me", api.me, 300_000);
   const status = usePolling("agent-status", api.agentStatus, 30_000);
-  const best = usePolling("overview-recommended", () => api.jobs({ view: "best", limit: 10 }), 300_000);
+  const best = useJobFeed("best", 10);
   const needs = usePolling("needs-you", api.needsYou, 30_000);
   const summary = usePolling("outcomes-summary", api.summary, 120_000);
   const telegram = usePolling("overview-telegram", api.telegram, 300_000);
@@ -619,7 +623,7 @@ export function Overview() {
       <section className="flex flex-col gap-2.5">
         <div className="flex items-center justify-between">
           <h2 className="text-[12px] font-semibold tracking-[0.06em] text-ink-2 uppercase">
-            Nori&rsquo;s picks waiting
+            {best.preview ? "Recent openings" : "Nori’s picks"}
           </h2>
           <Link href="/jobs" className="inline-flex items-center gap-1 text-[13px] font-medium text-info no-underline hover:underline">
             View all jobs
@@ -627,7 +631,12 @@ export function Overview() {
           </Link>
         </div>
 
-        {!best.data ? (
+        {best.matching && (
+          <div role="status"><StatusChip tone="working" busy>Checking for personal picks…</StatusChip></div>
+        )}
+        {best.error && !cards.length ? (
+          <div role="alert">Couldn’t load jobs. <button className="underline" onClick={() => void best.refresh()}>Retry</button></div>
+        ) : best.loading && !cards.length ? (
           <div className="grid grid-cols-1 gap-3 laptop:grid-cols-2">
             {[0, 1, 2, 3].map((i) => (
               <div key={i} className="h-[108px] animate-pulse rounded-[10px] border border-line bg-surface" />
@@ -635,7 +644,7 @@ export function Overview() {
           </div>
         ) : cards.length === 0 ? (
           <div className="rounded-[10px] border border-line bg-surface p-5 text-[13px] text-ink-2">
-            No new matches right now.{" "}
+            No recent openings right now.{" "}
             <Link href="/jobs" className="font-medium text-info underline">
               Browse all open US jobs
             </Link>
