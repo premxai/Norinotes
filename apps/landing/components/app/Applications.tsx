@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useSearchParams } from "next/navigation";
+import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { FormError } from "@/components/auth/fields";
 import { API_URL, api, type Application, type ApplicationDetail, type ApplicationRow, type Job, type OutcomeKind, type Outcomes, type ResumeView } from "@/lib/api";
@@ -525,32 +525,25 @@ function Detail({ id, row, heading, onAction }: { id: string; row: ApplicationRo
 
 // ---- the page ---------------------------------------------------------------------------------------------------------
 
-function pathId(): string | null {
-  const m = location.pathname.match(/^\/applications\/([^/]+)\/?$/);
+function pathId(path: string): string | null {
+  const m = path.match(/^\/applications\/([^/]+)\/?$/);
   return m ? decodeURIComponent(m[1]!) : null;
 }
 
-export function Applications({ initialId = null }: { initialId?: string | null }) {
+export function Applications() {
   const { applications: list } = usePanel();
   const wide = useWide();
   const show = useSearchParams().get("show") ?? "";
   const tab = TABS.find(([, , u]) => u && u === show)?.[0] ?? OLD_SHOW[show] ?? "all";
   const [query, setQuery] = useState("");
   // The open application is the address's (/applications/:id); rows change it without leaving the page.
-  const [picked, setPicked] = useState<string | null>(initialId);
+  const picked = pathId(usePathname());
   const pushed = useRef(false);
   const heading = useRef<HTMLHeadingElement>(null);
-
-  useEffect(() => {
-    const onPop = () => setPicked(pathId());
-    addEventListener("popstate", onPop);
-    return () => removeEventListener("popstate", onPop);
-  }, []);
 
   function choose(t: Tab) {
     const url = new URL(location.href);
     if (picked && openRow && !matches(openRow, t)) {
-      setPicked(null);
       url.pathname = "/applications";
     }
     const u = TABS.find(([id]) => id === t)![2];
@@ -563,8 +556,7 @@ export function Applications({ initialId = null }: { initialId?: string | null }
     if (!picked) {
       history.pushState(null, "", to);
       pushed.current = true;
-    } else history.replaceState(history.state, "", to);
-    setPicked(id);
+    } else history.replaceState(null, "", to);
     // On a phone the application is a new screen: its title takes focus. Side by side, focus stays on the list.
     if (!wide) requestAnimationFrame(() => heading.current?.focus());
   }
@@ -573,8 +565,7 @@ export function Applications({ initialId = null }: { initialId?: string | null }
     if (pushed.current) {
       pushed.current = false;
       history.back();
-    } else history.replaceState(history.state, "", `/applications${location.search}`);
-    setPicked(null);
+    } else history.replaceState(null, "", `/applications${location.search}`);
     window.setTimeout(() => document.querySelector<HTMLElement>(`main [data-app="${CSS.escape(from ?? "")}"]`)?.focus(), 60);
   }
 
