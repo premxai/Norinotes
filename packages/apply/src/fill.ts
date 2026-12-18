@@ -47,7 +47,7 @@ const NO = /^(n|no|false|0|i am not|i do not|i don't|i will not|i have not)\b/i;
 const CHECK_ON = /^(y|yes|true|1|on|checked|acknowledged?|i acknowledge|agreed?|i agree|accept(ed)?|i accept|confirm(ed)?|i confirm|consent|i consent)\b/i;
 const MULTI_SPLIT = /\s*;\s*/;
 const DECLINE_MARK = "@decline";
-const EEO_CLASSES = new Set(["gender", "race", "hispanic", "veteran", "disability"]);
+const EEO_CLASSES = new Set(["gender", "race", "hispanic", "veteran", "disability", "orientation"]);
 /** Address parts, which some forms ask in a menu rather than a text box. */
 const ADDRESS_CLASSES = new Set(["address", "city", "state", "zip", "country"]);
 
