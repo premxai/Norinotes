@@ -14,6 +14,7 @@ const CSP = [
   "base-uri 'self'",
   "form-action 'self'",
   "frame-ancestors 'none'",
+  "frame-src 'self' blob:",
   "object-src 'none'",
   // Company logos come from Brandfetch's CDN, shown as plain <img> (dashboard 4a and 4b specs, CompanyLogo).
   "img-src 'self' data: blob: https://cdn.brandfetch.io https://www.google.com https://*.gstatic.com",

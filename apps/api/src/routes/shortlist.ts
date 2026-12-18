@@ -4,7 +4,7 @@ import { z } from "zod";
 import { SkipReason, companyKey, isSkippedCompany, readSkipCompanies } from "@norinote/shared";
 import {
   MATCHER_SKIP_REASONS, WIDENED_BY, clearSkipEffect, loadSkipEffects, personActionForShortlistChange, recordOutcomeEvent,
-  shortlistReading, shortlistStatuses, widenedByOf, withoutWidenedReasons, type WidenedBy,
+  engineJobSql, previewMatches, shortlistReading, shortlistStatuses, widenedByOf, withoutWidenedReasons, type WidenedBy,
 } from "@norinote/match";
 import { JOBS } from "@norinote/queue";
 import { requireUser } from "../auth/session.js";
@@ -148,13 +148,21 @@ export async function dismissShortlistJob(ctx: Ctx, userId: string, jobId: strin
   const { db } = ctx;
   const now = ctx.now();
   const before = await shortlistStatuses(db, userId, jobId);
-  const done = await db.update(shortlist).set({ status: "dismissed", dismissedAt: now, skipReason: reason })
-    .where(and(eq(shortlist.userId, userId), eq(shortlist.jobId, jobId), inArray(shortlist.status, ["new", "maybe"]))).returning({ id: shortlist.id });
+  // Preview scores are never written by GET. Recheck eligibility and persist only the explicit dismissal.
+  const [preview] = before.length ? [] : await previewMatches(db, userId, now, and(eq(jobs.id, jobId), engineJobSql(ctx.config.engineAts)));
+  const dismissal = { status: "dismissed" as const, dismissedAt: now, skipReason: reason };
+  // If the worker scored this posting during the check, dismiss its row rather than losing the skip.
+  const done = preview
+    ? await db.insert(shortlist).values({ ...preview, userId, ...dismissal }).onConflictDoUpdate({
+        target: [shortlist.userId, shortlist.jobId], set: dismissal, setWhere: inArray(shortlist.status, ["new", "maybe"]),
+      }).returning({ id: shortlist.id })
+    : await db.update(shortlist).set(dismissal)
+        .where(and(eq(shortlist.userId, userId), eq(shortlist.jobId, jobId), inArray(shortlist.status, ["new", "maybe"]))).returning({ id: shortlist.id });
   if (done.length > 0) {
     // The outcome ledger (docs/outcomes.md): the person's own dismissal. The sibling postings dismissed alongside it are
     // the system's move, not a person action, and record nothing.
     const kind = personActionForShortlistChange(before[0]?.status ?? "new", "dismissed");
-    if (kind) await recordOutcomeEvent(db, { userId, jobId, kind, at: now, source: "person", data: { shortlistId: before[0]!.id, ...(reason ? { reason } : {}) } });
+    if (kind) await recordOutcomeEvent(db, { userId, jobId, kind, at: now, source: "person", data: { shortlistId: done[0]!.id, ...(reason ? { reason } : {}) } });
   }
   if (done.length > 0) {
     // Dismissing a role dismisses its postings in other cities too, so the same role does not come straight back.

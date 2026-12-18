@@ -48,6 +48,7 @@ export type Profile = {
   noticePeriodWeeks: number | null;
   yearsExperience?: number | null;
   seniority?: "intern" | "entry" | "mid" | "senior" | "staff" | "manager" | null;
+  targetSeniorities?: NonNullable<Profile["seniority"]>[];
   eeo: Record<string, string>;
   securityClearance: string | null;
   over18: boolean | null;
@@ -127,7 +128,7 @@ export type Requirements = {
 /** A row of GET /api/jobs: the job, the person's fit (null when it hasn't been scored for them) and their application. */
 export type JobListItem = { job: Job; match: Match | null; applicationStatus: AppStatus | null; saved?: boolean; locations?: number; locationNames?: string[] };
 /** `saved`: the person's saved jobs, newest saved first, whatever their age. `location`: the place contains it. */
-export type JobsQuery = { view: "best" | "new" | "saved"; sort?: "best" | "new"; q?: string; minScore?: number; maxAgeHours?: number; clearance?: "hide" | "show"; location?: string; remote?: boolean; lanes?: boolean; limit?: number };
+export type JobsQuery = { view: "best" | "new" | "saved"; sort?: "best" | "new"; q?: string; minScore?: number; maxAgeHours?: number; clearance?: "hide" | "show"; location?: string; remote?: boolean; onsite?: boolean; ats?: "greenhouse" | "ashby" | "lever"; lanes?: boolean; limit?: number };
 
 /** One row of today's shortlist (`GET /api/shortlist`). */
 export type ShortlistEntry = {
@@ -653,7 +654,7 @@ export const api = {
   job: (id: string) => call<{ job: Job }>(`/jobs/${encodeURIComponent(id)}`),
   // The Jobs page: open jobs from the last 7 days (all of them, or those that fit the person's searches), one job with
   // what it asks for and the person's fit, and the counts.
-  jobs: ({ view, sort, q, minScore, maxAgeHours, clearance, location, remote, lanes, limit }: JobsQuery) => {
+  jobs: ({ view, sort, q, minScore, maxAgeHours, clearance, location, remote, onsite, ats, lanes, limit }: JobsQuery) => {
     const p = new URLSearchParams({ view, lanes: String(lanes ?? view === "best"), limit: String(limit ?? 100) });
     if (sort) p.set("sort", sort);
     if (q) p.set("q", q);
@@ -662,6 +663,8 @@ export const api = {
     if (clearance) p.set("clearance", clearance);
     if (location) p.set("location", location);
     if (remote) p.set("remote", "true");
+    if (onsite) p.set("onsite", "true");
+    if (ats) p.set("ats", ats);
     return call<JobListItem[]>(`/jobs?${p}`);
   },
   jobDetail: (id: string) => call<{ job: Job & { requirements?: Requirements | null; saved?: boolean; company?: JobCompany }; match: Match | null }>(`/jobs/${encodeURIComponent(id)}`),
@@ -672,6 +675,7 @@ export const api = {
   /** Save (bookmark) a job for the Saved tab, or take it off. */
   saveJob: (id: string, on: boolean) => call<{ saved: boolean }>(`/jobs/${encodeURIComponent(id)}/save`, on ? { json: {} } : { method: "DELETE" }),
   applications: () => call<ApplicationRow[]>("/applications"),
+  applicationActivity: () => call<Pick<Application, "status" | "sendsOnItsOwn" | "receipt">[]>("/applications?view=activity"),
   application: (id: string) => call<ApplicationDetail>(`/applications/${encodeURIComponent(id)}`),
   apply: (jobId: string) => call<Application>("/applications", { json: { jobId } }),
   approve: (id: string, answers?: Record<string, string>) => call<{ ok: true; status: AppStatus }>(`/applications/${encodeURIComponent(id)}/approve`, { json: answers ? { answers } : {} }),
@@ -683,6 +687,7 @@ export const api = {
    * the caller shows the blob through an object URL.
    */
   liveFrame: async (id: string): Promise<Blob | null> => {
+    if (isDevPreview()) return null;
     try {
       const res = await fetch(`${API_URL}/api/applications/${encodeURIComponent(id)}/live`, { credentials: "include", cache: "no-store" });
       if (!res.ok || !(res.headers.get("content-type") ?? "").startsWith("image/")) return null;
@@ -757,7 +762,7 @@ export const api = {
   /** Recommended: matches in the person's roles at or above the threshold (GET /jobs?view=best&minScore=). */
   recommended: (minScore: number) => call<JobListItem[]>(`/jobs?view=best&lanes=true&limit=200&minScore=${minScore}`),
   saveTelegram: (settings: Partial<TelegramSettings>) => call<TelegramState>("/channels/telegram", { method: "PUT", json: settings }),
-  linkTelegram: (timezone: string) => call<{ code: string; expiresAt: string; botUsername: string; link: string }>("/channels/telegram/link", { json: { timezone } }),
+  linkTelegram: (timezone: string) => call<{ code: string; expiresAt: string; botUsername: string | null; link: string | null }>("/channels/telegram/link", { json: { timezone } }),
   unlinkTelegram: () => call<{ ok: true; linked: false }>("/channels/telegram", { method: "DELETE" }),
   changePassword: (current: string, next: string) => call<{ ok: true }>("/auth/change-password", { json: { current, next } }),
   sessions: () => call<Session[]>("/auth/sessions"),

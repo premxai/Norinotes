@@ -1,20 +1,23 @@
 "use client";
 
 import { useEffect, type ReactNode } from "react";
-import { SceneFrame } from "@/components/SceneFrame";
+import Link from "next/link";
 import { loadOnboarding } from "@/lib/onboarding";
 
-/**
- * Onboarding's shell (onboarding spec section 2): the workshop scene with Nori's bench seat, a 560 px column aligned to
- * the top, and "Saved as you go". Entering onboarding loads the saved progress and profile afresh.
- */
 export function OnboardingFrame({ children }: { children: ReactNode }) {
   useEffect(() => {
     void loadOnboarding({ fresh: true });
   }, []);
   return (
-    <SceneFrame scene="workshop" seat="onboarding" layout="top" aside={<p className="text-small text-ink-2 max-tablet:text-[0.8125rem]">Saved as you go</p>}>
-      {children}
-    </SceneFrame>
+    <div className="app-theme min-h-svh bg-bg px-4 pb-28 text-ink tablet:pb-12">
+      <header className="relative mx-auto flex h-24 max-w-[640px] items-center justify-between">
+        <Link href="/" className="flex min-h-10 items-center text-[18px] font-semibold">Nori</Link>
+        <span data-nori-seat="onboarding" className="absolute bottom-0 left-1/2" />
+        <span className="text-label text-ink-2">Saved as you go</span>
+      </header>
+      <main id="main" className="onboarding-card mx-auto max-w-[640px] rounded-[12px] border border-line bg-surface p-5 tablet:p-7">
+        {children}
+      </main>
+    </div>
   );
 }

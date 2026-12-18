@@ -297,7 +297,7 @@ dialog.sheet[open] > * {
 }
 
 /*
- * Linear Overview dashboard theme (scoped to `.app-theme` so Dawn landing/auth/onboarding stay warm).
+ * Linear Overview dashboard theme (scoped to `.app-theme` so Dawn landing/auth stay warm).
  * Chrome is near B&W; blue (info) is reserved for charts, fit chips, and status accents.
  */
 .app-theme {
@@ -393,6 +393,25 @@ dialog.sheet[open] > * {
   --color-graph-result: #f59e0b;
   --color-graph-cert: #a78bfa;
   color-scheme: dark;
+}
+
+/* Keep shared auth inputs and actions compact inside the setup card. */
+.onboarding-card {
+  --radius-input: 8px;
+  --radius-card: 10px;
+  --text-ui: 0.875rem;
+  --text-body: 0.9375rem;
+}
+
+.onboarding-card input.rounded-input {
+  height: 2.5rem;
+  border-width: 1px;
+}
+
+.onboarding-card .inline-flex.rounded-full {
+  min-height: 2.5rem;
+  border-radius: 8px;
+  padding-inline: 1rem;
 }
 
 /* Subtle custom scrollbars inside dashboard split panes */

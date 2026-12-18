@@ -288,7 +288,7 @@ function Graph({ selected, onSelect }: { selected: string; onSelect: (id: string
         <p id="resume-next" className="text-small">Create a free account first, then upload your resume. Nori connects your skills, projects and past roles.</p>
       </div>
       <div className={s.network}>
-        <ObsidianGraphCanvas embedded ref={graph} nodes={nodes} edges={edges} selectedId={selected}
+        <ObsidianGraphCanvas embedded ariaLabel="Maya’s sample career graph" ref={graph} nodes={nodes} edges={edges} selectedId={selected}
           onSelect={onSelect} searchQuery="" searchMatches={noSearch}/>
         <div className={s.connections}>
           <Nori pose="search"/>

@@ -30,20 +30,23 @@ export function factsFrom(profile: ProfileRowLike | undefined, userEmail = ""): 
   if (!last && full.includes(" ")) last = full.split(/\s+/).slice(1).join(" ");
   const location = str(profile?.location) || pick("location");
   const segs = location.split(",").map((s) => s.trim()).filter(Boolean);
-  const lastSegCountry = segs.length > 0 && countryCode(segs.at(-1)) ? segs.at(-1)! : "";
+  const tail = segs.at(-1) ?? "";
+  const state = pick("state", "province");
+  const isState = state && state.toLowerCase() === tail.toLowerCase();
+  const lastSegCountry = !isState && countryCode(tail) ? tail : "";
   const address1 = pick("address1", "addressLine1", "address_line_1", "address", "street");
   const address2raw = pick("address2", "addressLine2", "address_line_2", "apt", "apartment", "unit");
   return {
     firstName: first, lastName: last, fullName: full,
     email: pick("email") || userEmail, phone: pick("phone", "mobile"),
     linkedin: pick("linkedin"), github: pick("github"), website: pick("website", "portfolio"),
-    location, city: pick("city") || (segs.length > 1 ? (segs[0] ?? "") : ""), state: pick("state", "province") || (segs.length > 2 ? (segs[1] ?? "") : ""),
+    location, city: pick("city") || (segs.length > 1 ? (segs[0] ?? "") : ""), state: state || (segs.length > 2 ? (segs[1] ?? "") : ""),
     country: pick("country") || lastSegCountry, zip: pick("zip", "postalCode", "postal_code"),
     address1,
     // Address line 2 is its own value. Never a copy of line 1.
     address2: address2raw && normalizeQuestion(address2raw) !== normalizeQuestion(address1) ? address2raw : "",
     workAuth: profile?.workAuth ?? {}, salary: profile?.salaryExpectation ?? {}, startDate: str(profile?.startDate),
-    eeo: profile?.eeo ?? {}, preferences: profile?.preferences ?? {},
+    eeo: {}, preferences: profile?.preferences ?? {},
   };
 }
 
@@ -144,6 +147,14 @@ const EEO_CATEGORY: [RegExp, string][] = [
   [/hispanic|latin[oax]/, "hispanic"], [/race|racial|ethnic/, "race"], [/gender|\bsex\b|transgender/, "gender"],
 ];
 
+// A current-status answer cannot attest to someone's disability history (or vice versa).
+export function disabilityOption(answer: string, options: string[]): string | undefined {
+  const wording = (s: string) => s.toLowerCase().replace(/don['’]t/g, "do not")
+    .replace(/[^a-z0-9]+/g, " ").trim().replace(/ or have had one in the past$/, " or had one in the past");
+  const chosen = wording(answer);
+  return options.find((option) => wording(option) === chosen);
+}
+
 /** EEO questions: the user's stored choice, otherwise decline to answer. Never guesses. */
 function eeoAnswer(q: PendingQuestion, label: string, facts: Facts): string | null {
   const cat = EEO_CATEGORY.find(([re]) => re.test(label))?.[1];
@@ -152,6 +163,7 @@ function eeoAnswer(q: PendingQuestion, label: string, facts: Facts): string | nu
   if (/^(decline|prefer not|n\/a)/i.test(chosen)) return decline();
   if (q.options.length === 0) return chosen;
   const open = q.options.filter((o) => !isDecline(o));
+  if (cat === "disability") return disabilityOption(chosen, open) ?? decline();
   if (isYes(chosen) || isNo(chosen)) return yesNo({ ...q, options: open }, isYes(chosen)) ?? decline();
   return matchOption(chosen, open) ?? decline();
 }
