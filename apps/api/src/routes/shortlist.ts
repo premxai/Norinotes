@@ -148,17 +148,16 @@ export async function dismissShortlistJob(ctx: Ctx, userId: string, jobId: strin
   const { db } = ctx;
   const now = ctx.now();
   const before = await shortlistStatuses(db, userId, jobId);
-  const done = await db.update(shortlist).set({ status: "dismissed", dismissedAt: now, skipReason: reason })
-    .where(and(eq(shortlist.userId, userId), eq(shortlist.jobId, jobId), inArray(shortlist.status, ["new", "maybe"]))).returning({ id: shortlist.id });
   // Preview scores are never written by GET. Recheck eligibility and persist only the explicit dismissal.
-  if (!done.length && !before.length) {
-    const [preview] = await previewMatches(db, userId, now, and(eq(jobs.id, jobId), engineJobSql(ctx.config.engineAts)));
-    if (preview) {
-      const inserted = await db.insert(shortlist).values({ ...preview, userId, status: "dismissed", dismissedAt: now, skipReason: reason })
-        .onConflictDoNothing().returning({ id: shortlist.id });
-      done.push(...inserted);
-    }
-  }
+  const [preview] = before.length ? [] : await previewMatches(db, userId, now, and(eq(jobs.id, jobId), engineJobSql(ctx.config.engineAts)));
+  const dismissal = { status: "dismissed" as const, dismissedAt: now, skipReason: reason };
+  // If the worker scored this posting during the check, dismiss its row rather than losing the skip.
+  const done = preview
+    ? await db.insert(shortlist).values({ ...preview, userId, ...dismissal }).onConflictDoUpdate({
+        target: [shortlist.userId, shortlist.jobId], set: dismissal, setWhere: inArray(shortlist.status, ["new", "maybe"]),
+      }).returning({ id: shortlist.id })
+    : await db.update(shortlist).set(dismissal)
+        .where(and(eq(shortlist.userId, userId), eq(shortlist.jobId, jobId), inArray(shortlist.status, ["new", "maybe"]))).returning({ id: shortlist.id });
   if (done.length > 0) {
     // The outcome ledger (docs/outcomes.md): the person's own dismissal. The sibling postings dismissed alongside it are
     // the system's move, not a person action, and record nothing.
