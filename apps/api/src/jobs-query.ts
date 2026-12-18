@@ -1,5 +1,5 @@
 import { and, applications, companies, desc, eq, freshJobSql, inArray, isNotNull, isNull, jobBookmarks, jobs, lanes, ne, or, profiles, queryRows, savedJobs, shortlist, sql, type Db } from "@norinote/db";
-import { eligiblePage, loadMatchProfile, engineJobSql, inlineLanesFitSql, laneFitsSql, loadTemporaryLane, needsUsCitizenshipOrClearance, notDismissedRoleSql, previewMatches } from "@norinote/match";
+import { deriveTemporaryLane, eligiblePage, loadMatchProfile, engineJobSql, inlineLanesFitSql, laneFitsSql, loadTemporaryLane, needsUsCitizenshipOrClearance, notDismissedRoleSql, previewMatches } from "@norinote/match";
 import { companyKey, isSkippedCompany, readSkipCompanies, requiredRemote } from "@norinote/shared";
 import type { SQL } from "drizzle-orm";
 import { PAY_SQL_PATTERN } from "./listing-facts.js";
@@ -198,12 +198,10 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
       else page.sort((a, b) => (b.postedAt ?? b.firstSeenAt).getTime() - (a.postedAt ?? a.firstSeenAt).getTime());
       picked.clear();
       collect(page);
-    } else if (page.length) {
-      // A résumé-derived lane may have returned unscored listings. Prefer scored Picks when available.
-      const fallback = [...picked.values()];
+    } else if (page.length || (coldStart && profile && deriveTemporaryLane(profile.points, profile.location, now))) {
+      // Never restore rejected temporary-lane jobs as unscored recommendations.
       picked.clear();
       collect(page);
-      if (!picked.size) collect(fallback);
     }
   }
 

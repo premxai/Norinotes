@@ -22,6 +22,11 @@ describe("Picks before the first background match", () => {
     const { json } = await api.call("GET", "/api/jobs?q=Temporary", { cookie });
     expect(json).toMatchObject([{ job: { id: job.id }, match: { score: expect.any(Number) } }]);
     await api.db.update(jobs).set({ closedAt: new Date() }).where(eq(jobs.id, job.id));
+    const weak = await seedJob(api.db, { company: "Temporary Weak", description: "Requirements: Rust and Scala." });
+    expect((await api.call("GET", "/api/jobs?q=Temporary", { cookie })).json).toEqual([]);
+    expect((await api.call("GET", "/api/jobs?q=Temporary&minScore=0", { cookie })).json)
+      .toMatchObject([{ job: { id: weak.job.id }, match: { score: expect.any(Number) } }]);
+    await api.db.update(jobs).set({ closedAt: new Date() }).where(eq(jobs.id, weak.job.id));
   });
 
   it("scores eligible jobs without writing a shortlist or relaxing explicit filters", async () => {
