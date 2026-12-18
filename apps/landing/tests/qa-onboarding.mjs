@@ -79,13 +79,13 @@ async function mockApi(context, o = {}) {
     if (a === "abort") return route.abort("connectionrefused");
     if (a) return reply(a.status, a.body, a.delay ?? 0);
     if (key === "GET /auth/session") return o.signedOut ? reply(401, { error: "Not signed in" }) : reply(200, { user: { id: "u1", email: "qa@example.test" } });
-    if (key === "GET /onboarding") return o.signedOut ? reply(401, { error: "Not signed in" }) : reply(200, { step: state.progress, profile: { ...state.profile, rawResumeText: state.rawResume ? "sample" : null } });
+    if (key === "GET /onboarding") return o.signedOut ? reply(401, { error: "Not signed in" }) : reply(200, { step: state.progress, skipped: [], profile: { ...state.profile, rawResumeText: state.rawResume ? "sample" : null } });
     if (key === "PUT /onboarding") {
       const { step, data } = JSON.parse(body ?? "{}");
       const at = Math.max(STEP_API.indexOf(state.progress === "done" ? "preferences" : state.progress) + (state.progress === "done" ? 1 : 0), STEP_API.indexOf(step) + 1);
       state.progress = at >= STEP_API.length ? "done" : STEP_API[at];
       state.profile = { ...state.profile, ...data };
-      return reply(200, { step: state.progress, profile: state.profile });
+      return reply(200, { step: state.progress, skipped: [], profile: state.profile });
     }
     if (key === "POST /profile/resume-file" || key === "POST /profile/resume") {
       state.rawResume = true;
