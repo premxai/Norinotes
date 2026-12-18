@@ -44,6 +44,7 @@ describe("GET /api/ops/overview", () => {
 
     const res = await api.call("GET", "/api/ops/overview?days=7", { cookie: admin.cookie });
     expect(res.status).toBe(200);
+    expect(res.json.onboarding.steps.map((s: { step: string }) => s.step)).toEqual(["resume", "contact", "preferences", "done"]);
     expect(res.json.windowDays).toBe(7);
     expect(res.json.services).toHaveLength(8);
     expect(res.json.users.total).toBeGreaterThanOrEqual(1);

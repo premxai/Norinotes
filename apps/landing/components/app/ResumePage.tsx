@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { API_URL, api, type ApplicationRow, type BankAnswer, type Profile, type ResumeContent } from "@/lib/api";
 import { usePolling } from "@/lib/use-polling";
 import {
@@ -210,16 +210,12 @@ export function ResumePage() {
   // Selected tailored PDF for diff preview
   const [selectedResumeAppId, setSelectedResumeAppId] = useState<string | null>(null);
 
-  const loadAnswers = useCallback(async () => {
-    setLoadingAnswers(true);
-    const r = await api.answers();
-    setLoadingAnswers(false);
-    if (r.ok) setAnswers(r.data);
-  }, []);
-
   useEffect(() => {
-    void loadAnswers();
-  }, [loadAnswers]);
+    void api.answers().then((r) => {
+      setLoadingAnswers(false);
+      if (r.ok) setAnswers(r.data);
+    });
+  }, []);
 
   const tailoredApps = useMemo(
     () => (apps.data ?? []).filter((r) => Boolean(r.resume)),

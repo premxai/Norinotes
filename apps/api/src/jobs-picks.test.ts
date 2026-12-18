@@ -9,6 +9,20 @@ beforeAll(async () => { api = await makeApi(); });
 afterAll(() => api.close());
 
 describe("Picks before the first background match", () => {
+  it("scores a résumé-derived lane after skipping preferences", async () => {
+    const { cookie, user } = await api.signup("temporary@example.com");
+    const text = "Built production services with TypeScript, Python, Docker, Kubernetes and PostgreSQL.";
+    await api.db.insert(careerPoints).values({
+      userId: user.id, kind: "role", title: "Software Engineer", startDate: "2020-01", endDate: "2025-01",
+      text, skills: ["TypeScript", "Python", "Docker", "Kubernetes", "PostgreSQL"], sourceQuote: text,
+    });
+    const { job } = await seedJob(api.db, { company: "Temporary Picks", description: text.repeat(12) });
+    await api.db.insert(jobSpecs).values({ jobId: job.id, model: "test", version: SPEC_VERSION, spec: { ...heuristicSpec(job), seniority: "mid" } });
+    const { json } = await api.call("GET", "/api/jobs?q=Temporary", { cookie });
+    expect(json).toMatchObject([{ job: { id: job.id }, match: { score: expect.any(Number) } }]);
+    await api.db.update(jobs).set({ closedAt: new Date() }).where(eq(jobs.id, job.id));
+  });
+
   it("scores eligible jobs without writing a shortlist or relaxing explicit filters", async () => {
     const { cookie, user } = await api.signup("picks@example.com");
     await api.call("PUT", "/api/lanes", { cookie, body: [lane({ locations: ["Austin"] })] });
@@ -50,6 +64,10 @@ describe("Picks before the first background match", () => {
     expect(await list("view=new&lanes=false&minScore=0.9")).toMatchObject([{ job: { id: job.id } }]);
     expect(await list("minScore=1")).toEqual([]);
     expect(await list("q=Chef")).toEqual([]);
+    for (const query of ["onsite=true", "ats=lever", "q=missing", "lanes=false&q=Skip"]) {
+      expect(await list(query)).toEqual([]);
+    }
+    expect(await list("ats=greenhouse&q=Senior")).toMatchObject([{ job: { id: basic.job.id } }]);
     expect(await api.db.select().from(shortlist).where(eq(shortlist.userId, user.id))).toHaveLength(1);
     const [profile] = await api.db.select().from(profiles).where(eq(profiles.userId, user.id));
     expect(profile?.preferences).toEqual({ ...preferences, seniority: ["senior", "mid"] });

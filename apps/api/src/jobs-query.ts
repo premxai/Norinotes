@@ -1,5 +1,5 @@
 import { and, applications, companies, desc, eq, freshJobSql, inArray, isNotNull, isNull, jobBookmarks, jobs, lanes, ne, or, profiles, queryRows, savedJobs, shortlist, sql, type Db } from "@norinote/db";
-import { engineJobSql, inlineLanesFitSql, laneFitsSql, loadTemporaryLane, needsUsCitizenshipOrClearance, previewMatches } from "@norinote/match";
+import { engineJobSql, inlineLanesFitSql, laneFitsSql, loadTemporaryLane, needsUsCitizenshipOrClearance, notDismissedRoleSql, previewMatches } from "@norinote/match";
 import { companyKey, isSkippedCompany, readSkipCompanies } from "@norinote/shared";
 import type { SQL } from "drizzle-orm";
 import { PAY_SQL_PATTERN } from "./listing-facts.js";
@@ -29,6 +29,8 @@ export type JobListParams = {
   location?: string;
   /** Remote jobs only. */
   remote?: boolean;
+  onsite?: boolean;
+  ats?: "greenhouse" | "ashby" | "lever";
   /** The engine scope: only these systems' jobs with a form Nori can fill. Saved and Applied keep everything. */
   engineAts?: readonly string[] | null;
 };
@@ -95,29 +97,20 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
   if (!ownList) conds.push(engineJobSql(p.engineAts));
   if (p.location) conds.push(sql`${jobs.location} ilike ${likePattern(p.location)}`);
   if (p.remote) conds.push(eq(jobs.remote, true));
+  if (p.onsite) conds.push(eq(jobs.remote, false));
+  if (p.ats) conds.push(eq(jobs.atsType, p.ats));
   if (p.q) {
-    // Title (trigram index) or one of the companies whose name matches (looked up first: the companies table is small).
-    const named = await db.select({ id: companies.id }).from(companies).where(sql`${companies.name} ilike ${likePattern(p.q)}`).limit(500);
-    conds.push(named.length
-      ? or(sql`${jobs.title} ilike ${likePattern(p.q)}`, inArray(jobs.companyId, named.map((c) => c.id)))
-      : sql`${jobs.title} ilike ${likePattern(p.q)}`);
+    const pattern = likePattern(p.q);
+    conds.push(or(sql`${jobs.title} ilike ${pattern}`, sql`${companies.name} ilike ${pattern}`, sql`${jobs.location} ilike ${pattern}`));
   }
   const picks = p.view === "best" && p.lanes && await hasEnabledLanes(db, userId);
-  const personalized = !ownList && ((p.view === "best" && p.lanes) || !!p.minScore);
+  const personalized = !ownList && (p.view === "best" || !!p.minScore);
   const skip = new Set<string>();
   if (personalized) {
     const [profile] = await db.select({ preferences: profiles.preferences }).from(profiles).where(eq(profiles.userId, userId));
     const remote = profile?.preferences.remote;
     if (remote === "only" || remote === "no") conds.push(eq(jobs.remote, remote === "only"));
-    // A grouped skip also covers other cities, including postings not yet scored by the worker.
-    conds.push(sql`NOT EXISTS (
-      SELECT 1 FROM ${shortlist} AS dismissed JOIN ${jobs} AS sibling ON sibling.id = dismissed.job_id
-      WHERE dismissed.user_id = ${userId} AND dismissed.status = 'dismissed'
-        AND ${jobs.firstSeenAt} <= dismissed.dismissed_at
-        AND sibling.company_id = ${jobs.companyId}
-        AND btrim(regexp_replace(lower(sibling.title), '[^a-z0-9]+', ' ', 'g'))
-          = btrim(regexp_replace(lower(${jobs.title}), '[^a-z0-9]+', ' ', 'g'))
-    )`);
+    conds.push(notDismissedRoleSql(userId));
     for (const name of readSkipCompanies(profile?.preferences)) skip.add(companyKey(name));
   }
   const stored: (SQL | undefined)[] = [];
@@ -170,7 +163,8 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     if (page.length < pageSize) break;
   }
 
-  if (!picked.size && !ownList && (picks || p.minScore)) {
+  const coldStart = p.view === "best" && p.lanes && ![...picked.values()].some((row) => row.fit !== null);
+  if (!ownList && (coldStart || (!picked.size && p.minScore))) {
     const matches = await previewMatches(db, userId, now, and(...conds));
     const scores = new Map(matches.filter((m) => m.fit >= (p.minScore ?? 0)).map((m) => [m.jobId, m]));
     if (scores.size) {
@@ -182,7 +176,11 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
         row.reasons = match.reasons;
       }
       if (p.sort === "best") page.sort((a, b) => b.fit! - a.fit!);
+      // A résumé-derived lane may have returned unscored listings. Prefer scored Picks when available.
+      const fallback = [...picked.values()];
+      picked.clear();
       collect(page);
+      if (!picked.size) collect(fallback);
     }
   }
 

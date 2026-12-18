@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 
 function extractBrandfetchDomain(url: string): string | null {
   const m = /\/domain\/([a-z0-9.-]+\.[a-z]{2,24})\//i.exec(url);
@@ -32,9 +32,11 @@ export function CompanyLogo({ name, url, round = false, box: sized }: { name: st
   const candidates = useMemo(() => buildLogoCandidates(url), [url]);
   const [idx, setIdx] = useState(0);
 
-  useEffect(() => {
+  const [previousUrl, setPreviousUrl] = useState(url);
+  if (previousUrl !== url) {
+    setPreviousUrl(url);
     setIdx(0);
-  }, [url]);
+  }
 
   const box = sized ?? (round ? "size-11 rounded-full text-[1.0625rem] tablet:size-12" : "size-9 rounded-[10px] text-base tablet:size-10");
   const current = candidates[idx];

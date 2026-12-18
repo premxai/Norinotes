@@ -54,7 +54,7 @@ export function CareerGraphPage() {
   const [sourceKind, setSourceKind] = useState<GraphSource["kind"]>("github");
   const [sourceVal, setSourceVal] = useState("");
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (initial = false) => {
     const [g, s] = await Promise.all([api.graph(), api.graphSources()]);
     if (!g.ok) {
       setError(g.error);
@@ -62,14 +62,13 @@ export function CareerGraphPage() {
     }
     setError(null);
     setGraph(g.data);
-    if (!selectedId && g.data.nodes[0]) setSelectedId(g.data.nodes[0].id);
+    if (initial) setSelectedId((id) => id ?? g.data.nodes[0]?.id ?? null);
     if (s.ok) setSources(s.data.sources);
-  }, [selectedId]);
+  }, []);
 
   useEffect(() => {
-    void loadAll();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    void Promise.resolve().then(() => loadAll(true));
+  }, [loadAll]);
 
   const nodes = graph?.nodes ?? [];
   const edges = graph?.edges ?? [];

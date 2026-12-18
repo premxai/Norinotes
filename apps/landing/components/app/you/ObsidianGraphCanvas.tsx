@@ -110,6 +110,7 @@ function readPalette(el: HTMLElement): Palette {
 interface Props {
   /** On a long page, leave wheel scrolling and vertical swipes to the document. */
   embedded?: boolean;
+  ariaLabel?: string;
   nodes: GraphNode[];
   edges: GraphEdge[];
   selectedId: string | null;
@@ -119,7 +120,7 @@ interface Props {
 }
 
 export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(function ObsidianGraphCanvas(
-  { nodes, edges, selectedId, searchQuery, searchMatches, onSelect, embedded = false },
+  { nodes, edges, selectedId, searchQuery, searchMatches, onSelect, ariaLabel, embedded = false },
   ref
 ) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
@@ -1070,7 +1071,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
         className="absolute inset-0 block h-full w-full touch-none select-none"
         style={{ cursor: cursorStyle, touchAction: embedded ? "pan-y pinch-zoom" : undefined }}
         role="img"
-        aria-label={embedded ? "Maya’s sample career graph" : "Interactive Obsidian-style force-directed career graph"}
+        aria-label={ariaLabel ?? "Interactive Obsidian-style force-directed career graph"}
       />
     </section>
   );
