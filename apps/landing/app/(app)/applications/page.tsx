@@ -3,6 +3,6 @@ import { Applications } from "@/components/app/Applications";
 
 export const metadata: Metadata = { title: "Applications", robots: { index: false, follow: false } };
 
-export default function ApplicationsPage() {
-  return <Applications />;
+export default async function ApplicationsPage({ searchParams }: { searchParams: Promise<{ show?: string }> }) {
+  return <Applications key={(await searchParams).show} />;
 }

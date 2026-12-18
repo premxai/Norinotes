@@ -552,6 +552,7 @@ async function flows(browser) {
   {
     const { context, page } = await open(browser, "/applications");
     await page.locator("main ul[aria-label='Applications'] li").first().waitFor({ timeout: 8000 }).catch(() => {});
+    check(W, "apps: the request count links to Needs you", await page.locator('a[href="/applications?show=needs-you"][aria-label*="awaiting your input"]').count() > 0, null);
     const expected = [["Lumen", "Applying"], ["Pallet", "Needs help"], ["Fernway", "Applied"], ["Halden Labs", "Applied"], ["Mirro", "Applied"], ["Orchard", "Applied"], ["Kestrel", "Applied"], ["Tern", "Didn't go through"], ["Wren", "Applied"]];
     for (const [company, chip] of expected) {
       const t = await rowText(page, company);

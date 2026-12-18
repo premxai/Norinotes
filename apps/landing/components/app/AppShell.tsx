@@ -362,11 +362,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       {items.map(({ href, label, Icon }) => {
         const active = path === href || path.startsWith(`${href}/`);
         const badge = badgeFor(href);
+        const destination = badge?.alert ? "/applications?show=needs-you" : href;
         return (
           <Link
             key={href}
-            href={href}
-            {...intent(href)}
+            href={destination}
+            {...intent(destination)}
             aria-current={active ? "page" : undefined}
             aria-label={badge?.alert ? `${label}, ${badge.value} awaiting your input` : isCompact ? label : undefined}
             title={isCompact ? label : undefined}
@@ -559,7 +560,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               </Link>
             </div>
             {needsCount > 0 && (
-              <Link href="/applications" className="ml-auto mr-2 rounded-full bg-peach-tint px-2 py-1 text-[12px] font-semibold text-needs no-underline">
+              <Link href="/applications?show=needs-you" className="ml-auto mr-2 rounded-full bg-peach-tint px-2 py-1 text-[12px] font-semibold text-needs no-underline">
                 Applications · {needsCount}
               </Link>
             )}
