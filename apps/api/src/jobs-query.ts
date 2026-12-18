@@ -170,7 +170,7 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     if (page.length < pageSize) break;
   }
 
-  async function previewPage(mode: "lanes" | "discover") {
+  async function previewPage(mode: "recommended" | "lanes" | "discover") {
     const matches = await previewMatches(db, userId, now, and(...conds), profile, mode);
     const scores = new Map(matches.filter((m) => m.fit >= (p.minScore ?? 0)).map((m) => [m.jobId, m]));
     if (!scores.size) return [];
@@ -186,9 +186,19 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
   }
 
   const coldStart = p.view === "best" && p.lanes && ![...picked.values()].some((row) => row.fit !== null);
-  if (!ownList && (coldStart || (!picked.size && p.minScore))) {
-    const page = await previewPage("lanes");
-    if (page.length) {
+  const explicitFit = picks && !p.discover && p.minScore !== undefined;
+  if (!ownList && (coldStart || explicitFit || (!picked.size && p.minScore))) {
+    // Omitted means the configured recommendation rule. Explicit zero means Any fit.
+    const page = await previewPage(p.minScore === undefined ? "recommended" : "lanes");
+    if (explicitFit && !coldStart) {
+      // A saved shortlist has already applied the lane floor. Include unscored lane
+      // jobs for an explicit filter without ever requesting broader discovery.
+      page.push(...picked.values());
+      if (p.sort === "best") page.sort((a, b) => b.fit! - a.fit!);
+      else page.sort((a, b) => (b.postedAt ?? b.firstSeenAt).getTime() - (a.postedAt ?? a.firstSeenAt).getTime());
+      picked.clear();
+      collect(page);
+    } else if (page.length) {
       // A résumé-derived lane may have returned unscored listings. Prefer scored Picks when available.
       const fallback = [...picked.values()];
       picked.clear();

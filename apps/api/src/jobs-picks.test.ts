@@ -86,8 +86,9 @@ describe("Picks before the first background match", () => {
     expect(await list()).toMatchObject([{ job: { remote: false } }]);
     await api.db.update(profiles).set({ preferences: {} }).where(eq(profiles.userId, user.id));
     await api.call("PUT", "/api/lanes", { cookie, body: [lane({ minFit: 1 })] });
-    // The lane floor controls the background shortlist, not the Jobs page.
-    expect(await list()).toContainEqual(expect.objectContaining({ job: expect.objectContaining({ id: basic.job.id }) }));
+    // Only deliberate Any fit bypasses the configured lane minimum.
+    expect(await list()).toEqual([]);
+    expect(await list("minScore=0")).toContainEqual(expect.objectContaining({ job: expect.objectContaining({ id: basic.job.id }) }));
     expect(await list("minScore=1")).toEqual([]);
   });
 });
@@ -146,7 +147,7 @@ it("keeps underfilled Picks ordered and runs discovery only on request, without 
   const spy = vi.spyOn(matcher, "previewMatches");
   try {
     expect(await read()).toEqual([]);
-    expect(spy.mock.calls.map((call) => call[5])).toEqual(["lanes"]);
+    expect(spy.mock.calls.map((call) => call[5])).toEqual(["recommended"]);
     spy.mockClear();
     for (const fit of [0.1, 0.2]) {
       const { job } = await seedJob(api.db, { company: "OptIn " + fit });
@@ -163,6 +164,10 @@ it("keeps underfilled Picks ordered and runs discovery only on request, without 
     expect(spy.mock.calls.map((call) => call[5])).toEqual(["discover"]);
     expect(await read("&view=discover&minScore=0.9")).toEqual([]);
     expect(await read()).toEqual(picks);
+    const weak = await seedJob(api.db, { company: "OptIn Weak", description: "Requirements: Rust." });
+    expect(await read()).toEqual(picks);
+    expect(await read("&minScore=0")).toContainEqual(expect.objectContaining({ job: expect.objectContaining({ id: weak.job.id }) }));
+    expect(await read("&minScore=0.9")).toEqual([]);
     expect(api.queued).toHaveLength(queued);
     expect(await api.db.select().from(shortlist).where(eq(shortlist.userId, user.id))).toHaveLength(2);
     await api.db.insert(jobSpecs).values({ jobId: extra.job.id, version: 1, model: "heuristic",

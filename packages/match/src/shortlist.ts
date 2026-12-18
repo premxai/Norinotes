@@ -387,7 +387,7 @@ type ScoredItem = ShortlistCandidate & { title: string; companyName: string | nu
 type MaybeRow = { jobId: string; fit: number; fitMap: FitMapItem[]; reasons: string[] };
 
 /** Read-only discovery. Reserve space for unfamiliar titles, without letting them crowd out direct matches. */
-export async function previewMatches(db: Db, userId: string, now: Date, filter?: SQL, loaded?: MatchProfile, mode: "lanes" | "discover" = "lanes"): Promise<ShortlistRow[]> {
+export async function previewMatches(db: Db, userId: string, now: Date, filter?: SQL, loaded?: MatchProfile, mode: "recommended" | "lanes" | "discover" = "lanes"): Promise<ShortlistRow[]> {
   let profile = loaded ?? await loadMatchProfile(db, userId, now);
   if (!profile.points.length) return [];
   if (!profile.lanes.length) {
@@ -398,7 +398,7 @@ export async function previewMatches(db: Db, userId: string, now: Date, filter?:
   const recent = await db.select({
     jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, recency: recencySql(),
   }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
-    .where(and(openAndFreshSql(now), mode === "lanes" ? inlineLanesFitSql(profile.lanes) : undefined, filter, notActedOnSql(userId, true)))
+    .where(and(openAndFreshSql(now), mode !== "discover" ? inlineLanesFitSql(profile.lanes) : undefined, filter, notActedOnSql(userId, true)))
     .orderBy(desc(sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`), jobs.id).limit(2400);
   const target = matchTargetOf(profile, now);
   const aligned = [];
@@ -406,7 +406,7 @@ export async function previewMatches(db: Db, userId: string, now: Date, filter?:
   for (const row of recent) {
     if (profile.requiredRemote != null && row.remote !== profile.requiredRemote) continue;
     if (profile.skipCompanies && isSkippedCompany(profile.skipCompanies, row.companyName)) continue;
-    if (mode === "lanes") {
+    if (mode !== "discover") {
       if (matchingLanes(profile.lanes, row).length) aligned.push(row);
       if (aligned.length >= 100) break;
       continue;
@@ -442,7 +442,7 @@ export async function previewMatches(db: Db, userId: string, now: Date, filter?:
 
 type ScoreOptions = {
   /** Read-only Jobs preview: no network calls or second-pass review queue. */
-  preview?: "lanes" | "discover";
+  preview?: "recommended" | "lanes" | "discover";
   stored?: Map<string, LoadedSpec>;
   privateReasons?: boolean;
   /** The profile the gates run against when the lanes in force differ from `profile.lanes` (temporary and widened lanes). */
@@ -560,7 +560,7 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
     if (so.preview === "discover" && !reason) continue;
     if (reason) result.reasons = withReason(result.reasons, so.privateReasons && duty ? dutyExplanation(duty) : reason, 1);
     if (heuristic) result.reasons = withReason(result.reasons, "Estimated from the posting. Unverified skills are not necessarily missing.", 2);
-    if (!so.preview && probability < minFit) {
+    if ((!so.preview || so.preview === "recommended") && probability < minFit) {
       out.belowMinFit++;
       out.belowMinFitIds.push(c.jobId);
       // Widened runs skip the maybe pass: the widening floor is already a maybe-level bar, and a lane job widening

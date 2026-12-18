@@ -659,7 +659,7 @@ export const api = {
     const p = new URLSearchParams({ view, lanes: String(lanes ?? view === "best"), limit: String(limit ?? 100) });
     if (sort) p.set("sort", sort);
     if (q) p.set("q", q);
-    if (minScore !== undefined && minScore > 0) p.set("minScore", String(minScore));
+    if (minScore !== undefined) p.set("minScore", String(minScore));
     if (maxAgeHours) p.set("maxAgeHours", String(maxAgeHours));
     if (clearance) p.set("clearance", clearance);
     if (location) p.set("location", location);
