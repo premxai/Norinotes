@@ -10,7 +10,7 @@ type Props = {
 };
 
 export function TelegramPairing({ botUsername, buttonStyle, onConnected }: Props) {
-  const [link, setLink] = useState<{ qr: string; until: number } | null>(null);
+  const [link, setLink] = useState<{ qr: string; code: string; until: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const linking = useRef(false);
@@ -57,7 +57,7 @@ export function TelegramPairing({ botUsername, buttonStyle, onConnected }: Props
       // Encode the single-use URL locally, never via a third-party QR service.
       const QRCode = await import("qrcode");
       const qr = await QRCode.toDataURL(r.data.link, { width: 208, margin: 4 });
-      setLink({ qr, until });
+      setLink({ qr, code: r.data.code, until });
     } catch {
       setError("Could not create the QR code. Please try again.");
     } finally {
@@ -75,6 +75,11 @@ export function TelegramPairing({ botUsername, buttonStyle, onConnected }: Props
           <div className="flex min-w-0 flex-[1_1_180px] flex-col gap-2">
             <p role="status" className="font-semibold text-ink">Scan with your phone, then tap Start in @{botUsername}.</p>
             <p>Keep this code private. It works once for 15 minutes. This page updates automatically.</p>
+            <details>
+              <summary className="cursor-pointer font-semibold text-ink">Using this phone?</summary>
+              <p>Copy this command and send it in a private chat with @{botUsername}:</p>
+              <code className="select-all break-all text-ink">/start {link.code}</code>
+            </details>
             <div className="flex flex-wrap gap-4 font-semibold text-ink underline underline-offset-4">
               <button type="button" onClick={connect}>New QR code</button>
               <button type="button" onClick={() => setLink(null)}>Hide code</button>
