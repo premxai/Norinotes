@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { FormError } from "@/components/auth/fields";
 import { API_URL, api, type Application, type ApplicationDetail, type ApplicationRow, type Job, type OutcomeKind, type Outcomes, type ResumeView } from "@/lib/api";
@@ -529,13 +530,11 @@ function pathId(): string | null {
   return m ? decodeURIComponent(m[1]!) : null;
 }
 
-export function Applications({ initialId = null, initialShow }: { initialId?: string | null; initialShow?: string }) {
+export function Applications({ initialId = null }: { initialId?: string | null }) {
   const { applications: list } = usePanel();
   const wide = useWide();
-  const [tab, setTab] = useState<Tab>(() => {
-    const show = initialShow ?? (typeof window === "undefined" ? "" : new URLSearchParams(location.search).get("show") ?? "");
-    return TABS.find(([, , u]) => u && u === show)?.[0] ?? OLD_SHOW[show] ?? "all";
-  });
+  const show = useSearchParams().get("show") ?? "";
+  const tab = TABS.find(([, , u]) => u && u === show)?.[0] ?? OLD_SHOW[show] ?? "all";
   const [query, setQuery] = useState("");
   // The open application is the address's (/applications/:id); rows change it without leaving the page.
   const [picked, setPicked] = useState<string | null>(initialId);
@@ -549,7 +548,6 @@ export function Applications({ initialId = null, initialShow }: { initialId?: st
   }, []);
 
   function choose(t: Tab) {
-    setTab(t);
     const url = new URL(location.href);
     if (picked && openRow && !matches(openRow, t)) {
       setPicked(null);
@@ -558,7 +556,7 @@ export function Applications({ initialId = null, initialShow }: { initialId?: st
     const u = TABS.find(([id]) => id === t)![2];
     if (u) url.searchParams.set("show", u);
     else url.searchParams.delete("show");
-    history.replaceState(history.state, "", url.pathname + url.search);
+    history.replaceState(null, "", url.pathname + url.search);
   }
   function pick(id: string) {
     const to = `/applications/${encodeURIComponent(id)}${location.search}`;
