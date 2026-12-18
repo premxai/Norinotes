@@ -4,7 +4,8 @@ import Link from "next/link";
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { FormError } from "@/components/auth/fields";
 import { API_URL, api, type Application, type ApplicationDetail, type ApplicationRow, type Job, type OutcomeKind, type Outcomes, type ResumeContent, type ResumeView } from "@/lib/api";
-import { isCancelled, isMoving, shortDate } from "@/lib/app-state";
+import { inputRequest, isCancelled, shortDate } from "@/lib/app-state";
+import { usePanel } from "./AppShell";
 import { noriReact } from "@/lib/auth-flow";
 import { usePolling } from "@/lib/use-polling";
 import { safeHref } from "@/lib/safe-url";
@@ -24,11 +25,12 @@ import { StatusChip, type ChipTone } from "./v2/StatusChip";
  * receipt's screenshot under /api/artifacts and the resume's PDF under /api/resumes/:id.pdf.
  */
 
-type Tab = "all" | "in_progress" | "applied" | "closed";
-type Stage = { label: string; tone: ChipTone; busy?: boolean; tab: Exclude<Tab, "all"> };
+type Tab = "all" | "needs" | "in_progress" | "applied" | "closed";
+type Stage = { label: string; tone: ChipTone; busy?: boolean; tab: Exclude<Tab, "all" | "needs"> };
 
 const TABS: [Tab, string, string][] = [
   ["all", "All", ""],
+  ["needs", "Needs you", "needs-you"],
   ["in_progress", "In progress", "in-progress"],
   ["applied", "Applied", "applied"],
   ["closed", "Closed", "closed"],
@@ -38,20 +40,17 @@ const OLD_SHOW: Record<string, Tab> = { sent: "applied", replied: "applied" };
 
 /** One chip per application: what the plan names (Optimizing resume, Applying, Needs help, Applied, the two ends). */
 export function stageOf(a: Application): Stage {
+  const request = inputRequest(a);
+  if (request) return { label: request, tone: "needs", tab: "in_progress" };
   switch (a.status) {
     case "queued":
     case "preparing":
       return { label: "Optimizing resume", tone: "working", busy: true, tab: "in_progress" };
     case "prepared":
       // A batch application the worker sends by itself isn't waiting for anyone's OK.
-      return a.approvedAt ? { label: "Queued", tone: "waiting", tab: "in_progress" } : a.sendsOnItsOwn ? { label: "Sending soon", tone: "waiting", tab: "in_progress" } : { label: "Ready for your OK", tone: "needs", tab: "in_progress" };
+      return { label: a.approvedAt ? "Queued" : "Sending soon", tone: "waiting", tab: "in_progress" };
     case "applying":
-    case "awaiting_code": // An emailed code is part of applying (the live view asks for it), not Needs help.
       return { label: "Applying", tone: "working", busy: true, tab: "in_progress" };
-    case "needs_user":
-      return { label: "Needs help", tone: "needs", tab: "in_progress" };
-    case "ready_to_finish":
-      return { label: "One step left", tone: "needs", tab: "in_progress" };
     case "submitted":
       return { label: "Applied", tone: "done", tab: "applied" };
     default:
@@ -478,6 +477,10 @@ type DTab = "app" | "resume" | "job";
 
 function Detail({ id, row, heading }: { id: string; row: ApplicationRow | undefined; heading: RefObject<HTMLHeadingElement | null> }) {
   const poll = useApplication(id);
+  const { applications } = usePanel();
+  async function refresh() {
+    await Promise.all([poll.refresh(), applications.refresh()]);
+  }
   const detail = poll.data;
   const [tab, setTab] = useState<DTab>("app");
   const a = detail?.application ?? row?.application;
@@ -563,11 +566,11 @@ function Detail({ id, row, heading }: { id: string; row: ApplicationRow | undefi
         ) : !detail ? (
           <div aria-hidden="true" className="h-[240px] w-full animate-pulse rounded-[10px] bg-tint" />
         ) : a.status === "queued" || a.status === "preparing" ? (
-          <Optimizing detail={detail} refresh={poll.refresh} />
+          <Optimizing detail={detail} refresh={refresh} />
         ) : a.status === "submitted" ? (
           <Applied detail={detail} onResume={() => setTab("resume")} />
         ) : (
-          <ApplicationBody detail={detail} refresh={poll.refresh} />
+          <ApplicationBody detail={detail} refresh={refresh} />
         )}
       </div>
     </div>
@@ -582,7 +585,7 @@ function pathId(): string | null {
 }
 
 export function Applications({ initialId = null }: { initialId?: string | null }) {
-  const list = usePolling("applications", api.applications, (rows) => (rows?.some((r) => isMoving(r.application)) ? 4000 : 30_000));
+  const { applications: list } = usePanel();
   const wide = useWide();
   // The tab is kept in the URL (?show=in-progress), so Back and a shared link keep it. The tabs only render once the
   // list has loaded, so reading the URL here can't differ from the prerendered page.
@@ -606,6 +609,10 @@ export function Applications({ initialId = null }: { initialId?: string | null }
   function choose(t: Tab) {
     setTab(t);
     const url = new URL(location.href);
+    if (picked && openRow && !matches(openRow, t)) {
+      setPicked(null);
+      url.pathname = "/applications";
+    }
     const u = TABS.find(([id]) => id === t)![2];
     if (u) url.searchParams.set("show", u);
     else url.searchParams.delete("show");
@@ -647,9 +654,10 @@ export function Applications({ initialId = null }: { initialId?: string | null }
     const first = r.data.applicationIds[0];
     if (first) pick(first);
   }
-  const count = (t: Tab) => (t === "all" ? rows.length : rows.filter((r) => stageOf(r.application).tab === t).length);
+  const matches = (r: ApplicationRow, t: Tab) => t === "all" || (t === "needs" ? !!inputRequest(r.application) : stageOf(r.application).tab === t);
+  const count = (t: Tab) => rows.filter((r) => matches(r, t)).length;
   const q = query.trim().toLowerCase();
-  const shown = rows.filter((r) => (tab === "all" || stageOf(r.application).tab === tab) && (!q || `${r.job.title} ${r.job.companyName}`.toLowerCase().includes(q)));
+  const shown = rows.filter((r) => matches(r, tab) && (!q || `${r.job.title} ${r.job.companyName}`.toLowerCase().includes(q)));
   // Side by side with nothing chosen, the first one in the list is open.
   const openId = picked ?? (wide ? (shown[0]?.application.id ?? null) : null);
   const openRow = rows.find((r) => r.application.id === openId);
@@ -709,7 +717,7 @@ export function Applications({ initialId = null }: { initialId?: string | null }
                 placeholder="Search applications…"
                 className="h-8 w-full rounded-[7px] border border-line bg-bg px-3 text-[13px] text-ink placeholder:text-ink-2/70 focus:border-accent focus:outline-none"
               />
-              {oneStep >= 2 && (tab === "all" || tab === "in_progress") && (
+              {oneStep >= 2 && (tab === "all" || tab === "needs" || tab === "in_progress") && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                   <button type="button" onClick={() => void finishAll()} aria-disabled={finishing || undefined} className="inline-flex h-8 items-center rounded-[7px] bg-accent px-3 text-[12px] font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50">
                     {finishing ? "Opening…" : `Finish all (${oneStep})`}

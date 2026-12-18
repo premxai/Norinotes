@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { FormError } from "@/components/auth/fields";
-import { api, type Application, type AppStatus, type JobListItem } from "@/lib/api";
+import { api, type Application, type JobListItem } from "@/lib/api";
 import { usePolling } from "@/lib/use-polling";
 import { usePanel } from "./AppShell";
 import { CompanyLogo } from "./CompanyLogo";
@@ -17,11 +17,9 @@ import {
   MapPinIcon,
   SparklesIcon,
 } from "./Icons";
-import { statusLabel, waitsOnYou } from "./LivePanel";
+import { statusLabel } from "./LivePanel";
 import { StatusChip, type ChipTone } from "./v2/StatusChip";
 
-const WAITING: AppStatus[] = ["prepared", "needs_user", "ready_to_finish"];
-const MOVING: AppStatus[] = ["queued", "preparing", "applying", "awaiting_code"];
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
@@ -356,14 +354,11 @@ function GettingStartedChecklist({
 
 export function Overview() {
   const router = useRouter();
-  const { open, panel, setNeedsYou } = usePanel();
+  const { open, openApplication, applications: apps } = usePanel();
 
   const me = usePolling("me", api.me, 300_000);
   const status = usePolling("agent-status", api.agentStatus, 30_000);
   const best = usePolling("overview-recommended", () => api.jobs({ view: "best", limit: 10 }), 300_000);
-  const apps = usePolling("applications", api.applications, (rows) =>
-    rows?.some((r) => MOVING.includes(r.application.status)) ? 4000 : 30_000
-  );
   const needs = usePolling("needs-you", api.needsYou, 30_000);
   const summary = usePolling("outcomes-summary", api.summary, 120_000);
   const telegram = usePolling("overview-telegram", api.telegram, 300_000);
@@ -376,19 +371,11 @@ export function Overview() {
   const [inlineDraft, setInlineDraft] = useState<Record<string, string>>({});
   const [resolvedIds, setResolvedIds] = useState<Set<string>>(new Set());
 
-  const refreshApps = apps.refresh;
-  useEffect(() => {
-    void refreshApps();
-  }, [panel, refreshApps]);
-
   const byJob = useMemo(() => {
     const map = new Map<string, Application>();
     for (const r of apps.data ?? []) if (!map.has(r.application.jobId)) map.set(r.application.jobId, r.application);
     return map;
   }, [apps.data]);
-
-  const anyWaiting = (apps.data ?? []).some((r) => WAITING.includes(r.application.status) && waitsOnYou(r.application));
-  useEffect(() => setNeedsYou(anyWaiting), [anyWaiting, setNeedsYou]);
 
   const firstName = (me.data?.profile.fullName ?? me.data?.user.name ?? "").trim().split(/\s+/)[0] || "";
   const usedToday = status.data?.usedToday ?? 0;
@@ -407,8 +394,7 @@ export function Overview() {
     const r = await api.apply(jobId);
     setBusyJob(null);
     if (!r.ok) return setFailure(r.error);
-    void apps.refresh();
-    open({ kind: "apps", ids: [r.data.id], index: 0 });
+    openApplication(r.data.id);
   }
 
   async function quickAnswer(appId: string) {
@@ -703,7 +689,7 @@ export function Overview() {
                     {app && t ? (
                       <button
                         type="button"
-                        onClick={() => open({ kind: "apps", ids: [app.id], index: 0 })}
+                        onClick={() => openApplication(app.id)}
                         className="cursor-pointer"
                       >
                         <StatusChip tone={t.tone} busy={t.busy}>

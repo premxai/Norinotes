@@ -893,8 +893,7 @@ export const DEMO_APPLICATIONS: ApplicationRow[] = [
   },
 ];
 
-export function demoApplicationDetail(id: string): ApplicationDetail {
-  const found = DEMO_APPLICATIONS.find((r) => r.application.id === id) ?? DEMO_APPLICATIONS[0]!;
+function demoApplicationDetail(found: ApplicationRow): ApplicationDetail {
   return {
     application: found.application,
     job: found.job,
@@ -914,7 +913,9 @@ export function demoApplicationDetail(id: string): ApplicationDetail {
               ? "Paused for 1 custom employer question"
               : found.application.status === "ready_to_finish"
                 ? "All fields filled — paused at employer captcha for 1-click Finish"
-                : "Waiting for security code at elena.vance.qtfxrp@in.norinote.xyz",
+                : found.application.status === "awaiting_code"
+                  ? "Waiting for security code at elena.vance.qtfxrp@in.norinote.xyz"
+                  : "Filling out the application",
       },
     ],
   };
@@ -1537,7 +1538,9 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
     });
   }
 
-  if (clean === "/applications" && method === "GET") return ok(previewApps);
+  if (clean === "/applications" && method === "GET") {
+    return ok(qs.get("view") === "activity" ? previewApps.map((r) => r.application) : previewApps);
+  }
   if (clean === "/applications" && method === "POST") {
     const jobId = (body as { jobId?: string })?.jobId ?? "job-linear";
     const found = previewJobs.find((j) => j.job.id === jobId) ?? previewJobs[0]!;
@@ -1563,23 +1566,32 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
   }
   if (clean === "/applications/activity") return ok(DEMO_ACTIVITY_90D);
   if (clean === "/applications/flow") return ok(DEMO_FLOW);
-  if (clean === "/applications/finish") return ok({ ok: true, applicationIds: ["app-notion"] });
+  if (clean === "/applications/finish") {
+    const ids = (body as { ids?: string[] })?.ids;
+    const applicationIds = previewApps
+      .filter(({ application: a }) => a.status === "ready_to_finish" && (!ids || ids.includes(a.id)))
+      .slice(0, 5).map((r) => r.application.id);
+    previewApps = previewApps.map((r) => applicationIds.includes(r.application.id)
+      ? { ...r, application: { ...r.application, status: "applying", error: null } } : r);
+    return ok({ ok: true, applicationIds });
+  }
   if (clean.startsWith("/applications/") && clean.endsWith("/outcomes")) {
     const id = decodeURIComponent(clean.split("/")[2] ?? "");
     const state = id === "app-stripe" ? "interview" : id === "app-databricks" ? "reply" : "pending";
     return ok({ applicationId: id, submittedAt: daysAgo(2), confirmedAt: daysAgo(2), state, outcomes: [] });
   }
-  if (clean.startsWith("/applications/") && clean.endsWith("/answer")) {
+  if (clean.startsWith("/applications/") && (clean.endsWith("/answer") || clean.endsWith("/code"))) {
     const id = decodeURIComponent(clean.split("/")[2] ?? "");
     previewApps = previewApps.map((r) => (r.application.id === id ? { ...r, application: { ...r.application, status: "applying", pendingQuestions: [] } } : r));
     return ok({ ok: true, status: "applying" });
   }
-  if (clean.startsWith("/applications/") && (clean.endsWith("/approve") || clean.endsWith("/retry") || clean.endsWith("/cancel") || clean.endsWith("/code") || clean.endsWith("/marked-sent"))) {
+  if (clean.startsWith("/applications/") && (clean.endsWith("/approve") || clean.endsWith("/retry") || clean.endsWith("/cancel") || clean.endsWith("/marked-sent"))) {
     return ok({ ok: true, status: "submitted" });
   }
   if (clean.startsWith("/applications/")) {
     const id = decodeURIComponent(clean.split("/")[2] ?? "");
-    return ok(demoApplicationDetail(id));
+    const found = previewApps.find((r) => r.application.id === id);
+    return found ? ok(demoApplicationDetail(found)) : { ok: false, status: 404, error: "Application not found" };
   }
 
   if (clean === "/outcomes/summary") return ok(DEMO_OUTCOME_SUMMARY);
@@ -1999,4 +2011,3 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
 
   return ok({});
 }
-

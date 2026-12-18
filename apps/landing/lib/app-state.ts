@@ -10,7 +10,24 @@ export type Group = "all" | "in_progress" | "sent" | "replied" | "closed";
 
 const DAY_MS = 86_400_000;
 const MOVING: Application["status"][] = ["queued", "preparing", "applying", "awaiting_code"];
-export const isMoving = (a: Application) => MOVING.includes(a.status);
+export const isMoving = (a: Pick<Application, "status">) => MOVING.includes(a.status);
+
+export function inputRequest(a: Pick<Application, "status" | "sendsOnItsOwn" | "receipt"> & Partial<Pick<Application, "approvedAt" | "pendingQuestions">>) {
+  switch (a.status) {
+    case "prepared":
+      return (a.sendsOnItsOwn ?? !!a.approvedAt) ? null : "Ready for your OK";
+    case "needs_user":
+      return a.pendingQuestions?.length ? "Answer questions" : "Needs help";
+    case "ready_to_finish":
+      return "One step left";
+    case "awaiting_code":
+      return "Enter code";
+    case "applying":
+      return a.receipt?.handoff ? (a.receipt.handoff.kind === "account" ? "Sign in" : "Solve captcha") : null;
+    default:
+      return null;
+  }
+}
 /** Dropped by the person (POST /applications/:id/cancel): failed, with exactly this error. Try again brings it back. */
 export const isCancelled = (a: Application) => a.status === "failed" && a.error === "Cancelled by you";
 /** Statuses that can still be cancelled: before Nori is on the employer's page. */
