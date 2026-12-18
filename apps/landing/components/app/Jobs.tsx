@@ -196,7 +196,7 @@ export function Jobs() {
   }, [search]);
 
   // Reset to page 1 when filters or tabs change
-  const filters = JSON.stringify([tab, search, workMode, minFit, atsFilter, sortBy]);
+  const filters = JSON.stringify([tab, search, workMode, selectedFit, atsFilter, sortBy]);
   const [previousFilters, setPreviousFilters] = useState(filters);
   if (filters !== previousFilters) {
     setPreviousFilters(filters);
