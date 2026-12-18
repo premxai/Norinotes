@@ -5,7 +5,7 @@ import type { OpsOverview } from "@/lib/api";
 import { AtsReliabilityPanel } from "./OpsCharts";
 import { fmtAgo, fmtDurationSec, fmtExact, fmtNum, fmtUptime, humanizeReason, statusMeta, type Palette } from "./ops-theme";
 
-/** Section 3: Funnel, Onboarding 6-Step Drop-off, Matching Engagement & Real Employer Outcomes. */
+/** Section 3: Funnel, Onboarding Drop-off, Matching Engagement & Real Employer Outcomes. */
 export function FunnelOutcomesSection({ data, p }: { data: OpsOverview; p: Palette }) {
   const { onboarding, outcomes, engagement, users } = data;
   const maxInbox = Math.max(...outcomes.inboxByKind7d.map((x) => x.count), 1);
@@ -102,14 +102,14 @@ export function FunnelOutcomesSection({ data, p }: { data: OpsOverview; p: Palet
         </div>
       </section>
 
-      {/* 6-Step Onboarding Waterfall + Matching & Engagement */}
+      {/* Onboarding Waterfall + Matching & Engagement */}
       <div className="grid grid-cols-1 gap-5 laptop:grid-cols-12">
-        {/* 6-Step Onboarding Drop-off */}
+        {/* Onboarding Drop-off */}
         <section className="rounded-[8px] border p-5 laptop:col-span-7" style={{ backgroundColor: p.card, borderColor: p.border }}>
           <div className="flex items-start justify-between gap-2">
             <div>
               <h2 className="text-[14px] font-semibold tracking-[-0.01em]" style={{ color: p.ink }}>
-                6-Step Onboarding Drop-Off Funnel
+                Onboarding Drop-Off Funnel
               </h2>
               <p className="mt-0.5 text-[12px]" style={{ color: p.muted }}>
                 Where users progress vs pause between Resume Upload and Done

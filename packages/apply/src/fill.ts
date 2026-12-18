@@ -11,12 +11,14 @@
  * Nothing here guesses: a required field with no value is a pending question. No fixed sleeps: every wait is for a
  * condition (a listbox, a chip, a suggestion) with a short cap.
  */
+import { classifySlot, disabilityOption, EEO_SLOTS } from "@norinote/answers";
 import path from "node:path";
 import type { Locator, Page } from "playwright";
 import { runScript, BATCH_SET_SCRIPT, VALIDATION_SCRIPT, FIELD_BLOCK_TEXT_SCRIPT, SELECT_OPTIONS_SCRIPT, CHOICE_LABELS_SCRIPT } from "./dom.js";
 import {
   classifyField, comboboxOptionTexts, eeoValue, foreignWorkCountry, norm, pendingFromField, phoneCountryValue, phoneDialCode, profileValue, questionId, type DiscoveredField,
 } from "./form.js";
+import { schemaFieldsFromDom } from "./schema.js";
 import { labelKey, type WidgetStrategy } from "./recipes.js";
 import type { DriverContext, FilledField, PendingQuestion } from "./types.js";
 
@@ -45,7 +47,7 @@ const NO = /^(n|no|false|0|i am not|i do not|i don't|i will not|i have not)\b/i;
 const CHECK_ON = /^(y|yes|true|1|on|checked|acknowledged?|i acknowledge|agreed?|i agree|accept(ed)?|i accept|confirm(ed)?|i confirm|consent|i consent)\b/i;
 const MULTI_SPLIT = /\s*;\s*/;
 const DECLINE_MARK = "@decline";
-const EEO_CLASSES = new Set(["gender", "race", "hispanic", "veteran", "disability"]);
+const EEO_CLASSES = new Set(["gender", "race", "hispanic", "veteran", "disability", "orientation"]);
 /** Address parts, which some forms ask in a menu rather than a text box. */
 const ADDRESS_CLASSES = new Set(["address", "city", "state", "zip", "country"]);
 
@@ -57,6 +59,10 @@ export function pickOption(texts: string[], value: string): number {
   const t = texts.map((x) => norm(clean(x)));
   const exact = t.findIndex((x) => x === v);
   if (exact >= 0) return exact;
+  if (/\bdisability\b/i.test(value)) {
+    const option = disabilityOption(value, t);
+    return option ? t.indexOf(option) : -1;
+  }
   const p = polarity(value);
   if (p && v.split(" ").length <= 3) {
     const hits = t.map((x, j) => ({ x, j })).filter(({ x }) => polarity(x) === p);
@@ -113,6 +119,7 @@ function resolve(ctx: DriverContext, fields: DiscoveredField[]): { todo: Resolve
   const todo: Resolved[] = [];
   const pending: PendingQuestion[] = [];
   const skipped: DiscoveredField[] = [];
+  const schema = schemaFieldsFromDom(fields);
   const classes = fields.map((f) => classifyField(f));
   // A lone unlabeled file input is almost always the resume upload.
   if (!classes.includes("resume")) {
@@ -121,7 +128,9 @@ function resolve(ctx: DriverContext, fields: DiscoveredField[]): { todo: Resolve
   }
   for (const [i, field] of fields.entries()) {
     const cls = field.kind === "file" || classes[i] !== "resume" ? classes[i]! : "custom";
-    let value = lookup(field);
+    // Prepared values can predate consent withdrawal. Resolve disclosures from the current profile only.
+    const disclosure = EEO_CLASSES.has(cls) || EEO_SLOTS.has(classifySlot(schema[i]!));
+    let value = disclosure ? undefined : lookup(field);
     let source = "plan";
     if (value === "@resume") value = ctx.resumePdfPath;
     if (value === undefined && (field.group === "phone_country" || field.widget === "phone-country")) { value = phoneCountryValue(ctx.profile); source = "profile"; }
@@ -141,7 +150,8 @@ function resolve(ctx: DriverContext, fields: DiscoveredField[]): { todo: Resolve
     }
     if (value === undefined) { value = eeoValue(cls, ctx.profile, field.options); source = "eeo"; }
     // An EEO menu whose options are only known once it opens: its own decline option, picked on the page.
-    if (value === undefined && field.required && EEO_CLASSES.has(cls) && !(field.options?.length)) { value = DECLINE_MARK; source = "eeo"; }
+    const declineMenu = field.widget === "combobox" || field.widget === "button-select" || field.widget === "prompt" || field.combobox;
+    if (value === undefined && field.required && EEO_CLASSES.has(cls) && declineMenu && !field.options?.length) { value = DECLINE_MARK; source = "eeo"; }
     // A date picker takes a date. An answer that is not one (a notice period, "two weeks after an offer") is the
     // person's to give: typing the sentence into the calendar fails at submit.
     if (field.widget === "date" && value !== undefined && !parseDateValue(value)) value = undefined;
@@ -546,6 +556,7 @@ async function strategyFor(page: Page, f: DiscoveredField): Promise<WidgetStrate
 
 /** Fill one field with one strategy. Returns what the field holds now. */
 async function fillWith(page: Page, s: WidgetStrategy, f: DiscoveredField, value: string): Promise<string> {
+  if (value === DECLINE_MARK && s !== "combobox" && s !== "button-select" && s !== "prompt") throw new Error("No decline menu");
   switch (s) {
     case "file": return uploadFile(page, f, value);
     case "native-select": return nativeSelect(page, f, value);
@@ -636,7 +647,7 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
 
   // 2. Plain text in one round trip; anything that did not stick is typed.
   t = Date.now();
-  const texts = todo.filter((x) => TEXT_KINDS.has(x.field.kind) && (hints[labelKey(x.field.label)] ?? x.field.widget ?? "text") === "text");
+  const texts = todo.filter((x) => x.value !== DECLINE_MARK && TEXT_KINDS.has(x.field.kind) && (hints[labelKey(x.field.label)] ?? x.field.widget ?? "text") === "text");
   if (texts.length) {
     const after = await runScript<(string | null)[]>(page, BATCH_SET_SCRIPT, texts.map((r) => [r.field.selector, r.value])).catch(() => texts.map(() => null));
     for (const [i, r] of texts.entries()) {

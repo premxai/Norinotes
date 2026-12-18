@@ -48,13 +48,6 @@ const YES_NO = [
   { value: "yes" as const, label: "Yes" },
   { value: "no" as const, label: "No" },
 ];
-const DECLINE = "I don't wish to answer";
-const EEO = {
-  gender: [DECLINE, "Female", "Male", "Non-binary"],
-  race: [DECLINE, "Hispanic or Latino", "White", "Black or African American", "Asian", "Native Hawaiian or Other Pacific Islander", "American Indian or Alaska Native", "Two or more races"],
-  veteran: [DECLINE, "I am a protected veteran", "I am not a protected veteran"],
-  disability: [DECLINE, "Yes, I have a disability (or had one in the past)", "No, I don't have a disability"],
-} as const;
 
 /** One disclosure with its own Save (4c spec section 5.2). */
 function Group({ title, summary, open, onToggle, onSave, busy, said, children }: {
@@ -106,11 +99,13 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
     visaType: profile.workAuth.visaType ?? "", relocate: yesNo(profile.willingToRelocate),
   });
   const [s, setS] = useState({
+    years: String(profile.yearsExperience ?? ""), heard: profile.heardAbout ?? "",
     salary: profile.salaryExpectation ? profile.salaryExpectation.amount.toLocaleString("en-US") : "", period: profile.salaryExpectation?.period ?? "year",
     start: profile.earliestStartDate ?? "", notice: profile.noticePeriodWeeks != null ? String(profile.noticePeriodWeeks) : "",
     clearance: profile.securityClearance ?? "None", over18: yesNo(profile.over18),
-    eeo: { gender: profile.eeo.gender ?? DECLINE, race: profile.eeo.race ?? DECLINE, veteran: profile.eeo.veteran ?? DECLINE, disability: profile.eeo.disability ?? DECLINE },
   });
+  const yearsError = s.years.trim() && (!/^\d+$/.test(s.years.trim()) || Number(s.years) > 60)
+    ? "Enter a whole number from 0 to 60." : null;
 
   const [a, setA] = useState(() => attestationAnswers(profile.attestations));
   const answered = Object.values(a).filter(Boolean).length;
@@ -129,6 +124,8 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
   const toggle = (group: string) => (o: boolean) => setOpen((x) => ({ ...x, [group]: o }));
 
   const salaryText = profile.salaryExpectation ? `$${profile.salaryExpectation.amount.toLocaleString("en-US")} a ${profile.salaryExpectation.period ?? "year"}` : null;
+  const now = new Date();
+  const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
   const startText = profile.earliestStartDate ? new Date(`${profile.earliestStartDate}T12:00:00`).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" }) : null;
   const wa = profile.workAuth;
   const workText = [wa.authorizedUS === true ? "Allowed to work in the US" : wa.authorizedUS === false ? "Not allowed to work in the US" : null, wa.needsSponsorship === true ? "needs sponsorship" : wa.needsSponsorship === false ? "no sponsorship" : null].filter(Boolean).join(" · ");
@@ -222,19 +219,28 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
         busy={busy === "std"}
         said={said.std ?? null}
         onSave={() => {
+          if (yearsError) return;
           const amount = Number(s.salary.replace(/[^\d.]/g, ""));
           const weeks = Number.parseInt(s.notice, 10);
           void save("std", {
+            yearsExperience: s.years.trim() ? Number(s.years) : null,
+            heardAbout: clean(s.heard),
             salaryExpectation: s.salary.trim() && amount > 0 ? { amount, currency: "USD", period: s.period } : null,
-            earliestStartDate: clean(s.start),
+            ...(s.start !== (profile.earliestStartDate ?? "") ? { earliestStartDate: clean(s.start) } : {}),
+            timezoneOffset: new Date().getTimezoneOffset(),
             noticePeriodWeeks: Number.isFinite(weeks) && weeks >= 0 ? Math.min(weeks, 104) : null,
             securityClearance: s.clearance,
             over18: s.over18 ? s.over18 === "yes" : null,
-            eeo: s.eeo,
           });
         }}
       >
         <div className="grid grid-cols-2 gap-x-3 gap-y-4 tablet:gap-x-4">
+          <div className="col-span-2 tablet:col-span-1">
+            <Field id="form-years" label={<Label optional>Years of experience</Label>} inputMode="numeric" value={s.years} error={yearsError} onChange={(e) => (setS((x) => ({ ...x, years: e.target.value })), edited("std"))} />
+          </div>
+          <div className="col-span-2 tablet:col-span-1">
+            <Field id="form-heard" label={<Label optional>Referral source</Label>} placeholder="Job board" maxLength={200} value={s.heard} onChange={(e) => (setS((x) => ({ ...x, heard: e.target.value })), edited("std"))} />
+          </div>
           <div className="col-span-2 tablet:col-span-1">
             <Field id="form-salary" label={<Label optional>Salary expectation</Label>} inputMode="numeric" placeholder="120,000" value={s.salary} onChange={(e) => (setS((x) => ({ ...x, salary: e.target.value })), edited("std"))} />
           </div>
@@ -242,7 +248,7 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
             <SelectField id="form-period" label="Per" value={s.period} onChange={(period) => (setS((x) => ({ ...x, period })), edited("std"))} options={[{ value: "year", label: "A year" }, { value: "month", label: "A month" }, { value: "hour", label: "An hour" }]} />
           </div>
           <div>
-            <Field id="form-start" label={<Label optional>Earliest start</Label>} type="date" value={s.start} onChange={(e) => (setS((x) => ({ ...x, start: e.target.value })), edited("std"))} />
+            <Field id="form-start" label={<Label optional>Earliest start</Label>} type="date" min={today} value={s.start} onChange={(e) => (setS((x) => ({ ...x, start: e.target.value })), edited("std"))} />
           </div>
           <div>
             <Field id="form-notice" label={<Label optional>Notice (weeks)</Label>} inputMode="numeric" value={s.notice} onChange={(e) => (setS((x) => ({ ...x, notice: e.target.value })), edited("std"))} />
@@ -252,24 +258,6 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
           </div>
         </div>
         <ChoiceGroup legend="Are you 18 or older?" name="form-18" options={YES_NO} value={s.over18} onChange={(over18) => (setS((x) => ({ ...x, over18 })), edited("std"))} />
-        <fieldset className="flex flex-col gap-3">
-          <legend className="mb-1 text-ui font-semibold text-ink">
-            <Label optional>Voluntary self-identification</Label>
-          </legend>
-          <p className={HINT}>US employers may ask these. Answering never affects whether Nori applies, and Nori only uses them where an application asks.</p>
-          <div className="grid grid-cols-1 gap-3.5 tablet:grid-cols-2 tablet:gap-4">
-            {(Object.keys(EEO) as (keyof typeof EEO)[]).map((k) => (
-              <SelectField
-                key={k}
-                id={`form-${k}`}
-                label={{ gender: "Gender", race: "Race or ethnicity", veteran: "Veteran status", disability: "Disability" }[k]}
-                value={s.eeo[k]}
-                onChange={(v) => (setS((x) => ({ ...x, eeo: { ...x.eeo, [k]: v } })), edited("std"))}
-                options={EEO[k].map((o) => ({ value: o, label: o }))}
-              />
-            ))}
-          </div>
-        </fieldset>
       </Group>
 
       <Group
