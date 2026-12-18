@@ -130,11 +130,12 @@ const REGION_NAMES = byLength(REGIONS).filter((k) => k.length > 3);
 const CITY_NAMES = byLength(CITIES);
 
 const aliases = new Map([["nyc", "new york"], ["new york city", "new york"], ["sf", "san francisco"], ["la", "los angeles"]]);
+const countryLabels = new Intl.DisplayNames(["en"], { type: "region" });
 const cityLabels = Object.entries(CITIES)
   .filter(([city]) => !aliases.has(city))
   .map(([city, place]) => {
     const name = city.replace(/\b[a-z]/g, (letter) => letter.toUpperCase()).replace(/^Sf /, "SF ");
-    return `${name}, ${place.state ?? place.country}`;
+    return `${name}, ${place.state ?? countryLabels.of(place.country)}`;
   });
 
 export function suggestLocations(value: string): string[] {
