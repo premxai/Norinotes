@@ -30,6 +30,7 @@ export function profileRoutes(ctx: Ctx): Hono<AppEnv> {
   r.put("/profile", auth, async (c) => {
     const user = c.get("user");
     const patch = await parseBody(c, ProfilePatch);
+    if (patch.eeo && patch.eeoConsent !== true) throw new HttpError(400, "Consent is required to save self-identification answers");
     const current = await ensureProfile(db, user.id);
     const update = buildUpdate(current, patch);
     const [row] = await db.update(profiles).set({ ...update, updatedAt: ctx.now() }).where(eq(profiles.userId, user.id)).returning();

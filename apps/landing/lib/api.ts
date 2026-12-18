@@ -48,6 +48,7 @@ export type Profile = {
   noticePeriodWeeks: number | null;
   yearsExperience?: number | null;
   seniority?: "intern" | "entry" | "mid" | "senior" | "staff" | "manager" | null;
+  eeoConsent: boolean;
   eeo: Record<string, string>;
   securityClearance: string | null;
   over18: boolean | null;

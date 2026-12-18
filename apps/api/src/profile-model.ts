@@ -11,6 +11,7 @@ import { parseProfileContact, parseProfilePreferences, parseSalaryExpectation, n
  */
 
 export const ONBOARDING_STEPS = ["resume", "contact", "authorization", "screening", "attestations", "preferences"] as const;
+export const DEFERRED_STEPS = ["authorization", "screening", "attestations"] as const;
 /** The steps a person may skip ("fill in later"): everything after the essentials (resume, contact). */
 export const SKIPPABLE_STEPS = ONBOARDING_STEPS.slice(2) as OnboardingStepId[];
 export type OnboardingStepId = (typeof ONBOARDING_STEPS)[number];
@@ -21,7 +22,7 @@ type Rec = Record<string, unknown>;
 const rec = (v: unknown): Rec => (v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : {});
 
 /** Keys of `preferences` that are not user-facing preferences. */
-const EXTRA_KEYS = ["onboarding", "inbox", "telegram", "pronouns", "remotePreference", "noticePeriodWeeks", "securityClearance", "over18", "willingToRelocate", "heardAbout", "attestations", "yearsExperience", "seniority"] as const;
+const EXTRA_KEYS = ["onboarding", "eeoConsent", "inbox", "telegram", "pronouns", "remotePreference", "noticePeriodWeeks", "securityClearance", "over18", "willingToRelocate", "heardAbout", "attestations", "yearsExperience", "seniority"] as const;
 
 // ---- input ------------------------------------------------------------------------------------------------------------
 
@@ -48,6 +49,7 @@ export const ProfilePatch = z.object({
   noticePeriodWeeks: z.number().int().min(0).max(104).nullable().optional(),
   yearsExperience: z.number().int().min(0).max(60).nullable().optional(),
   seniority: z.enum(["intern", "entry", "mid", "senior", "staff", "manager"]).nullable().optional(),
+  eeoConsent: z.boolean().optional(),
   eeo: z.object({ gender: z.string().max(100), race: z.string().max(100), veteran: z.string().max(100), disability: z.string().max(100) }).partial().optional(),
   securityClearance: text(100),
   over18: z.boolean().nullable().optional(),
@@ -66,7 +68,7 @@ export const STEP_KEYS: Record<OnboardingStepId, (keyof ProfilePatch)[]> = {
   resume: [],
   contact: ["fullName", "email", "phone", "location", "city", "state", "country", "linkedin", "github", "website", "pronouns"],
   authorization: ["workAuth", "willingToRelocate", "remotePreference"],
-  screening: ["heardAbout", "salaryExpectation", "earliestStartDate", "noticePeriodWeeks", "yearsExperience", "eeo", "securityClearance", "over18"],
+  screening: ["heardAbout", "salaryExpectation", "earliestStartDate", "noticePeriodWeeks", "yearsExperience", "securityClearance", "over18"],
   attestations: ["attestations"],
   preferences: ["preferences", "autoApplyDailyCap", "seniority", "yearsExperience"],
 };
@@ -125,7 +127,8 @@ export function toProfile(row: ProfileRow, accountEmail: string) {
     noticePeriodWeeks: typeof prefs.noticePeriodWeeks === "number" ? prefs.noticePeriodWeeks : null,
     yearsExperience: typeof prefs.yearsExperience === "number" ? prefs.yearsExperience : null,
     seniority: typeof prefs.seniority === "string" ? prefs.seniority : null,
-    eeo: rec(row.eeo),
+    eeoConsent: prefs.eeoConsent === true,
+    eeo: prefs.eeoConsent === true ? rec(row.eeo) : {},
     securityClearance: typeof prefs.securityClearance === "string" ? prefs.securityClearance : null,
     over18: typeof prefs.over18 === "boolean" ? prefs.over18 : null,
     attestations: Object.fromEntries(ATTESTATIONS.map((k) => [k, typeof rec(prefs.attestations)[k] === "boolean" ? rec(prefs.attestations)[k] as boolean : null])) as Record<Attestation, boolean | null>,
@@ -210,7 +213,11 @@ export function buildUpdate(current: ProfileRow, patch: ProfilePatch): ProfileUp
     out.salaryExpectation = patch.salaryExpectation === null ? {} : parseSalaryExpectation(patch.salaryExpectation);
   }
   if (patch.earliestStartDate !== undefined) out.startDate = patch.earliestStartDate?.trim() || null;
-  if (patch.eeo) out.eeo = { ...(rec(current.eeo) as Record<string, string>), ...patch.eeo };
+  // A separate, explicit choice replaces the complete set. Revocation erases it.
+  if (patch.eeoConsent !== undefined) {
+    setPref("eeoConsent", patch.eeoConsent);
+    out.eeo = patch.eeoConsent ? patch.eeo ?? {} : {};
+  }
   if (patch.autoApplyDailyCap !== undefined) out.dailyCap = patch.autoApplyDailyCap;
   if (prefsTouched) out.preferences = prefs;
   return out;
@@ -257,7 +264,7 @@ export function onboardingStepAnswered(row: Pick<ProfileRow, "workAuth" | "prefe
     }
     case "screening":
       return Object.keys(rec(row.salaryExpectation)).length > 0 || (typeof row.startDate === "string" && row.startDate.trim() !== "")
-        || Object.keys(rec(row.eeo)).length > 0 || prefs.over18 === true || prefs.over18 === false
+        || (prefs.eeoConsent === true && Object.keys(rec(row.eeo)).length > 0) || prefs.over18 === true || prefs.over18 === false
         || (typeof prefs.heardAbout === "string" && prefs.heardAbout.trim() !== "")
         || typeof prefs.noticePeriodWeeks === "number" || typeof prefs.securityClearance === "string";
     case "attestations":

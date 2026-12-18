@@ -93,6 +93,7 @@ export const DEMO_PROFILE: Profile = {
   noticePeriodWeeks: 2,
   yearsExperience: 6,
   seniority: "senior",
+  eeoConsent: false,
   eeo: {},
   securityClearance: null,
   over18: true,
@@ -1436,6 +1437,7 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
 
   if (clean === "/profile" && method === "PUT") {
     previewProfile = { ...previewProfile, ...(body as Partial<Profile>) };
+    if (!previewProfile.eeoConsent) previewProfile.eeo = {};
     return ok(previewProfile);
   }
   if (clean === "/profile/answers" && method === "GET") return ok(previewAnswers);
@@ -1845,10 +1847,7 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
         steps: [
           { step: "resume", label: "1. Resume Upload", reached: 1248, currentHere: 142, pctOfTotal: 100 },
           { step: "contact", label: "2. Contact Info", reached: 1106, currentHere: 58, pctOfTotal: 89 },
-          { step: "authorization", label: "3. Work Auth", reached: 1048, currentHere: 64, pctOfTotal: 84 },
-          { step: "screening", label: "4. Screening", reached: 984, currentHere: 31, pctOfTotal: 79 },
-          { step: "attestations", label: "5. Attestations", reached: 953, currentHere: 19, pctOfTotal: 76 },
-          { step: "preferences", label: "6. Job Preferences", reached: 934, currentHere: 22, pctOfTotal: 75 },
+          { step: "preferences", label: "3. Job Preferences", reached: 1048, currentHere: 136, pctOfTotal: 84 },
           { step: "done", label: "Completed", reached: 912, currentHere: 912, pctOfTotal: 73 },
         ],
       },

@@ -77,6 +77,7 @@ describe("onboarding steps", () => {
     expect(auth.json.profile.willingToRelocate).toBe(true);
 
     const screening = await api.call("PUT", "/api/onboarding", { cookie, body: { step: "screening", data: { heardAbout: "a friend", salaryExpectation: { amount: 150000, currency: "USD", period: "year" }, earliestStartDate: "2 weeks", noticePeriodWeeks: 2, over18: true, securityClearance: "none", eeo: { gender: "decline" }, fullName: "ignored here" } } });
+    expect(screening.json.profile.eeo).toEqual({});
     expect(screening.json.step).toBe("attestations");
     expect(screening.json.profile).toMatchObject({ heardAbout: "a friend", earliestStartDate: "2 weeks", noticePeriodWeeks: 2, over18: true, securityClearance: "none", fullName: "Ada King" });
     expect(screening.json.profile.salaryExpectation).toEqual({ amount: 150000, currency: "USD", period: "year" });
@@ -106,6 +107,28 @@ describe("onboarding steps", () => {
     // Saving an earlier step again never moves the wizard backwards, and does not add a second lane.
     expect((await api.call("PUT", "/api/onboarding", { cookie, body: { step: "contact", data: { phone: "555" } } })).json.step).toBe("done");
     expect(await api.db.select().from(lanes).where(eq(lanes.userId, user.id))).toHaveLength(1);
+  });
+
+  it("requires opt-in, preserves consent across unrelated edits and clears answers on withdrawal", async () => {
+    const { cookie } = await api.signup("consent@example.test");
+    const eeo = { gender: "Female" };
+    const save = (body: Record<string, unknown>) => api.call("PUT", "/api/profile", { cookie, body });
+    expect((await save({ eeo })).status).toBe(400);
+    expect((await save({ eeoConsent: true, eeo })).json).toMatchObject({ eeoConsent: true, eeo });
+    expect((await save({ phone: "555" })).json.eeo).toEqual(eeo);
+    expect((await save({ eeoConsent: false })).json).toMatchObject({ eeoConsent: false, eeo: {} });
+    expect((await save({ eeoConsent: true })).json.eeo).toEqual({});
+  });
+
+  it("finishes after contact and search without inventing application answers", async () => {
+    const { cookie } = await api.signup("short@example.test");
+    for (const step of ["resume", "contact"]) await api.call("PUT", "/api/onboarding", { cookie, body: { step } });
+    const preferences = { titles: ["Designer"], salaryMin: 90000 };
+    const done = await api.call("PUT", "/api/onboarding", { cookie, body: { step: "preferences", data: { preferences } } });
+    expect(done.json).toMatchObject({
+      step: "done", skipped: ["authorization", "screening", "attestations"],
+      profile: { preferences, salaryExpectation: null, over18: null, eeo: {}, workAuth: {} },
+    });
   });
 
   it("lets a fresh account skip the personal steps, never defaults a fact, and answer late", async () => {
