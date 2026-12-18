@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { api, type ShortlistEntry } from "@/lib/api";
+import { api, type ApplicationRow, type ShortlistEntry } from "@/lib/api";
+import { inputRequest, isMoving } from "@/lib/app-state";
 import { isDevPreview, setDevPreview } from "@/lib/dev-preview";
 import { setTheme, useTheme } from "@/lib/theme";
 import { usePolling } from "@/lib/use-polling";
@@ -31,8 +32,9 @@ type PanelApi = {
   panel: Panel | null;
   open: (p: Panel) => void;
   close: () => void;
+  openApplication: (id: string) => void;
   opener: React.RefObject<HTMLElement | null>;
-  setNeedsYou: (v: boolean) => void;
+  applications: ReturnType<typeof usePolling<ApplicationRow[]>>;
   unverified: boolean;
 };
 
@@ -210,7 +212,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [panel, setPanel] = useState<Panel | null>(null);
   const opener = useRef<HTMLElement | null>(null);
   const [resent, setResent] = useState<string | null>(null);
-  const [needsYou, setNeedsYou] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
   const [previewMode, setPreviewMode] = useState(false);
@@ -288,14 +289,18 @@ export function AppShell({ children }: { children: ReactNode }) {
   const shortlist = usePolling(gate === "in" ? "shortlist-count" : null, api.shortlist, 30_000);
   const status = usePolling(gate === "in" ? "agent-status" : null, api.agentStatus, 30_000);
   const noriSettings = usePolling(gate === "in" ? "nori-settings-shell" : null, api.noriSettings, 60_000);
-  const needs = usePolling(gate === "in" ? "needs-you-shell" : null, api.needsYou, 30_000);
+  const showList = path === "/overview" || path === "/jobs" || path.startsWith("/applications");
+  const applications = usePolling(gate === "in" && showList ? "applications" : null, api.applications,
+    (rows) => rows?.some((r) => isMoving(r.application)) ? 4000 : 30_000);
+  const activity = usePolling(gate === "in" && !showList ? "application-activity" : null, api.applicationActivity,
+    (rows) => rows?.some(isMoving) ? 4000 : 30_000);
   const inbox = usePolling(gate === "in" ? "inbox-shell" : null, api.inbox, 60_000);
 
   const name = me.data?.profile.fullName ?? me.data?.user.name ?? "";
   const email = me.data?.user.email ?? "";
   const unverified = !!me.data && !me.data.user.emailVerifiedAt;
   const matchCount = shortlist.data?.filter((e) => e.status === "new").length ?? null;
-  const needsCount = needs.data?.items.length ?? 0;
+  const needsCount = (applications.data?.map((r) => r.application) ?? activity.data ?? []).filter(inputRequest).length;
   const replyCount =
     inbox.data?.filter((m) => m.kind === "interview" || m.kind === "recruiter_reply" || m.kind === "offer").length ?? 0;
   const usedToday = status.data?.usedToday ?? 0;
@@ -315,8 +320,13 @@ export function AppShell({ children }: { children: ReactNode }) {
   const ctx: PanelApi = {
     panel,
     opener,
-    setNeedsYou,
+    applications,
     unverified,
+    openApplication: (id) => {
+      setPanel(null);
+      if (showList) void applications.refresh();
+      router.push(`/applications/${encodeURIComponent(id)}`);
+    },
     open: (p) => {
       opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setPanel(p);
@@ -335,7 +345,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const badgeFor = (href: string): { value: number; alert?: boolean } | null => {
     if (href === "/jobs" && matchCount !== null && matchCount > 0) return { value: matchCount };
-    if (href === "/nori" && (needsCount > 0 || needsYou)) return { value: Math.max(1, needsCount), alert: true };
+    if (href === "/applications" && needsCount > 0) return { value: needsCount, alert: true };
     if (href === "/inbox" && replyCount > 0) return { value: replyCount };
     return null;
   };
@@ -352,12 +362,14 @@ export function AppShell({ children }: { children: ReactNode }) {
       {items.map(({ href, label, Icon }) => {
         const active = path === href || path.startsWith(`${href}/`);
         const badge = badgeFor(href);
+        const destination = badge?.alert ? "/applications?show=needs-you" : href;
         return (
           <Link
             key={href}
-            href={href}
-            {...intent(href)}
+            href={destination}
+            {...intent(destination)}
             aria-current={active ? "page" : undefined}
+            aria-label={badge?.alert ? `${label}, ${badge.value} awaiting your input` : isCompact ? label : undefined}
             title={isCompact ? label : undefined}
             className={`group relative flex h-8 items-center gap-2.5 rounded-[7px] px-2.5 text-[13px] no-underline transition-colors ${
               isCompact ? "justify-center px-0" : ""
@@ -373,12 +385,14 @@ export function AppShell({ children }: { children: ReactNode }) {
               <span
                 className={`font-mono text-[12px] tabular-nums ${
                   isCompact
-                    ? "absolute top-1 right-1 size-2 rounded-full p-0 text-[0px]"
+                    ? badge.alert
+                      ? "absolute -top-1 -right-1 min-w-4 rounded-full px-1 text-center text-[10px] leading-4"
+                      : "absolute top-1 right-1 size-2 rounded-full p-0 text-[0px]"
                     : "ml-auto rounded-full px-1.5 py-0.5 leading-none"
                 } ${
                   badge.alert
                     ? isCompact
-                      ? "bg-needs"
+                      ? "bg-needs text-white"
                       : "bg-peach-tint font-semibold text-needs"
                     : isCompact
                       ? "bg-accent"
@@ -545,6 +559,11 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <span className="text-[14px] font-semibold tracking-[-0.02em] text-ink">Nori</span>
               </Link>
             </div>
+            {needsCount > 0 && (
+              <Link href="/applications?show=needs-you" className="ml-auto mr-2 rounded-full bg-peach-tint px-2 py-1 text-[12px] font-semibold text-needs no-underline">
+                Applications · {needsCount}
+              </Link>
+            )}
             <Link
               href="/nori"
               className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 font-mono text-[12px] font-medium text-ink no-underline"

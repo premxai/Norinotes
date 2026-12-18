@@ -37,7 +37,7 @@ const COUNTRY_TAIL = /(?:,\s*|\s)(US|USA|U\.S\.A?\.?|United States(?: of America
  * undefined value for a required field becomes a pending question rather than a guess.
  */
 export function profileFromRows(user: { email: string }, profile: {
-  contact: Record<string, string>; location: string | null; workAuth: Record<string, unknown>; eeo: Record<string, string>;
+  contact: Record<string, string>; location: string | null; workAuth: Record<string, unknown>; eeo: Record<string, string>; preferences?: Record<string, unknown>;
 } | null): ApplicantProfile {
   const contact = rec(profile?.contact);
   const full = str(contact.fullName, contact.name, contact.full_name);
@@ -73,7 +73,7 @@ export function profileFromRows(user: { email: string }, profile: {
       authorizedUS: us?.authorized ?? undefined,
       needsSponsorship: us?.needsSponsorship ?? undefined,
     },
-    eeo: profile?.eeo ?? {},
+    eeo: {},
   };
 }
 

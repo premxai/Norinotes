@@ -98,7 +98,7 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   [/\b(pronoun)/, "pronouns"],
   [/sms|text messages?|whatsapp/, "sms_consent", (f) => f.options.length > 0 || f.type === "checkbox" || f.type === "boolean"],
   [/hispanic|latin[oax]/, "eeo_hispanic"],
-  [/\bveteran|military (service|status)|protected veteran|transitioning service member|served in the (military|armed forces)/, "eeo_veteran"],
+  [/\bveteran|military (service|status)|protected veteran|served in the (military|armed forces)/, "eeo_veteran"],
   [/disabilit/, "eeo_disability"],
   [/^gender identity|self-identification of gender/, "eeo_gender"],
   [/sexual orientation|lgbtq|transgender/, "eeo_orientation"],
@@ -131,6 +131,9 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   [/^country\b|country of residence|which country|^what is your country\b|country (do you|where you) (live|reside)|country (in which|where) you are (located|based)|what country are you (based|located)/, "country", (f) => !/work|citizen|authori/.test(lc(f.label))],
   [/^(current )?location\b|location \(city\)|where are you (currently )?(based|located)|where (do you|will you) (currently )?(live|plan on working|plan to work)|from where do you (intend|plan) to work|address from which you plan|what is your (current )?location|current (city|address)|city and state/, "location", notProse],
 ];
+
+// Current service transition is a screening question, not a veteran self-identification choice.
+export const isServiceTransition = (label: string) => /\btransitioning service member\b/i.test(label);
 
 /** Deterministic slot for a field, or "custom" when nothing identifies it. */
 export function classifySlot(f: SlotField): Slot {

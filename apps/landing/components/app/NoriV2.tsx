@@ -30,7 +30,7 @@ function clockOf(iso: string) {
 }
 
 export function NoriV2() {
-  const { open } = usePanel();
+  const { open, openApplication } = usePanel();
 
   const settingsRes = usePolling("nori-settings", api.noriSettings, 30_000);
   const scheduleRes = usePolling("nori-schedule", api.noriSchedule, 60_000);
@@ -408,7 +408,16 @@ export function NoriV2() {
                               type="button"
                               onClick={async () => {
                                 setHandledDecisions((p) => ({ ...p, [d.jobId]: "sent" }));
-                                await api.apply(d.jobId);
+                                const result = await api.apply(d.jobId);
+                                if (!result.ok) {
+                                  setHandledDecisions((prev) => {
+                                    const next = { ...prev };
+                                    delete next[d.jobId];
+                                    return next;
+                                  });
+                                  return setNotice(result.error);
+                                }
+                                openApplication(result.data.id);
                               }}
                               className="h-7 rounded-[6px] bg-accent px-2.5 text-[12px] font-medium text-on-accent"
                             >

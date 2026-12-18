@@ -58,7 +58,7 @@ function NavIcon({ id }: { id: SectionId }) {
 const SECTION_META: Record<SectionId, { title: string; subtitle: string }> = {
   overview: { title: "Executive Overview", subtitle: "End-to-end health, active alerts & cross-system pulse" },
   spend: { title: "AI Spend & Tokens", subtitle: "Daily model spend, prompt cache efficiency & click-to-drilldown breakdown" },
-  funnel: { title: "Funnel & Outcomes", subtitle: "6-step onboarding drop-off, matching engagement & employer interviews" },
+  funnel: { title: "Funnel & Outcomes", subtitle: "Onboarding drop-off, matching engagement & employer interviews" },
   apply: { title: "Apply Pipeline & ATS", subtitle: "ATS SLO reliability, apply latency, stuck runs & failure log" },
   infra: { title: "Infrastructure & API", subtitle: "Live HTTP latency, worker heartbeats, Telegram outbox & security" },
 };

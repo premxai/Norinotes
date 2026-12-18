@@ -3,6 +3,7 @@
  * entry exists), profile values, submit-button lookup and CAPTCHA detection. Filling lives in fill.ts. Every answer a form
  * needs is prepared before the click (prepare.ts), so an unknown required question becomes `pending`, never a guess.
  */
+import { disabilityOption } from "@norinote/answers";
 import type { Locator, Page } from "playwright";
 import type { ApplicantProfile, FormField, PendingQuestion } from "./types.js";
 import { runScript, DISCOVER_SCRIPT, FIND_SUBMIT_SCRIPT, CAPTCHA_SCRIPT } from "./dom.js";
@@ -207,6 +208,7 @@ export function eeoValue(cls: FieldClass, profile: ApplicantProfile, options: st
   // No choice in the profile: the form's own decline option, never a guess.
   if (!raw) return options?.find((o) => DECLINE_RE.test(o));
   if (/^(decline|declined|prefer not to say)$/i.test(raw.trim())) return options?.find((o) => DECLINE_RE.test(o));
+  if (cls === "disability" && options?.length) return disabilityOption(raw, options) ?? options.find((o) => DECLINE_RE.test(o));
   return raw;
 }
 

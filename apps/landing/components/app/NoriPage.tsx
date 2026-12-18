@@ -9,6 +9,7 @@ import { shortDate } from "@/lib/app-state";
 import { usePolling } from "@/lib/use-polling";
 import { CompanyLogo } from "./CompanyLogo";
 import { Answers, ApplicationBody, STATUS_LABEL, useApplication } from "./LivePanel";
+import { usePanel } from "./AppShell";
 import { PageHead } from "./PageHead";
 
 /*
@@ -561,10 +562,10 @@ function History({ batches }: { batches: Batch[] }) {
 }
 
 /** "Worth a second look": the maybe queue (the wide funnel). Nori never sends these on its own; one tap decides. */
-function MaybeReview({ onDone }: { onDone: () => void }) {
+function MaybeReview() {
   const list = usePolling("nori-maybe", api.shortlistMaybe, 120_000);
   const [busy, setBusy] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  const { openApplication } = usePanel();
   const [failure, setFailure] = useState<string | null>(null);
   const entries = [...(list.data ?? [])].sort((a, b) => b.fit - a.fit).slice(0, 10);
   if (!list.data) return null;
@@ -578,11 +579,6 @@ function MaybeReview({ onDone }: { onDone: () => void }) {
           Roles just under your bar that a second read put back in front of you. Nori never sends these on its own; your call.
         </p>
       </div>
-      {done && (
-        <div role="status" className="rounded-[14px] bg-accent-tint p-3.5 text-small text-ink">
-          <p className="font-semibold">{done}</p>
-        </div>
-      )}
       {failure && <FormError>{failure}</FormError>}
       {entries.length === 0 ? (
         <p className="text-small text-ink-2">Nothing waiting for a second look.</p>
@@ -608,9 +604,7 @@ function MaybeReview({ onDone }: { onDone: () => void }) {
                     const r = await api.apply(e.jobId);
                     setBusy(null);
                     if (!r.ok) return setFailure(r.error);
-                    setDone(`${e.job.title} is queued; Nori prepares it like any other application.`);
-                    onDone();
-                    void list.refresh();
+                    openApplication(r.data.id);
                   }}
                   className={buttonClass("primary", "min-h-10 px-4 text-small")}
                 >
@@ -670,7 +664,7 @@ export function NoriPage() {
           {!!needs.data?.items.length && <NeedsYou items={needs.data.items} onDone={refresh} />}
           {running && <NowWorking key={running.id} batch={running} onChange={refresh} />}
           <ApplyForMe settings={settings.data?.settings ?? null} pick={pick} onStarted={refresh} />
-          <MaybeReview onDone={refresh} />
+          <MaybeReview />
           {settings.data && <HowNoriWorks settings={settings.data.settings} onSaved={() => void settings.refresh()} />}
           <Connections />
           {batches.data && <History batches={batches.data.batches} />}
