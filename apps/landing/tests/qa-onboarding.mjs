@@ -41,7 +41,7 @@ const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ---- sample data ------------------------------------------------------------------------------------------------------
 
-const node = (id, type, title, extra = {}) => ({ id, type, label: title, props: { title, skills: [], ...extra.props }, startDate: extra.start ?? null, endDate: extra.end ?? null, sourceQuote: extra.quote ?? `${title} (sample)` });
+const node = (id, type, title, extra = {}) => ({ id, type, label: title, props: { title, skills: [], ...extra.props }, startDate: extra.start ?? null, endDate: extra.end ?? null, source: "your resume", sourceQuote: extra.quote ?? `${title} (sample)` });
 const GRAPH = [
   node("r1", "role", "Product designer", { props: { org: "Fernway", skills: ["Figma", "Research", "Prototyping"] }, start: "2022-01" }),
   node("r2", "role", "UX designer", { props: { org: "Halden Labs", skills: ["Research", "Design systems", "Figma"] }, start: "2019-06", end: "2021-12" }),
@@ -51,6 +51,10 @@ const GRAPH = [
   node("c1", "certification", "UX research certificate", { props: { skills: ["Research"] }, start: "2020" }),
   ...["Figma", "Research", "Prototyping", "Design systems", "Illustration", "Typography"].map((s, i) => ({ id: `skill_${i}`, type: "skill", label: s, props: {}, startDate: null, endDate: null })),
 ];
+const EDGES = GRAPH.flatMap((n) => GRAPH.filter((skill) => skill.type === "skill" && n.props.skills?.includes(skill.label))
+  .map((skill) => ({ id: `${n.id}>${skill.id}`, src: n.id, dst: skill.id, type: "used" })));
+const CANVAS = 'canvas[aria-label="Your career graph"]';
+const FACTS = 'select[aria-label="Explore career facts and skills"]';
 const BIG_GRAPH = [...GRAPH, ...Array.from({ length: 9 }, (_, i) => node(`m${i}`, "metric", `Highlight ${i + 1}`))];
 const PROFILE = {
   fullName: null, email: "qa@example.test", phone: null, linkedin: null, website: null, github: null, city: null, state: null, country: null, pronouns: null,
@@ -68,6 +72,8 @@ async function mockApi(context, o = {}) {
   const cors = { "access-control-allow-origin": BASE, "access-control-allow-credentials": "true", "access-control-allow-headers": "Content-Type", "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS" };
   const state = { progress: o.progress ?? "resume", profile: { ...PROFILE, ...o.profile }, rawResume: o.progress && o.progress !== "resume" };
   const calls = [];
+  let source;
+  let imported = false;
   await context.route(`${API}/api/**`, async (route) => {
     const req = route.request();
     if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
@@ -89,9 +95,24 @@ async function mockApi(context, o = {}) {
     }
     if (key === "POST /profile/resume-file" || key === "POST /profile/resume") {
       state.rawResume = true;
-      return reply(200, { ...INGEST, nodes: o.graph ?? GRAPH }, o.readDelay ?? 600);
+      return reply(200, { ...INGEST, profilePatch: { ...INGEST.profilePatch, ...o.links } }, o.readDelay ?? 600);
     }
-    if (key === "GET /graph") return reply(200, { nodes: o.graph ?? GRAPH, edges: [] });
+    if (key === "POST /graph/sources") {
+      source = { id: "src1", kind: "github", value: "alex-sample", status: "pending", factsAdded: 0 };
+      return reply(201, { source });
+    }
+    if (key === "GET /graph/sources") {
+      if (!source) return reply(200, { sources: [] });
+      imported = source.status === "done";
+      const response = { sources: [source] };
+      source = { ...source, status: "done", factsAdded: 1 };
+      return reply(200, response);
+    }
+    if (key === "GET /graph") {
+      const nodes = o.graph ?? GRAPH;
+      const repo = { ...node("gh1", "project", "Icon library"), source: "GitHub", sourceQuote: "alex-sample/icons" };
+      return reply(200, { nodes: imported ? [...nodes, repo] : nodes, edges: EDGES });
+    }
     if (key === "GET /lanes") return reply(200, [{ id: "l1", name: "Product designer", titles: ["Product designer", "UX designer"], locations: ["New York, NY"], remote: true }]);
     if (key === "GET /inbox/address") return reply(200, o.inbox ? { address: "alex.r@inbox.norinote.test", configured: true } : { address: null, configured: false });
     if (key === "GET /shortlist") return reply(200, o.shortlist ?? []);
@@ -201,31 +222,32 @@ async function matrix(name, browser) {
 
 // ---- flows ------------------------------------------------------------------------------------------------------------
 
-async function flows(browser) {
+async function resumeGraph(browser) {
   const W = "chromium flows";
-  // Resume: upload, the reading panel and Nori reading, cards one by one in order, the count, Continue.
+  // Resume: upload, the reading panel and Nori reading, dashboard graph, optional sources, Continue.
   {
-    const { context, page, calls } = await open(browser, "/onboarding/resume", { readDelay: 1800 });
+    const { context, page, calls } = await open(browser, "/onboarding/resume", { readDelay: 1800, links: { github: "https://github.com/alex-sample", linkedin: "https://linkedin.com/in/alex-sample", website: "https://alex.example.test" } });
     await page.locator('input[type="file"]').setInputFiles(RESUME);
     await page.locator("text=Nori is reading your resume").waitFor({ timeout: 3000 }).catch(() => {});
     await wait(400);
     check(W, "resume: the reading panel shows while it's read", await page.locator("text=Nori is reading your resume").isVisible(), null);
     check(W, "resume: Nori reads", /^(read|papers)$/.test((await noriRow(page)) ?? ""), await noriRow(page));
-    await page.locator("[data-card]").first().waitFor({ timeout: 6000 });
-    await wait(500);
-    const early = await page.locator("[data-card].opacity-100").count();
-    await wait(2600);
-    const late = await page.locator("[data-card].opacity-100").count();
-    check(W, "resume: cards are revealed one at a time", early >= 1 && early < 6 && late === 6, { early, late });
-    const order = await page.locator("[data-card] span.font-mono.text-tag").allTextContents();
-    check(W, "resume: roles first, newest first, then projects, education, certifications", order.join(",") === "Role,Role,Role,Project,Education,Certification", order);
-    const first = await page.locator("[data-card] p").first().textContent();
-    check(W, "resume: the newest role leads", /Product designer/.test(first ?? ""), first);
-    const count = await page.locator("main p.text-ui").last().textContent();
-    check(W, "resume: the count", count?.trim() === "3 roles, 1 project, 1 school, 1 certification, 6 skills", count);
-    check(W, "resume: threads join cards that share skills (from 768 px)", (await page.locator("main svg path[stroke-dasharray]").count()) > 0, null);
-    await page.locator("[data-card] button", { hasText: "Source" }).first().click();
-    check(W, "resume: Source shows the resume line", await page.locator("text=From your resume:").isVisible(), null);
+    await page.locator(CANVAS).waitFor({ timeout: 6000 });
+    check(W, "resume: graph links come from dashboard API", calls.some((c) => c.key === "GET /graph") && await page.getByText(`${EDGES.length} links`).isVisible(), null);
+    check(W, "resume: no automatic source reads", !calls.some((c) => c.key === "POST /graph/sources") && await page.getByText(/LinkedIn is saved for forms only/).isVisible(), null);
+    await page.selectOption(FACTS, "skill_0");
+    check(W, "resume: skill shows its connected roles", await page.getByText("Connected to: Product designer, UX designer").isVisible(), null);
+    await page.selectOption(FACTS, "r1");
+    check(W, "resume: fact shows its source", await page.getByText("From your resume: Product designer (sample)").isVisible(), null);
+    await clickText(page, "Connect GitHub");
+    await page.locator(FACTS + ' option[value="gh1"]').waitFor({ state: "attached", timeout: 7000 });
+    const source = lastBody(calls, "POST /graph/sources");
+    check(W, "resume: refreshes after only the chosen import", source.kind === "github" && source.value === "https://github.com/alex-sample" && calls.filter((c) => c.key === "POST /graph/sources").length === 1, source);
+    await page.selectOption(FACTS, "gh1");
+    check(W, "resume: connected project from dashboard graph", await page.getByText("From GitHub: alex-sample/icons").isVisible(), null);
+    await page.getByTitle("Fit graph to view").click();
+    await wait(1100);
+    await page.screenshot({ path: join(OUT, "resume-graph.png"), fullPage: true });
     await clickText(page, "Continue");
     check(W, "resume: Continue saves the step and opens contact", (await landsOn(page, "/onboarding/contact")) && lastBody(calls, "PUT /onboarding")?.step === "resume", page.url());
     await context.close();
@@ -234,7 +256,7 @@ async function flows(browser) {
     ["too large", { status: 413, body: { error: "That file is too large. Resumes up to 10 MB are accepted." } }, "That file is too large"],
     ["unreadable", { status: 422, body: { error: "We could not read that file. Upload a text-based PDF or DOCX, or paste the text." } }, "We could not read that file"],
     ["too many", { status: 429, body: { error: "Too many resume uploads. Try again in an hour." } }, "Too many resume uploads"],
-    ["offline", "abort", "Couldn't reach Nori"],
+    ["offline", "abort", "Couldn't reach"],
   ]) {
     const { context, page } = await open(browser, "/onboarding/resume", { answers: { "POST /profile/resume-file": answer } });
     await page.locator('input[type="file"]').setInputFiles(RESUME);
@@ -247,30 +269,47 @@ async function flows(browser) {
     await clickText(page, "Paste the text instead");
     await page.fill("#resume-text", "Alex Rivera\nProduct Designer, Fernway, 2022 to now. Figma, research, prototyping.");
     await clickText(page, "Read this");
-    await page.locator("[data-card]").first().waitFor({ timeout: 6000 }).catch(() => {});
-    check(W, "resume: pasted text is read", calls.some((c) => c.key === "POST /profile/resume") && (await page.locator("[data-card]").count()) === 6, calls.map((c) => c.key));
+    await page.locator(CANVAS).waitFor({ timeout: 6000 }).catch(() => {});
+    check(W, "resume: pasted text is read", calls.some((c) => c.key === "POST /profile/resume") && await page.locator(FACTS + " option").count() === GRAPH.length, calls.map((c) => c.key));
     await context.close();
   }
   {
-    const { context, page } = await open(browser, "/onboarding/resume", { progress: "contact", graph: BIG_GRAPH });
-    const shown = await page.locator("[data-card]").count();
-    await page.locator("main button", { hasText: /^and \d+ more$/ }).click();
-    check(W, "resume: at most 12 cards, then 'and 3 more'", shown === 12 && (await page.locator("[data-card]").count()) === 15, shown);
+    const { context, page } = await open(browser, "/onboarding/resume", { progress: "contact", graph: BIG_GRAPH }, { viewport: { width: 360, height: 740 } });
+    const screen = await layout(page);
+    check(W, "resume: mobile graph fits without horizontal scroll", screen.docW <= screen.vw && await page.locator(CANVAS).isVisible(), screen.docW);
+    check(W, "resume: restored graph includes every node", await page.locator(FACTS + " option").count() === BIG_GRAPH.length, null);
+    await page.getByRole("button", { name: "Use a different file" }).click();
+    await wait(300);
+    check(W, "resume: replacement does not restore the previous graph", !(await page.locator(CANVAS).count()) && await page.getByText(/Choose your resume/).isVisible(), null);
     await context.close();
   }
   {
     const { context, page } = await open(browser, "/onboarding/resume", {}, { reducedMotion: "reduce" });
     await page.locator('input[type="file"]').setInputFiles(RESUME);
-    await page.locator("[data-card]").first().waitFor({ timeout: 6000 });
-    await wait(150);
-    check(W, "resume: reduced motion shows every card at once", (await page.locator("[data-card].opacity-100").count()) === 6, null);
+    await page.locator(FACTS).waitFor({ timeout: 6000 });
+    check(W, "resume: reduced motion starts with all facts, no animation", !(await page.locator(CANVAS).count()) && await page.locator(FACTS + " option").count() === GRAPH.length, null);
+    await clickText(page, "Show interactive graph");
+    check(W, "resume: motion opt-in", await page.locator(CANVAS).isVisible(), null);
     await context.close();
   }
+  {
+    const answers = { "GET /graph": { status: 503, body: { error: "Try later" } } };
+    const { context, page, calls } = await open(browser, "/onboarding/resume", { progress: "contact", answers });
+    delete answers["GET /graph"];
+    await clickText(page, "Retry graph");
+    await page.locator(CANVAS).waitFor({ timeout: 6000 });
+    check(W, "resume: retry without reupload", calls.filter((c) => c.key === "GET /graph").length === 2, null);
+    await context.close();
+  }
+}
+
+async function flows(browser) {
+  const W = "chromium flows";
   // Contact: filled from the resume with tags; checks; only the step's fields are sent; a failed save keeps the values.
   {
     const { context, page, calls } = await open(browser, "/onboarding/resume");
     await page.locator('input[type="file"]').setInputFiles(RESUME);
-    await page.locator("[data-card]").first().waitFor({ timeout: 6000 });
+    await page.locator(CANVAS).waitFor({ timeout: 6000 });
     await clickText(page, "Continue");
     await landsOn(page, "/onboarding/contact");
     await wait(600);
@@ -549,8 +588,8 @@ async function endToEnd(browser) {
   check(W, "sign up, then the resume step", await landsOn(page, "/onboarding/resume"), page.url());
   await wait(1200);
   await page.locator('input[type="file"]').setInputFiles(RESUME);
-  await page.locator("[data-card]").first().waitFor({ timeout: 45000 }).catch(() => {});
-  check(W, "the resume is read into cards", (await page.locator("[data-card]").count()) > 0, await page.locator("main").innerText());
+  await page.locator(CANVAS).waitFor({ timeout: 45000 }).catch(() => {});
+  check(W, "the resume opens the graph", (await page.locator(CANVAS).count()) > 0, await page.locator("main").innerText());
   await wait(4000);
   await clickText(page, "Continue");
   check(W, "contact", await landsOn(page, "/onboarding/contact"), page.url());
@@ -590,6 +629,7 @@ for (const name of BROWSERS) {
   }
   if (ONLY.includes("matrix")) await matrix(name, browser);
   if (name === "chromium") {
+    if (ONLY.includes("flows") || ONLY.includes("graph")) await resumeGraph(browser);
     if (ONLY.includes("flows")) await flows(browser);
     if (ONLY.includes("axe")) await axe(browser);
     if (ONLY.includes("keyboard")) await keyboard(browser);
