@@ -230,7 +230,7 @@ const EEO = {
 type Questions = {
   salary: string;
   period: string;
-  start: string;
+  start: string | null;
   notice: string;
   years: string;
   clearance: string;
@@ -244,7 +244,8 @@ function QuestionsForm({ profile }: { profile: Profile }) {
   const [v, update] = useDraft<Questions>("questions", () => ({
     salary: profile.salaryExpectation ? String(profile.salaryExpectation.amount) : "",
     period: profile.salaryExpectation?.period ?? "year",
-    start: profile.earliestStartDate && profile.earliestStartDate >= today() && /^\d{4}-\d{2}-\d{2}$/.test(profile.earliestStartDate) ? profile.earliestStartDate : "",
+    // A hidden legacy answer (e.g. "2 weeks") isn't an explicit clear.
+    start: profile.earliestStartDate && profile.earliestStartDate >= today() && /^\d{4}-\d{2}-\d{2}$/.test(profile.earliestStartDate) ? profile.earliestStartDate : null,
     notice: profile.noticePeriodWeeks != null ? String(profile.noticePeriodWeeks) : "",
     years: profile.yearsExperience != null ? String(profile.yearsExperience) : "",
     clearance: profile.securityClearance ?? "None",
@@ -274,7 +275,7 @@ function QuestionsForm({ profile }: { profile: Profile }) {
       "screening",
       {
         salaryExpectation: v.salary.trim() && amount > 0 ? { amount, currency: "USD", period: v.period } : null,
-        earliestStartDate: clean(v.start),
+        ...(v.start !== null ? { earliestStartDate: clean(v.start) } : {}),
         timezoneOffset: new Date().getTimezoneOffset(),
         noticePeriodWeeks: Number.isFinite(weeks) && weeks >= 0 ? Math.min(weeks, 104) : null,
         yearsExperience: Number.isFinite(yrs) && yrs >= 0 ? Math.min(yrs, 60) : null,
@@ -309,7 +310,7 @@ function QuestionsForm({ profile }: { profile: Profile }) {
             <Field id="questions-notice" label={<Label optional>Notice (weeks)</Label>} inputMode="numeric" placeholder="2" value={v.notice} onChange={(e) => update({ notice: e.target.value })} />
           </div>
           <div className="col-span-2 tablet:col-span-1">
-            <Field id="questions-start" label={<Label optional>Earliest start</Label>} type="date" min={today()} error={startError} value={v.start} onChange={(e) => { setStartError(null); update({ start: e.target.value }); }} />
+            <Field id="questions-start" label={<Label optional>Earliest start</Label>} type="date" min={today()} error={startError} value={v.start ?? ""} onChange={(e) => { setStartError(null); update({ start: e.target.value }); }} />
           </div>
           <div className="col-span-2 tablet:col-span-1">
             <SelectField id="questions-clearance" label="Security clearance" value={v.clearance} onChange={(clearance) => update({ clearance })} options={["None", "Public trust", "Secret", "Top secret"].map((o) => ({ value: o, label: o }))} />
