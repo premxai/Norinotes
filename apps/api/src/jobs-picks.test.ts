@@ -108,7 +108,13 @@ it("discovers unfamiliar titles by duties without admitting unrelated jobs or st
   await api.db.update(profiles).set({ preferences: { remote: "only" } }).where(eq(profiles.userId, user.id));
   const result = await api.call("GET", "/api/jobs?q=Orbit", { cookie });
   expect(result.json).toMatchObject([{ job: { id: good.job.id }, match: { explanation: {
-    reasons: expect.arrayContaining([expect.stringContaining("Similar duties")]),
+    reasons: expect.arrayContaining([expect.stringContaining("Shared words in your résumé (Software Engineer): “" + text + "”")]),
   } } }]);
   expect((await api.call("GET", "/api/shortlist", { cookie })).json).toEqual([]);
+  await seedJob(api.db, { company: "Ledger Paraphrase", title, description: "Responsibilities: Audit supplier payments and investigate invoice discrepancies. Requirements: Python." });
+  await seedJob(api.db, { company: "Ledger Unrelated", title, description: "Responsibilities: Inspect aircraft engines. Requirements: Python." });
+  const paraphrase = await api.call("GET", "/api/jobs?q=Ledger", { cookie });
+  expect(paraphrase.json).toMatchObject([{ job: { companyName: "Ledger Paraphrase" }, match: { explanation: {
+    reasons: expect.arrayContaining([expect.stringContaining("Shared words in your résumé (Software Engineer): “" + text + "”")]),
+  } } }]);
 });

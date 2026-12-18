@@ -12,18 +12,35 @@ function dutyWords(text: string): string[] {
 
 export function dutyMatcher(points: readonly EvidencePoint[]) {
   const history = points.filter((p) => p.kind === "role" || p.kind === "project")
-    .map((p) => ({ title: p.title, words: new Set(dutyWords(p.text)) }));
+    .map((p) => ({ point: p, words: new Set(dutyWords(p.text)) }));
   return (duties: readonly string[]) => {
     for (const duty of duties) {
       const words = dutyWords(duty);
       if (words.length < 2) continue;
       for (const p of history) {
         const shared = words.filter((w) => p.words.has(w));
-        if (shared.length >= Math.min(3, words.length) && shared.length * 2 >= words.length) return p.title;
+        if (shared.length >= Math.min(3, words.length) && shared.length * 2 >= words.length) return { point: p.point, shared };
       }
     }
     return null;
   };
+}
+
+/** Only for the signed-in user's response, never for saved reasons or notifications. */
+export function dutyExplanation({ point, shared }: { point: EvidencePoint; shared: string[] }): string {
+  const text = point.sourceQuote?.trim() || point.text;
+  let best = "";
+  let count = 1;
+  for (const sentence of text.split(/(?:[\n•]+|(?<=[.!?])\s+)/)) {
+    const excerpt = sentence.trim().slice(0, 160);
+    const hits = dutyWords(excerpt).filter((word) => shared.includes(word)).length;
+    if (hits <= count) continue;
+    best = excerpt + (sentence.trim().length > excerpt.length ? "…" : "");
+    count = hits;
+  }
+  const source = point.sourceQuote?.trim() ? "résumé" : "profile";
+  return best ? "Shared words in your " + source + " (" + point.title + "): “" + best + "”"
+    : "Shared words across your " + point.title + " profile entry; no single supporting excerpt.";
 }
 
 /** Read-only discovery, not an apply decision. An unsupported core stack or a different

@@ -8,7 +8,7 @@ import {
 import { profileEmbedding } from "@norinote/graph";
 import { isSkippedCompany } from "@norinote/shared";
 import { titleAlignment, matchTargetOf, widenedTooFar, type MatchTarget } from "./alignment.js";
-import { discoveryReason, dutyMatcher } from "./discovery.js";
+import { discoveryReason, dutyExplanation, dutyMatcher } from "./discovery.js";
 import { calibrateFit } from "./calibration.js";
 import { buildRequirements, relevantYears, requirementTexts, requirementWords, scoreFit, type FitMapItem, type FitResult, type QualityLevel } from "./fit.js";
 import { MAYBE_LIMIT, MAYBE_MIN_FIT, scoreMaybeFit } from "./maybe.js";
@@ -242,7 +242,7 @@ export async function eligibleRecommendations(db: Db, userId: string, now: Date,
 }
 
 /** The caller has already removed blocked companies, applications and dismissals. */
-export async function eligiblePage(db: Db, profile: MatchProfile, now: Date, rows: (JobLike & { id: string; companyName: string })[]): Promise<Set<string>> {
+export async function eligiblePage(db: Db, profile: MatchProfile, now: Date, rows: (JobLike & { id: string; companyName: string; reasons?: string[] | null })[], privateReasons?: Map<string, string[]>): Promise<Set<string>> {
   const eligible = new Set<string>();
   const specs = await loadSpecs(db, rows.map((r) => r.id));
   const missing = rows.filter((r) => !specs.has(r.id));
@@ -252,7 +252,12 @@ export async function eligiblePage(db: Db, profile: MatchProfile, now: Date, row
   for (const row of rows) {
     if (profile.skipCompanies && isSkippedCompany(profile.skipCompanies, row.companyName)) continue;
     const spec = specs.get(row.id)?.spec ?? heuristicSpec({ ...row, descriptionText: byJob.get(row.id) ?? "" });
-    if (checkGates(spec, profile, row, { now }).ok) eligible.add(row.id);
+    if (!checkGates(spec, profile, row, { now }).ok) continue;
+    eligible.add(row.id);
+    if (privateReasons && row.reasons?.some((r) => r.startsWith("Similar duties in your history:"))) {
+      const hit = dutyMatcher(profile.points)(spec.responsibilities);
+      privateReasons.set(row.id, row.reasons.flatMap((r) => !r.startsWith("Similar duties in your history:") ? [r] : hit ? [dutyExplanation(hit)] : []));
+    }
   }
   return eligible;
 }
@@ -418,7 +423,7 @@ export async function previewMatches(db: Db, userId: string, now: Date, filter?:
     ...r, description: byId.get(r.jobId)?.description ?? undefined, descriptionChars: byId.get(r.jobId)?.descriptionChars,
     similarity: 0, rankLexically: true,
   }));
-  const result = await scoreCandidates(db, profile, candidates, { now }, { heuristic: true, preview: true, stored });
+  const result = await scoreCandidates(db, profile, candidates, { now }, { heuristic: true, preview: true, stored, privateReasons: !!loaded });
   return result.scored.map(({ jobId, fit, fitMap, reasons }) => ({ jobId, fit, fitMap, reasons }));
 }
 
@@ -426,6 +431,7 @@ type ScoreOptions = {
   /** Read-only Jobs preview: no network calls or second-pass review queue. */
   preview?: boolean;
   stored?: Map<string, LoadedSpec>;
+  privateReasons?: boolean;
   /** The profile the gates run against when the lanes in force differ from `profile.lanes` (temporary and widened lanes). */
   gateProfile?: MatchProfile;
   /**
@@ -528,9 +534,9 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
     // The lane floor reads the calibrated probability, not the raw score: 0.6 means "more likely than not a strong
     // candidate" (see calibration.ts and docs/eval/calibration-run1.md).
     const probability = calibrateFit(result.fit, spec.roleFamily);
-    const reason = so.preview || duty ? discoveryReason(c.title, target, result.fitMap, duty) : null;
+    const reason = so.preview || duty ? discoveryReason(c.title, target, result.fitMap, duty?.point.title ?? null) : null;
     if (so.preview && !reason) continue;
-    if (reason && (so.preview || duty)) result.reasons = withReason(result.reasons, reason, 1);
+    if (reason) result.reasons = withReason(result.reasons, so.privateReasons && duty ? dutyExplanation(duty) : reason, 1);
     if (heuristic) result.reasons = withReason(result.reasons, "Estimated from the posting. Unverified skills are not necessarily missing.", 2);
     if (!so.preview && probability < minFit) {
       out.belowMinFit++;

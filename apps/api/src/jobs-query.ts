@@ -149,6 +149,7 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
 
   type Row = Awaited<ReturnType<typeof fetchPage>>[number];
   const picked = new Map<string, Row>();
+  const privateReasons = new Map<string, string[]>();
   function collect(page: Row[]) {
     for (const row of page) {
       if (picked.size >= p.limit) break;
@@ -162,7 +163,7 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
   for (let offset = 0; offset < MAX_SCAN && picked.size < p.limit; offset += pageSize) {
     const page = await fetchPage(offset);
     if (profile) {
-      const eligible = await eligiblePage(db, profile, now, page.filter((r) => r.appStatus == null));
+      const eligible = await eligiblePage(db, profile, now, page.filter((r) => r.appStatus == null), privateReasons);
       collect(page.filter((r) => eligible.has(r.id)));
     } else collect(page);
     if (page.length < pageSize) break;
@@ -204,7 +205,7 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     const description = needFullText ? row.descriptionText.slice(0, LIST_DESCRIPTION_CHARS) : row.descriptionText;
     const item: JobListItem = {
       job: toJob({ ...row, descriptionText: description }, { name: row.companyName, logoUrl: logo(row.logoDomain) }, undefined, { payText: payTexts.get(row.id) ?? null }),
-      match: row.fit === null ? null : toMatch(row.id, { fit: row.fit, fitMap: row.fitMap ?? [], reasons: row.reasons ?? [], createdAt: row.matchAt ?? now }),
+      match: row.fit === null ? null : toMatch(row.id, { fit: row.fit, fitMap: row.fitMap ?? [], reasons: privateReasons.get(row.id) ?? row.reasons ?? [], createdAt: row.matchAt ?? now }),
       applicationStatus: row.appStatus,
       saved: row.savedAt !== null,
     };

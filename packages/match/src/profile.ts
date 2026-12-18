@@ -78,6 +78,7 @@ export type EvidencePoint = {
   startDate: string | null;
   endDate: string | null;
   text: string;
+  sourceQuote?: string | null;
   /** Canonical keys. */
   skills: string[];
   scope: Record<string, unknown>;
@@ -155,6 +156,7 @@ export async function loadMatchProfile(db: Db, userId: string, now: Date, skills
     .where(eq(careerPoints.userId, userId));
   const points: EvidencePoint[] = pointRows.map(({ p, embedding }) => ({
     id: p.id, kind: p.kind, title: p.title, org: p.org, startDate: p.startDate, endDate: p.endDate, text: p.text,
+    ...(options?.lexicalOnly ? { sourceQuote: p.sourceQuote } : {}),
     skills: canonicalSkills(p.skills, skills), scope: p.scope, metrics: p.metrics, embedding: embedding ?? null,
   }));
   return {
