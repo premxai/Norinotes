@@ -7,7 +7,7 @@ import { api } from "@/lib/api";
 import { noriReact } from "@/lib/auth-flow";
 import { STEPS, saveStep, setIngest, useStepGuard } from "@/lib/onboarding";
 import { ResumeGraph } from "./ResumeGraph";
-import { StepFooter, StepLoading, StepShell } from "./controls";
+import { StepLoading, StepShell } from "./controls";
 
 const MAX_BYTES = 10 * 1024 * 1024;
 const TICKS = ["Finding roles", "Reading dates", "Collecting skills", "Matching projects"];
@@ -84,21 +84,7 @@ export function ResumeStep() {
       lead={phase === "graph" ? "This is the same graph you’ll see on your dashboard. Select a point to explore it." : "Nori uses your resume to prefill your details and suggest job titles."}
       failure={failure}
       footer={
-        phase === "graph" ? (
-          <StepFooter
-            onContinue={next}
-            busy={busy}
-            extra={
-              <button
-                type="button"
-                onClick={replaceResume}
-                className="py-1.5 text-[0.9375rem] font-semibold text-ink underline underline-offset-[3px] max-tablet:hidden"
-              >
-                Use a different file
-              </button>
-            }
-          />
-        ) : (
+        phase !== "graph" && (
           <p data-step-footer className="text-center text-small text-ink-2 tablet:hidden max-tablet:fixed max-tablet:inset-x-0 max-tablet:bottom-0 max-tablet:grid max-tablet:h-[76px] max-tablet:place-items-center max-tablet:border-t-[1.5px] max-tablet:border-line max-tablet:bg-bg">
             Continue appears once your resume is read.
           </p>
@@ -117,11 +103,9 @@ export function ResumeStep() {
         </div>
       ) : phase === "graph" ? (
         <>
-          <ResumeGraph contact={s.ingest?.profilePatch ?? s.profile ?? {}} reduced={reduced} />
           {s.ingest?.note && <p className="text-small text-ink-2">Read with basic parsing for now; the detailed read follows when the AI service is back. Nothing you need to do.</p>}
-          <button type="button" onClick={replaceResume} className="self-start py-1.5 text-[0.9375rem] font-semibold text-ink underline underline-offset-[3px] tablet:hidden">
-            Use a different file
-          </button>
+          <ResumeGraph contact={{ ...s.profile, ...s.ingest?.profilePatch }} reduced={reduced}
+            busy={busy} onContinue={next} onReplace={replaceResume} />
         </>
       ) : paste ? (
         <div className="flex flex-col gap-4">

@@ -306,7 +306,7 @@ async function resumeGraph(browser) {
   const W = "chromium flows";
   // Resume: upload, the reading panel and Nori reading, dashboard graph, optional sources, Continue.
   {
-    const { context, page, calls } = await open(browser, "/onboarding/resume", { readDelay: 1800, links: { github: "https://github.com/alex-sample", linkedin: "https://linkedin.com/in/alex-sample", website: "https://alex.example.test" } });
+    const { context, page, calls } = await open(browser, "/onboarding/resume", { readDelay: 1800, profile: { website: "https://alex.example.test" }, links: { github: "https://github.com/alex-sample", linkedin: "https://linkedin.com/in/alex-sample" } });
     await page.locator('input[type="file"]').setInputFiles(RESUME);
     await page.locator("text=Nori is reading your resume").waitFor({ timeout: 3000 }).catch(() => {});
     await wait(400);
@@ -315,9 +315,11 @@ async function resumeGraph(browser) {
     await page.locator(CANVAS).waitFor({ timeout: 6000 });
     check(W, "resume: graph links come from dashboard API", calls.some((c) => c.key === "GET /graph") && await page.getByText(`${EDGES.length} links`).isVisible(), null);
     check(W, "resume: no automatic source reads", !calls.some((c) => c.key === "POST /graph/sources") && await page.getByText(/LinkedIn is saved for forms only/).isVisible(), null);
+    check(W, "resume: saved portfolio is still offered when missing from upload", await page.getByRole("button", { name: "Connect portfolio" }).isVisible(), null);
     await page.selectOption(FACTS, "skill_0");
     check(W, "resume: skill shows its connected roles", await page.getByText("Connected to: Product designer, UX designer").isVisible(), null);
     await page.selectOption(FACTS, "r1");
+    check(W, "resume: dated roles include current and past employment ranges", (await page.locator(FACTS).innerText()).includes("2022-01 – Present") && (await page.locator(FACTS).innerText()).includes("2019-06 – 2021-12"), null);
     check(W, "resume: fact shows its source", await page.getByText("From your resume: Product designer (sample)").isVisible(), null);
     await clickText(page, "Connect GitHub");
     await page.locator(FACTS + ' option[value="gh1"]').waitFor({ state: "attached", timeout: 7000 });
@@ -375,6 +377,7 @@ async function resumeGraph(browser) {
   {
     const answers = { "GET /graph": { status: 503, body: { error: "Try later" } } };
     const { context, page, calls } = await open(browser, "/onboarding/resume", { progress: "contact", answers });
+    check(W, "resume: failed graph cannot be skipped", !(await page.getByRole("button", { name: "Continue" }).count()), null);
     delete answers["GET /graph"];
     await clickText(page, "Retry graph");
     await page.locator(CANVAS).waitFor({ timeout: 6000 });
