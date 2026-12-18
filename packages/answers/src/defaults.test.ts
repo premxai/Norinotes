@@ -18,6 +18,11 @@ const ctx = { jobCountry: "US" };
 const ans = (text: string, type: Parameters<typeof q>[2] = "text", options: string[] = []) => defaultAnswer(q("1", text, type, options), facts, ctx);
 
 describe("profile defaults", () => {
+  it("does not infer past disability from current status", () => {
+    const question = q("d", "Disability status", "select", ["Yes", "No, I do not have a disability and have never had one", "Prefer not to say"]);
+    expect(defaultAnswer(question, { ...facts, eeo: { disability: "No, I don't have a disability" } }, ctx)).toBe("Prefer not to say");
+  });
+
   it("answers work authorisation and sponsorship from the profile, with the right polarity", () => {
     expect(ans("Are you legally authorized to work in the United States?", "boolean")).toBe("Yes");
     expect(ans("Will you now or in the future require visa sponsorship?", "select", ["Yes", "No"])).toBe("No");
@@ -84,9 +89,11 @@ describe("profile defaults", () => {
     expect(ans("Gender", "select", ["Male", "Female"])).toBeNull();
   });
 
-  it("uses a stored EEO choice when the user made one, else still declines", () => {
-    const f = factsFrom({ ...profile, eeo: { gender: "Female" } });
-    expect(defaultAnswer(q("1", "Gender", "select", ["Male", "Female", "Decline"]), f, ctx)).toBe("Female");
+  it("withholds stored EEO choices even with a consent flag", () => {
+    const stored = { ...profile, eeo: { gender: "Female" } };
+    expect(factsFrom(stored).eeo).toEqual({});
+    const f = factsFrom({ ...stored, preferences: { eeoConsent: true } });
+    expect(defaultAnswer(q("1", "Gender", "select", ["Male", "Female", "Decline"]), f, ctx)).toBe("Decline");
     expect(defaultAnswer(q("1", "Veteran status", "select", ["Yes", "No", "Decline"]), f, ctx)).toBe("Decline");
   });
 
@@ -124,6 +131,13 @@ describe("profile defaults", () => {
 });
 
 describe("countries", () => {
+  it("does not treat a structured state abbreviation as a country", () => {
+    const contact = { city: "San Francisco", state: "CA" };
+    expect(factsFrom({ contact, location: "San Francisco, CA" })).toMatchObject({ state: "CA", country: "" });
+    expect(factsFrom({ contact, location: "San Francisco, CA, US" }).country).toBe("US");
+    expect(factsFrom({ contact: { country: "CA" }, location: "Toronto, CA" }).country).toBe("CA");
+  });
+
   it("finds a country in a question and treats 'us' as a pronoun unless written US", () => {
     expect(countryIn("Are you authorized to work in the United States?")).toBe("US");
     expect(countryIn("Authorized to work in the U.S.?")).toBe("US");

@@ -22,6 +22,18 @@ afterAll(() => api.close());
 const setStatus = (id: string, patch: Partial<typeof applications.$inferInsert>) => api.db.update(applications).set(patch).where(eq(applications.id, id));
 const QUESTION = (id: string, text: string, required = true) => ({ id, text, type: "text", options: [], required });
 
+describe("application activity", () => {
+  it("returns only the signed-in user's active states without answers or artifacts", async () => {
+    const u = await api.signup("activity-list@example.com");
+    const { job } = await seedJob(api.db);
+    await seedApplication(api.db, u.user.id, job.id, { status: "needs_user", receipt: { screenshotPath: "private" } });
+    await seedApplication(api.db, u.user.id, (await seedJob(api.db)).job.id, { status: "failed" });
+    await seedApplication(api.db, userId, job.id, { status: "awaiting_code" });
+    const res = await api.call("GET", "/api/applications?view=activity", { cookie: u.cookie });
+    expect(res.json).toEqual([{ status: "needs_user", sendsOnItsOwn: false, receipt: { handoff: null } }]);
+  });
+});
+
 describe("shortlist", () => {
   it("is empty, and queues match.user once only for a user who has career points", async () => {
     const fresh = await api.signup("sl-empty@example.com");

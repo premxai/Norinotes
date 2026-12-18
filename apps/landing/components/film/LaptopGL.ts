@@ -32,8 +32,6 @@ export type LaptopState = {
   light: { evening: number; night: number; dawn: number };
 };
 
-const DISPLAY_W = 2400;
-const DISPLAY_H = Math.round(DISPLAY_W / 1.561);
 
 function canvas(w: number, h: number) {
   const el = document.createElement("canvas");

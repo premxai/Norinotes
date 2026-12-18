@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { countryOf, isUsPlace, parseLocation, placeAllowed, placeFactor, placeLabel } from "./location.js";
+import { countryOf, isUsPlace, parseLocation, placeAllowed, placeFactor, placeLabel, suggestLocations } from "./location.js";
+
+it("suggests canonical locations for aliases and city prefixes", () => {
+  expect(suggestLocations(" NYC ")).toEqual(["New York, NY"]);
+  expect(suggestLocations("toronto")).toEqual(["Toronto, Canada"]);
+  expect(isUsPlace("San Ramón, Costa Rica")).toBe(false);
+  expect(suggestLocations("san")).toEqual(expect.arrayContaining(["San Francisco, CA", "San Ramon, CA", "San Bruno, CA"]));
+  expect(suggestLocations("")).toEqual([]);
+});
 
 describe("isUsPlace", () => {
   it("keeps US places and places that name nowhere, and drops places elsewhere", () => {

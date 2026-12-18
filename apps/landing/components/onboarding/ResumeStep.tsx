@@ -81,7 +81,7 @@ export function ResumeStep() {
     <StepShell
       index={0}
       title={phase === "graph" ? "Your career graph" : "Start with your resume"}
-      lead={phase === "graph" ? "This is the same graph you’ll see on your dashboard. Select a point to explore it." : "Nori reads it once and turns it into your career graph. That's how it knows which jobs you'll likely get."}
+      lead={phase === "graph" ? "This is the same graph you’ll see on your dashboard. Select a point to explore it." : "Nori uses your resume to prefill your details and suggest job titles."}
       failure={failure}
       footer={
         phase !== "graph" && (
