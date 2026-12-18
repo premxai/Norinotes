@@ -149,7 +149,8 @@ const EEO_CATEGORY: [RegExp, string][] = [
 
 // A current-status answer cannot attest to someone's disability history (or vice versa).
 export function disabilityOption(answer: string, options: string[]): string | undefined {
-  const wording = (s: string) => s.toLowerCase().replace(/don['’]t/g, "do not").replace(/[^a-z0-9]+/g, " ").trim();
+  const wording = (s: string) => s.toLowerCase().replace(/don['’]t/g, "do not")
+    .replace(/[^a-z0-9]+/g, " ").trim().replace(/ or have had one in the past$/, " or had one in the past");
   const chosen = wording(answer);
   return options.find((option) => wording(option) === chosen);
 }
