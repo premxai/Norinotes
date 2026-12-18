@@ -4,7 +4,7 @@ import { handleDevPreview, isDevPreview } from "./dev-preview";
  * The `apps/api` calls the app makes (auth spec section 9, onboarding spec section 8). The browser talks to the API
  * directly, with its session cookie (httpOnly, set by the API), so the API's WEB_URL must be this app's origin.
  */
-export const API_URL = (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000").replace(/\/+$/, "");
+export const API_URL = process.env.NEXT_PUBLIC_SYNTHETIC_PREVIEW === "1" ? "" : (process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000").replace(/\/+$/, "");
 
 export const OFFLINE = "Couldn't reach Nori. Check your connection and try again.";
 

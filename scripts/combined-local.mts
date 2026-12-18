@@ -1,5 +1,6 @@
 // Disposable loopback sandbox. No worker: the test queue records requests but never runs them.
 import { serve } from "@hono/node-server";
+import { readFileSync } from "node:fs";
 import { applications, eq, jobSpecs } from "@norinote/db";
 import { heuristicSpec, SPEC_VERSION } from "@norinote/match";
 import { closeSharedBrowser, tailorResume } from "@norinote/tailor";
@@ -13,7 +14,9 @@ const api = await makeApi({
   previewFetch: offline, addJob: offline, discoverCompany: offline,
 });
 globalThis.fetch = offline;
-await api.signup("alex@example.test", "Local-only-2026!", "Alex Rivera");
+const demo = process.env.SYNTHETIC_PREVIEW === "1";
+const sample = readFileSync(new URL("../apps/landing/tests/fixtures/combined-resume.txt", import.meta.url), "utf8");
+if (!demo) await api.signup("alex@example.test", "Local-only-2026!", "Alex Rivera");
 for (const company of ["Fern Studio", "Orbit Design", "Skip Labs", "City Design"]) {
   const remote = company !== "City Design";
   const { job } = await seedJob(api.db, {
@@ -26,9 +29,31 @@ for (const company of ["Fern Studio", "Orbit Design", "Skip Labs", "City Design"
 await seedJob(api.db, { company: "Kitchen", title: "Sous Chef" });
 
 const server = serve({
-  hostname: "127.0.0.1", port: 4000,
+  hostname: "127.0.0.1", port: demo ? 4101 : 4000,
   fetch: async (request) => {
     const path = new URL(request.url).pathname;
+    if (demo) {
+      if (path === "/api/demo/start" && request.method === "GET") {
+        const { cookie } = await api.signup(`alex-${crypto.randomUUID()}@example.test`, crypto.randomUUID(), "Alex Rivera");
+        return new Response(null, { status: 303, headers: {
+          "Set-Cookie": `${cookie}; Path=/; HttpOnly; Secure; SameSite=Lax`,
+          Location: "/onboarding/resume", "Cache-Control": "private, no-store",
+        } });
+      }
+      if ((path.startsWith("/api/auth/") && path !== "/api/auth/session" && path !== "/api/auth/providers") ||
+          path.startsWith("/api/profile/resume-file") || path.includes("webhook") ||
+          request.headers.get("content-type")?.includes("multipart")) return new Response(null, { status: 403 });
+      if (request.method !== "GET" && request.method !== "HEAD") {
+        if (request.headers.get("sec-fetch-site") !== "same-origin") return new Response(null, { status: 403 });
+        const headers = new Headers(request.headers);
+        headers.set("origin", api.config.webUrl);
+        if (path === "/api/profile/resume") {
+          headers.delete("content-length");
+          headers.set("content-type", "application/json");
+          request = new Request(request.url, { method: "POST", headers, body: JSON.stringify({ text: sample }) });
+        } else request = new Request(request, { headers });
+      }
+    }
     if (request.method !== "GET" && path.startsWith("/api/graph/sources")) return new Response(null, { status: 403 });
     const response = await api.app.fetch(request);
     if (request.method === "POST" && path === "/api/applications" && response.status === 201) {
@@ -48,7 +73,7 @@ const server = serve({
     }
     return response;
   },
-}, () => console.log("Disposable local API on 127.0.0.1:4000 (no workers)"));
+}, () => console.log("Disposable API ready (no workers)"));
 async function stop() {
   server.close();
   await closeSharedBrowser();

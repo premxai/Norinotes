@@ -56,7 +56,8 @@ export function TelegramPairing({ botUsername, buttonStyle, onConnected }: Props
       if (!r.data.link || !Number.isFinite(until)) return setError("Telegram pairing is unavailable right now.");
       // Encode the single-use URL locally, never via a third-party QR service.
       const QRCode = await import("qrcode");
-      const qr = await QRCode.toDataURL(r.data.link, { width: 208, margin: 4 });
+      const payload = process.env.NEXT_PUBLIC_SYNTHETIC_PREVIEW === "1" ? `Demo only: ${r.data.code}` : r.data.link;
+      const qr = await QRCode.toDataURL(payload, { width: 208, margin: 4 });
       setLink({ qr, code: r.data.code, until });
     } catch {
       setError("Could not create the QR code. Please try again.");
@@ -73,6 +74,7 @@ export function TelegramPairing({ botUsername, buttonStyle, onConnected }: Props
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img src={link.qr} alt="QR code to connect Telegram" width={208} height={208} className="max-w-full rounded-[10px] border border-line" />
           <div className="flex min-w-0 flex-[1_1_180px] flex-col gap-2">
+            {process.env.NEXT_PUBLIC_SYNTHETIC_PREVIEW === "1" ? <p>Demo QR only. No Telegram connection or messages.</p> : <>
             <p role="status" className="font-semibold text-ink">Scan with your phone, then tap Start in @{botUsername}.</p>
             <p>Keep this code private. It works once for 15 minutes. This page updates automatically.</p>
             <details>
@@ -80,6 +82,7 @@ export function TelegramPairing({ botUsername, buttonStyle, onConnected }: Props
               <p>Copy this command and send it in a private chat with @{botUsername}:</p>
               <code className="select-all break-all text-ink">/start {link.code}</code>
             </details>
+            </>}
             <div className="flex flex-wrap gap-4 font-semibold text-ink underline underline-offset-4">
               <button type="button" onClick={connect}>New QR code</button>
               <button type="button" onClick={() => setLink(null)}>Hide code</button>

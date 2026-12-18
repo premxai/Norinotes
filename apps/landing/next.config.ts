@@ -1,6 +1,7 @@
 import type { NextConfig } from "next";
 
 const dev = process.env.NODE_ENV !== "production";
+const demo = process.env.NEXT_PUBLIC_SYNTHETIC_PREVIEW === "1";
 /** apps/api, which sign-in and sign-up call from the browser (auth-design-spec.md section 9). */
 const API = new URL(process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000").origin;
 
@@ -17,7 +18,7 @@ const CSP = [
   "frame-src 'self' blob:",
   "object-src 'none'",
   // Company logos come from Brandfetch's CDN, shown as plain <img> (dashboard 4a and 4b specs, CompanyLogo).
-  "img-src 'self' data: blob: https://cdn.brandfetch.io https://www.google.com https://*.gstatic.com",
+  demo ? "img-src 'self' data: blob:" : "img-src 'self' data: blob: https://cdn.brandfetch.io https://www.google.com https://*.gstatic.com",
   "font-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
@@ -30,12 +31,16 @@ const nextConfig: NextConfig = {
   // QA builds into its own folder so `next dev` (which uses .next) can keep running beside it.
   distDir: process.env.NEXT_DIST_DIR ?? ".next",
   poweredByHeader: false,
+  async rewrites() {
+    return demo ? [{ source: "/api/:path*", destination: "http://127.0.0.1:4101/api/:path*" }] : [];
+  },
   transpilePackages: ["@norinote/nori-pet"],
   // Sign-in and onboarding send people to /dashboard; the dashboard's first page is Overview (dashboard v2 plan). You's
   // pages moved to Career graph and Settings. These are the old dashboard's addresses, which reach this site through
   // jobs.norinote.xyz (docs/deploy.md). The old /jobs?job=<id> needs none: the Jobs page opens that job.
   async redirects() {
     return [
+      ...(demo ? [{ source: "/", destination: "/api/demo/start", permanent: false }] : []),
       { source: "/dashboard", destination: "/overview", permanent: false },
       // Today is retired: its page is Overview now. A Telegram link from before that (/today?job=…) still opens its job.
       { source: "/today", has: [{ type: "query", key: "job" }], destination: "/jobs", permanent: false },
