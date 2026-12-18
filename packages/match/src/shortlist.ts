@@ -345,7 +345,7 @@ export async function previewMatches(db: Db, userId: string, now: Date, filter?:
   const recent = await db.select({
     jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, recency: recencySql(),
   }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
-    .where(and(openAndFreshSql(now), filter, notActedOnSql(userId, true)))
+    .where(and(openAndFreshSql(now), inlineLanesFitSql(profile.lanes), filter, notActedOnSql(userId, true)))
     .orderBy(desc(sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`), jobs.id).limit(2400);
   const eligible = recent.filter((r) => matchingLanes(profile.lanes, r).length &&
     !(profile.skipCompanies && isSkippedCompany(profile.skipCompanies, r.companyName))).slice(0, 100);
