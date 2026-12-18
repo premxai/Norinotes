@@ -458,7 +458,8 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
     });
   }
   // Outcome learning (outcome-learning.ts): a capped per-user nudge from the user's replies, after the gates and the lane minimum.
-  await applyOutcomeLearning(db, profile.userId, out.scored, (jobId) => specs.get(jobId)?.spec.seniority, opts.now);
+  // A stale outcome model refreshes profile and application data; GET previews must stay read-only.
+  if (!so.preview) await applyOutcomeLearning(db, profile.userId, out.scored, (jobId) => specs.get(jobId)?.spec.seniority, opts.now);
   // Skip feedback (skip-feedback.ts): a capped per-user penalty from the reasons the user gave for repeated skips, also after them.
   const byId = new Map(passed.map((c) => [c.jobId, c]));
   await applySkipFeedback(db, profile.userId, out.scored, (jobId) => {
