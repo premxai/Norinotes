@@ -16,6 +16,7 @@ import {
   type SkipReason,
 } from "@/lib/api";
 import { usePolling } from "@/lib/use-polling";
+import { useJobFeed } from "@/lib/use-job-feed";
 import { safeHref } from "@/lib/safe-url";
 import { usePanel } from "./AppShell";
 import { CompanyLogo } from "./CompanyLogo";
@@ -101,7 +102,7 @@ function cardTriage(item: JobListItem): CardTriage {
     return { verdict: "apply", label: "Apply", reason: top ?? (freshTag ? `${Math.round(fit * 100)}% fit · ${freshTag}` : `${Math.round(fit * 100)}% fit`) };
   }
   if (fit == null && (ageDays == null || ageDays <= 14)) {
-    return { verdict: "apply", label: "Apply", reason: freshTag ? `Matches target lane · ${freshTag}` : "Matches target lane" };
+    return { verdict: "apply", label: "Apply", reason: freshTag ?? "Not scored yet" };
   }
   if (gap) return { verdict: "stretch", label: "Stretch", reason: gap };
   if (fit != null) return { verdict: "stretch", label: "Stretch", reason: top ?? `${Math.round(fit * 100)}% fit — borderline match` };
@@ -188,29 +189,26 @@ export function Jobs() {
     setPageNum(1);
   }, [tab, search, workMode, minFit, atsFilter, sortBy]);
 
-  const summary = usePolling("jobs-summary", api.jobsSummary, 300_000);
-  const queryView = tab === "saved" ? "saved" : tab === "all" ? "new" : "best";
+  const queryView = tab === "applied" ? null : tab === "saved" ? "saved" : tab === "all" ? "new" : "best";
   const serverSort = sortBy === "fit" ? "best" : "new";
   const serverMinScore = minFit > 0 ? minFit / 100 : undefined;
-  const jobsRes = usePolling(
-    `jobs-${queryView}-${serverSort}-${workMode === "remote"}-${minFit}-${debouncedSearch}`,
-    () =>
-      api.jobs({
-        view: queryView,
-        sort: serverSort,
-        lanes: tab === "picks",
-        q: debouncedSearch || undefined,
-        minScore: serverMinScore,
-        remote: workMode === "remote" ? true : undefined,
-        limit: 180,
-      }),
-    120_000
-  );
+  const filtered = debouncedSearch || workMode !== "all" || minFit > 0 || atsFilter !== "all" || sortBy !== "fit";
+  const jobsRes = useJobFeed(queryView, 180, filtered ? {
+    sort: serverSort,
+    q: debouncedSearch || undefined,
+    minScore: serverMinScore,
+    remote: workMode === "remote",
+    onsite: workMode === "onsite",
+    ats: atsFilter === "all" ? undefined : atsFilter,
+  } : undefined);
+  const summary = usePolling("jobs-summary", api.jobsSummary, 300_000);
   const appsRes = usePolling("applications", api.applications, (rows) =>
     rows?.some((r) => MOVING.includes(r.application.status)) ? 4000 : 30_000
   );
 
   const refreshApps = appsRes.refresh;
+  const feed = tab === "applied" ? appsRes : jobsRes;
+  const updating = feed.loading || (tab !== "applied" && search.trim() !== debouncedSearch);
   useEffect(() => {
     void refreshApps();
   }, [panel, refreshApps]);
@@ -370,7 +368,9 @@ export function Jobs() {
             )}
           </div>
           <p className="mt-1 text-[13px] text-ink-2">
-            {tab === "picks"
+            {jobsRes.preview
+              ? "Recent openings from All Jobs, not personalized picks."
+              : tab === "picks"
               ? "Nori's Picks — highest-fit US roles ranked directly against your Career Graph and target lanes."
               : tab === "all"
                 ? "All open US roles indexed across Greenhouse, Ashby, and Lever."
@@ -537,7 +537,18 @@ export function Jobs() {
       })()}
 
       {/* Side-by-Side Responsive Job Card Grid */}
-      {!jobsRes.data && tab !== "applied" ? (
+      {(updating || jobsRes.matching) && !feed.error && (
+        <div role="status">
+          <StatusChip tone="working" busy>
+            {updating ? "Loading jobs…" : "Checking for personal picks…"}
+          </StatusChip>
+        </div>
+      )}
+      {feed.error && !pageRows.length && (tab === "applied" || search.trim() === debouncedSearch) ? (
+        <div role="alert" className="rounded-[10px] border border-line bg-surface p-5 text-center">
+          Couldn’t load jobs. <button className="text-info underline" onClick={() => void feed.refresh()}>Retry</button>
+        </div>
+      ) : updating && !pageRows.length ? (
         <div className="grid grid-cols-1 gap-3.5 tablet:grid-cols-2 desktop:grid-cols-3">
           {[0, 1, 2, 3, 4, 5].map((i) => (
             <div key={i} className="h-[200px] animate-pulse rounded-[10px] border border-line bg-surface" />
@@ -545,7 +556,9 @@ export function Jobs() {
         </div>
       ) : pageRows.length === 0 ? (
         <div className="rounded-[10px] border border-line bg-surface p-10 text-center">
-          <p className="text-[15px] font-semibold text-ink">No jobs match these filters</p>
+          <p className="text-[15px] font-semibold text-ink">
+            {jobsRes.preview ? "No recent openings for this search" : "No jobs match these filters"}
+          </p>
           <p className="mt-1 text-[13px] text-ink-2">Try widening your fit floor, work mode, or switching to All Jobs.</p>
           <div className="mt-4 flex items-center justify-center gap-2">
             {hasFilters && (

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { MAX_JOB_AGE_HOURS, eq, jobSpecs, jobs } from "@norinote/db";
+import { MAX_JOB_AGE_HOURS, eq, jobSpecs, jobs, sql } from "@norinote/db";
 import { JobNotFoundError, UnsupportedJobUrlError } from "@norinote/ingest";
 import { makeApi, seedJob, seedShortlist, seedApplication, type Api } from "./testkit.js";
 
@@ -211,6 +211,27 @@ describe("summary, detail and add by link", () => {
     expect(unsupported.json.error).toMatch(/not a job posting/);
     expect((await api.call("POST", "/api/jobs/url", { cookie, body: {} })).status).toBe(400);
   });
+});
+
+it("filters the full index before limiting, even before a first shortlist arrives", async () => {
+  const fresh = await api.signup("waiting@example.com");
+  const auth = { cookie: fresh.cookie };
+  await api.call("PUT", "/api/lanes", { ...auth, body: [lane()] });
+  const { job } = await seedJob(api.db, { location: "Madison, WI", remote: false, hoursAgo: 120 });
+  await api.db.update(jobs).set({ atsType: "lever" }).where(eq(jobs.id, job.id));
+  await api.db.execute(sql`
+    INSERT INTO jobs (company_id, ats_type, external_id, title, remote, apply_url, dedupe_key)
+    SELECT ${job.companyId}, 'greenhouse', 'sample-' || i, 'Sample role ' || i, true,
+      'https://example.test/' || i, 'sample-' || i FROM generate_series(1, 7000) i
+  `);
+  const list = async (q: string) => (await api.call("GET", `/api/jobs?limit=1&${q}`, auth)).json;
+  expect(await list("view=new")).toMatchObject([{ job: { remote: true } }]);
+  for (const filter of ["ats=lever", "q=madison", "onsite=true&ats=lever"]) {
+    expect(await list(`view=new&${filter}`)).toMatchObject([{ job: { id: job.id }, match: null }]);
+  }
+  expect(await list("view=new&remote=true&ats=lever")).toEqual([]);
+  await seedShortlist(api.db, fresh.user.id, job.id, 0.91);
+  expect(await list("view=best&onsite=true")).toMatchObject([{ job: { id: job.id }, match: { score: 0.91 } }]);
 });
 
 describe("jobs the user added by link", () => {
