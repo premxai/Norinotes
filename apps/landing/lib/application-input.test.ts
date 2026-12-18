@@ -34,6 +34,7 @@ describe("applications needing input", () => {
     handleDevPreview("/applications/app-ramp/answer", "POST");
     expect(detail("app-ramp")).toMatchObject({ data: { application: { status: "applying", pendingQuestions: [] } } });
     expect(pending()).toEqual(["ready_to_finish", "awaiting_code"]);
+    expect(handleDevPreview("/nori/needs-you")).toMatchObject({ data: { items: [{ applicationId: "app-notion" }] } });
     handleDevPreview("/applications/finish", "POST", { ids: ["app-notion"] });
     const code = handleDevPreview<ApplicationRow[]>("/applications");
     if (!code.ok) throw new Error(code.error);

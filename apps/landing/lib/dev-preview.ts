@@ -1572,7 +1572,7 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
       .filter(({ application: a }) => a.status === "ready_to_finish" && (!ids || ids.includes(a.id)))
       .slice(0, 5).map((r) => r.application.id);
     previewApps = previewApps.map((r) => applicationIds.includes(r.application.id)
-      ? { ...r, application: { ...r.application, status: "applying", error: null } } : r);
+      ? { ...r, application: { ...r.application, status: "applying", error: null, receipt: null } } : r);
     return ok({ ok: true, applicationIds });
   }
   if (clean.startsWith("/applications/") && clean.endsWith("/outcomes")) {
@@ -1686,7 +1686,11 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
     previewBatch = { ...previewBatch, status: "stopped" };
     return ok({ ok: true });
   }
-  if (clean === "/nori/needs-you") return ok({ items: DEMO_NEEDS_YOU });
+  if (clean === "/nori/needs-you") {
+    const items = DEMO_NEEDS_YOU.filter((item) => previewApps.some(({ application: a }) =>
+      a.id === item.applicationId && (a.status === "needs_user" || a.status === "ready_to_finish")));
+    return ok({ items });
+  }
   if (clean === "/nori/decisions") return ok({ aggressiveness: previewSettings.aggressiveness, weekUsed: 18, weekLeft: 42, decisions: DEMO_NORI_DECISIONS });
   if (clean === "/nori/chat" && method === "GET") return ok({ messages: previewChat });
   if (clean === "/nori/chat" && method === "POST") {
