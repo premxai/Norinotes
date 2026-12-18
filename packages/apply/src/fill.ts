@@ -150,7 +150,8 @@ function resolve(ctx: DriverContext, fields: DiscoveredField[]): { todo: Resolve
     }
     if (value === undefined) { value = eeoValue(cls, ctx.profile, field.options); source = "eeo"; }
     // An EEO menu whose options are only known once it opens: its own decline option, picked on the page.
-    if (value === undefined && field.required && EEO_CLASSES.has(cls) && !(field.options?.length)) { value = DECLINE_MARK; source = "eeo"; }
+    const declineMenu = field.widget === "combobox" || field.widget === "button-select" || field.widget === "prompt" || field.combobox;
+    if (value === undefined && field.required && EEO_CLASSES.has(cls) && declineMenu && !field.options?.length) { value = DECLINE_MARK; source = "eeo"; }
     // A date picker takes a date. An answer that is not one (a notice period, "two weeks after an offer") is the
     // person's to give: typing the sentence into the calendar fails at submit.
     if (field.widget === "date" && value !== undefined && !parseDateValue(value)) value = undefined;
@@ -555,6 +556,7 @@ async function strategyFor(page: Page, f: DiscoveredField): Promise<WidgetStrate
 
 /** Fill one field with one strategy. Returns what the field holds now. */
 async function fillWith(page: Page, s: WidgetStrategy, f: DiscoveredField, value: string): Promise<string> {
+  if (value === DECLINE_MARK && s !== "combobox" && s !== "button-select" && s !== "prompt") throw new Error("No decline menu");
   switch (s) {
     case "file": return uploadFile(page, f, value);
     case "native-select": return nativeSelect(page, f, value);
@@ -645,7 +647,7 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
 
   // 2. Plain text in one round trip; anything that did not stick is typed.
   t = Date.now();
-  const texts = todo.filter((x) => TEXT_KINDS.has(x.field.kind) && (hints[labelKey(x.field.label)] ?? x.field.widget ?? "text") === "text");
+  const texts = todo.filter((x) => x.value !== DECLINE_MARK && TEXT_KINDS.has(x.field.kind) && (hints[labelKey(x.field.label)] ?? x.field.widget ?? "text") === "text");
   if (texts.length) {
     const after = await runScript<(string | null)[]>(page, BATCH_SET_SCRIPT, texts.map((r) => [r.field.selector, r.value])).catch(() => texts.map(() => null));
     for (const [i, r] of texts.entries()) {

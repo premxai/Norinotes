@@ -10,6 +10,7 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ashbyDriver, createBrowserPool, greenhouseDriver, leverDriver, type BrowserPool, type DriverContext } from "./index.js";
 import { chromiumInstalled, startFormServer, type FormServer } from "./test-helpers.js";
+import { fillFields } from "./fill.js";
 
 const run = chromiumInstalled();
 const TIMEOUT = 90_000;
@@ -51,6 +52,16 @@ describe.skipIf(!run)("saved real forms, replayed locally", () => {
     };
     return { ctx, events };
   }
+
+  it("never types an internal decline marker into a required disclosure text box", async () => {
+    const { ctx } = ctxFor("orientation", {});
+    await pool.run("orientation", async (page) => {
+      await page.setContent('<input id="orientation" required>');
+      const result = await fillFields(page, ctx, [{ selector: "#orientation", label: "Sexual orientation", kind: "text", required: true, options: [] }]);
+      expect(result.pending.map((p) => p.text)).toContain("Sexual orientation");
+      expect(await page.inputValue("#orientation")).toBe("");
+    });
+  });
 
   it("Greenhouse (job-boards, react-select): fills combobox answers by option text, the phone country and location, uploads the resume", async () => {
     const { ctx, events } = ctxFor("greenhouse-discord-88407560", {
