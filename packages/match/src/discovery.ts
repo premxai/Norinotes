@@ -7,7 +7,7 @@ const generic = new Set(requirementWords("collaborate build lead support deliver
 
 /** Keep duties separate from tool lists: two jobs using Excel need not involve the same work. */
 function dutyWords(text: string): string[] {
-  return requirementWords(text.toLowerCase()).filter((w) => !generic.has(w));
+  return [...new Set(requirementWords(text.toLowerCase()).filter((w) => !generic.has(w)))];
 }
 
 export function dutyMatcher(points: readonly EvidencePoint[]) {
@@ -19,7 +19,7 @@ export function dutyMatcher(points: readonly EvidencePoint[]) {
       if (words.length < 2) continue;
       for (const p of history) {
         const shared = words.filter((w) => p.words.has(w));
-        if (shared.length >= 2 && shared.length * 2 >= words.length) return p.title;
+        if (shared.length >= Math.min(3, words.length) && shared.length * 2 >= words.length) return p.title;
       }
     }
     return null;
@@ -35,7 +35,11 @@ export function discoveryReason(title: string, target: MatchTarget, entries: Fit
   if (!ownRole && (!dutyRole || (!unknown && alignment != null && alignment < 0.5))) return null;
   const musts = entries.filter((e) => e.mustHave);
   const direct = (e: FitMapItem) => e.evidence === "exact" || (e.evidence !== "none" && e.score >= 0.5);
-  if (musts.length && !musts.some(direct)) return null;
+  // A single shared tool cannot stand in for a different required stack.
+  const supported = musts.filter(direct);
+  if (musts.length && !supported.length) return null;
+  if (!dutyRole && musts.length >= 3 && supported.length === 1) return null;
+  if (!dutyRole && !entries.length && alignment !== 1) return null;
   if (!dutyRole && !entries.some(direct) && entries.length) return null;
   if (dutyRole) return "Similar duties in your history: " + dutyRole;
   return "Role matches your search: " + title;

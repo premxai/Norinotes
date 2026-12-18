@@ -101,6 +101,8 @@ it("discovers unfamiliar titles by duties without admitting unrelated jobs or st
   const title = "Orbit Specialist";
   const good = await seedJob(api.db, { company: "Orbit Good", title, description: "Responsibilities: " + text });
   await seedJob(api.db, { company: "Orbit Bad", title, description: "Responsibilities: Pick fruit and pack crates." });
+  await seedJob(api.db, { company: "Orbit Repeat", title, description: "Responsibilities: Audit audit audit." });
+  await seedJob(api.db, { company: "Orbit Stack", title: "Software Engineer", description: "Requirements: Python, Swift, Kotlin, Android." });
   const stale = await seedJob(api.db, { company: "Orbit Office", location: "Austin, TX", remote: false });
   await seedShortlist(api.db, user.id, stale.job.id, 0.98);
   await api.db.update(profiles).set({ preferences: { remote: "only" } }).where(eq(profiles.userId, user.id));

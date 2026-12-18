@@ -143,10 +143,12 @@ export function experienceYearsOf(points: readonly EvidencePoint[], now: Date): 
 }
 
 /** Loads one user's profile facts the matcher needs: work authorisation, enabled lanes, career points with embeddings. */
-export async function loadMatchProfile(db: Db, userId: string, now: Date, skills: SkillMap = DEFAULT_SKILL_MAP): Promise<MatchProfile> {
+export async function loadMatchProfile(db: Db, userId: string, now: Date, skills: SkillMap = DEFAULT_SKILL_MAP, options?: { lexicalOnly?: boolean }): Promise<MatchProfile> {
   const [profile] = await db.select().from(profiles).where(eq(profiles.userId, userId));
   const laneRows = await db.select().from(lanes).where(and(eq(lanes.userId, userId), eq(lanes.enabled, true))).orderBy(asc(lanes.createdAt));
-  const pointRows = await db
+  const pointRows: { p: typeof careerPoints.$inferSelect; embedding?: number[] | null }[] = options?.lexicalOnly
+    ? await db.select({ p: careerPoints }).from(careerPoints).where(eq(careerPoints.userId, userId))
+    : await db
     .select({ p: careerPoints, embedding: careerPointEmbeddings.embedding })
     .from(careerPoints)
     .leftJoin(careerPointEmbeddings, eq(careerPointEmbeddings.careerPointId, careerPoints.id))
