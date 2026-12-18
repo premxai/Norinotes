@@ -1,6 +1,6 @@
 import type { JobSpec } from "@norinote/shared";
 import { detectRestrictions } from "./clearance.js";
-import { DEFAULT_SKILL_MAP, findSkillsInText, skillDisplayName, type SkillMap } from "./skills.js";
+import { DEFAULT_SKILL_MAP, canonicalSkill, findSkillsInText, skillDisplayName, type SkillMap } from "./skills.js";
 import { detectSponsorship } from "./sponsorship.js";
 import type { StoredJobSpec } from "./understand.js";
 
@@ -100,16 +100,44 @@ export function roleFamilyFromTitle(title: string): string {
 
 // ---- skills ------------------------------------------------------------------------------------------------------------
 
-const REQUIRED_HEADING = /\b(?:requirements?|qualifications?|must[- ]haves?|what you.ll need|what we.re looking for|you have|you bring|about you|who you are)\b/i;
-const PREFERRED_HEADING = /\b(?:nice[- ]to[- ]haves?|preferred|bonus(?: points)?|a plus|pluses|good to have|desired)\b/i;
+const REQUIRED_HEADING = /^(?:(?:minimum|basic|required|essential|key|core|technical) )?(?:requirements?|qualifications?|skills|must[- ]haves?|what you.ll need|what we.re looking for|you have|you bring|about you|who you are)\b/i;
+const PREFERRED = /\b(?:nice[- ]to[- ]haves?|preferred|optional|bonus(?: points)?|a plus|pluses|good to have|desired|ideally|not required)\b/i;
+const DUTIES = /^(?:your |key |core )?(?:responsibilities|duties|what you.ll do|what you will do|you will|you.ll|in this role|the role|day to day)\b/i;
+const OTHER = /^(?:benefits|about us|about the company|our team|what we offer|compensation|equal opportunity|perks|we offer)\b/i;
 
-/** Text of the posting that sits under a requirements-style heading and before any "preferred" heading. */
-function requiredSection(text: string): string {
-  const start = text.search(REQUIRED_HEADING);
-  if (start < 0) return "";
-  const rest = text.slice(start);
-  const preferred = rest.slice(1).search(PREFERRED_HEADING);
-  return preferred >= 0 ? rest.slice(0, preferred + 1) : rest;
+function postingSections(text: string) {
+  const sections = { required: [] as string[], preferred: [] as string[], duties: [] as string[], other: [] as string[] };
+  let section: keyof typeof sections = "other";
+  for (const part of text.split(/(?:[;\n•]+|(?<=[.!?])\s+)/)) {
+    const line = part.replace(/^[\s*-]+/, "");
+    if (!line) continue;
+    if (OTHER.test(line)) section = "other";
+    else if (DUTIES.test(line)) section = "duties";
+    else if (/^(?:nice[- ]to[- ]have|preferred|bonus|optional|desired)/i.test(line)) section = "preferred";
+    else if (REQUIRED_HEADING.test(line) || /^required\b/i.test(line)) section = "required";
+    const priority = PREFERRED.test(line) ? "preferred"
+      : /\b(?:must (?:have|know|bring|be proficient)|required|mandatory|essential)\b/i.test(line) ? "required" : section;
+    sections[priority].push(line);
+  }
+  return sections;
+}
+
+/** Preserve explicitly listed tools even outside the ontology. Do not treat
+ * arbitrary sentence fragments or ambiguous prose aliases as named tools. */
+function listedSkills(lines: string[], skills: SkillMap): Map<string, string> {
+  const named = new Map<string, string>();
+  for (const line of lines) {
+    const list = line.replace(/^[^:]{1,40}:\s*/, "").replace(/[.!]$/, "");
+    if (!line.includes(":") && !line.includes(",") && (REQUIRED_HEADING.test(list) || PREFERRED.test(list))) continue;
+    for (const item of list.split(/\s*(?:,|\band\b)\s*/i)) {
+      if (!/^[A-Z][\w+#.-]*(?: [A-Z][\w+#.-]*){0,2}$/.test(item)) continue;
+      if (findSkillsInText(item, skills).length) continue;
+      const key = canonicalSkill(item, skills);
+      const display = skillDisplayName(key, skills);
+      if (skills.aliases.has(item.toLowerCase()) || display.toLowerCase() === item.toLowerCase()) named.set(key, item);
+    }
+  }
+  return named;
 }
 
 // ---- the spec ----------------------------------------------------------------------------------------------------------
@@ -120,16 +148,19 @@ export function heuristicSpec(job: HeuristicJob, skills: SkillMap = DEFAULT_SKIL
   const sponsorship = detectSponsorship(description) ?? "unknown";
 
   const inTitle = new Set(findSkillsInText(job.title, skills));
-  const inRequired = new Set(findSkillsInText(requiredSection(description), skills));
-  const keys = [...new Set([...inTitle, ...findSkillsInText(description, skills)])].slice(0, MAX_SKILLS);
+  const sections = postingSections(description);
+  const listed = listedSkills(sections.required, skills);
+  const inRequired = new Set([...findSkillsInText(sections.required.join("\n"), skills), ...listed.keys()]);
+  const preferred = new Set([...findSkillsInText(sections.preferred.join("\n"), skills), ...listedSkills(sections.preferred, skills).keys()]);
+  const keys = [...new Set([...inRequired, ...inTitle, ...preferred, ...findSkillsInText(description, skills)])].slice(0, MAX_SKILLS);
   const specSkills = keys.map((k) => ({
-    name: skillDisplayName(k, skills),
+    name: listed.get(k) ?? skillDisplayName(k, skills),
     level: "working" as const,
     years: null,
-    required: inTitle.has(k) || inRequired.has(k),
+    required: inRequired.has(k),
   }));
 
-  const yearsMin = yearsFromText(description);
+  const yearsMin = yearsFromText([...sections.required, ...sections.other, ...sections.duties].join("\n"));
   const seniority = seniorityFromTitle(job.title) ?? seniorityFromYears(yearsMin);
 
   const where = `${job.location ?? ""} ${job.title}`.toLowerCase();
@@ -151,7 +182,8 @@ export function heuristicSpec(job: HeuristicJob, skills: SkillMap = DEFAULT_SKIL
     citizenshipScope: restrictions.citizenshipScope,
     clearanceRequired: restrictions.clearance,
     sponsorship,
-    responsibilities: [],
+    preferredSkills: keys.filter((k) => preferred.has(k) && !inRequired.has(k)).map((k) => skillDisplayName(k, skills)),
+    responsibilities: sections.duties.slice(0, 12),
     requirementWeights: {},
   };
 }

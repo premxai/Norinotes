@@ -42,6 +42,12 @@ describe("assessJob", () => {
     expect(assessJob(job(half), person, APPLY_POLICIES.cautious, NOW).group).toBe("stretch");
   });
 
+  it("never auto-sends on unverified requirements or a remote mismatch", () => {
+    const sparse = job({ heuristicSpec: true, fitMap: [] });
+    expect(assessJob(sparse, person, APPLY_POLICIES.wide, NOW).group).toBe("stretch");
+    expect(assessJob(job({ remote: false }), { ...person, requiredRemote: true }, balanced, NOW).hardNo).toMatch(/remote/);
+  });
+
   it("a posting no model read is never strong", () => {
     expect(assessJob(job({ heuristicSpec: true }), person, balanced, NOW).group).toBe("worth_a_shot");
   });

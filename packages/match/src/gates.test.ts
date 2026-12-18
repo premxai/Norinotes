@@ -222,3 +222,20 @@ describe("checkGates: baseline failures", () => {
     expect(checkGates(baseSpec({ yearsMin: 5 }), switcher, { title: "Curriculum Lead", location: null, remote: true }, { now: NOW }).ok).toBe(true);
   });
 });
+
+it("enforces remote preferences even in a matching local or widened lane", () => {
+  const profile = profileOf({ requiredRemote: true, lanes: [lane({ remote: true })] });
+  const job = { location: "San Francisco, CA", remote: false };
+  expect(checkGates(baseSpec(), profile, job).ok).toBe(false);
+  expect(checkGates(baseSpec(), profile, { ...job, remote: true }).ok).toBe(true);
+  expect(checkGates(baseSpec(), { ...profile, requiredRemote: false }, { ...job, remote: true }).ok).toBe(false);
+});
+
+it("separates people management from product ownership and technical leadership", () => {
+  const profile = profileOf({ lanes: [lane({ titles: ["Product Manager"] })] });
+  expect(checkGates(baseSpec(), profile, { title: "Senior Product Manager" }).ok).toBe(true);
+  expect(checkGates(baseSpec(), profile, { title: "Lead Engineer" }).ok).toBe(true);
+  const spec = baseSpec({ responsibilities: ["Manage a team of six engineers and conduct performance reviews."] });
+  expect(checkGates(spec, profile, { title: "Team Lead" }).ok).toBe(false);
+  expect(checkGates(spec, profileOf({ lanes: [lane({ titles: ["Engineering Manager"] })] }), { title: "Engineering Manager" }).ok).toBe(true);
+});

@@ -85,6 +85,28 @@ describe("Picks before the first background match", () => {
     expect(await list()).toMatchObject([{ job: { remote: false } }]);
     await api.db.update(profiles).set({ preferences: {} }).where(eq(profiles.userId, user.id));
     await api.call("PUT", "/api/lanes", { cookie, body: [lane({ minFit: 1 })] });
-    expect(await list()).toEqual([]);
+    // The lane floor controls the background shortlist, not the Jobs page.
+    expect(await list()).toContainEqual(expect.objectContaining({ job: expect.objectContaining({ id: basic.job.id }) }));
+    expect(await list("minScore=1")).toEqual([]);
   });
+});
+
+it("discovers unfamiliar titles by duties without admitting unrelated jobs or stale onsite picks", async () => {
+  const { cookie, user } = await api.signup("duties@example.com");
+  await api.call("PUT", "/api/lanes", { cookie, body: [lane({ locations: ["Austin"], minFit: 1 })] });
+  const text = "Reconcile invoice discrepancies and audit supplier payments.";
+  await api.db.insert(careerPoints).values({
+    userId: user.id, kind: "role", title: "Software Engineer", text, skills: ["Python"], sourceQuote: text,
+  });
+  const title = "Orbit Specialist";
+  const good = await seedJob(api.db, { company: "Orbit Good", title, description: "Responsibilities: " + text });
+  await seedJob(api.db, { company: "Orbit Bad", title, description: "Responsibilities: Pick fruit and pack crates." });
+  const stale = await seedJob(api.db, { company: "Orbit Office", location: "Austin, TX", remote: false });
+  await seedShortlist(api.db, user.id, stale.job.id, 0.98);
+  await api.db.update(profiles).set({ preferences: { remote: "only" } }).where(eq(profiles.userId, user.id));
+  const result = await api.call("GET", "/api/jobs?q=Orbit", { cookie });
+  expect(result.json).toMatchObject([{ job: { id: good.job.id }, match: { explanation: {
+    reasons: expect.arrayContaining([expect.stringContaining("Similar duties")]),
+  } } }]);
+  expect((await api.call("GET", "/api/shortlist", { cookie })).json).toEqual([]);
 });

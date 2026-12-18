@@ -347,3 +347,23 @@ describe("shortlistReading", () => {
     expect(await shortlistReading(t.db, unread, [a, b])).toBe("basic");
   });
 });
+
+describe("posting evidence", () => {
+  const read = (descriptionText: string) => heuristicSpec({ title: "Data Analyst", descriptionText, remote: true, location: "Remote - US" });
+
+  it("keeps incidental terms out of requirements but recognizes explicitly named disciplines and tools", () => {
+    const posting = read("Requirements: SQL, Excel. You will automate reporting for data services. Bonus: Tableau.");
+    expect(posting.skills.filter((s) => s.required).map((s) => s.name)).toEqual(["SQL", "Excel"]);
+    expect(posting.preferredSkills).toContain("Tableau");
+    const named = read("Minimum qualifications: Statistics, Journalism, Microsoft Power Automate.");
+    expect(named.skills.filter((s) => s.required).map((s) => s.name)).toEqual(expect.arrayContaining(["Statistics", "Journalism", "Microsoft Power Automate"]));
+  });
+
+  it("keeps preferred tenure and duties out of hard requirements, including reversed sections", () => {
+    const posting = read("Preferred qualifications:\n10 years of experience with Java.\nRequired: Python.\nResponsibilities: Maintain Kafka pipelines.");
+    expect(posting.yearsMin).toBeNull();
+    expect(posting.skills.filter((s) => s.required).map((s) => s.name)).toEqual(["Python"]);
+    expect(posting.preferredSkills).toContain("Java");
+    expect(posting.preferredSkills).not.toContain("Kafka");
+  });
+});

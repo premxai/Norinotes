@@ -1,5 +1,5 @@
 import type { JobSpec } from "@norinote/shared";
-import { familyYears, statedYearsMin } from "./alignment.js";
+import { matchTargetOf, familyYears, statedYearsMin } from "./alignment.js";
 import { seniorityFromTitle } from "./heuristic-spec.js";
 import { locationFits, type JobLike } from "./lanes.js";
 import { parseLocation, placeAllowed, placeLabel, type ParsedLocation } from "./location.js";
@@ -65,7 +65,22 @@ export type GateOptions = {
  */
 export function checkGates(spec: JobSpec, profile: MatchProfile, job?: Partial<JobLike>, opts: GateOptions = {}): GateResult {
   const reasons: string[] = [];
+  const mode = spec.location.remote;
+  if (profile.requiredRemote === true && (job?.remote === false || mode === "hybrid" || mode === "onsite" || (!job?.remote && mode !== "remote"))) {
+    reasons.push("You only want remote roles.");
+  } else if (profile.requiredRemote === false && (job?.remote || mode === "remote")) {
+    reasons.push("You excluded remote roles.");
+  }
   const us = profile.workAuth.countries.US ?? NO_INFO;
+
+  const duties = spec.responsibilities.join(" ");
+  const managesPeople = /\b(?:manage|supervise|lead and grow) (?:a |the |our )?(?:team|department|group) of\b|\b(?:conduct|own|handle|run) (?:hiring and )?performance reviews\b|\b\d+ direct reports\b/i.test(duties);
+  const managementTitle = (title: string) => ["manager", "director", "executive"].includes(seniorityFromTitle(title) ?? "");
+  if (managesPeople || (job?.title && managementTitle(job.title))) {
+    const target = matchTargetOf(profile, opts.now ?? new Date());
+    const wanted = target.laneTitles.length ? target.laneTitles : target.roleTitles;
+    if (wanted.length && !wanted.some(managementTitle)) reasons.push("This is a people leadership role, outside your individual contributor search.");
+  }
 
   // Citizenship and clearance. The detector is US specific, so this is checked against the user's US status.
   if (spec.citizenshipRequired && (spec.citizenshipScope ?? "citizen") === "citizen" && us.citizen !== true) {
