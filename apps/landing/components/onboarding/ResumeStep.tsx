@@ -1,203 +1,19 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { useRouter } from "next/navigation";
 import { buttonClass } from "@/components/Button";
-import { api, type GraphNode } from "@/lib/api";
+import { api } from "@/lib/api";
 import { noriReact } from "@/lib/auth-flow";
-import { STEPS, saveStep, setIngest, setNodes, useStepGuard } from "@/lib/onboarding";
+import { STEPS, saveStep, setIngest, useStepGuard } from "@/lib/onboarding";
+import { ResumeGraph } from "./ResumeGraph";
 import { StepFooter, StepLoading, StepShell } from "./controls";
 
 const MAX_BYTES = 10 * 1024 * 1024;
-/** Card kinds in the order they're revealed (spec section 7); skills become chips and the count. */
-const KINDS = [
-  { type: "role", label: "Role", one: "role", many: "roles" },
-  { type: "project", label: "Project", one: "project", many: "projects" },
-  { type: "metric", label: "Highlight", one: "highlight", many: "highlights" },
-  { type: "education", label: "Education", one: "school", many: "schools" },
-  { type: "certification", label: "Certification", one: "certification", many: "certifications" },
-] as const;
-const CAP = 12;
-const REVEAL_MS = 350;
 const TICKS = ["Finding roles", "Reading dates", "Collecting skills", "Matching projects"];
 
 const never = () => () => {};
 const useReducedMotion = () => useSyncExternalStore(never, () => matchMedia("(prefers-reduced-motion: reduce)").matches, () => false);
-
-const year = (d: string | null) => (d ? d.slice(0, 4) : null);
-function dates(n: GraphNode) {
-  const a = year(n.startDate);
-  const b = year(n.endDate);
-  if (!a) return b ?? "";
-  if (!b) return n.type === "role" ? `${a}–now` : a;
-  return a === b ? a : `${a}–${b.slice(2)}`;
-}
-
-type Card = { node: GraphNode; kind: (typeof KINDS)[number] };
-
-function cardsOf(nodes: GraphNode[]): Card[] {
-  return KINDS.flatMap((kind) => {
-    const of = nodes.filter((n) => n.type === kind.type);
-    // Roles newest first; the rest in the order the resume gives them.
-    if (kind.type === "role") of.sort((x, y) => (y.startDate ?? "").localeCompare(x.startDate ?? ""));
-    return of.map((node) => ({ node, kind }));
-  });
-}
-
-function countText(nodes: GraphNode[]) {
-  const parts: string[] = KINDS.map((k) => [k, nodes.filter((n) => n.type === k.type).length] as const)
-    .filter(([, n]) => n > 0)
-    .map(([k, n]) => `${n} ${n === 1 ? k.one : k.many}`);
-  const skills = nodes.filter((n) => n.type === "skill").length;
-  if (skills) parts.push(`${skills} ${skills === 1 ? "skill" : "skills"}`);
-  return parts.join(", ");
-}
-
-/** Pairs of shown cards that share a skill, at most 8, preferring skills used by the most cards. */
-function threadPairs(cards: Card[]) {
-  const uses = new Map<string, number[]>();
-  cards.forEach((c, i) => (c.node.props.skills ?? []).forEach((s) => uses.set(s.toLowerCase(), [...(uses.get(s.toLowerCase()) ?? []), i])));
-  const seen = new Set<string>();
-  const out: [number, number][] = [];
-  for (const [, idx] of [...uses].sort((a, b) => b[1].length - a[1].length)) {
-    for (let k = 1; k < idx.length && out.length < 8; k++) {
-      const a = idx[k - 1] ?? 0;
-      const b = idx[k] ?? 0;
-      if (seen.has(`${a}-${b}`)) continue;
-      seen.add(`${a}-${b}`);
-      out.push([a, b]);
-    }
-  }
-  return out;
-}
-
-/** The career graph as cards, revealed one at a time when `animate` (just read), with threads from 768 px. */
-function GraphBoard({ nodes, animate }: { nodes: GraphNode[]; animate: boolean }) {
-  const reduced = useReducedMotion();
-  const all = cardsOf(nodes);
-  const [more, setMore] = useState(false);
-  const cards = more ? all : all.slice(0, CAP);
-  const [shown, setShown] = useState(animate ? 0 : cards.length);
-  const [open, setOpen] = useState<string | null>(null);
-  const [announce, setAnnounce] = useState("");
-  const board = useRef<HTMLUListElement>(null);
-  const [lines, setLines] = useState<{ d: string; a: number; b: number }[]>([]);
-  const visible = reduced ? cards.length : Math.max(shown, more ? cards.length : 0);
-
-  // One card every 350 ms; Nori points as each group starts and presents at the end.
-  useEffect(() => {
-    if (reduced || !animate) return;
-    let i = 0;
-    const t = window.setInterval(() => {
-      i += 1;
-      setShown(i);
-      const c = cards[i - 1];
-      if (c && (i === 1 || cards[i - 2]?.kind !== c.kind)) {
-        const n = cards.filter((x) => x.kind === c.kind).length;
-        setAnnounce(`${n} ${n === 1 ? c.kind.one : c.kind.many} found`);
-        void noriReact({ row: "point-right" });
-      }
-      if (i >= cards.length) {
-        clearInterval(t);
-        void noriReact({ row: "present", say: "Here's what I found." });
-      }
-    }, REVEAL_MS);
-    return () => clearInterval(t);
-    // Runs once per read: the cards are fixed for it.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [animate, reduced]);
-
-  // Threads join card centres; measured after layout, and again when the board resizes.
-  const pairs = threadPairs(cards);
-  useLayoutEffect(() => {
-    const el = board.current;
-    if (!el) return;
-    const measure = () => {
-      const base = el.getBoundingClientRect();
-      const boxes = [...el.querySelectorAll<HTMLElement>("[data-card]")].map((c) => c.getBoundingClientRect());
-      setLines(
-        pairs.flatMap(([a, b]) => {
-          const A = boxes[a];
-          const B = boxes[b];
-          if (!A || !B) return [];
-          const ax = A.left + A.width / 2 - base.left;
-          const ay = A.top + A.height / 2 - base.top;
-          const bx = B.left + B.width / 2 - base.left;
-          const by = B.top + B.height / 2 - base.top;
-          const mx = (ax + bx) / 2;
-          return [{ d: `M${ax} ${ay} C${mx + 30} ${ay} ${mx - 30} ${by} ${bx} ${by}`, a, b }];
-        }),
-      );
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cards.length]);
-
-  const quote = cards.find((c) => c.node.id === open)?.node.sourceQuote;
-  const done = visible >= cards.length;
-  return (
-    <div className="flex flex-col gap-4">
-      <div className="relative">
-        <svg aria-hidden="true" className="pointer-events-none absolute inset-0 size-full max-tablet:hidden">
-          {lines.map((l, i) => (
-            <path key={i} d={l.d} fill="none" stroke={i % 2 ? "var(--color-line-strong)" : "var(--color-accent)"} strokeWidth="2" strokeDasharray="4 4" className="transition-opacity duration-[var(--dur-slow)]" opacity={l.a < visible && l.b < visible ? 0.55 : 0} />
-          ))}
-        </svg>
-        <ul ref={board} className="relative grid grid-cols-1 gap-2.5 tablet:grid-cols-2 tablet:gap-4" aria-label="Your career graph">
-          {cards.map((c, i) => (
-            <li
-              key={c.node.id}
-              data-card
-              className={`relative flex min-h-[117px] flex-col gap-1.5 rounded-row border-[1.5px] border-line bg-surface px-3.5 py-3 transition-[opacity,translate] duration-[var(--dur-slow)] ease-out ${i < visible ? "opacity-100" : "translate-y-2 opacity-0"}`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="rounded-full bg-tint px-2 py-0.5 font-mono text-tag text-ink">{c.kind.label}</span>
-                <span className="font-mono text-label text-ink-2">{dates(c.node)}</span>
-              </div>
-              <p className="line-clamp-2 text-[0.9375rem] leading-[1.3] font-semibold text-ink">
-                {c.node.props.title ?? c.node.label}
-                {c.node.props.org ? ` · ${c.node.props.org}` : ""}
-              </p>
-              <div className="flex flex-wrap gap-1 pr-16">
-                {(c.node.props.skills ?? []).slice(0, 3).map((s) => (
-                  <span key={s} className="rounded-full border border-line px-2 py-0.5 text-[0.75rem] text-ink">
-                    {s}
-                  </span>
-                ))}
-              </div>
-              {c.node.sourceQuote && (
-                <button
-                  type="button"
-                  aria-expanded={open === c.node.id}
-                  onClick={() => setOpen(open === c.node.id ? null : c.node.id)}
-                  className="absolute right-2 bottom-1 min-h-6 px-1.5 text-[0.75rem] font-medium text-ink underline underline-offset-[3px]"
-                >
-                  Source
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      </div>
-      {all.length > CAP && !more && done && (
-        <button type="button" onClick={() => setMore(true)} className="self-start py-1.5 text-[0.9375rem] font-semibold text-ink underline underline-offset-[3px]">
-          and {all.length - CAP} more
-        </button>
-      )}
-      {quote && (
-        <p className="rounded-row bg-surface-2 px-3.5 py-2.5 text-small text-ink">
-          <span className="font-mono text-label text-ink-2">From your resume: </span>“{quote}”
-        </p>
-      )}
-      <p aria-live="polite" className="text-ui font-semibold text-ink">
-        {done ? countText(nodes) : announce}
-      </p>
-    </div>
-  );
-}
 
 /** /onboarding/resume (spec section 7): upload or paste, Nori reads it, the graph is revealed, then Continue. */
 export function ResumeStep() {
@@ -205,7 +21,7 @@ export function ResumeStep() {
   const router = useRouter();
   const reduced = useReducedMotion();
   const [reading, setReading] = useState<string | null>(null); // the file name while it's read
-  const [animate, setAnimate] = useState(false);
+  const [replacing, setReplacing] = useState(false);
   const [paste, setPaste] = useState(false);
   const [text, setText] = useState("");
   const [drag, setDrag] = useState(false);
@@ -214,11 +30,11 @@ export function ResumeStep() {
   const [busy, setBusy] = useState(false);
   const input = useRef<HTMLInputElement>(null);
 
-  // Coming back to a resume read in an earlier visit: show its graph, without the reveal.
-  const needsGraph = s.status === "ready" && !s.nodes && !!s.profile?.rawResumeText;
-  useEffect(() => {
-    if (needsGraph) void api.graph().then((r) => r.ok && setNodes(r.data.nodes));
-  }, [needsGraph]);
+  function replaceResume() {
+    setReplacing(true);
+    setFailure(null);
+    setIngest(null);
+  }
 
   // While reading: the detail cycles, and Nori alternates reading and sorting papers.
   useEffect(() => {
@@ -244,7 +60,8 @@ export function ResumeStep() {
       void noriReact({ event: "auth-failed", say: "I couldn't read that one." });
       return;
     }
-    setAnimate(true);
+    setReplacing(false);
+    void noriReact({ row: "present", say: "Here’s what I found." });
     setPaste(false);
     setIngest(r.data);
   }
@@ -258,13 +75,13 @@ export function ResumeStep() {
     router.push(STEPS[1].path);
   }
 
-  const nodes = s.nodes ?? [];
-  const phase = reading ? "reading" : nodes.length ? "graph" : "empty";
+  const hasResume = s.ingest || (!replacing && s.profile?.rawResumeText);
+  const phase = reading ? "reading" : hasResume ? "graph" : "empty";
   return (
     <StepShell
       index={0}
-      title="Start with your resume"
-      lead="Nori uses your resume to prefill your details and suggest job titles."
+      title={phase === "graph" ? "Your career graph" : "Start with your resume"}
+      lead={phase === "graph" ? "This is the same graph you’ll see on your dashboard. Select a point to explore it." : "Nori uses your resume to prefill your details and suggest job titles."}
       failure={failure}
       footer={
         phase === "graph" ? (
@@ -274,10 +91,7 @@ export function ResumeStep() {
             extra={
               <button
                 type="button"
-                onClick={() => {
-                  setIngest(null);
-                  setAnimate(false);
-                }}
+                onClick={replaceResume}
                 className="py-1.5 text-[0.9375rem] font-semibold text-ink underline underline-offset-[3px] max-tablet:hidden"
               >
                 Use a different file
@@ -303,9 +117,9 @@ export function ResumeStep() {
         </div>
       ) : phase === "graph" ? (
         <>
-          <GraphBoard key={nodes.length + (animate ? "a" : "")} nodes={nodes} animate={animate} />
+          <ResumeGraph contact={s.ingest?.profilePatch ?? s.profile ?? {}} reduced={reduced} />
           {s.ingest?.note && <p className="text-small text-ink-2">Read with basic parsing for now; the detailed read follows when the AI service is back. Nothing you need to do.</p>}
-          <button type="button" onClick={() => setIngest(null)} className="self-start py-1.5 text-[0.9375rem] font-semibold text-ink underline underline-offset-[3px] tablet:hidden">
+          <button type="button" onClick={replaceResume} className="self-start py-1.5 text-[0.9375rem] font-semibold text-ink underline underline-offset-[3px] tablet:hidden">
             Use a different file
           </button>
         </>
