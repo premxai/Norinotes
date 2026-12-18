@@ -109,6 +109,14 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     const [profile] = await db.select({ preferences: profiles.preferences }).from(profiles).where(eq(profiles.userId, userId));
     const remote = profile?.preferences.remote;
     if (remote === "only" || remote === "no") conds.push(eq(jobs.remote, remote === "only"));
+    // A grouped skip also covers other cities, including postings not yet scored by the worker.
+    conds.push(sql`NOT EXISTS (
+      SELECT 1 FROM ${shortlist} AS dismissed JOIN ${jobs} AS sibling ON sibling.id = dismissed.job_id
+      WHERE dismissed.user_id = ${userId} AND dismissed.status = 'dismissed'
+        AND sibling.company_id = ${jobs.companyId}
+        AND btrim(regexp_replace(lower(sibling.title), '[^a-z0-9]+', ' ', 'g'))
+          = btrim(regexp_replace(lower(${jobs.title}), '[^a-z0-9]+', ' ', 'g'))
+    )`);
     for (const name of readSkipCompanies(profile?.preferences)) skip.add(companyKey(name));
   }
   const stored: (SQL | undefined)[] = [];

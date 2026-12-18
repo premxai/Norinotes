@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { MAX_JOB_AGE_HOURS, careerPoints, eq, jobSpecs, profiles, shortlist } from "@norinote/db";
+import { MAX_JOB_AGE_HOURS, careerPoints, eq, jobSpecs, jobs, profiles, shortlist } from "@norinote/db";
 import { heuristicSpec, SPEC_VERSION } from "@norinote/match";
 import { makeApi, seedJob, seedShortlist, seedApplication, type Api } from "./testkit.js";
 
@@ -53,6 +53,10 @@ describe("Picks before the first background match", () => {
     expect(await api.db.select().from(shortlist).where(eq(shortlist.userId, user.id))).toHaveLength(1);
     const [profile] = await api.db.select().from(profiles).where(eq(profiles.userId, user.id));
     expect(profile?.preferences).toEqual({ ...preferences, seniority: ["senior", "mid"] });
+    await api.db.insert(jobs).values({
+      ...job, id: undefined, location: "Remote - Austin, TX", externalId: "other-city", dedupeKey: "other-city",
+    });
+    expect(await list("group=false")).toHaveLength(3);
     expect((await api.call("POST", `/api/shortlist/${job.id}/dismiss`, { cookie })).status).toBe(200);
     expect(await list()).toMatchObject([{ job: { id: basic.job.id } }]);
     await api.db.update(profiles).set({ preferences: { remote: "no" } }).where(eq(profiles.userId, user.id));
