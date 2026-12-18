@@ -113,7 +113,7 @@ function postingSections(text: string) {
     const line = part.replace(/^[\s*-]+/, "");
     if (!line) continue;
     if (OTHER.test(line)) section = "other";
-    else if (/^you(?: will|['’]ll) need\b/i.test(line)) section = "required";
+    else if (/^you(?: will|['’]ll) need\b(?! to (?!have\b|know\b|bring\b|be proficient\b))/i.test(line)) section = "required";
     else if (DUTIES.test(line)) section = "duties";
     else if (/^(?:nice[- ]to[- ]have|preferred|bonus|optional|desired)/i.test(line)) section = "preferred";
     else if (REQUIRED_HEADING.test(line) || /^required\b/i.test(line)) section = "required";
