@@ -126,6 +126,13 @@ describe("profile defaults", () => {
 });
 
 describe("countries", () => {
+  it("does not treat a structured state abbreviation as a country", () => {
+    const contact = { city: "San Francisco", state: "CA" };
+    expect(factsFrom({ contact, location: "San Francisco, CA" })).toMatchObject({ state: "CA", country: "" });
+    expect(factsFrom({ contact, location: "San Francisco, CA, US" }).country).toBe("US");
+    expect(factsFrom({ contact: { country: "CA" }, location: "Toronto, CA" }).country).toBe("CA");
+  });
+
   it("finds a country in a question and treats 'us' as a pronoun unless written US", () => {
     expect(countryIn("Are you authorized to work in the United States?")).toBe("US");
     expect(countryIn("Authorized to work in the U.S.?")).toBe("US");
