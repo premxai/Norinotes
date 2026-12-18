@@ -9,7 +9,6 @@ import {
   type FlowNode,
   type FollowUpsResponse,
   type OutcomeStats,
-  type OutcomeSummary,
   type PipelinePatternsReport,
   type StoriesResponse,
 } from "@/lib/api";

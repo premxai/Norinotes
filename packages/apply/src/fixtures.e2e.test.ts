@@ -10,6 +10,7 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ashbyDriver, createBrowserPool, greenhouseDriver, leverDriver, type BrowserPool, type DriverContext } from "./index.js";
 import { chromiumInstalled, startFormServer, type FormServer } from "./test-helpers.js";
+import { fillFields } from "./fill.js";
 
 const run = chromiumInstalled();
 const TIMEOUT = 90_000;
@@ -52,6 +53,16 @@ describe.skipIf(!run)("saved real forms, replayed locally", () => {
     return { ctx, events };
   }
 
+  it("never types an internal decline marker into a required disclosure text box", async () => {
+    const { ctx } = ctxFor("orientation", {});
+    await pool.run("orientation", async (page) => {
+      await page.setContent('<input id="orientation" required>');
+      const result = await fillFields(page, ctx, [{ selector: "#orientation", label: "Sexual orientation", kind: "text", required: true, options: [] }]);
+      expect(result.pending.map((p) => p.text)).toContain("Sexual orientation");
+      expect(await page.inputValue("#orientation")).toBe("");
+    });
+  });
+
   it("Greenhouse (job-boards, react-select): fills combobox answers by option text, the phone country and location, uploads the resume", async () => {
     const { ctx, events } = ctxFor("greenhouse-discord-88407560", {
       "field:question_38503742002": "Yes", "field:question_38503743002": "Yes", "field:question_38503744002": "No",
@@ -76,7 +87,8 @@ describe.skipIf(!run)("saved real forms, replayed locally", () => {
   }, TIMEOUT);
 
   it("Lever: native selects and radio groups by label with the decline fallback, checkbox cards, upload first", async () => {
-    const { ctx } = ctxFor("lever-leverdemo-ad208490", { "field:org": "Acme Analytics", "field:resume": "@resume" });
+    // The plan predates withdrawal; the now-empty profile must win.
+    const { ctx } = ctxFor("lever-leverdemo-ad208490", { "field:eeo[gender]": "Female", "Gender": "Female", "field:org": "Acme Analytics", "field:resume": "@resume" });
     const fill = (await pool.run("lever", (page) => leverDriver.fill(page, ctx))).value;
     expect(fill.status, JSON.stringify(fill.needsUser ?? fill.error)).toBe("filled");
     const by = (re: RegExp) => fill.fields.find((f) => re.test(f.label));

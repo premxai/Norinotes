@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import { api, type OpsOverview } from "@/lib/api";
 import { AiSpendStudio, AtsReliabilityPanel, HairlineSpark, TelemetryPanel } from "./OpsCharts";
@@ -58,7 +59,7 @@ function NavIcon({ id }: { id: SectionId }) {
 const SECTION_META: Record<SectionId, { title: string; subtitle: string }> = {
   overview: { title: "Executive Overview", subtitle: "End-to-end health, active alerts & cross-system pulse" },
   spend: { title: "AI Spend & Tokens", subtitle: "Daily model spend, prompt cache efficiency & click-to-drilldown breakdown" },
-  funnel: { title: "Funnel & Outcomes", subtitle: "6-step onboarding drop-off, matching engagement & employer interviews" },
+  funnel: { title: "Funnel & Outcomes", subtitle: "Onboarding drop-off, matching engagement & employer interviews" },
   apply: { title: "Apply Pipeline & ATS", subtitle: "ATS SLO reliability, apply latency, stuck runs & failure log" },
   infra: { title: "Infrastructure & API", subtitle: "Live HTTP latency, worker heartbeats, Telegram outbox & security" },
 };
@@ -348,11 +349,14 @@ export function OpsDashboard() {
   const p: Palette = theme === "graphite" ? GRAPHITE : PAPER;
 
   useEffect(() => {
-    try {
-      if (localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1") setSidebarCollapsed(true);
-    } catch {
-      /* ignore */
-    }
+    const frame = requestAnimationFrame(() => {
+      try {
+        if (localStorage.getItem(SIDEBAR_STORAGE_KEY) === "1") setSidebarCollapsed(true);
+      } catch {
+        /* ignore */
+      }
+    });
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   const toggleSidebar = () => {
@@ -388,7 +392,7 @@ export function OpsDashboard() {
   }, []);
 
   useEffect(() => {
-    void load(days);
+    void Promise.resolve().then(() => load(days));
   }, [days, load]);
 
   useEffect(() => {
@@ -578,14 +582,14 @@ export function OpsDashboard() {
 
         {/* Footer quick link */}
         <div className="border-t p-2.5" style={{ borderColor: p.border }}>
-          <a
+          <Link
             href="/overview"
             title="Back to User App"
             className="flex items-center justify-center gap-2 rounded-[6px] border px-2.5 py-1.5 text-[12px] font-medium"
             style={{ borderColor: p.border, backgroundColor: p.card, color: p.secondary }}
           >
             {sidebarCollapsed ? "↗" : "User App ↗"}
-          </a>
+          </Link>
         </div>
       </aside>
 

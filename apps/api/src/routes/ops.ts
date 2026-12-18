@@ -6,7 +6,7 @@ import { safeEqual } from "@norinote/telegram";
 import { sha256 } from "../auth/password.js";
 import { HttpError, intParam } from "../http.js";
 import type { ApiMetricsSnapshot } from "../metrics.js";
-import { ONBOARDING_STEPS } from "../profile-model.js";
+import { DEFERRED_STEPS } from "../profile-model.js";
 import { clientIp, enforce } from "../security.js";
 import type { AppEnv, Ctx } from "../types.js";
 
@@ -254,10 +254,7 @@ async function requireOperator(ctx: Ctx, c: Context<AppEnv>): Promise<void> {
 const STEP_LABELS: Record<string, string> = {
   resume: "1. Resume Upload",
   contact: "2. Contact Info",
-  authorization: "3. Work Auth",
-  screening: "4. Screening",
-  attestations: "5. Attestations",
-  preferences: "6. Job Preferences",
+  preferences: "3. Job Preferences",
   done: "Completed",
 };
 
@@ -581,12 +578,13 @@ export function opsRoutes(ctx: Ctx): Hono<AppEnv> {
     };
     const tgLinked = rowsOf<{ c: number }>(tgLinkedRes)[0]?.c ?? 0;
 
-    // 6-step onboarding drop-off funnel
-    const stepOrder = [...ONBOARDING_STEPS, "done"] as const;
+    // Older progress values resume at search, not three extra funnel stages.
+    const stepOrder = ["resume", "contact", "preferences", "done"] as const;
     const rawStepCounts = new Map<string, number>();
     let profilesTotal = 0;
     for (const row of rowsOf<{ step: string; c: number }>(onboardingStepRes)) {
-      const key = stepOrder.includes(row.step as (typeof stepOrder)[number]) ? row.step : "resume";
+      const step = DEFERRED_STEPS.some((s) => s === row.step) ? "preferences" : row.step;
+      const key = stepOrder.find((s) => s === step) ?? "resume";
       rawStepCounts.set(key, (rawStepCounts.get(key) ?? 0) + row.c);
       profilesTotal += row.c;
     }
