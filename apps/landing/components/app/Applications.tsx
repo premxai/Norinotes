@@ -374,7 +374,9 @@ function ResumeDoc({ resume, company }: { resume: ResumeView; company: string })
           </a>
         )}
       </div>
-      {pdf.url ? (
+      {pdf.url && navigator.pdfViewerEnabled === false ? (
+        <p role="status" className="text-small text-ink-2">This browser can’t preview PDFs. Use Download PDF to open the formatted resume.</p>
+      ) : pdf.url ? (
         <iframe
           src={`${pdf.url}#toolbar=1&navpanes=0&view=FitH`}
           title={`Tailored resume PDF for ${company}`}

@@ -512,17 +512,33 @@ async function resumePreview(browser) {
 
   const { context, page, errors } = await open(browser, "/applications/a3");
   const panel = page.locator("#dtab-panel");
+  await page.evaluate(() => {
+    const create = URL.createObjectURL;
+    window.previewFiles = new Map();
+    URL.createObjectURL = (file) => {
+      const url = create(file);
+      window.previewFiles.set(url, file);
+      return url;
+    };
+  });
   const url = `${API}/api/resumes/r-a3.pdf`;
   await page.route(url, (route) => route.fulfill({ headers: cors, contentType: "application/pdf", body: pdf }));
   await panel.getByRole("button", { name: /The resume that was sent/ }).click();
   const frame = panel.getByTitle("Tailored resume PDF for Fernway");
-  const bytes = await frame.evaluate(async (el) => Array.from(new Uint8Array(await (await fetch(el.src)).arrayBuffer())));
+  const bytes = await frame.evaluate(async (el) => Array.from(new Uint8Array(await window.previewFiles.get(el.src.split("#")[0]).arrayBuffer())));
   check("resume", "preview uses the submitted PDF bytes, not a transcript", pdf.equals(Buffer.from(bytes)) && !(await panel.innerText()).includes("Alex Rivera"), errors);
   check("resume", "download uses the same PDF", (await panel.getByRole("link", { name: /Download PDF/ }).getAttribute("href")) === url, null);
   await panel.getByText("What changed", { exact: true }).click();
   check("resume", "tailoring notes are available separately", await panel.locator("mark").isVisible(), null);
 
   await page.locator("#dtab-app").click();
+  await page.evaluate(() => Object.defineProperty(navigator, "pdfViewerEnabled", { value: false, configurable: true }));
+  await page.locator("#dtab-resume").click();
+  await panel.getByText(/browser can’t preview PDFs/).waitFor();
+  check("resume", "unsupported browsers can download instead of loading a blank frame", !(await frame.count()) && await panel.getByRole("link", { name: /Download PDF/ }).isVisible(), null);
+
+  await page.locator("#dtab-app").click();
+  await page.evaluate(() => delete navigator.pdfViewerEnabled);
   await page.route(url, (route) => route.fulfill({ status: 404, headers: cors }));
   await page.locator("#dtab-resume").click();
   await panel.getByText(/PDF preview couldn’t load/).waitFor();
