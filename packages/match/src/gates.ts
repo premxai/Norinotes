@@ -79,7 +79,9 @@ export function checkGates(spec: JobSpec, profile: MatchProfile, job?: Partial<J
   if (managesPeople || (job?.title && managementTitle(job.title))) {
     const target = matchTargetOf(profile, opts.now ?? new Date());
     const wanted = target.laneTitles.length ? target.laneTitles : target.roleTitles;
-    if (wanted.length && !wanted.some(managementTitle)) reasons.push("This is a people leadership role, outside your individual contributor search.");
+    const explicitLead = job?.title && /\bteam lead(?:er)?\b/i.test(job.title)
+      && target.laneTitles.some((title) => title.trim().toLowerCase() === job.title!.trim().toLowerCase());
+    if (!explicitLead && wanted.length && !wanted.some(managementTitle)) reasons.push("This is a people leadership role, outside your individual contributor search.");
   }
 
   // Citizenship and clearance. The detector is US specific, so this is checked against the user's US status.
