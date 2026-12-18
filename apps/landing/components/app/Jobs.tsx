@@ -33,7 +33,7 @@ import {
 import { statusLabel } from "./LivePanel";
 import { StatusChip, type ChipTone } from "./v2/StatusChip";
 
-type Tab = "picks" | "all" | "saved" | "applied";
+type Tab = "discover" | "picks" | "all" | "saved" | "applied";
 type DTab = "overview" | "insights" | "preview" | "company";
 
 const PAGE_SIZE = 9;
@@ -199,7 +199,7 @@ export function Jobs() {
     setPageNum(1);
   }
 
-  const queryView = tab === "applied" ? null : tab === "saved" ? "saved" : tab === "all" ? "new" : "best";
+  const queryView = tab === "applied" ? null : tab === "saved" ? "saved" : tab === "all" ? "new" : tab === "discover" ? "discover" : "best";
   const serverSort = sortBy === "fit" ? "best" : "new";
   const serverMinScore = minFit > 0 ? minFit / 100 : undefined;
   const filtered = debouncedSearch || workMode !== "all" || minFit > 0 || atsFilter !== "all" || sortBy !== "fit";
@@ -383,7 +383,9 @@ export function Jobs() {
           </div>
           <p className="mt-1 text-[13px] text-ink-2">
             {tab === "picks"
-              ? "Picks match your roles or past duties. Any fit has no minimum score. Your automatic application settings still apply."
+              ? "Picks match your searches. Any fit has no minimum score."
+              : tab === "discover"
+              ? "Additional roles based on your titles or past duties. Exploring them never triggers an automatic application."
               : tab === "all"
                 ? "All open US roles indexed across Greenhouse, Ashby, and Lever."
                 : tab === "saved"
@@ -392,10 +394,11 @@ export function Jobs() {
           </p>
         </div>
 
-        <div role="tablist" aria-label="Job sections" className="inline-flex rounded-[8px] border border-line bg-surface p-0.5">
+        <div role="tablist" aria-label="Job sections" className="inline-flex flex-wrap rounded-[8px] border border-line bg-surface p-0.5">
           {(
             [
               ["picks", "Nori's Picks"],
+              ["discover", "Explore more"],
               ["all", "All Jobs"],
               ["saved", "Saved"],
               ["applied", "Applied"],

@@ -28,7 +28,8 @@ export function dutyMatcher(points: readonly EvidencePoint[]) {
 
 /** Only for the signed-in user's response, never for saved reasons or notifications. */
 export function dutyExplanation({ point, shared }: { point: EvidencePoint; shared: string[] }): string {
-  const text = point.sourceQuote?.trim() || point.text;
+  const quote = point.sourceQuote?.trim();
+  const text = quote ? quote + "\n" + point.text : point.text;
   let best = "";
   let count = 1;
   for (const sentence of text.split(/(?:[\n•]+|(?<=[.!?])\s+)/)) {
@@ -38,7 +39,7 @@ export function dutyExplanation({ point, shared }: { point: EvidencePoint; share
     best = excerpt + (sentence.trim().length > excerpt.length ? "…" : "");
     count = hits;
   }
-  const source = point.sourceQuote?.trim() ? "résumé" : "profile";
+  const source = quote?.includes(best.replace(/…$/, "")) ? "résumé" : "profile";
   return best ? "Shared words in your " + source + " (" + point.title + "): “" + best + "”"
     : "Shared words across your " + point.title + " profile entry; no single supporting excerpt.";
 }

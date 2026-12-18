@@ -35,7 +35,6 @@ const tokenize = (text: string): string[] => requirementWords(text);
 export function specDocument(title: string, spec: StoredJobSpec): string {
   const parts = [
     ...(title ? [title, ...Array(TITLE_REPEATS - 1).fill(title)] : []),
-    ...spec.responsibilities,
     ...spec.mustHaves,
     ...spec.niceToHaves,
     ...spec.skills.map((s) => s.name),

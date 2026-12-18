@@ -17,6 +17,7 @@ export type JobListParams = {
   view: "best" | "new" | "today" | "saved" | "applied";
   sort: "best" | "new";
   lanes: boolean;
+  discover?: boolean;
   /** Posted within this many hours, at most MAX_JOB_AGE_HOURS (7 days). */
   maxAgeHours: number;
   clearance: "hide" | "show";
@@ -150,13 +151,13 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
   type Row = Awaited<ReturnType<typeof fetchPage>>[number];
   const picked = new Map<string, Row>();
   const privateReasons = new Map<string, string[]>();
-  function collect(page: Row[]) {
+  function collect(page: Row[], exclude?: Set<string>) {
     for (const row of page) {
       if (picked.size >= p.limit) break;
       if (isSkippedCompany(skip, row.companyName)) continue;
       if (needFullText && needsUsCitizenshipOrClearance({ title: row.title, descriptionText: row.descriptionText })) continue;
       const key = p.group ? `${row.companyId}|${row.title.trim().toLowerCase()}` : row.id;
-      if (!picked.has(key)) picked.set(key, row);
+      if (!exclude?.has(key) && !picked.has(key)) picked.set(key, row);
     }
   }
 
@@ -169,21 +170,25 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     if (page.length < pageSize) break;
   }
 
-  const coldStart = p.view === "best" && p.lanes && ![...picked.values()].some((row) => row.fit !== null);
-  if (!ownList && (coldStart || (picks && picked.size < p.limit) || (!picked.size && p.minScore))) {
-    const matches = await previewMatches(db, userId, now, and(...conds), profile);
+  async function previewPage(mode: "lanes" | "discover") {
+    const matches = await previewMatches(db, userId, now, and(...conds), profile, mode);
     const scores = new Map(matches.filter((m) => m.fit >= (p.minScore ?? 0)).map((m) => [m.jobId, m]));
-    if (scores.size) {
-      const page = await fetchPage(0, [...scores.keys()]);
-      for (const row of page) {
-        const match = scores.get(row.id)!;
-        row.fit = match.fit;
-        row.fitMap = match.fitMap;
-        row.reasons = match.reasons;
-      }
-      if (!coldStart) page.push(...picked.values());
-      if (p.sort === "best") page.sort((a, b) => b.fit! - a.fit!);
-      else page.sort((a, b) => (b.postedAt ?? b.firstSeenAt).getTime() - (a.postedAt ?? a.firstSeenAt).getTime());
+    if (!scores.size) return [];
+    const page = await fetchPage(0, [...scores.keys()]);
+    for (const row of page) {
+      const match = scores.get(row.id)!;
+      row.fit = match.fit;
+      row.fitMap = match.fitMap;
+      row.reasons = match.reasons;
+    }
+    if (p.sort === "best") page.sort((a, b) => b.fit! - a.fit!);
+    return page;
+  }
+
+  const coldStart = p.view === "best" && p.lanes && ![...picked.values()].some((row) => row.fit !== null);
+  if (!ownList && (coldStart || (!picked.size && p.minScore))) {
+    const page = await previewPage("lanes");
+    if (page.length) {
       // A résumé-derived lane may have returned unscored listings. Prefer scored Picks when available.
       const fallback = [...picked.values()];
       picked.clear();
@@ -192,6 +197,12 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     }
   }
 
+  if (p.discover) {
+    // Apply the same filters and grouping as Picks without blending the two rankings.
+    const standard = new Set(picked.keys());
+    picked.clear();
+    collect(await previewPage("discover"), standard);
+  }
   const rows = [...picked.entries()];
   // Pay is found in the full description of the jobs shown only (a regex over every scanned row made lists slow).
   const payTexts = new Map<string, string | null>();

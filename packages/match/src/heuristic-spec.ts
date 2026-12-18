@@ -31,6 +31,7 @@ export function seniorityFromTitle(title: string): Seniority | null {
   if (/\bvp\b|\bvice president\b/.test(t)) return "director";
   if (/\b(?:chief|cto|ceo|cfo|coo|cio|ciso|cpo|evp|svp|president)\b/.test(t)) return "executive";
   if (/\b(?:director|head of)\b/.test(t)) return "director";
+  if (/\bmanager (?:trainee|in training)\b/.test(t)) return "entry";
   if (/\bmanager\b/.test(t) && !NOT_PEOPLE_MANAGER.test(t)) return "manager";
   // Salesforce-style ladders: MTS, SMTS, LMTS, PMTS.
   if (/\bprincipal\b|\bdistinguished\b|\bfellow\b|\bpmts\b/.test(t)) return "principal";

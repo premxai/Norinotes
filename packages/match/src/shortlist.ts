@@ -247,7 +247,8 @@ export async function eligibleRecommendations(db: Db, userId: string, now: Date,
 export async function eligiblePage(db: Db, profile: MatchProfile, now: Date, rows: (JobLike & { id: string; companyName: string; reasons: string[] | null })[], privateReasons?: Map<string, string[]>): Promise<Set<string>> {
   const eligible = new Set<string>();
   const specs = await loadSpecs(db, rows.map((r) => r.id));
-  const missing = rows.filter((r) => !specs.has(r.id));
+  const needsDuty = (r: typeof rows[number]) => privateReasons && r.reasons?.some((reason) => reason.startsWith("Similar duties in your history:"));
+  const missing = rows.filter((r) => !specs.has(r.id) || (needsDuty(r) && !specs.get(r.id)?.spec.responsibilities.length));
   const texts = missing.length ? await db.select({ id: jobs.id, text: sql<string>`left(${jobs.descriptionText}, 12000)` })
     .from(jobs).where(inArray(jobs.id, missing.map((r) => r.id))) : [];
   const byJob = new Map(texts.map((r) => [r.id, r.text]));
@@ -259,8 +260,10 @@ export async function eligiblePage(db: Db, profile: MatchProfile, now: Date, row
     const current = remoteStep ? { ...profile, lanes: profile.lanes.map((l) => ({ ...l, remote: true })) } : profile;
     if (!checkGates(spec, current, row, { now }).ok) continue;
     eligible.add(row.id);
-    if (privateReasons && row.reasons?.some((r) => r.startsWith("Similar duties in your history:"))) {
-      const hit = dutyMatcher(profile.points)(spec.responsibilities);
+    if (privateReasons && row.reasons && needsDuty(row)) {
+      const duties = spec.responsibilities.length ? spec.responsibilities
+        : heuristicSpec({ ...row, descriptionText: byJob.get(row.id) ?? "" }).responsibilities;
+      const hit = dutyMatcher(profile.points)(duties);
       privateReasons.set(row.id, row.reasons.flatMap((r) => !r.startsWith("Similar duties in your history:") ? [r] : hit ? [dutyExplanation(hit)] : []));
     }
   }
@@ -384,7 +387,7 @@ type ScoredItem = ShortlistCandidate & { title: string; companyName: string | nu
 type MaybeRow = { jobId: string; fit: number; fitMap: FitMapItem[]; reasons: string[] };
 
 /** Read-only discovery. Reserve space for unfamiliar titles, without letting them crowd out direct matches. */
-export async function previewMatches(db: Db, userId: string, now: Date, filter?: SQL, loaded?: MatchProfile): Promise<ShortlistRow[]> {
+export async function previewMatches(db: Db, userId: string, now: Date, filter?: SQL, loaded?: MatchProfile, mode: "lanes" | "discover" = "lanes"): Promise<ShortlistRow[]> {
   let profile = loaded ?? await loadMatchProfile(db, userId, now);
   if (!profile.points.length) return [];
   if (!profile.lanes.length) {
@@ -395,7 +398,7 @@ export async function previewMatches(db: Db, userId: string, now: Date, filter?:
   const recent = await db.select({
     jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, recency: recencySql(),
   }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
-    .where(and(openAndFreshSql(now), filter, notActedOnSql(userId, true)))
+    .where(and(openAndFreshSql(now), mode === "lanes" ? inlineLanesFitSql(profile.lanes) : undefined, filter, notActedOnSql(userId, true)))
     .orderBy(desc(sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`), jobs.id).limit(2400);
   const target = matchTargetOf(profile, now);
   const aligned = [];
@@ -403,6 +406,11 @@ export async function previewMatches(db: Db, userId: string, now: Date, filter?:
   for (const row of recent) {
     if (profile.requiredRemote != null && row.remote !== profile.requiredRemote) continue;
     if (profile.skipCompanies && isSkippedCompany(profile.skipCompanies, row.companyName)) continue;
+    if (mode === "lanes") {
+      if (matchingLanes(profile.lanes, row).length) aligned.push(row);
+      if (aligned.length >= 100) break;
+      continue;
+    }
     if (!profile.lanes.some((l) => locationFits(l, row))) continue;
     const alignment = titleAlignment(row.title, target);
     if (alignment != null && alignment >= 0.8) aligned.push(row);
@@ -428,13 +436,13 @@ export async function previewMatches(db: Db, userId: string, now: Date, filter?:
     ...r, description: byId.get(r.jobId)?.description ?? undefined, descriptionChars: byId.get(r.jobId)?.descriptionChars,
     similarity: 0, rankLexically: true,
   }));
-  const result = await scoreCandidates(db, profile, candidates, { now }, { heuristic: true, preview: true, stored, privateReasons: !!loaded });
+  const result = await scoreCandidates(db, profile, candidates, { now }, { heuristic: true, preview: mode, stored, privateReasons: !!loaded });
   return result.scored.map(({ jobId, fit, fitMap, reasons }) => ({ jobId, fit, fitMap, reasons }));
 }
 
 type ScoreOptions = {
   /** Read-only Jobs preview: no network calls or second-pass review queue. */
-  preview?: boolean;
+  preview?: "lanes" | "discover";
   stored?: Map<string, LoadedSpec>;
   privateReasons?: boolean;
   /** The profile the gates run against when the lanes in force differ from `profile.lanes` (temporary and widened lanes). */
@@ -503,7 +511,7 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
     opts.embedFn ?? ((texts) => embed(texts)),
   );
   const lp = passed.some((c) => c.rankLexically) ? lexicalProfile(profile.points, skills) : null;
-  const matchDuties = dutyMatcher(profile.points);
+  const matchDuties = so.preview === "discover" ? dutyMatcher(profile.points) : null;
   const laneFloor = Math.min(...profile.lanes.map((l) => l.minFit), 1);
   const widenFloor = Math.min(WIDEN_MIN_FIT, laneFloor);
   const freshSince = opts.now.getTime() - MAX_JOB_AGE_HOURS * 3_600_000;
@@ -525,7 +533,7 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
     } else {
       minFit = Math.min(...(fitLanes.length > 0 ? fitLanes : gateProfile.lanes).map((l) => l.minFit), 1);
     }
-    const duty = matchDuties(spec.responsibilities);
+    const duty = matchDuties?.(spec.responsibilities);
     const similarity = c.rankLexically && lp
       ? lexicalSimilarity(Math.max(duty ? 0.5 : 0, lexicalOverlap({ title: c.title, spec }, lp, skills)))
       : c.similarity;
@@ -539,8 +547,8 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
     // The lane floor reads the calibrated probability, not the raw score: 0.6 means "more likely than not a strong
     // candidate" (see calibration.ts and docs/eval/calibration-run1.md).
     const probability = calibrateFit(result.fit, spec.roleFamily);
-    const reason = so.preview || duty ? discoveryReason(c.title, target, result.fitMap, duty?.point.title ?? null) : null;
-    if (so.preview && !reason) continue;
+    const reason = so.preview === "discover" ? discoveryReason(c.title, target, result.fitMap, duty?.point.title ?? null) : null;
+    if (so.preview === "discover" && !reason) continue;
     if (reason) result.reasons = withReason(result.reasons, so.privateReasons && duty ? dutyExplanation(duty) : reason, 1);
     if (heuristic) result.reasons = withReason(result.reasons, "Estimated from the posting. Unverified skills are not necessarily missing.", 2);
     if (!so.preview && probability < minFit) {
@@ -576,7 +584,6 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
   if (!so.widened) {
     for (const c of maybePool) {
       const { spec, heuristic } = specs.get(c.jobId)!;
-      if (widenedTooFar(c.title, spec, target, null) === "other_function" && !matchDuties(spec.responsibilities)) continue;
       const similarity = c.rankLexically && lp ? lexicalSimilarity(lexicalOverlap({ title: c.title, spec }, lp, skills)) : c.similarity;
       const result = scoreMaybeFit({
         spec, points: profile.points, vectors, similarity, experienceYears: profile.experienceYears,
@@ -622,7 +629,7 @@ async function fuseDenseWithBm25(
     if (doc) docs.push(doc);
   }
   const stats = corpus(docs);
-  const profileQuery = queryText({ roleTitles: target.roleTitles, skills: [...lp.skills], pointTexts: profile.points.slice(0, 12).map((p) => p.text.slice(0, 500)) });
+  const profileQuery = queryText({ roleTitles: target.roleTitles, skills: [...lp.skills], pointTexts: [] });
   const queryTokens = requirementWords(profileQuery);
   const scores = rows.map((r) => {
     const doc = docOf.get(r.jobId);
@@ -1004,13 +1011,12 @@ async function rankLexically(db: Db, profile: MatchProfile, rows: readonly PairR
   const specs = await loadSpecs(db, rows.map((r) => r.jobId));
   const lp = lexicalProfile(profile.points, skills);
   const out: CandidateJob[] = [];
-  const matchDuties = dutyMatcher(profile.points);
   for (const r of rows) {
     const spec = specs.get(r.jobId)?.spec;
     if (!spec) continue;
     const overlap = lexicalOverlap({ title: r.title, spec }, lp, skills);
-    const similarity = lexicalSimilarity(matchDuties(spec.responsibilities) ? Math.max(overlap, 0.5) : overlap);
-    if (similarity > lexicalSimilarity(0) && similarity >= minSimilarity) out.push({ ...r, similarity, lexical: true });
+    const similarity = lexicalSimilarity(overlap);
+    if (overlap > 0 && similarity >= minSimilarity) out.push({ ...r, similarity, lexical: true });
   }
   return out.sort((a, b) => b.similarity - a.similarity);
 }

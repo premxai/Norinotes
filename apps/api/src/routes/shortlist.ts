@@ -144,7 +144,9 @@ export async function dismissShortlistJob(ctx: Ctx, userId: string, jobId: strin
   const now = ctx.now();
   const before = await shortlistStatuses(db, userId, jobId);
   // Preview scores are never written by GET. Recheck eligibility and persist only the explicit dismissal.
-  const [preview] = before.length ? [] : await previewMatches(db, userId, now, and(eq(jobs.id, jobId), engineJobSql(ctx.config.engineAts)));
+  const filter = and(eq(jobs.id, jobId), engineJobSql(ctx.config.engineAts));
+  const preview = before.length ? undefined : (await previewMatches(db, userId, now, filter))[0]
+    ?? (await previewMatches(db, userId, now, filter, undefined, "discover"))[0];
   const dismissal = { status: "dismissed" as const, dismissedAt: now, skipReason: reason };
   // If the worker scored this posting during the check, dismiss its row rather than losing the skip.
   const done = preview

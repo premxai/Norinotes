@@ -71,6 +71,7 @@ describe("heuristicSpec", () => {
     expect(seniorityFromTitle("New Grad Software Engineer")).toBe("entry");
     expect(seniorityFromTitle("Staff Software Engineer")).toBe("staff");
     expect(seniorityFromTitle("Principal Engineer")).toBe("principal");
+    expect(seniorityFromTitle("Store Manager Trainee")).toBe("entry");
     expect(seniorityFromTitle("Engineering Manager")).toBe("manager");
     expect(seniorityFromTitle("Product Manager")).toBeNull();
     expect(seniorityFromTitle("Director of Engineering")).toBe("director");
