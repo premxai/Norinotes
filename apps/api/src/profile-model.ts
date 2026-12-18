@@ -108,7 +108,7 @@ function workAuthOut(raw: unknown) {
   return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined));
 }
 
-export function toProfile(row: ProfileRow, accountEmail: string) {
+export function toProfile(row: ProfileRow, accountEmail: string, preview = false) {
   const contact = parseProfileContact(row.contact);
   const prefs = rec(row.preferences);
   const known = parseProfilePreferences(prefs);
@@ -141,8 +141,8 @@ export function toProfile(row: ProfileRow, accountEmail: string) {
     earliestStartDate: row.startDate,
     noticePeriodWeeks: typeof prefs.noticePeriodWeeks === "number" ? prefs.noticePeriodWeeks : null,
     yearsExperience: typeof prefs.yearsExperience === "number" ? prefs.yearsExperience : null,
-    eeoConsent: prefs.eeoConsent === true,
-    eeo: prefs.eeoConsent === true ? rec(row.eeo) : {},
+    ...(preview ? { eeoConsent: prefs.eeoConsent === true } : {}),
+    eeo: preview && prefs.eeoConsent === true ? rec(row.eeo) : {},
     seniority: targetSeniorities[0] ?? null,
     targetSeniorities,
     securityClearance: typeof prefs.securityClearance === "string" ? prefs.securityClearance : null,
@@ -163,7 +163,7 @@ const CONTACT_KEYS: [keyof ProfilePatch, string][] = [
 export type ProfileUpdate = Partial<Pick<ProfileRow, "contact" | "location" | "workAuth" | "salaryExpectation" | "startDate" | "eeo" | "preferences" | "dailyCap">>;
 
 /** Merges a validated patch into the stored row. Returns only the columns that change. */
-export function buildUpdate(current: ProfileRow, patch: ProfilePatch): ProfileUpdate {
+export function buildUpdate(current: ProfileRow, patch: ProfilePatch, preview = false): ProfileUpdate {
   const out: ProfileUpdate = {};
 
   // contact: blank or null removes the key
@@ -230,12 +230,11 @@ export function buildUpdate(current: ProfileRow, patch: ProfilePatch): ProfileUp
     out.salaryExpectation = patch.salaryExpectation === null ? {} : parseSalaryExpectation(patch.salaryExpectation);
   }
   if (patch.earliestStartDate !== undefined) out.startDate = patch.earliestStartDate?.trim() || null;
-  // A separate, explicit choice replaces the complete set. Revocation erases it.
-  if (patch.eeoConsent !== undefined) {
+  if (patch.autoApplyDailyCap !== undefined) out.dailyCap = patch.autoApplyDailyCap;
+  if (preview && patch.eeoConsent !== undefined) {
     setPref("eeoConsent", patch.eeoConsent);
     out.eeo = patch.eeoConsent ? patch.eeo ?? {} : {};
   }
-  if (patch.autoApplyDailyCap !== undefined) out.dailyCap = patch.autoApplyDailyCap;
   if (prefsTouched) out.preferences = prefs;
   return out;
 }
@@ -281,7 +280,7 @@ export function onboardingStepAnswered(row: Pick<ProfileRow, "workAuth" | "prefe
     }
     case "screening":
       return Object.keys(rec(row.salaryExpectation)).length > 0 || (typeof row.startDate === "string" && row.startDate.trim() !== "")
-        || (prefs.eeoConsent === true && Object.keys(rec(row.eeo)).length > 0) || prefs.over18 === true || prefs.over18 === false
+        || prefs.over18 === false
         || (typeof prefs.heardAbout === "string" && prefs.heardAbout.trim() !== "")
         || typeof prefs.noticePeriodWeeks === "number" || typeof prefs.securityClearance === "string";
     case "attestations":

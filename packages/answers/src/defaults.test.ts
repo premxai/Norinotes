@@ -89,11 +89,11 @@ describe("profile defaults", () => {
     expect(ans("Gender", "select", ["Male", "Female"])).toBeNull();
   });
 
-  it("uses a stored EEO choice when the user made one, else still declines", () => {
+  it("withholds stored EEO choices even with a consent flag", () => {
     const stored = { ...profile, eeo: { gender: "Female" } };
     expect(factsFrom(stored).eeo).toEqual({});
     const f = factsFrom({ ...stored, preferences: { eeoConsent: true } });
-    expect(defaultAnswer(q("1", "Gender", "select", ["Male", "Female", "Decline"]), f, ctx)).toBe("Female");
+    expect(defaultAnswer(q("1", "Gender", "select", ["Male", "Female", "Decline"]), f, ctx)).toBe("Decline");
     expect(defaultAnswer(q("1", "Veteran status", "select", ["Yes", "No", "Decline"]), f, ctx)).toBe("Decline");
   });
 

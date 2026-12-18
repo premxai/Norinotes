@@ -138,6 +138,9 @@ describe("field classification and labels", () => {
     const profile = { fullName: "A B", firstName: "A", lastName: "B", email: "a@b.c", workAuth: {}, eeo: { gender: "decline", veteran: "I am not a veteran" } };
     expect(eeoValue("gender", profile, ["Male", "Female", "I don't wish to answer"])).toBe("I don't wish to answer");
     expect(eeoValue("gender", profile, ["Male", "Female"])).toBeUndefined();
+    const orientation = classifyField({ label: "Sexual orientation", kind: "select" });
+    expect(eeoValue(orientation, profile, ["Straight", "Prefer not to say"])).toBe("Prefer not to say");
+    expect(eeoValue(orientation, profile, ["Straight"])).toBeUndefined();
     expect(eeoValue("veteran", profile, undefined)).toBe("I am not a veteran");
     const no = "No, I do not have a disability and have not had one in the past";
     const history = { ...profile, eeo: { disability: "Yes, I have a disability (or had one in the past)" } };

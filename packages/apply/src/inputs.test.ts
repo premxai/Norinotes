@@ -17,7 +17,7 @@ describe("profileFromRows", () => {
     });
     expect(p).toMatchObject({
       fullName: "Ada Lovelace", firstName: "Ada", lastName: "Lovelace", email: "login@example.test", phone: "+1 415 555 0100",
-      location: "San Francisco, CA, USA", country: "US", workAuth: { authorizedUS: true, needsSponsorship: false }, eeo: { gender: "decline" },
+      location: "San Francisco, CA, USA", country: "US", workAuth: { authorizedUS: true, needsSponsorship: false }, eeo: {},
     });
   });
 

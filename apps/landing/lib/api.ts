@@ -48,7 +48,7 @@ export type Profile = {
   noticePeriodWeeks: number | null;
   yearsExperience?: number | null;
   seniority?: "intern" | "entry" | "mid" | "senior" | "staff" | "manager" | null;
-  eeoConsent: boolean;
+  eeoConsent?: boolean;
   targetSeniorities?: NonNullable<Profile["seniority"]>[];
   eeo: Record<string, string>;
   securityClearance: string | null;

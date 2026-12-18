@@ -20,24 +20,26 @@ export function profileRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
   const auth = requireUser(ctx);
   const { db } = ctx;
+  const preview = !ctx.config.production && ctx.config.syntheticConsentPreview === true;
 
   r.get("/me", auth, async (c) => {
     const user = c.get("user");
     const row = await ensureProfile(db, user.id);
-    return c.json({ user: userView(user, await accountName(db, user.id)), profile: toProfile(row, user.email) });
+    return c.json({ user: userView(user, await accountName(db, user.id)), profile: toProfile(row, user.email, preview) });
   });
 
   r.put("/profile", auth, async (c) => {
     const user = c.get("user");
     const patch = await parseBody(c, ProfilePatch);
     validateStartDate(patch.earliestStartDate, patch.timezoneOffset, ctx.now());
+    if (!preview && (patch.eeo || patch.eeoConsent !== undefined)) throw new HttpError(400, "Self-identification is unavailable");
     if (patch.eeo && patch.eeoConsent !== true) throw new HttpError(400, "Consent is required to save self-identification answers");
     const current = await ensureProfile(db, user.id);
-    const update = buildUpdate(current, patch);
+    const update = buildUpdate(current, patch, preview);
     const [row] = await db.update(profiles).set({ ...update, updatedAt: ctx.now() }).where(eq(profiles.userId, user.id)).returning();
     // Work authorisation and location feed the match gates.
     if (patch.workAuth || patch.securityClearance !== undefined || update.location !== undefined || patch.preferences?.excludeCompanies !== undefined) await enqueueSoft(ctx, JOBS.matchUser, { userId: user.id, reason: "profile" });
-    return c.json(toProfile(row ?? current, user.email));
+    return c.json(toProfile(row ?? current, user.email, preview));
   });
 
   // The answer bank: answers Nori remembered from applications (and the user's own), reused on later forms.

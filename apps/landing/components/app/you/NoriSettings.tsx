@@ -270,7 +270,7 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
         <ChoiceGroup legend="Are you 18 or older?" name="form-18" options={YES_NO} value={s.over18} onChange={(over18) => (setS((x) => ({ ...x, over18 })), edited("std"))} />
       </Group>
 
-      <Group
+      {profile.eeoConsent !== undefined && <Group
         title="Voluntary self-identification"
         summary={profile.eeoConsent ? "Enabled" : "Optional"}
         open={!!open.eeo}
@@ -305,7 +305,7 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
             ))}
           </div>
         )}
-      </Group>
+      </Group>}
 
       <Group
         title="What you agree to"

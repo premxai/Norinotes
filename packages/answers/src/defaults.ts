@@ -46,7 +46,7 @@ export function factsFrom(profile: ProfileRowLike | undefined, userEmail = ""): 
     // Address line 2 is its own value. Never a copy of line 1.
     address2: address2raw && normalizeQuestion(address2raw) !== normalizeQuestion(address1) ? address2raw : "",
     workAuth: profile?.workAuth ?? {}, salary: profile?.salaryExpectation ?? {}, startDate: str(profile?.startDate),
-    eeo: profile?.preferences?.eeoConsent === true ? profile.eeo ?? {} : {}, preferences: profile?.preferences ?? {},
+    eeo: {}, preferences: profile?.preferences ?? {},
   };
 }
 

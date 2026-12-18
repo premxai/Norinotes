@@ -73,7 +73,7 @@ export function profileFromRows(user: { email: string }, profile: {
       authorizedUS: us?.authorized ?? undefined,
       needsSponsorship: us?.needsSponsorship ?? undefined,
     },
-    eeo: profile?.preferences?.eeoConsent === true ? profile.eeo ?? {} : {},
+    eeo: {},
   };
 }
 

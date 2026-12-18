@@ -236,11 +236,14 @@ function GettingStartedChecklist({
   const [resent, setResent] = useState<string | null>(null);
 
   useEffect(() => {
-    try {
-      if (localStorage.getItem(CHECKLIST_DISMISSED_KEY) === "1") setDismissed(true);
-    } catch {
-      // ignore storage errors
-    }
+    const frame = requestAnimationFrame(() => {
+      try {
+        if (localStorage.getItem(CHECKLIST_DISMISSED_KEY) === "1") setDismissed(true);
+      } catch {
+        // ignore storage errors
+      }
+    });
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   const items = [

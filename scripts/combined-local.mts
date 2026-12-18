@@ -9,7 +9,7 @@ import { makeApi, seedJob } from "../apps/api/src/testkit.js";
 
 const offline = async (): Promise<never> => { throw new Error("Network disabled in local QA"); };
 const api = await makeApi({
-  config: { telegramBotToken: "123:local", telegramBotUsername: "LocalTestBot" },
+  config: { syntheticConsentPreview: true, telegramBotToken: "123:local", telegramBotUsername: "LocalTestBot" },
   telegram: { fetch: fakeBotApi().fetch, perChatIntervalMs: 0 },
   previewFetch: offline, addJob: offline, discoverCompany: offline,
 });

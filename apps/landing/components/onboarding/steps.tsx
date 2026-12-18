@@ -416,7 +416,7 @@ export function DoneStep() {
             )}
           </ul>
           <p className="text-small text-ink-2">
-            Nori asks for application details when needed. You can also add work authorization, screening answers and optional self-identification in{" "}
+            Nori asks for application details when needed. You can also add work authorization and screening answers in{" "}
             <Link href="/settings/profile" className="font-medium text-ink underline">Profile settings</Link>.
           </p>
           {s.skipped.includes("preferences") && <Link href={STEPS[2].path} className="underline">Set search preferences</Link>}

@@ -11,7 +11,7 @@ import { runScript, DISCOVER_SCRIPT, FIND_SUBMIT_SCRIPT, CAPTCHA_SCRIPT } from "
 export type FieldClass =
   | "first_name" | "last_name" | "full_name" | "email" | "phone" | "linkedin" | "website" | "github" | "social"
   | "location" | "country" | "address" | "city" | "state" | "zip" | "resume" | "cover_letter" | "work_auth" | "sponsorship"
-  | "gender" | "race" | "hispanic" | "veteran" | "disability" | "custom";
+  | "gender" | "race" | "hispanic" | "veteran" | "disability" | "orientation" | "custom";
 
 /** Discovery output: a FormField plus hints the filler uses (extra props survive as plain JSON). */
 export type DiscoveredField = FormField & {
@@ -89,6 +89,7 @@ export function classifyField(field: Pick<FormField, "label" | "kind">): FieldCl
   if (has(/hispanic|latino|latina|latinx/)) return "hispanic";
   if (has(/\bveteran|military service/)) return "veteran";
   if (has(/disabilit/)) return "disability";
+  if (has(/sexual orientation|lgbtq|transgender/)) return "orientation";
   if (has(/\bgender\b|\bsex\b/) && !has(/pronoun/)) return "gender";
   if (has(/\brace\b|ethnic/)) return "race";
   // "How did you hear about us (eg LinkedIn, a friend)?" names a source in its example list: the profile's link is not
@@ -190,6 +191,7 @@ export function foreignWorkCountry(label: string): string | null {
 }
 
 const EEO_KEYS: Partial<Record<FieldClass, string[]>> = {
+  orientation: [],
   gender: ["gender", "sex"],
   race: ["race", "ethnicity"],
   hispanic: ["hispanic", "hispanicLatino", "ethnicity"],
