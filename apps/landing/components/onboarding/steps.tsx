@@ -245,7 +245,7 @@ function QuestionsForm({ profile }: { profile: Profile }) {
     salary: profile.salaryExpectation ? String(profile.salaryExpectation.amount) : "",
     period: profile.salaryExpectation?.period ?? "year",
     // A hidden legacy answer (e.g. "2 weeks") isn't an explicit clear.
-    start: profile.earliestStartDate && profile.earliestStartDate >= today() && /^\d{4}-\d{2}-\d{2}$/.test(profile.earliestStartDate) ? profile.earliestStartDate : null,
+    start: profile.earliestStartDate && /^\d{4}-\d{2}-\d{2}$/.test(profile.earliestStartDate) ? profile.earliestStartDate : null,
     notice: profile.noticePeriodWeeks != null ? String(profile.noticePeriodWeeks) : "",
     years: profile.yearsExperience != null ? String(profile.yearsExperience) : "",
     clearance: profile.securityClearance ?? "None",
