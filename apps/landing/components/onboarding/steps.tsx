@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { buttonClass } from "@/components/Button";
+import { TelegramPairing } from "@/components/TelegramPairing";
 import { Field } from "@/components/auth/fields";
 import { api, type Lane, type Profile, type StepId, type TelegramState, type User } from "@/lib/api";
 import { checkEmail, noriReact } from "@/lib/auth-flow";
@@ -534,9 +535,6 @@ export function DoneStep() {
   const [user, setUser] = useState<User | null>(null);
   const [resent, setResent] = useState<string | null>(null);
   const [telegram, setTelegram] = useState<TelegramState | null>(null);
-  const [tgLink, setTgLink] = useState<{ code: string; link: string; botUsername: string } | null>(null);
-  const [tgBusy, setTgBusy] = useState(false);
-  const [tgErr, setTgErr] = useState<string | null>(null);
   const [jobs, setJobs] = useState<number | "waiting" | "later">("waiting");
   const ready = s.status === "ready" && s.progress === "done";
   // The personal-fact steps skipped on the way here, still unanswered, with their steps to fill in when ready.
@@ -580,22 +578,10 @@ export function DoneStep() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready]);
 
-  async function connectTelegram() {
-    if (tgBusy) return;
-    setTgBusy(true);
-    setTgErr(null);
-    const tz = typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : "UTC";
-    const r = await api.linkTelegram(tz);
-    setTgBusy(false);
-    if (!r.ok) return setTgErr(r.error);
-    setTgLink(r.data);
-  }
-
   const graph = s.nodes ? s.nodes : null;
   const roles = graph?.filter((n) => n.type === "role").length ?? 0;
   const skills = graph?.filter((n) => n.type === "skill").length ?? 0;
   const emailVerified = Boolean(user?.emailVerifiedAt);
-  const botName = telegram?.botUsername ?? tgLink?.botUsername ?? "Nori_Note_bot";
 
   return (
     <StepShell index={STEPS.length} title="You're all set" lead="Nori is finding your first jobs now. They'll be on your dashboard as soon as they're in.">
@@ -636,47 +622,22 @@ export function DoneStep() {
                 {inbox}: employers&rsquo; codes and replies land here, so Nori can finish applications for you.
               </Row>
             )}
-            {telegram?.configured && (
-              <Row done={telegram.linked} title={telegram.linked ? `Telegram connected (@${botName})` : `Connect Telegram (@${botName})`}>
-                {telegram.linked ? (
-                  "Daily shortlists, custom employer questions, and reply alerts go straight to your Telegram."
-                ) : (
-                  <div className="mt-1 flex flex-col gap-2">
-                    <p>Optional: approve matches and answer employer questions in one tap on Telegram.</p>
-                    {tgLink ? (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <a
-                          href={tgLink.link}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className={buttonClass("outline", "min-h-9 px-3 text-small")}
-                        >
-                          Open @{botName} in Telegram
-                        </a>
-                        <span className="font-mono text-[12px] text-ink">
-                          or send <span className="font-semibold">/start {tgLink.code}</span>
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="flex flex-wrap items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void connectTelegram()}
-                          disabled={tgBusy}
-                          className={buttonClass("outline", "min-h-9 px-3 text-small")}
-                        >
-                          {tgBusy ? "Generating link…" : `Connect @${botName}`}
-                        </button>
-                        {tgErr && <span className="text-danger">{tgErr}</span>}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </Row>
-            )}
             <Row done={typeof jobs === "number"} live title={typeof jobs === "number" ? `${jobs} ${jobs === 1 ? "job fits" : "jobs fit"} you already` : "Finding your first jobs…"}>
               {jobs === "later" ? "Nori is still looking. They'll be on your dashboard." : "They'll be on your dashboard as soon as they're in."}
             </Row>
+            {telegram?.configured && (
+              <Row done={telegram.linked} live title={telegram.linked ? "Telegram connected" : "Connect Telegram (optional)"}>
+                {telegram.linked ? (
+                  "Daily shortlists, custom employer questions, and reply alerts go straight to your Telegram."
+                ) : (
+                  <TelegramPairing
+                    botUsername={telegram.botUsername}
+                    buttonStyle={buttonClass("outline", "min-h-9 px-3 text-small")}
+                    onConnected={setTelegram}
+                  />
+                )}
+              </Row>
+            )}
           </ul>
           {skippedSteps.length > 0 && (
             <div className="rounded-row border-[1.5px] border-line bg-surface px-3.5 py-3">
