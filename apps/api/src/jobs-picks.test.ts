@@ -59,6 +59,10 @@ describe("Picks before the first background match", () => {
     expect(await list("group=false")).toHaveLength(3);
     expect((await api.call("POST", `/api/shortlist/${job.id}/dismiss`, { cookie })).status).toBe(200);
     expect(await list()).toMatchObject([{ job: { id: basic.job.id } }]);
+    const [newOpening] = await api.db.insert(jobs).values({
+      ...job, id: undefined, firstSeenAt: new Date(), externalId: "new-opening", dedupeKey: "new-opening",
+    }).returning();
+    expect(await list()).toContainEqual(expect.objectContaining({ job: expect.objectContaining({ id: newOpening!.id }) }));
     await api.db.update(profiles).set({ preferences: { remote: "no" } }).where(eq(profiles.userId, user.id));
     expect(await list()).toMatchObject([{ job: { remote: false } }]);
     await api.db.update(profiles).set({ preferences: {} }).where(eq(profiles.userId, user.id));

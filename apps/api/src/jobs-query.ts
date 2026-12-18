@@ -113,6 +113,7 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     conds.push(sql`NOT EXISTS (
       SELECT 1 FROM ${shortlist} AS dismissed JOIN ${jobs} AS sibling ON sibling.id = dismissed.job_id
       WHERE dismissed.user_id = ${userId} AND dismissed.status = 'dismissed'
+        AND ${jobs.firstSeenAt} <= dismissed.dismissed_at
         AND sibling.company_id = ${jobs.companyId}
         AND btrim(regexp_replace(lower(sibling.title), '[^a-z0-9]+', ' ', 'g'))
           = btrim(regexp_replace(lower(${jobs.title}), '[^a-z0-9]+', ' ', 'g'))
