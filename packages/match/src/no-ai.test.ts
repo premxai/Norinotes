@@ -359,6 +359,14 @@ describe("posting evidence", () => {
     expect(named.skills.filter((s) => s.required).map((s) => s.name)).toEqual(expect.arrayContaining(["Statistics", "Journalism", "Microsoft Power Automate"]));
   });
 
+  it.each(["Python required, SQL preferred", "SQL preferred but Python required", "Requirements: Python and SQL is a plus"])(
+    "retains the mandatory clause in %s", (line) => {
+      const posting = read(line);
+      expect(posting.skills.filter((s) => s.required).map((s) => s.name)).toEqual(["Python"]);
+      expect(posting.preferredSkills).toContain("SQL");
+    },
+  );
+
   it("keeps preferred tenure and duties out of hard requirements, including reversed sections", () => {
     const posting = read("Preferred qualifications:\n10 years of experience with Java.\nRequired: Python.\nResponsibilities: Maintain Kafka pipelines.");
     expect(posting.yearsMin).toBeNull();

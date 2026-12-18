@@ -118,3 +118,15 @@ it("discovers unfamiliar titles by duties without admitting unrelated jobs or st
     reasons: expect.arrayContaining([expect.stringContaining("Shared words in your résumé (Software Engineer): “" + text + "”")]),
   } } }]);
 });
+
+it("rechecks widened remote recommendations against the current hard preference", async () => {
+  const { cookie, user } = await api.signup("widen-remote@example.com");
+  await api.call("PUT", "/api/lanes", { cookie, body: [lane({ locations: ["Austin"], remote: false })] });
+  const { job } = await seedJob(api.db, { company: "Widened Example", remote: true, location: "Remote - US" });
+  await seedShortlist(api.db, user.id, job.id, 0.8, { reasons: ["widened:remote"] });
+  const count = async (path: string) => (await api.call("GET", path, { cookie })).json.length;
+  const paths = ["/api/jobs?q=Widened", "/api/shortlist"];
+  for (const path of paths) expect(await count(path)).toBe(1);
+  await api.db.update(profiles).set({ preferences: { remote: "no" } }).where(eq(profiles.userId, user.id));
+  for (const path of paths) expect(await count(path)).toBe(0);
+});

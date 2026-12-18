@@ -236,6 +236,7 @@ it("separates people management from product ownership and technical leadership"
   expect(checkGates(baseSpec(), profile, { title: "Senior Product Manager" }).ok).toBe(true);
   expect(checkGates(baseSpec(), profile, { title: "Lead Engineer" }).ok).toBe(true);
   const spec = baseSpec({ responsibilities: ["Manage a team of six engineers and conduct performance reviews."] });
+  expect(checkGates(spec, profileOf({ lanes: [lane({ titles: ["Store Manager"] })] }), { title: "Store Manager" }).ok).toBe(true);
   expect(checkGates(spec, profile, { title: "Team Lead" }).ok).toBe(false);
   expect(checkGates(spec, profileOf({ lanes: [lane({ titles: ["Engineering Manager"] })] }), { title: "Engineering Manager" }).ok).toBe(true);
 });

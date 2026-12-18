@@ -39,7 +39,7 @@ export function shortlistRoutes(ctx: Ctx): Hono<AppEnv> {
   async function loadEntries(userId: string, limit: number, status: "new" | "maybe" = "new"): Promise<Entry[]> {
     // Read extra rows: the same role posted in several cities collapses into one entry.
     const saved = await loadRows(userId, limit * 4, status);
-    const eligible = await eligibleRecommendations(db, userId, ctx.now(), saved.map((r) => r.jobId));
+    const eligible = await eligibleRecommendations(db, userId, ctx.now(), saved);
     const rows = saved.filter((r) => eligible.has(r.jobId));
     if (rows.length === 0 && status === "new") await queueFirstRun(userId);
     const groups = new Map<string, Entry>();

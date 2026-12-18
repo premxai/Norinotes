@@ -20,7 +20,7 @@ const MAX_TEXT = 12_000;
 
 /** Managers of a product, project or account are individual contributors, not people managers. */
 const NOT_PEOPLE_MANAGER =
-  /\b(?:product|project|program|programme|account|customer success|customer support|community|social media|content|marketing|brand|partnership|campaign|office|property|store|release|delivery)\s+manager\b/i;
+  /\b(?:product|project|program|programme|account|customer success|customer support|community|social media|content|marketing|brand|partnership|campaign|office|property|release|delivery)\s+manager\b/i;
 
 type Seniority = JobSpec["seniority"];
 
@@ -115,9 +115,14 @@ function postingSections(text: string) {
     else if (DUTIES.test(line)) section = "duties";
     else if (/^(?:nice[- ]to[- ]have|preferred|bonus|optional|desired)/i.test(line)) section = "preferred";
     else if (REQUIRED_HEADING.test(line) || /^required\b/i.test(line)) section = "required";
-    const priority = PREFERRED.test(line) ? "preferred"
-      : /\b(?:must (?:have|know|bring|be proficient)|required|mandatory|essential)\b/i.test(line) ? "required" : section;
-    sections[priority].push(line);
+    // "Python required, SQL preferred" has two priorities, unlike "Python and SQL preferred".
+    const mandatory = /\b(?:must (?:have|know|bring|be proficient)|required|mandatory|essential)\b/i;
+    const mixed = PREFERRED.test(line) && (section === "required" || mandatory.test(line.replace(/not required/gi, "")));
+    const clauses = mixed ? line.split(/\s*(?:,\s*(?:and |but )?|\b(?:and|but|while|whereas)\b)\s*/i) : [line];
+    for (const clause of clauses) {
+      const priority = PREFERRED.test(clause) ? "preferred" : mandatory.test(clause) ? "required" : section;
+      if (clause) sections[priority].push(clause);
+    }
   }
   return sections;
 }

@@ -29,7 +29,7 @@ import { roleFamilyOf, rolePool } from "./roles.js";
 import { DEFAULT_SKILL_MAP, type SkillMap } from "./skills.js";
 import { SPEC_VERSION, type StoredJobSpec } from "./understand.js";
 import {
-  WIDEN_MIN_FIT, WIDEN_TARGET, loadTemporaryLane, widenedReason, wideningPlan, type SimpleLane, type WidenedBy, type WideningStep,
+  WIDEN_MIN_FIT, WIDEN_TARGET, loadTemporaryLane, widenedByOf, widenedReason, wideningPlan, type SimpleLane, type WidenedBy, type WideningStep,
 } from "./widen.js";
 
 /** At most this many pages of `candidates` vector-ranked lane jobs are scored before the shortlist widens. */
@@ -232,17 +232,19 @@ async function loadSpecs(db: Db, jobIds: readonly string[]): Promise<Map<string,
 
 /** Recheck saved recommendations against today's preferences, including rows saved
  * before the last profile change. Read postings only when the stored spec is absent. */
-export async function eligibleRecommendations(db: Db, userId: string, now: Date, ids: string[]): Promise<Set<string>> {
+export async function eligibleRecommendations(db: Db, userId: string, now: Date, saved: { jobId: string; reasons: string[] }[]): Promise<Set<string>> {
+  const reasons = new Map(saved.map((r) => [r.jobId, r.reasons]));
+  const ids = [...reasons.keys()];
   if (!ids.length) return new Set<string>();
   const rows = await db.select({
     id: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name,
   }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
     .where(and(inArray(jobs.id, ids), eq(companies.blocked, false), notActedOnSql(userId)));
-  return eligiblePage(db, await loadMatchProfile(db, userId, now), now, rows);
+  return eligiblePage(db, await loadMatchProfile(db, userId, now), now, rows.map((r) => ({ ...r, reasons: reasons.get(r.id) ?? null })));
 }
 
 /** The caller has already removed blocked companies, applications and dismissals. */
-export async function eligiblePage(db: Db, profile: MatchProfile, now: Date, rows: (JobLike & { id: string; companyName: string; reasons?: string[] | null })[], privateReasons?: Map<string, string[]>): Promise<Set<string>> {
+export async function eligiblePage(db: Db, profile: MatchProfile, now: Date, rows: (JobLike & { id: string; companyName: string; reasons: string[] | null })[], privateReasons?: Map<string, string[]>): Promise<Set<string>> {
   const eligible = new Set<string>();
   const specs = await loadSpecs(db, rows.map((r) => r.id));
   const missing = rows.filter((r) => !specs.has(r.id));
@@ -252,7 +254,10 @@ export async function eligiblePage(db: Db, profile: MatchProfile, now: Date, row
   for (const row of rows) {
     if (profile.skipCompanies && isSkippedCompany(profile.skipCompanies, row.companyName)) continue;
     const spec = specs.get(row.id)?.spec ?? heuristicSpec({ ...row, descriptionText: byJob.get(row.id) ?? "" });
-    if (!checkGates(spec, profile, row, { now }).ok) continue;
+    const widened = widenedByOf(row.reasons);
+    const remoteStep = row.remote && (widened === "remote" || widened === "role_pool");
+    const current = remoteStep ? { ...profile, lanes: profile.lanes.map((l) => ({ ...l, remote: true })) } : profile;
+    if (!checkGates(spec, current, row, { now }).ok) continue;
     eligible.add(row.id);
     if (privateReasons && row.reasons?.some((r) => r.startsWith("Similar duties in your history:"))) {
       const hit = dutyMatcher(profile.points)(spec.responsibilities);
