@@ -13,12 +13,17 @@ describe("profileFromRows", () => {
       contact: { name: "Ada Lovelace", phone: "+1 415 555 0100", linkedin: "https://linkedin.com/in/ada", github: "https://github.com/ada" },
       location: "San Francisco, CA, USA",
       workAuth: { US: { authorized: "yes", needsSponsorship: false } },
-      eeo: { gender: "decline" },
+      eeo: { gender: "decline" }, preferences: { eeoConsent: true },
     });
     expect(p).toMatchObject({
       fullName: "Ada Lovelace", firstName: "Ada", lastName: "Lovelace", email: "login@example.test", phone: "+1 415 555 0100",
-      location: "San Francisco, CA, USA", country: "US", workAuth: { authorizedUS: true, needsSponsorship: false }, eeo: { gender: "decline" },
+      location: "San Francisco, CA, USA", country: "US", workAuth: { authorizedUS: true, needsSponsorship: false }, eeo: {},
     });
+  });
+
+  it("withholds legacy demographic answers without consent", () => {
+    const row = { contact: {}, location: null, workAuth: {}, eeo: { race: "Asian" } };
+    expect(profileFromRows({ email: "qa@example.test" }, row).eeo).toEqual({});
   });
 
   it("falls back to the login email, accepts flat work-auth keys, and leaves unknowns undefined", () => {

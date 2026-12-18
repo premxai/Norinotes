@@ -22,7 +22,6 @@ const NORI = 80;
 const DESK_SEAT = { x: 286, y: 586 };
 /** The top edge of the phone lying on the desk, where its notifications rise from. */
 const PHONE_TOP = { x: 1013, y: 549 };
-const SCREENS = ["/film/20.webp", "/tour/autopilot.webp", "/tour/dashboard-applications.webp"];
 
 type Rect = { x: number; y: number; w: number; h: number };
 type Shot = "hero" | "desk" | "screen" | "phone";
@@ -373,7 +372,6 @@ export function AutopilotFilm() {
     light: { evening: (1 - darkness) * (1 - dawn), night: darkness * (1 - dawn), dawn },
   };
   const latest = useRef(state);
-  latest.current = state;
   useEffect(() => {
     let alive = true;
     let made: typeof laptop.current = null;
@@ -394,7 +392,8 @@ export function AutopilotFilm() {
     };
   }, []);
   useEffect(() => {
-    laptop.current?.update(latest.current);
+    latest.current = state;
+    laptop.current?.update(state);
   });
 
   // Nori: on the notebook, hops onto the closed lid to work through the night, hops back down in the morning.

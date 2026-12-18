@@ -150,7 +150,7 @@ function computeSalaryBenchmarks(rows: readonly JobListItem[]): FeedSalaryBench 
 }
 
 export function Jobs() {
-  const { open, panel } = usePanel();
+  const { openApplication, applications: appsRes } = usePanel();
   const topRef = useRef<HTMLDivElement | null>(null);
 
   // View tabs, filters, pagination
@@ -173,8 +173,11 @@ export function Jobs() {
 
   // Open drawer automatically if ?job=... is in URL
   useEffect(() => {
-    const id = new URLSearchParams(window.location.search).get("job");
-    if (id) setDrawerJobId(id);
+    const frame = requestAnimationFrame(() => {
+      const id = new URLSearchParams(window.location.search).get("job");
+      if (id) setDrawerJobId(id);
+    });
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   // Debounce server search query so Postgres trigram search fires cleanly across the full index
@@ -185,9 +188,12 @@ export function Jobs() {
   }, [search]);
 
   // Reset to page 1 when filters or tabs change
-  useEffect(() => {
+  const filters = JSON.stringify([tab, search, workMode, minFit, atsFilter, sortBy]);
+  const [previousFilters, setPreviousFilters] = useState(filters);
+  if (filters !== previousFilters) {
+    setPreviousFilters(filters);
     setPageNum(1);
-  }, [tab, search, workMode, minFit, atsFilter, sortBy]);
+  }
 
   const queryView = tab === "applied" ? null : tab === "saved" ? "saved" : tab === "all" ? "new" : "best";
   const serverSort = sortBy === "fit" ? "best" : "new";
@@ -202,16 +208,8 @@ export function Jobs() {
     ats: atsFilter === "all" ? undefined : atsFilter,
   } : undefined);
   const summary = usePolling("jobs-summary", api.jobsSummary, 300_000);
-  const appsRes = usePolling("applications", api.applications, (rows) =>
-    rows?.some((r) => MOVING.includes(r.application.status)) ? 4000 : 30_000
-  );
-
-  const refreshApps = appsRes.refresh;
   const feed = tab === "applied" ? appsRes : jobsRes;
   const updating = feed.loading || (tab !== "applied" && search.trim() !== debouncedSearch);
-  useEffect(() => {
-    void refreshApps();
-  }, [panel, refreshApps]);
 
   const appByJob = useMemo(() => {
     const map = new Map<string, Application>();
@@ -291,14 +289,16 @@ export function Jobs() {
   } | null>(null);
   const [preview, setPreview] = useState<JobPreview | null>(null);
 
-  useEffect(() => {
-    if (!drawerJobId) {
-      setDetail(null);
-      setPreview(null);
-      return;
-    }
-    let live = true;
+  const [detailId, setDetailId] = useState(drawerJobId);
+  if (detailId !== drawerJobId) {
+    setDetailId(drawerJobId);
+    setDetail(null);
     setPreview(null);
+  }
+
+  useEffect(() => {
+    if (!drawerJobId) return;
+    let live = true;
     void api.jobDetail(drawerJobId).then((r) => {
       if (live && r.ok) setDetail(r.data);
     });
@@ -324,8 +324,7 @@ export function Jobs() {
     const r = await api.apply(jobId);
     setApplyingId(null);
     if (!r.ok) return setActionMsg(r.error);
-    void appsRes.refresh();
-    open({ kind: "apps", ids: [r.data.id], index: 0 });
+    openApplication(r.data.id);
   }
 
   async function toggleSave(jobId: string, currentlySaved: boolean) {
@@ -355,6 +354,16 @@ export function Jobs() {
     ? (savedOverrides[drawerJobId] ?? detail?.job.saved ?? activeItem?.saved ?? false)
     : false;
 
+  const pages: (number | "ellipsis")[] = [];
+  if (totalPages <= 7) {
+    for (let p = 1; p <= totalPages; p++) pages.push(p);
+  } else {
+    pages.push(1);
+    if (safePage > 3) pages.push("ellipsis");
+    for (let p = Math.max(2, safePage - 1); p <= Math.min(totalPages - 1, safePage + 1); p++) pages.push(p);
+    if (safePage < totalPages - 2) pages.push("ellipsis");
+    pages.push(totalPages);
+  }
   return (
     <main id="main" ref={topRef} className="mx-auto flex w-full max-w-[1360px] flex-col gap-5 px-4 pt-5 pb-24 tablet:px-6 laptop:px-8 laptop:pt-6">
       {/* Header + Primary Mode Switcher (Nori's Picks vs All Jobs) */}
@@ -442,7 +451,7 @@ export function Jobs() {
 
           <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
 
-          {[0, 80, 85, 90].map((v) => (
+          {[0, 60, 80, 85, 90].map((v) => (
             <button
               key={v}
               type="button"
@@ -707,7 +716,7 @@ export function Jobs() {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        open({ kind: "apps", ids: [app.id], index: 0 });
+                        openApplication(app.id);
                       }}
                     >
                       <StatusChip tone={TONE[app.status]} busy={MOVING.includes(app.status)}>
@@ -754,18 +763,7 @@ export function Jobs() {
               Previous
             </button>
 
-            {(() => {
-              const pages: (number | "ellipsis")[] = [];
-              if (totalPages <= 7) {
-                for (let p = 1; p <= totalPages; p++) pages.push(p);
-              } else {
-                pages.push(1);
-                if (safePage > 3) pages.push("ellipsis");
-                for (let p = Math.max(2, safePage - 1); p <= Math.min(totalPages - 1, safePage + 1); p++) pages.push(p);
-                if (safePage < totalPages - 2) pages.push("ellipsis");
-                pages.push(totalPages);
-              }
-              return pages.map((p, idx) =>
+            {pages.map((p, idx) =>
                 p === "ellipsis" ? (
                   <span key={`e-${idx}`} className="px-1 font-mono text-[12px] text-ink-2">
                     …
@@ -783,8 +781,7 @@ export function Jobs() {
                     {p}
                   </button>
                 )
-              );
-            })()}
+              )}
 
             <button
               type="button"
@@ -912,7 +909,7 @@ export function Jobs() {
                 {drawerApp ? (
                   <button
                     type="button"
-                    onClick={() => open({ kind: "apps", ids: [drawerApp.id], index: 0 })}
+                    onClick={() => openApplication(drawerApp.id)}
                     className="cursor-pointer"
                   >
                     <StatusChip tone={TONE[drawerApp.status]} busy={MOVING.includes(drawerApp.status)}>
