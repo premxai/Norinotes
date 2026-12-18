@@ -7,6 +7,8 @@ import {
   GRAPH_KINDS, ObsidianGraphCanvas, titleOfNode, type ObsidianGraphHandle,
 } from "@/components/app/you/ObsidianGraphCanvas";
 
+import { StepFooter } from "./controls";
+
 const noMatches = new Set<string>();
 const action = "font-semibold text-ink underline underline-offset-4 disabled:opacity-60";
 type Contact = Pick<Ingest["profilePatch"], "github" | "linkedin" | "website">;
@@ -84,7 +86,13 @@ function SourceLinks({ contact, refresh }: { contact: Contact; refresh: () => vo
   );
 }
 
-export function ResumeGraph({ contact, reduced }: { contact: Contact; reduced: boolean }) {
+export function ResumeGraph({ contact, reduced, busy, onContinue, onReplace }: {
+  contact: Contact;
+  reduced: boolean;
+  busy: boolean;
+  onContinue: () => void;
+  onReplace: () => void;
+}) {
   const [graph, setGraph] = useState<{ nodes: GraphNode[]; edges: GraphEdge[] } | null>(null);
   const [error, setError] = useState("");
   const [revision, setRevision] = useState(0);
@@ -147,6 +155,10 @@ export function ResumeGraph({ contact, reduced }: { contact: Contact; reduced: b
         </div>
       )}
       <SourceLinks contact={contact} refresh={refresh} />
+      <button type="button" onClick={onReplace} className={`self-start py-1.5 text-[0.9375rem] ${action}`}>
+        Use a different file
+      </button>
+      {selected && !error && <StepFooter onContinue={onContinue} busy={busy} />}
     </>
   );
 }

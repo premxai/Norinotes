@@ -295,6 +295,7 @@ async function resumeGraph(browser) {
   {
     const answers = { "GET /graph": { status: 503, body: { error: "Try later" } } };
     const { context, page, calls } = await open(browser, "/onboarding/resume", { progress: "contact", answers });
+    check(W, "resume: failed graph cannot be skipped", !(await page.getByRole("button", { name: "Continue" }).count()), null);
     delete answers["GET /graph"];
     await clickText(page, "Retry graph");
     await page.locator(CANVAS).waitFor({ timeout: 6000 });
