@@ -232,6 +232,10 @@ it("filters the full index before limiting, even before a first shortlist arrive
   expect(await list("view=new&remote=true&ats=lever")).toEqual([]);
   await seedShortlist(api.db, fresh.user.id, job.id, 0.91);
   expect(await list("view=best&onsite=true")).toMatchObject([{ job: { id: job.id }, match: { score: 0.91 } }]);
+  const recent = "view=best&lanes=false&sort=new&ats=lever";
+  expect(await list(recent)).toMatchObject([{ job: { id: job.id } }]);
+  expect((await api.call("POST", `/api/shortlist/${job.id}/dismiss`, { ...auth, body: {} })).status).toBe(200);
+  expect(await list(recent)).toEqual([]);
 });
 
 describe("jobs the user added by link", () => {

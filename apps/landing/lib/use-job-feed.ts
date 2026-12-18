@@ -20,10 +20,11 @@ export function useJobFeed(view: JobsQuery["view"] | null, limit: number, filter
     () => api.jobs({ view: view!, limit, sort: "best" }),
     (rows) => picks && rows?.length === 0 ? (waiting ? 3000 : 30_000) : NORMAL);
   const preview = picks && !base.data?.length && !base.error;
+  // Best without lane restriction includes unscored jobs but still excludes dismissed picks.
   const recent = usePolling(preview ? "recent-jobs" : null,
-    () => api.jobs({ view: "new", sort: "new", limit: Math.min(limit, 18) }), NORMAL);
+    () => api.jobs({ view: "best", lanes: false, sort: "new", limit: Math.min(limit, 18) }), NORMAL);
   const source = preview ? recent : base;
-  const query = view && filters ? { ...filters, view: preview ? "new" as const : view, limit } : null;
+  const query = view && filters ? { ...filters, view, lanes: picks && !preview, limit } : null;
   const filtered = usePolling(query && JSON.stringify(query), () => api.jobs(query!), NORMAL);
   const result = query ? filtered : source;
   const matching = preview && (base.loading || waiting);
