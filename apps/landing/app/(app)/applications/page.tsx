@@ -4,5 +4,6 @@ import { Applications } from "@/components/app/Applications";
 export const metadata: Metadata = { title: "Applications", robots: { index: false, follow: false } };
 
 export default async function ApplicationsPage({ searchParams }: { searchParams: Promise<{ show?: string }> }) {
-  return <Applications key={(await searchParams).show} />;
+  const { show } = await searchParams;
+  return <Applications key={show} initialShow={show} />;
 }

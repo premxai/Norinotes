@@ -529,14 +529,11 @@ function pathId(): string | null {
   return m ? decodeURIComponent(m[1]!) : null;
 }
 
-export function Applications({ initialId = null }: { initialId?: string | null }) {
+export function Applications({ initialId = null, initialShow }: { initialId?: string | null; initialShow?: string }) {
   const { applications: list } = usePanel();
   const wide = useWide();
-  // The tab is kept in the URL (?show=in-progress), so Back and a shared link keep it. The tabs only render once the
-  // list has loaded, so reading the URL here can't differ from the prerendered page.
   const [tab, setTab] = useState<Tab>(() => {
-    if (typeof window === "undefined") return "all";
-    const show = new URLSearchParams(location.search).get("show") ?? "";
+    const show = initialShow ?? (typeof window === "undefined" ? "" : new URLSearchParams(location.search).get("show") ?? "");
     return TABS.find(([, , u]) => u && u === show)?.[0] ?? OLD_SHOW[show] ?? "all";
   });
   const [query, setQuery] = useState("");
