@@ -217,12 +217,15 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [previewMode, setPreviewMode] = useState(false);
 
   useEffect(() => {
-    setPreviewMode(isDevPreview());
-    try {
-      if (localStorage.getItem(RAIL_KEY) === "icons") setCollapsed(true);
-    } catch {
-      // ignore
-    }
+    const frame = requestAnimationFrame(() => {
+      setPreviewMode(isDevPreview());
+      try {
+        if (localStorage.getItem(RAIL_KEY) === "icons") setCollapsed(true);
+      } catch {
+        // ignore
+      }
+    });
+    return () => cancelAnimationFrame(frame);
   }, []);
 
   // Keyboard shortcut "[" to collapse/expand sidebar (Linear convention)
@@ -246,10 +249,11 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => removeEventListener("keydown", onKey);
   }, []);
 
-  // Close mobile drawer on route change
-  useEffect(() => {
+  const [drawerPath, setDrawerPath] = useState(path);
+  if (drawerPath !== path) {
+    setDrawerPath(path);
     setMobileOpen(false);
-  }, [path]);
+  }
 
   useEffect(() => {
     if (gate === "in") dispatchEvent(new Event("norinote:seats"));

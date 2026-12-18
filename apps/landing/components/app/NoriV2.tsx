@@ -55,7 +55,7 @@ export function NoriV2() {
   }, []);
 
   useEffect(() => {
-    void loadChat();
+    void Promise.resolve().then(loadChat);
   }, [loadChat]);
 
   const settings: NoriSettings = settingsRes.data?.settings ?? {

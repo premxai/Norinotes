@@ -62,14 +62,13 @@ export function CareerGraphPage() {
     }
     setError(null);
     setGraph(g.data);
-    if (!selectedId && g.data.nodes[0]) setSelectedId(g.data.nodes[0].id);
+    setSelectedId((id) => id ?? g.data.nodes[0]?.id ?? null);
     if (s.ok) setSources(s.data.sources);
-  }, [selectedId]);
+  }, []);
 
   useEffect(() => {
-    void loadAll();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    void Promise.resolve().then(loadAll);
+  }, [loadAll]);
 
   const nodes = graph?.nodes ?? [];
   const edges = graph?.edges ?? [];
