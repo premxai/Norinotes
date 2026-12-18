@@ -331,7 +331,7 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
     const slot = own === "custom" && f.slotHint && f.slotHint !== "custom" ? f.slotHint : own;
     slotOf.set(f.key, slot);
     const given = [fieldAnswerKey(f.key), questionSlug(f.label), f.label, f.key].map((k) => explicit[k]).find((v) => v !== undefined && v.trim() !== "");
-    if (given !== undefined) {
+    if (given !== undefined && !EEO_SLOTS.has(slot)) {
       const fitted = f.type === "file" ? given : isChoice(f) && f.options.length ? fitAnswer(toPending(f), given) : given.trim();
       if (fitted) { set(f, slot, { status: "ready", value: fitted, source: "answers" }); continue; }
     }
