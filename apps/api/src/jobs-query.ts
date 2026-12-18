@@ -163,7 +163,8 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     if (page.length < pageSize) break;
   }
 
-  if (!picked.size && !ownList && (picks || p.minScore)) {
+  const coldStart = p.view === "best" && p.lanes && ![...picked.values()].some((row) => row.fit !== null);
+  if (!ownList && (coldStart || (!picked.size && p.minScore))) {
     const matches = await previewMatches(db, userId, now, and(...conds));
     const scores = new Map(matches.filter((m) => m.fit >= (p.minScore ?? 0)).map((m) => [m.jobId, m]));
     if (scores.size) {
@@ -175,7 +176,11 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
         row.reasons = match.reasons;
       }
       if (p.sort === "best") page.sort((a, b) => b.fit! - a.fit!);
+      // A résumé-derived lane may have returned unscored listings. Prefer scored Picks when available.
+      const fallback = [...picked.values()];
+      picked.clear();
       collect(page);
+      if (!picked.size) collect(fallback);
     }
   }
 
