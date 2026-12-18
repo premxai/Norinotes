@@ -1,6 +1,8 @@
 "use client";
 
 import Link from "next/link";
+import type * as JobTitles from "../../../../packages/graph/src/ontology/job-titles";
+import { suggestLocations } from "../../../../packages/shared/src/location";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { buttonClass } from "@/components/Button";
@@ -22,6 +24,11 @@ function useDraft<T extends object>(key: string, init: () => T) {
       return next;
     });
   return [value, update] as const;
+}
+
+function today() {
+  const now = new Date();
+  return new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
 }
 
 const clean = (v: string) => (v.trim() ? v.trim() : null);
@@ -237,7 +244,7 @@ function QuestionsForm({ profile }: { profile: Profile }) {
   const [v, update] = useDraft<Questions>("questions", () => ({
     salary: profile.salaryExpectation ? String(profile.salaryExpectation.amount) : "",
     period: profile.salaryExpectation?.period ?? "year",
-    start: profile.earliestStartDate ?? "",
+    start: profile.earliestStartDate && profile.earliestStartDate >= today() && /^\d{4}-\d{2}-\d{2}$/.test(profile.earliestStartDate) ? profile.earliestStartDate : "",
     notice: profile.noticePeriodWeeks != null ? String(profile.noticePeriodWeeks) : "",
     years: profile.yearsExperience != null ? String(profile.yearsExperience) : "",
     clearance: profile.securityClearance ?? "None",
@@ -248,9 +255,14 @@ function QuestionsForm({ profile }: { profile: Profile }) {
   }));
   const [error, setError] = useState<string | null>(null);
   const { busy, failure, save } = useSave();
+  const [startError, setStartError] = useState<string | null>(null);
   const fold = useRef<HTMLDetailsElement>(null);
 
   function next() {
+    if (v.start && (v.start < today() || !/^\d{4}-\d{2}-\d{2}$/.test(v.start))) {
+      setStartError("Choose today or a future date");
+      return focusFirst(["questions-start"]);
+    }
     if (!v.over18) {
       setError("Choose Yes or No");
       return focusFirst(["questions-18-yes"]);
@@ -263,6 +275,7 @@ function QuestionsForm({ profile }: { profile: Profile }) {
       {
         salaryExpectation: v.salary.trim() && amount > 0 ? { amount, currency: "USD", period: v.period } : null,
         earliestStartDate: clean(v.start),
+        timezoneOffset: new Date().getTimezoneOffset(),
         noticePeriodWeeks: Number.isFinite(weeks) && weeks >= 0 ? Math.min(weeks, 104) : null,
         yearsExperience: Number.isFinite(yrs) && yrs >= 0 ? Math.min(yrs, 60) : null,
         securityClearance: v.clearance,
@@ -296,7 +309,7 @@ function QuestionsForm({ profile }: { profile: Profile }) {
             <Field id="questions-notice" label={<Label optional>Notice (weeks)</Label>} inputMode="numeric" placeholder="2" value={v.notice} onChange={(e) => update({ notice: e.target.value })} />
           </div>
           <div className="col-span-2 tablet:col-span-1">
-            <Field id="questions-start" label={<Label optional>Earliest start</Label>} type="date" value={v.start} onChange={(e) => update({ start: e.target.value })} />
+            <Field id="questions-start" label={<Label optional>Earliest start</Label>} type="date" min={today()} error={startError} value={v.start} onChange={(e) => { setStartError(null); update({ start: e.target.value }); }} />
           </div>
           <div className="col-span-2 tablet:col-span-1">
             <SelectField id="questions-clearance" label="Security clearance" value={v.clearance} onChange={(clearance) => update({ clearance })} options={["None", "Public trust", "Secret", "Top secret"].map((o) => ({ value: o, label: o }))} />
@@ -388,9 +401,11 @@ const SENIORITY_OPTIONS: { value: Seniority; label: string }[] = [
   { value: "manager", label: "Manager+" },
 ];
 
-type Prefs = { titles: string[]; seniority: Seniority | null; locations: string[]; remote: "only" | "ok" | "no"; salaryMin: string; skip: string[] };
+type Prefs = { titles: string[]; seniority: Seniority[]; locations: string[]; remote: "only" | "ok" | "no"; salaryMin: string; skip: string[] };
 
-function PreferencesForm({ profile }: { profile: Profile }) {
+type Catalog = typeof JobTitles;
+
+function PreferencesForm({ profile, catalog }: { profile: Profile; catalog: Catalog }) {
   const s = useOnboarding();
   const p = profile.preferences;
   const seededSalary = p.salaryMin
@@ -400,7 +415,7 @@ function PreferencesForm({ profile }: { profile: Profile }) {
       : "";
   const [v, update] = useDraft<Prefs>("preferences", () => ({
     titles: p.titles ?? [],
-    seniority: profile.seniority ?? null,
+    seniority: profile.targetSeniorities ?? (profile.seniority ? [profile.seniority] : []),
     locations: p.locations ?? (profile.city ? [[profile.city, profile.state].filter(Boolean).join(", ")] : []),
     remote: p.remote ?? "ok",
     salaryMin: seededSalary,
@@ -410,10 +425,15 @@ function PreferencesForm({ profile }: { profile: Profile }) {
   const { busy, failure, save } = useSave();
   // Up to 3 role titles from the resume that aren't picked yet.
   const suggestions = [...new Set((s.nodes ?? []).filter((n) => n.type === "role").map((n) => n.props.title ?? "").filter(Boolean))]
-    .filter((t) => !v.titles.some((x) => x.toLowerCase() === t.toLowerCase()))
+    .filter((t) => catalog.isJobTitle(t) && !v.titles.some((x) => x.toLowerCase() === t.toLowerCase()))
     .slice(0, 3);
 
   function finish() {
+    const invalid = v.titles.find((title) => !catalog.isJobTitle(title));
+    if (invalid) {
+      setError(`Remove “${invalid}” and choose a recognized job title`);
+      return focusFirst(["prefs-titles"]);
+    }
     if (!v.titles.length) {
       setError("Add at least one job title");
       return focusFirst(["prefs-titles"]);
@@ -422,7 +442,7 @@ function PreferencesForm({ profile }: { profile: Profile }) {
     void save(
       "preferences",
       {
-        seniority: v.seniority,
+        targetSeniorities: v.seniority,
         preferences: { titles: v.titles, locations: v.locations, remote: v.remote, ...(min > 0 ? { salaryMin: min } : {}), excludeCompanies: v.skip },
       },
       DONE_PATH,
@@ -437,7 +457,9 @@ function PreferencesForm({ profile }: { profile: Profile }) {
           label="Job titles"
           values={v.titles}
           onChange={(titles) => (update({ titles }), setError(null))}
-          placeholder="Add a title and press Enter"
+          placeholder="Search for a job title"
+          suggest={catalog.suggestTitles}
+          validate={(title) => catalog.isJobTitle(title) ? null : "Choose a recognized job title, like Software Engineer"}
           error={error}
           onFocus={() => void noriReact({ row: "search" })}
           onBlur={() => void noriReact({ event: "idle" })}
@@ -459,9 +481,9 @@ function PreferencesForm({ profile }: { profile: Profile }) {
           name="prefs-seniority"
           options={SENIORITY_OPTIONS}
           value={v.seniority}
-          onChange={(seniority) => update({ seniority })}
+          onChange={(level) => update({ seniority: v.seniority.includes(level) ? v.seniority.filter((x) => x !== level) : [...v.seniority, level] })}
         />
-        <ChipsInput id="prefs-locations" label="Locations" values={v.locations} onChange={(locations) => update({ locations })} placeholder="Add a city or region" />
+        <ChipsInput id="prefs-locations" label="Locations" values={v.locations} onChange={(locations) => update({ locations })} suggest={suggestLocations} placeholder="Add a city or region" />
         <ChoiceGroup
           legend="Remote jobs"
           name="prefs-remote"
@@ -484,18 +506,23 @@ function PreferencesForm({ profile }: { profile: Profile }) {
 
 export function PreferencesStep() {
   const s = useStepGuard(5);
+  const [catalog, setCatalog] = useState<Catalog | null>(null);
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    void import("../../../../packages/graph/src/ontology/job-titles").then(setCatalog, () => setFailed(true));
+  }, []);
   // The role titles for suggestions come from the graph; read it if this visit hasn't.
   const needsGraph = s.status === "ready" && !s.nodes;
   useEffect(() => {
     if (needsGraph) void api.graph().then((r) => r.ok && setNodes(r.data.nodes));
   }, [needsGraph]);
-  if (s.status !== "ready" || !s.profile)
+  if (s.status !== "ready" || !s.profile || !catalog)
     return (
       <StepShell index={5} title="What are you looking for?" lead="Nori builds your first search from this. You can change it any time.">
-        <StepLoading />
+        {failed ? <p role="alert">Could not load job titles. Refresh to try again.</p> : <StepLoading />}
       </StepShell>
     );
-  return <PreferencesForm profile={s.profile} />;
+  return <PreferencesForm profile={s.profile} catalog={catalog} />;
 }
 
 // ---- Done -------------------------------------------------------------------------------------------------------------

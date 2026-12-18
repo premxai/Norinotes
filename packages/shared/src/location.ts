@@ -88,6 +88,7 @@ const REGION_COUNTRIES: Record<string, readonly string[]> = {
 
 /** Cities job feeds name without a country. US cities carry their state. */
 const CITIES: Record<string, { country: string; state?: string }> = {
+  "san ramon": { country: "US", state: "CA" }, "san bruno": { country: "US", state: "CA" },
   "new york": { country: "US", state: "NY" }, "new york city": { country: "US", state: "NY" }, nyc: { country: "US", state: "NY" }, brooklyn: { country: "US", state: "NY" },
   manhattan: { country: "US", state: "NY" }, "san francisco": { country: "US", state: "CA" }, "sf bay area": { country: "US", state: "CA" }, "bay area": { country: "US", state: "CA" },
   "los angeles": { country: "US", state: "CA" }, "san jose": { country: "US", state: "CA" }, "san diego": { country: "US", state: "CA" }, "san mateo": { country: "US", state: "CA" },
@@ -127,6 +128,21 @@ const byLength = (o: Record<string, unknown>) => Object.keys(o).sort((a, b) => b
 const COUNTRY_NAMES = byLength(COUNTRIES).filter((k) => k.length > 2);
 const REGION_NAMES = byLength(REGIONS).filter((k) => k.length > 3);
 const CITY_NAMES = byLength(CITIES);
+
+const aliases = new Map([["nyc", "new york"], ["new york city", "new york"], ["sf", "san francisco"], ["la", "los angeles"]]);
+const cityLabels = Object.entries(CITIES)
+  .filter(([city]) => !aliases.has(city))
+  .map(([city, place]) => {
+    const name = city.replace(/\b[a-z]/g, (letter) => letter.toUpperCase()).replace(/^Sf /, "SF ");
+    return `${name}, ${place.state ?? place.country}`;
+  });
+
+export function suggestLocations(value: string): string[] {
+  const query = value.trim().toLowerCase();
+  if (!query) return [];
+  const prefix = aliases.get(query) ?? query;
+  return cityLabels.filter((label) => label.toLowerCase().startsWith(prefix)).slice(0, 8);
+}
 const STATE_NAMES = byLength(US_STATES);
 
 const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
