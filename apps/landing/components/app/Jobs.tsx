@@ -335,10 +335,11 @@ export function Jobs() {
   }
 
   async function dismissJob(jobId: string, reason?: SkipReason) {
-    setDismissedIds((prev) => new Set(prev).add(jobId));
     setDismissOpen(false);
     setDrawerJobId(null);
-    await api.dismiss(jobId, reason);
+    const result = await api.dismiss(jobId, reason);
+    if (!result.ok) return setActionMsg(result.error);
+    setDismissedIds((prev) => new Set(prev).add(jobId));
   }
 
   function goToPage(p: number) {
@@ -941,13 +942,15 @@ export function Jobs() {
                   {drawerSaved ? "Saved" : "Save"}
                 </button>
 
-                <button
-                  type="button"
-                  onClick={() => setDismissOpen((o) => !o)}
-                  className="h-9 rounded-[7px] border border-line bg-bg px-3 text-[13px] font-medium text-ink-2 hover:bg-tint hover:text-ink"
-                >
-                  Skip
-                </button>
+                {drawerMatch && (
+                  <button
+                    type="button"
+                    onClick={() => setDismissOpen((o) => !o)}
+                    className="h-9 rounded-[7px] border border-line bg-bg px-3 text-[13px] font-medium text-ink-2 hover:bg-tint hover:text-ink"
+                  >
+                    Skip
+                  </button>
+                )}
 
                 {safeHref(drawerJob.applyUrl) && (
                   <a
@@ -962,7 +965,7 @@ export function Jobs() {
                 )}
               </div>
 
-              {dismissOpen && (
+              {drawerMatch && dismissOpen && (
                 <div className="flex flex-wrap items-center gap-1.5 rounded-[8px] border border-line bg-bg p-2.5">
                   <span className="mr-1 text-[12px] text-ink-2">Why skip?</span>
                   {(Object.entries(SKIP_REASON_LABELS) as [SkipReason, string][]).map(([key, label]) => (
