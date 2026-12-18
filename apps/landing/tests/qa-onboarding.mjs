@@ -239,6 +239,7 @@ async function resumeGraph(browser) {
     await page.selectOption(FACTS, "skill_0");
     check(W, "resume: skill shows its connected roles", await page.getByText("Connected to: Product designer, UX designer").isVisible(), null);
     await page.selectOption(FACTS, "r1");
+    check(W, "resume: dated roles include current and past employment ranges", (await page.locator(FACTS).innerText()).includes("2022-01 – Present") && (await page.locator(FACTS).innerText()).includes("2019-06 – 2021-12"), null);
     check(W, "resume: fact shows its source", await page.getByText("From your resume: Product designer (sample)").isVisible(), null);
     await clickText(page, "Connect GitHub");
     await page.locator(FACTS + ' option[value="gh1"]').waitFor({ state: "attached", timeout: 7000 });
