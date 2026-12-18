@@ -360,6 +360,12 @@ describe("posting evidence", () => {
     expect(named.skills.filter((s) => s.required).map((s) => s.name)).toEqual(expect.arrayContaining(["Statistics", "Journalism", "Microsoft Power Automate"]));
   });
 
+  it("keeps need statements and the following requirements out of duties", () => {
+    const posting = read("Requirements:\nYou will need Python.\n• SQL\nYou will build dashboards.");
+    expect(posting.skills.filter((s) => s.required).map((s) => s.name)).toEqual(["Python", "SQL"]);
+    expect(posting.responsibilities.join(" ")).not.toContain("Python");
+  });
+
   it.each(["Python required, SQL preferred", "SQL preferred but Python required", "Requirements: Python and SQL is a plus"])(
     "retains the mandatory clause in %s", (line) => {
       const posting = read(line);
