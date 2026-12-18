@@ -147,6 +147,13 @@ const EEO_CATEGORY: [RegExp, string][] = [
   [/hispanic|latin[oax]/, "hispanic"], [/race|racial|ethnic/, "race"], [/gender|\bsex\b|transgender/, "gender"],
 ];
 
+// A current-status answer cannot attest to someone's disability history (or vice versa).
+export function disabilityOption(answer: string, options: string[]): string | undefined {
+  const wording = (s: string) => s.toLowerCase().replace(/don['’]t/g, "do not").replace(/[^a-z0-9]+/g, " ").trim();
+  const chosen = wording(answer);
+  return options.find((option) => wording(option) === chosen);
+}
+
 /** EEO questions: the user's stored choice, otherwise decline to answer. Never guesses. */
 function eeoAnswer(q: PendingQuestion, label: string, facts: Facts): string | null {
   const cat = EEO_CATEGORY.find(([re]) => re.test(label))?.[1];
@@ -155,6 +162,7 @@ function eeoAnswer(q: PendingQuestion, label: string, facts: Facts): string | nu
   if (/^(decline|prefer not|n\/a)/i.test(chosen)) return decline();
   if (q.options.length === 0) return chosen;
   const open = q.options.filter((o) => !isDecline(o));
+  if (cat === "disability") return disabilityOption(chosen, open) ?? decline();
   if (isYes(chosen) || isNo(chosen)) return yesNo({ ...q, options: open }, isYes(chosen)) ?? decline();
   return matchOption(chosen, open) ?? decline();
 }

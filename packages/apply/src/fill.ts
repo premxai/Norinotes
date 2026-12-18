@@ -11,7 +11,7 @@
  * Nothing here guesses: a required field with no value is a pending question. No fixed sleeps: every wait is for a
  * condition (a listbox, a chip, a suggestion) with a short cap.
  */
-import { classifySlot, EEO_SLOTS } from "@norinote/answers";
+import { classifySlot, disabilityOption, EEO_SLOTS } from "@norinote/answers";
 import path from "node:path";
 import type { Locator, Page } from "playwright";
 import { runScript, BATCH_SET_SCRIPT, VALIDATION_SCRIPT, FIELD_BLOCK_TEXT_SCRIPT, SELECT_OPTIONS_SCRIPT, CHOICE_LABELS_SCRIPT } from "./dom.js";
@@ -59,6 +59,10 @@ export function pickOption(texts: string[], value: string): number {
   const t = texts.map((x) => norm(clean(x)));
   const exact = t.findIndex((x) => x === v);
   if (exact >= 0) return exact;
+  if (/\bdisability\b/i.test(value)) {
+    const option = disabilityOption(value, t);
+    return option ? t.indexOf(option) : -1;
+  }
   const p = polarity(value);
   if (p && v.split(" ").length <= 3) {
     const hits = t.map((x, j) => ({ x, j })).filter(({ x }) => polarity(x) === p);
