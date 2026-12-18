@@ -30,14 +30,17 @@ export function factsFrom(profile: ProfileRowLike | undefined, userEmail = ""): 
   if (!last && full.includes(" ")) last = full.split(/\s+/).slice(1).join(" ");
   const location = str(profile?.location) || pick("location");
   const segs = location.split(",").map((s) => s.trim()).filter(Boolean);
-  const lastSegCountry = segs.length > 0 && countryCode(segs.at(-1)) ? segs.at(-1)! : "";
+  const tail = segs.at(-1) ?? "";
+  const state = pick("state", "province");
+  const isState = state && state.toLowerCase() === tail.toLowerCase();
+  const lastSegCountry = !isState && countryCode(tail) ? tail : "";
   const address1 = pick("address1", "addressLine1", "address_line_1", "address", "street");
   const address2raw = pick("address2", "addressLine2", "address_line_2", "apt", "apartment", "unit");
   return {
     firstName: first, lastName: last, fullName: full,
     email: pick("email") || userEmail, phone: pick("phone", "mobile"),
     linkedin: pick("linkedin"), github: pick("github"), website: pick("website", "portfolio"),
-    location, city: pick("city") || (segs.length > 1 ? (segs[0] ?? "") : ""), state: pick("state", "province") || (segs.length > 2 ? (segs[1] ?? "") : ""),
+    location, city: pick("city") || (segs.length > 1 ? (segs[0] ?? "") : ""), state: state || (segs.length > 2 ? (segs[1] ?? "") : ""),
     country: pick("country") || lastSegCountry, zip: pick("zip", "postalCode", "postal_code"),
     address1,
     // Address line 2 is its own value. Never a copy of line 1.

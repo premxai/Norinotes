@@ -142,7 +142,11 @@ export async function prepareForm(db: Db, applicationId: string, deps: PrepareFo
 
   // Answers keyed field:<key>; the person's own answers already on the application always win.
   const fresh: Record<string, string> = {};
-  for (const [k, v] of Object.entries(plan.answers)) if (row.answers[k] === undefined) fresh[k] = v;
+  // Do not copy voluntary profile disclosures onto an application that may be sent much later.
+  for (const entry of plan.entries) {
+    const key = fieldAnswerKey(entry.key);
+    if (entry.source !== "eeo" && row.answers[key] === undefined && plan.answers[key] !== undefined) fresh[key] = plan.answers[key];
+  }
   if (Object.keys(fresh).length) await saveAnswers(db, applicationId, fresh);
 
   const fields: RecipeField[] = schema.fields.map((f) => ({
