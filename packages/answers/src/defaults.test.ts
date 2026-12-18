@@ -18,6 +18,11 @@ const ctx = { jobCountry: "US" };
 const ans = (text: string, type: Parameters<typeof q>[2] = "text", options: string[] = []) => defaultAnswer(q("1", text, type, options), facts, ctx);
 
 describe("profile defaults", () => {
+  it("does not infer past disability from current status", () => {
+    const question = q("d", "Disability status", "select", ["Yes", "No, I do not have a disability and have never had one", "Prefer not to say"]);
+    expect(defaultAnswer(question, { ...facts, eeo: { disability: "No, I don't have a disability" } }, ctx)).toBe("Prefer not to say");
+  });
+
   it("answers work authorisation and sponsorship from the profile, with the right polarity", () => {
     expect(ans("Are you legally authorized to work in the United States?", "boolean")).toBe("Yes");
     expect(ans("Will you now or in the future require visa sponsorship?", "select", ["Yes", "No"])).toBe("No");
