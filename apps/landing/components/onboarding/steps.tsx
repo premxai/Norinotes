@@ -335,8 +335,9 @@ export function DoneStep() {
     const poll = async () => {
       const r = await api.jobs({ view: "best", limit: 100 });
       if (!live) return;
-      if (r.ok && r.data.length) {
-        setJobs(r.data.length);
+      const matches = r.ok ? r.data.filter((item) => item.match).length : 0;
+      if (matches) {
+        setJobs(matches);
         void noriReact({ row: "celebrate" });
         return;
       }

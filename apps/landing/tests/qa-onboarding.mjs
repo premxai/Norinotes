@@ -157,7 +157,7 @@ async function telegram(browser) {
   for (const width of [390, 1440]) {
     const where = `Telegram pairing at ${width}px`;
     const path = "/onboarding/done";
-    const { context, page, state, calls } = await open(browser, path, { progress: "done", shortlist: [{ id: "s1" }] }, { viewport: { width, height: 900 } });
+    const { context, page, state, calls } = await open(browser, path, { progress: "done", shortlist: [{ match: { score: 0.8 } }] }, { viewport: { width, height: 900 } });
     try {
       await page.getByText("1 job fits you already").waitFor();
       const rows = await page.locator("main li").allTextContents();
@@ -450,7 +450,7 @@ async function flows(browser) {
   }
   // Done: the lane, the inbox (only when configured) and the first shortlist arriving.
   for (const inbox of [false, true]) {
-    const { context, page } = await open(browser, "/onboarding/done", { progress: "done", inbox, shortlist: [{ id: "s1" }, { id: "s2" }] });
+    const { context, page } = await open(browser, "/onboarding/done", { progress: "done", inbox, shortlist: [{ match: { score: 0.8 } }, { match: { score: 0.7 } }, { match: null }] });
     await page.locator("text=2 jobs fit you already").waitFor({ timeout: 8000 }).catch(() => {});
     const text = await page.locator("main").innerText();
     check(W, `done: the lane${inbox ? ", the inbox" : ""} and the first jobs`, text.includes("Product designer, UX designer · New York, NY or remote") && text.includes("2 jobs fit you already") && text.includes("alex.r@inbox") === inbox, text.slice(0, 300));
