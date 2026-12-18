@@ -186,7 +186,7 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
   }
 
   const coldStart = p.view === "best" && p.lanes && ![...picked.values()].some((row) => row.fit !== null);
-  const explicitFit = picks && !p.discover && p.minScore !== undefined;
+  const explicitFit = picks && p.minScore !== undefined;
   if (!ownList && (coldStart || explicitFit || (!picked.size && p.minScore))) {
     // Omitted means the configured recommendation rule. Explicit zero means Any fit.
     const page = await previewPage(p.minScore === undefined ? "recommended" : "lanes");

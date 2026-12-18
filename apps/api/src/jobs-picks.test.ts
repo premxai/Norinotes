@@ -164,6 +164,9 @@ it("keeps underfilled Picks ordered and runs discovery only on request, without 
     expect(spy.mock.calls.map((call) => call[5])).toEqual(["discover"]);
     expect(await read("&view=discover&minScore=0.9")).toEqual([]);
     expect(await read()).toEqual(picks);
+    const fresh = await seedJob(api.db, { company: "OptIn Fresh", description: "Requirements: Python." });
+    expect(await read("&minScore=0.01")).toContainEqual(expect.objectContaining({ job: expect.objectContaining({ id: fresh.job.id }) }));
+    expect(await read("&view=discover&minScore=0.01")).not.toContainEqual(expect.objectContaining({ job: expect.objectContaining({ id: fresh.job.id }) }));
     const weak = await seedJob(api.db, { company: "OptIn Weak", description: "Requirements: Rust." });
     expect(await read()).toEqual(picks);
     expect(await read("&minScore=0")).toContainEqual(expect.objectContaining({ job: expect.objectContaining({ id: weak.job.id }) }));
