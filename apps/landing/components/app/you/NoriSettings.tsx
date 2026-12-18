@@ -111,6 +111,8 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
     start: profile.earliestStartDate ?? "", notice: profile.noticePeriodWeeks != null ? String(profile.noticePeriodWeeks) : "",
     clearance: profile.securityClearance ?? "None", over18: yesNo(profile.over18),
   });
+  const yearsError = s.years.trim() && (!/^\d+$/.test(s.years.trim()) || Number(s.years) > 60)
+    ? "Enter a whole number from 0 to 60." : null;
   const [consent, setConsent] = useState(profile.eeoConsent === true);
   const [answers, setAnswers] = useState(profile.eeoConsent ? profile.eeo : {});
 
@@ -225,6 +227,7 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
         busy={busy === "std"}
         said={said.std ?? null}
         onSave={() => {
+          if (yearsError) return;
           const amount = Number(s.salary.replace(/[^\d.]/g, ""));
           const weeks = Number.parseInt(s.notice, 10);
           void save("std", {
@@ -240,7 +243,7 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
       >
         <div className="grid grid-cols-2 gap-x-3 gap-y-4 tablet:gap-x-4">
           <div className="col-span-2 tablet:col-span-1">
-            <Field id="form-years" label={<Label optional>Years of experience</Label>} inputMode="numeric" value={s.years} onChange={(e) => (setS((x) => ({ ...x, years: e.target.value.replace(/[^0-9]/g, "") })), edited("std"))} />
+            <Field id="form-years" label={<Label optional>Years of experience</Label>} inputMode="numeric" value={s.years} error={yearsError} onChange={(e) => (setS((x) => ({ ...x, years: e.target.value })), edited("std"))} />
           </div>
           <div className="col-span-2 tablet:col-span-1">
             <Field id="form-heard" label={<Label optional>Referral source</Label>} placeholder="Job board" maxLength={200} value={s.heard} onChange={(e) => (setS((x) => ({ ...x, heard: e.target.value })), edited("std"))} />

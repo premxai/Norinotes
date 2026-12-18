@@ -214,6 +214,9 @@ async function consentFlow(browser) {
     const { context, page, calls } = await open(browser, "/settings/profile", { progress: "done" });
     const standard = page.locator("details").filter({ hasText: "Standard questions" });
     await standard.locator("summary").click();
+    await page.fill("#form-years", "4.5");
+    await standard.getByRole("button", { name: "Save" }).click();
+    check(W, "decimal experience rejected without saving", await standard.getByText("Enter a whole number from 0 to 60.").isVisible() && !lastBody(calls, "PUT /profile"), null);
     await page.fill("#form-years", "0");
     await page.fill("#form-heard", "Job board");
     await standard.getByRole("button", { name: "Save" }).click();
