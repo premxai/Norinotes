@@ -375,6 +375,7 @@ async function flows(browser) {
     await page.keyboard.press("Backspace");
     const chips = await page.locator("main ul li").allTextContents();
     check(W, "preferences: Enter adds a chip, Backspace removes the last", chips.some((c) => c.includes("Product designer")) && !chips.some((c) => /AI Engineer|JGEYX/.test(c)), chips);
+    await page.locator("summary", { hasText: "Seniority" }).click();
     await page.check('[name="prefs-seniority"][value="mid"]');
     await page.check('[name="prefs-seniority"][value="senior"]');
     await page.fill("#prefs-locations", "san");

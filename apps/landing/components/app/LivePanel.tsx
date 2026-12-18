@@ -31,8 +31,6 @@ export const STATUS_LABEL: Record<AppStatus, string> = {
 };
 /** Ready, but part of a batch the worker sends by itself: it isn't waiting for the person. */
 export const sendsByItself = (a: Application) => a.status === "prepared" && a.sendsOnItsOwn === true;
-/** Waiting on the person: questions to answer, or an application that needs their OK to go out. */
-export const waitsOnYou = (a: Application) => a.status === "needs_user" || a.status === "ready_to_finish" || (a.status === "prepared" && !sendsByItself(a));
 /** The status chip's words; a cancelled application isn't a failure. */
 export const statusLabel = (a: Application) => (isCancelled(a) ? "Cancelled" : sendsByItself(a) ? "Sending soon" : STATUS_LABEL[a.status]);
 const MOVING: AppStatus[] = ["queued", "preparing", "applying", "awaiting_code"];
@@ -523,7 +521,7 @@ function JobView({ jobId, reasons, onApply }: { jobId: string; reasons: string[]
 }
 
 export function LivePanel() {
-  const { panel, close, open } = usePanel();
+  const { panel, close, open, openApplication } = usePanel();
   const title = useRef<HTMLHeadingElement>(null);
   const sheet = useRef<HTMLDivElement>(null);
   const [apps, setApps] = useState<{ id: string; title: string; meta: string }[]>([]);
@@ -572,7 +570,7 @@ export function LivePanel() {
     if (panel?.kind !== "job") return;
     const r = await api.apply(panel.entry.jobId);
     if (!r.ok) return setFailure(r.error);
-    open({ kind: "apps", ids: [r.data.id], index: 0 });
+    openApplication(r.data.id);
   }
 
   return (

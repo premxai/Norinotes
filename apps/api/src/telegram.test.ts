@@ -344,3 +344,33 @@ describe("pending questions", () => {
   });
 });
 
+it("pairs two personal QR payloads independently and delivers only each chat's own shortlist", async () => {
+  const accounts = [
+    { chat: 7101, title: "Product Designer" },
+    { chat: 7102, title: "Platform Engineer" },
+  ];
+  const codes = [];
+  for (const { chat, title } of accounts) {
+    const { cookie, user } = await api.signup(`qr-${chat}@example.com`);
+    const link = await api.call("POST", "/api/channels/telegram/link", { cookie, body: {} });
+    const code = new URL(link.json.link).searchParams.get("start");
+    expect(code).toBeTruthy();
+    codes.push(code);
+    await api.call("PUT", "/api/channels/telegram", { cookie, body: { dailyTime: "00:00", quietHours: { enabled: false }, events: { summary: false } } });
+    const { job } = await seedJob(api.db, { title });
+    await seedShortlist(api.db, user.id, job.id, 0.9);
+  }
+  expect(codes[0]).not.toBe(codes[1]);
+  for (const [i, { chat }] of accounts.entries()) {
+    const start = textUpdate(chat, `/start ${codes[i]}`);
+    await hook({ ...start, message: { ...start.message, chat: { id: -chat, type: "group" } } });
+    await hook(textUpdate(chat, `/start ${codes[i]}`));
+    expect(fake.lastSent()!.text).toContain("Connected");
+  }
+  fake.clear();
+  await runTelegramTick(notifier());
+  for (const { chat, title } of accounts) {
+    const recipients = fake.sent().filter((m) => m.text.includes(title)).map((m) => Number(m.chat_id));
+    expect(recipients).toEqual([chat]);
+  }
+});

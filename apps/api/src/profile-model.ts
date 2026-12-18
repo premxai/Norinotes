@@ -1,3 +1,4 @@
+import { HttpError } from "./http.js";
 import { z } from "zod";
 import { ATTESTATIONS, type Attestation } from "@norinote/answers";
 import type { profiles } from "@norinote/db";
@@ -11,6 +12,7 @@ import { parseProfileContact, parseProfilePreferences, parseSalaryExpectation, n
  */
 
 export const ONBOARDING_STEPS = ["resume", "contact", "authorization", "screening", "attestations", "preferences"] as const;
+export const DEFERRED_STEPS = ["authorization", "screening", "attestations"] as const;
 /** The steps a person may skip ("fill in later"): everything after the essentials (resume, contact). */
 export const SKIPPABLE_STEPS = ONBOARDING_STEPS.slice(2) as OnboardingStepId[];
 export type OnboardingStepId = (typeof ONBOARDING_STEPS)[number];
@@ -21,7 +23,7 @@ type Rec = Record<string, unknown>;
 const rec = (v: unknown): Rec => (v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : {});
 
 /** Keys of `preferences` that are not user-facing preferences. */
-const EXTRA_KEYS = ["onboarding", "inbox", "telegram", "pronouns", "remotePreference", "noticePeriodWeeks", "securityClearance", "over18", "willingToRelocate", "heardAbout", "attestations", "yearsExperience", "seniority"] as const;
+const EXTRA_KEYS = ["onboarding", "eeoConsent", "inbox", "telegram", "pronouns", "remotePreference", "noticePeriodWeeks", "securityClearance", "over18", "willingToRelocate", "heardAbout", "attestations", "yearsExperience", "seniority"] as const;
 
 // ---- input ------------------------------------------------------------------------------------------------------------
 
@@ -31,7 +33,15 @@ const list = z.array(z.string().trim().min(1).max(200)).max(100);
 const Seniority = z.enum(["intern", "entry", "mid", "senior", "staff", "manager"]);
 const TargetSeniorities = z.array(Seniority).max(Seniority.options.length).transform((levels) => [...new Set(levels)]);
 
+export function validateStartDate(value: string | null | undefined, offset = 0, now: Date) {
+  if (!value || !/^\d{4}-/.test(value)) return; // Legacy answers can be relative, e.g. "2 weeks".
+  const today = new Date(now.getTime() - offset * 60_000).toISOString().slice(0, 10);
+  if (!z.iso.date().safeParse(value).success || value < today)
+    throw new HttpError(400, "Choose today or a future date");
+}
+
 export const ProfilePatch = z.object({
+  timezoneOffset: z.number().int().min(-840).max(720).optional(),
   fullName: text(200), email: text(320), phone: text(50), location: text(200), city: text(100), state: text(100), country: text(100),
   linkedin: text(300), github: text(300), website: text(300), pronouns: text(50),
   workAuth: z.object({
@@ -50,6 +60,7 @@ export const ProfilePatch = z.object({
   earliestStartDate: text(100),
   noticePeriodWeeks: z.number().int().min(0).max(104).nullable().optional(),
   yearsExperience: z.number().int().min(0).max(60).nullable().optional(),
+  eeoConsent: z.boolean().optional(),
   seniority: Seniority.nullable().optional(),
   targetSeniorities: TargetSeniorities.optional(),
   eeo: z.object({ gender: z.string().max(100), race: z.string().max(100), veteran: z.string().max(100), disability: z.string().max(100) }).partial().optional(),
@@ -70,7 +81,7 @@ export const STEP_KEYS: Record<OnboardingStepId, (keyof ProfilePatch)[]> = {
   resume: [],
   contact: ["fullName", "email", "phone", "location", "city", "state", "country", "linkedin", "github", "website", "pronouns"],
   authorization: ["workAuth", "willingToRelocate", "remotePreference"],
-  screening: ["heardAbout", "salaryExpectation", "earliestStartDate", "noticePeriodWeeks", "yearsExperience", "eeo", "securityClearance", "over18"],
+  screening: ["heardAbout", "salaryExpectation", "earliestStartDate", "noticePeriodWeeks", "yearsExperience", "securityClearance", "over18"],
   attestations: ["attestations"],
   preferences: ["preferences", "autoApplyDailyCap", "seniority", "targetSeniorities", "yearsExperience"],
 };
@@ -130,9 +141,9 @@ export function toProfile(row: ProfileRow, accountEmail: string) {
     earliestStartDate: row.startDate,
     noticePeriodWeeks: typeof prefs.noticePeriodWeeks === "number" ? prefs.noticePeriodWeeks : null,
     yearsExperience: typeof prefs.yearsExperience === "number" ? prefs.yearsExperience : null,
+    eeo: {},
     seniority: targetSeniorities[0] ?? null,
     targetSeniorities,
-    eeo: rec(row.eeo),
     securityClearance: typeof prefs.securityClearance === "string" ? prefs.securityClearance : null,
     over18: typeof prefs.over18 === "boolean" ? prefs.over18 : null,
     attestations: Object.fromEntries(ATTESTATIONS.map((k) => [k, typeof rec(prefs.attestations)[k] === "boolean" ? rec(prefs.attestations)[k] as boolean : null])) as Record<Attestation, boolean | null>,
@@ -218,7 +229,6 @@ export function buildUpdate(current: ProfileRow, patch: ProfilePatch): ProfileUp
     out.salaryExpectation = patch.salaryExpectation === null ? {} : parseSalaryExpectation(patch.salaryExpectation);
   }
   if (patch.earliestStartDate !== undefined) out.startDate = patch.earliestStartDate?.trim() || null;
-  if (patch.eeo) out.eeo = { ...(rec(current.eeo) as Record<string, string>), ...patch.eeo };
   if (patch.autoApplyDailyCap !== undefined) out.dailyCap = patch.autoApplyDailyCap;
   if (prefsTouched) out.preferences = prefs;
   return out;
@@ -265,7 +275,7 @@ export function onboardingStepAnswered(row: Pick<ProfileRow, "workAuth" | "prefe
     }
     case "screening":
       return Object.keys(rec(row.salaryExpectation)).length > 0 || (typeof row.startDate === "string" && row.startDate.trim() !== "")
-        || Object.keys(rec(row.eeo)).length > 0 || prefs.over18 === true || prefs.over18 === false
+        || prefs.over18 === false
         || (typeof prefs.heardAbout === "string" && prefs.heardAbout.trim() !== "")
         || typeof prefs.noticePeriodWeeks === "number" || typeof prefs.securityClearance === "string";
     case "attestations":
