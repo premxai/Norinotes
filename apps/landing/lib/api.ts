@@ -672,6 +672,7 @@ export const api = {
   /** Save (bookmark) a job for the Saved tab, or take it off. */
   saveJob: (id: string, on: boolean) => call<{ saved: boolean }>(`/jobs/${encodeURIComponent(id)}/save`, on ? { json: {} } : { method: "DELETE" }),
   applications: () => call<ApplicationRow[]>("/applications"),
+  applicationActivity: () => call<Pick<Application, "status" | "sendsOnItsOwn" | "receipt">[]>("/applications?view=activity"),
   application: (id: string) => call<ApplicationDetail>(`/applications/${encodeURIComponent(id)}`),
   apply: (jobId: string) => call<Application>("/applications", { json: { jobId } }),
   approve: (id: string, answers?: Record<string, string>) => call<{ ok: true; status: AppStatus }>(`/applications/${encodeURIComponent(id)}/approve`, { json: answers ? { answers } : {} }),
@@ -683,6 +684,7 @@ export const api = {
    * the caller shows the blob through an object URL.
    */
   liveFrame: async (id: string): Promise<Blob | null> => {
+    if (isDevPreview()) return null;
     try {
       const res = await fetch(`${API_URL}/api/applications/${encodeURIComponent(id)}/live`, { credentials: "include", cache: "no-store" });
       if (!res.ok || !(res.headers.get("content-type") ?? "").startsWith("image/")) return null;

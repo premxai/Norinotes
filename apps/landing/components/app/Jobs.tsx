@@ -149,7 +149,7 @@ function computeSalaryBenchmarks(rows: readonly JobListItem[]): FeedSalaryBench 
 }
 
 export function Jobs() {
-  const { open, panel } = usePanel();
+  const { openApplication, applications: appsRes } = usePanel();
   const topRef = useRef<HTMLDivElement | null>(null);
 
   // View tabs, filters, pagination
@@ -206,14 +206,6 @@ export function Jobs() {
       }),
     120_000
   );
-  const appsRes = usePolling("applications", api.applications, (rows) =>
-    rows?.some((r) => MOVING.includes(r.application.status)) ? 4000 : 30_000
-  );
-
-  const refreshApps = appsRes.refresh;
-  useEffect(() => {
-    void refreshApps();
-  }, [panel, refreshApps]);
 
   const appByJob = useMemo(() => {
     const map = new Map<string, Application>();
@@ -326,8 +318,7 @@ export function Jobs() {
     const r = await api.apply(jobId);
     setApplyingId(null);
     if (!r.ok) return setActionMsg(r.error);
-    void appsRes.refresh();
-    open({ kind: "apps", ids: [r.data.id], index: 0 });
+    openApplication(r.data.id);
   }
 
   async function toggleSave(jobId: string, currentlySaved: boolean) {
@@ -693,7 +684,7 @@ export function Jobs() {
                       type="button"
                       onClick={(e) => {
                         e.stopPropagation();
-                        open({ kind: "apps", ids: [app.id], index: 0 });
+                        openApplication(app.id);
                       }}
                     >
                       <StatusChip tone={TONE[app.status]} busy={MOVING.includes(app.status)}>
@@ -898,7 +889,7 @@ export function Jobs() {
                 {drawerApp ? (
                   <button
                     type="button"
-                    onClick={() => open({ kind: "apps", ids: [drawerApp.id], index: 0 })}
+                    onClick={() => openApplication(drawerApp.id)}
                     className="cursor-pointer"
                   >
                     <StatusChip tone={TONE[drawerApp.status]} busy={MOVING.includes(drawerApp.status)}>
