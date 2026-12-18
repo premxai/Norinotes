@@ -151,10 +151,22 @@ export function openAndFreshSql(now: Date) {
  * out of the queue (`maybe -> new`). */
 function notActedOnSql(userId: SqlUser, unscoredOnly = false) {
   return and(
+    notDismissedRoleSql(userId),
     sql`NOT EXISTS (SELECT 1 FROM ${shortlist} WHERE ${shortlist.userId} = ${userId} AND ${shortlist.jobId} = ${jobs.id}
       ${unscoredOnly ? sql`` : sql`AND ${shortlist.status} <> 'new' AND ${shortlist.status} <> 'maybe'`})`,
     sql`NOT EXISTS (SELECT 1 FROM ${applications} WHERE ${applications.userId} = ${userId} AND ${applications.jobId} = ${jobs.id})`,
   );
+}
+/** A skip also covers other locations of the same role already posted at dismissal time. */
+export function notDismissedRoleSql(userId: SqlUser) {
+  return sql`NOT EXISTS (
+  SELECT 1 FROM ${shortlist} AS dismissed JOIN ${jobs} AS sibling ON sibling.id = dismissed.job_id
+  WHERE dismissed.user_id = ${userId} AND dismissed.status = 'dismissed'
+    AND ${jobs.firstSeenAt} <= dismissed.dismissed_at
+    AND sibling.company_id = ${jobs.companyId}
+    AND btrim(regexp_replace(lower(sibling.title), '[^a-z0-9]+', ' ', 'g'))
+      = btrim(regexp_replace(lower(${jobs.title}), '[^a-z0-9]+', ' ', 'g'))
+)`;
 }
 type SqlUser = string | typeof lanes.userId;
 
@@ -345,7 +357,7 @@ export async function previewMatches(db: Db, userId: string, now: Date, filter?:
   const recent = await db.select({
     jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, recency: recencySql(),
   }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
-    .where(and(openAndFreshSql(now), filter, notActedOnSql(userId, true)))
+    .where(and(openAndFreshSql(now), inlineLanesFitSql(profile.lanes), filter, notActedOnSql(userId, true)))
     .orderBy(desc(sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`), jobs.id).limit(2400);
   const eligible = recent.filter((r) => matchingLanes(profile.lanes, r).length &&
     !(profile.skipCompanies && isSkippedCompany(profile.skipCompanies, r.companyName))).slice(0, 100);
