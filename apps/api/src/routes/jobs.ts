@@ -30,6 +30,8 @@ const Query = z.object({
   status: z.enum(["open", "all"]).default("open"),
   location: z.string().trim().max(100).optional(),
   remote: flag(false),
+  onsite: flag(false),
+  ats: z.enum(["greenhouse", "ashby", "lever"]).optional(),
 });
 
 const SUMMARY_TTL_MS = 5 * 60_000;
@@ -51,7 +53,7 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
       lanes: q.lanes === undefined ? q.view === "best" : q.lanes === "true" || q.lanes === "1",
       maxAgeHours: q.maxAgeHours, clearance: q.clearance, limit: q.limit, q: q.q || undefined, minScore: q.minScore, status: q.status,
       group: q.view === "saved" || q.view === "applied" ? false : q.group, location: q.location || undefined, remote: q.remote,
-      engineAts: ctx.config.engineAts,
+      engineAts: ctx.config.engineAts, ats: q.ats, onsite: q.onsite,
     };
     return c.json(await listJobs(db, c.get("user").id, params, ctx.now(), logo));
   });

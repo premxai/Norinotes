@@ -28,6 +28,8 @@ export type JobListParams = {
   location?: string;
   /** Remote jobs only. */
   remote?: boolean;
+  onsite?: boolean;
+  ats?: "greenhouse" | "ashby" | "lever";
   /** The engine scope: only these systems' jobs with a form Nori can fill. Saved and Applied keep everything. */
   engineAts?: readonly string[] | null;
 };
@@ -95,6 +97,8 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
   if (!ownList) conds.push(engineJobSql(p.engineAts));
   if (p.location) conds.push(sql`${jobs.location} ilike ${likePattern(p.location)}`);
   if (p.remote) conds.push(eq(jobs.remote, true));
+  if (p.onsite) conds.push(eq(jobs.remote, false));
+  if (p.ats) conds.push(eq(jobs.atsType, p.ats));
   if (p.view === "best" && p.lanes && (await hasEnabledLanes(db, userId))) {
     // With roles, Best match is the person's own matches (the shortlist, scored against those roles), plus jobs they
     // added by link. Re-checking every fresh job against the roles here took seconds and starved the connection pool.
@@ -107,11 +111,8 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     if (fits) conds.push(p.view === "best" ? or(fits, and(isNotNull(shortlist.id), eq(shortlist.status, "new")), saved) : or(fits, saved));
   }
   if (p.q) {
-    // Title (trigram index) or one of the companies whose name matches (looked up first: the companies table is small).
-    const named = await db.select({ id: companies.id }).from(companies).where(sql`${companies.name} ilike ${likePattern(p.q)}`).limit(500);
-    conds.push(named.length
-      ? or(sql`${jobs.title} ilike ${likePattern(p.q)}`, inArray(jobs.companyId, named.map((c) => c.id)))
-      : sql`${jobs.title} ilike ${likePattern(p.q)}`);
+    const pattern = likePattern(p.q);
+    conds.push(or(sql`${jobs.title} ilike ${pattern}`, sql`${companies.name} ilike ${pattern}`, sql`${jobs.location} ilike ${pattern}`));
   }
   if (p.minScore !== undefined) conds.push(sql`${shortlist.fit} >= ${p.minScore}`);
 
