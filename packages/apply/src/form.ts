@@ -207,6 +207,10 @@ export function eeoValue(cls: FieldClass, profile: ApplicantProfile, options: st
   // No choice in the profile: the form's own decline option, never a guess.
   if (!raw) return options?.find((o) => DECLINE_RE.test(o));
   if (/^(decline|declined|prefer not to say)$/i.test(raw.trim())) return options?.find((o) => DECLINE_RE.test(o));
+  if (cls === "disability" && options?.length) {
+    const choice = raw.trim().match(/^(yes|no)\b/i)?.[1]?.toLowerCase();
+    if (choice) return options.find((o) => o.trim().match(/^(yes|no)\b/i)?.[1]?.toLowerCase() === choice);
+  }
   return raw;
 }
 

@@ -139,6 +139,8 @@ describe("field classification and labels", () => {
     expect(eeoValue("gender", profile, ["Male", "Female", "I don't wish to answer"])).toBe("I don't wish to answer");
     expect(eeoValue("gender", profile, ["Male", "Female"])).toBeUndefined();
     expect(eeoValue("veteran", profile, undefined)).toBe("I am not a veteran");
+    const no = "No, I do not have a disability and have not had one in the past";
+    expect(eeoValue("disability", { ...profile, eeo: { disability: "No, I don't have a disability" } }, ["Yes", no])).toBe(no);
     expect(eeoValue("race", profile, ["Asian"])).toBeUndefined();
   });
 });
