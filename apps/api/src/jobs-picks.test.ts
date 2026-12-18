@@ -101,6 +101,8 @@ it("discovers unfamiliar titles by duties without admitting unrelated jobs or st
   });
   const title = "Orbit Specialist";
   const good = await seedJob(api.db, { company: "Orbit Good", title, description: "Responsibilities: " + text });
+  await api.db.insert(jobSpecs).values({ jobId: good.job.id, model: "test", version: SPEC_VERSION,
+    spec: { ...heuristicSpec(good.job), responsibilities: [] } });
   await seedJob(api.db, { company: "Orbit Bad", title, description: "Responsibilities: Pick fruit and pack crates." });
   await seedJob(api.db, { company: "Orbit Repeat", title, description: "Responsibilities: Audit audit audit." });
   await seedJob(api.db, { company: "Orbit Stack", title: "Software Engineer", description: "Requirements: Python, Swift, Kotlin, Android." });

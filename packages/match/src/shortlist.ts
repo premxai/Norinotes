@@ -477,7 +477,9 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
     const row = stored.get(c.jobId);
     return row?.heuristic && !row.spec.preferredSkills && !row.spec.mustHaves.length && !row.spec.niceToHaves.length;
   });
-  const missing = legacy.filter((c) => !c.description);
+  const missingDuties = so.preview === "discover" ? candidates.filter((c) =>
+    stored.get(c.jobId)?.spec.responsibilities.length === 0) : [];
+  const missing = [...new Set([...legacy, ...missingDuties])].filter((c) => !c.description);
   const texts = missing.length ? await db.select({ id: jobs.id, text: sql<string>`left(${jobs.descriptionText}, 12000)` })
     .from(jobs).where(inArray(jobs.id, missing.map((c) => c.jobId))) : [];
   const byJob = new Map(texts.map((r) => [r.id, r.text]));
@@ -486,6 +488,13 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
     if (!descriptionText) continue;
     const { skills: parsed, preferredSkills, responsibilities } = heuristicSpec({ ...c, descriptionText }, skills);
     Object.assign(stored.get(c.jobId)!.spec, { skills: parsed, preferredSkills, responsibilities });
+  }
+  for (const c of missingDuties) {
+    const spec = stored.get(c.jobId)!.spec;
+    const descriptionText = c.description ?? byJob.get(c.jobId);
+    if (!spec.responsibilities.length && descriptionText) {
+      spec.responsibilities = heuristicSpec({ ...c, descriptionText }, skills).responsibilities;
+    }
   }
   const specs = new Map<string, LoadedSpec>();
   for (const c of candidates) {
