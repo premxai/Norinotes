@@ -9,7 +9,7 @@ export { heuristicSpec, roleFamilyFromTitle, seniorityFromTitle, yearsFromText }
 export type { HeuristicJob } from "./heuristic-spec.js";
 export { HARD_YEARS_GAP, SENIOR_MIN_YEARS, checkGates, jobPlace, requiredYears } from "./gates.js";
 export type { GateOptions, GateResult } from "./gates.js";
-export { buildShortlist, byRank, clearRequirementVectorCache, matchNewJobs, openAndFreshSql, previewMatches, rankScore, saveShortlistRows, shortlistReading } from "./shortlist.js";
+export { buildShortlist, byRank, clearRequirementVectorCache, matchNewJobs, openAndFreshSql, notDismissedRoleSql, previewMatches, rankScore, saveShortlistRows, shortlistReading } from "./shortlist.js";
 export type {
   BuildShortlistOptions, EmbedFn, ExplainOptions, MatchNewJobsOptions, MatchNewJobsResult, MatchOptions, MatchStats, ShortlistCandidate, ShortlistReading, ShortlistRow,
 } from "./shortlist.js";
