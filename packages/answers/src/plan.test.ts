@@ -201,6 +201,16 @@ describe("planForm", () => {
     expect(after.answers["field:email"]).toBe("ada@own-mail.test");
   });
 
+  it("asks about service transition directly and accepts the applicant's answer", async () => {
+    const { userId } = await seedUser(t.db, "plan-transition");
+    const { jobId } = await seedJob(t.db, "plan-transition");
+    const fields = [f("transition", "Are you a transitioning service member?", "select", ["Yes", "No"])];
+    const input = { userId, jobId, fields, noModel: true };
+    expect((await planForm(t.db, input)).pending).toHaveLength(1);
+    const plan = await planForm(t.db, { ...input, explicit: { "field:transition": "No" } });
+    expect(plan.answers["field:transition"]).toBe("No");
+  });
+
   it("uses the person's earlier answers and the bank before any model", async () => {
     const { userId } = await seedUser(t.db, "plan-bank");
     const { jobId } = await seedJob(t.db, "plan-bank");

@@ -55,7 +55,7 @@ const BIG_GRAPH = [...GRAPH, ...Array.from({ length: 9 }, (_, i) => node(`m${i}`
 const PROFILE = {
   fullName: null, email: "qa@example.test", phone: null, linkedin: null, website: null, github: null, city: null, state: null, country: null, pronouns: null,
   workAuth: {}, willingToRelocate: null, remotePreference: null, heardAbout: null, salaryExpectation: null, earliestStartDate: null, noticePeriodWeeks: null,
-  eeo: {}, securityClearance: null, over18: null, attestations: {}, preferences: {}, rawResumeText: null,
+  eeoConsent: false, eeo: {}, securityClearance: null, over18: null, attestations: {}, preferences: {}, rawResumeText: null,
 };
 const INGEST = { note: null, profilePatch: { fullName: "Alex Rivera", phone: "(555) 014-2290", location: "Brooklyn, NY" }, nodes: GRAPH };
 const STEP_API = ["resume", "contact", "authorization", "screening", "attestations", "preferences"];
@@ -79,17 +79,29 @@ async function mockApi(context, o = {}) {
     if (a === "abort") return route.abort("connectionrefused");
     if (a) return reply(a.status, a.body, a.delay ?? 0);
     if (key === "GET /auth/session") return o.signedOut ? reply(401, { error: "Not signed in" }) : reply(200, { user: { id: "u1", email: "qa@example.test" } });
-    if (key === "GET /onboarding") return o.signedOut ? reply(401, { error: "Not signed in" }) : reply(200, { step: state.progress, profile: { ...state.profile, rawResumeText: state.rawResume ? "sample" : null } });
+    if (key === "GET /onboarding") return o.signedOut ? reply(401, { error: "Not signed in" }) : reply(200, { step: state.progress, skipped: [], profile: { ...state.profile, rawResumeText: state.rawResume ? "sample" : null } });
     if (key === "PUT /onboarding") {
       const { step, data } = JSON.parse(body ?? "{}");
       const at = Math.max(STEP_API.indexOf(state.progress === "done" ? "preferences" : state.progress) + (state.progress === "done" ? 1 : 0), STEP_API.indexOf(step) + 1);
       state.progress = at >= STEP_API.length ? "done" : STEP_API[at];
       state.profile = { ...state.profile, ...data };
-      return reply(200, { step: state.progress, profile: state.profile });
+      return reply(200, { step: state.progress, skipped: [], profile: state.profile });
     }
     if (key === "POST /profile/resume-file" || key === "POST /profile/resume") {
       state.rawResume = true;
       return reply(200, { ...INGEST, nodes: o.graph ?? GRAPH }, o.readDelay ?? 600);
+    }
+    if (key === "GET /me") return reply(200, { user: { id: "u1", email: "qa@example.test" }, profile: state.profile });
+    if (key === "GET /inbox") return reply(200, []);
+    if (key === "GET /nori/settings") return reply(200, { settings: { paused: true } });
+    if (key === "GET /nori/needs-you") return reply(200, { items: [] });
+    if (key === "GET /agent/status") return reply(200, { liveSubmit: false, dailyCap: 0, usedToday: 0 });
+    if (key === "GET /profile/answers") return reply(200, []);
+    if (key === "PUT /profile") {
+      const patch = JSON.parse(body);
+      state.profile = { ...state.profile, ...patch };
+      if (!state.profile.eeoConsent) state.profile.eeo = {};
+      return reply(200, state.profile);
     }
     if (key === "GET /graph") return reply(200, { nodes: o.graph ?? GRAPH, edges: [] });
     if (key === "GET /lanes") return reply(200, [{ id: "l1", name: "Product designer", titles: ["Product designer", "UX designer"], locations: ["New York, NY"], remote: true }]);
@@ -163,9 +175,6 @@ async function matrix(name, browser) {
   const pages = [
     { path: "/onboarding/resume", sizes: ALL_SIZES, o: { progress: "contact" } },
     { path: "/onboarding/contact", sizes: ALL_SIZES, o: { progress: "contact" } },
-    { path: "/onboarding/work", sizes: [[390, 844], [1440, 900]], o: { progress: "authorization" } },
-    { path: "/onboarding/questions", sizes: [[390, 844], [1440, 900]], o: { progress: "screening" } },
-    { path: "/onboarding/agreements", sizes: [[390, 844], [1440, 900]], o: { progress: "attestations" } },
     { path: "/onboarding/preferences", sizes: [[390, 844], [1440, 900]], o: { progress: "preferences" } },
     { path: "/onboarding/done", sizes: [[390, 844], [1440, 900]], o: { progress: "done", inbox: true } },
   ];
@@ -173,14 +182,12 @@ async function matrix(name, browser) {
     for (const [w, h] of p.sizes) {
       const where = `${name} ${p.path} ${w}x${h}`;
       const { context, page, errors } = await open(browser, p.path, p.o, { viewport: { width: w, height: h } });
-      await wait(900); // Nori sits on the bench
+      await wait(900); // Nori sits in the header
       const L = await layout(page);
       check(where, "stays on its step", new URL(page.url()).pathname === p.path, page.url());
       check(where, "no sideways scroll", L.docW <= L.vw + 1, `${L.docW} > ${L.vw}`);
       check(where, "headline in the first screen", !!L.h1 && L.h1.y + L.h1.h <= L.vh, L.h1);
-      check(where, "scene loaded", !!L.scene?.complete && L.scene.natural > 0, L.scene);
-      const wrong = L.scenesFetched.filter((f) => (w < 1024 ? !/-band-/.test(f) : /-band-/.test(f)));
-      check(where, "only the visible scene is fetched", wrong.length === 0, L.scenesFetched);
+      check(where, "dashboard theme without workshop artwork", await page.locator(".app-theme main").isVisible() && !L.scenesFetched.length, L.scenesFetched);
       if (w < 768 && L.footer) check(where, "Back and Continue fixed to the bottom on phones", L.footer.position === "fixed" && Math.abs(L.footer.y + L.footer.h - L.vh) < 2, L.footer);
       if (!L.tucked && L.nori) {
         const covered = L.controls.filter((c) => overlap(L.nori, c, 6)).map((c) => c.name);
@@ -188,7 +195,7 @@ async function matrix(name, browser) {
         if (L.seat) {
           const dx = Math.abs(L.nori.x + L.nori.w / 2 - L.seat.x);
           const dy = Math.abs(L.nori.y + L.nori.h - (L.seat.y + L.size * 0.04));
-          check(where, "Nori sits on the bench", dx < 8 && dy < 8, { dx: Math.round(dx), dy: Math.round(dy) });
+          check(where, "Nori sits in the header", dx < 8 && dy < 8, { dx: Math.round(dx), dy: Math.round(dy) });
         }
       }
       const real = errors.filter((e) => !/favicon/i.test(e));
@@ -200,6 +207,44 @@ async function matrix(name, browser) {
 }
 
 // ---- flows ------------------------------------------------------------------------------------------------------------
+
+async function consentFlow(browser) {
+  const W = "chromium consent";
+  {
+    const { context, page, calls } = await open(browser, "/settings/profile", { progress: "done" });
+    const standard = page.locator("details").filter({ hasText: "Standard questions" });
+    await standard.locator("summary").click();
+    await page.fill("#form-years", "4.5");
+    await standard.getByRole("button", { name: "Save" }).click();
+    check(W, "decimal experience rejected without saving", await standard.getByText("Enter a whole number from 0 to 60.").isVisible() && !lastBody(calls, "PUT /profile"), null);
+    await page.fill("#form-years", "0");
+    await page.fill("#form-heard", "Job board");
+    await standard.getByRole("button", { name: "Save" }).click();
+    await standard.getByText("Saved.", { exact: true }).waitFor();
+    const screening = lastBody(calls, "PUT /profile");
+    check(W, "Profile saves deferred screening answers", screening.yearsExperience === 0 && screening.heardAbout === "Job board", screening);
+    await standard.locator("summary").click();
+    const group = page.locator("details").filter({ hasText: "Voluntary self-identification" });
+    await group.locator("summary").click();
+    const consent = group.getByRole("checkbox");
+    check(W, "demographic questions hidden by default", !(await consent.isChecked()) && !(await page.locator("#form-race").count()), null);
+    await consent.check();
+    await page.screenshot({ path: join(OUT, "consent.png"), fullPage: true });
+    await page.selectOption("#form-gender", "Female");
+    await group.getByRole("button", { name: "Save" }).click();
+    await group.getByText("Saved.", { exact: true }).waitFor();
+    const saved = lastBody(calls, "PUT /profile");
+    check(W, "opt-in sends only chosen answers", saved.eeoConsent && saved.eeo.gender === "Female" && Object.keys(saved.eeo).length === 1, saved);
+    await consent.uncheck();
+    await group.getByRole("button", { name: "Save" }).click();
+    await group.getByText("Saved.", { exact: true }).waitFor();
+    const cleared = lastBody(calls, "PUT /profile");
+    check(W, "withdrawal sends no demographics", cleared.eeoConsent === false && !("eeo" in cleared), cleared);
+    await consent.check();
+    check(W, "re-enabling starts blank", !(await page.inputValue("#form-gender")), null);
+    await context.close();
+  }
+}
 
 async function flows(browser) {
   const W = "chromium flows";
@@ -234,7 +279,7 @@ async function flows(browser) {
     ["too large", { status: 413, body: { error: "That file is too large. Resumes up to 10 MB are accepted." } }, "That file is too large"],
     ["unreadable", { status: 422, body: { error: "We could not read that file. Upload a text-based PDF or DOCX, or paste the text." } }, "We could not read that file"],
     ["too many", { status: 429, body: { error: "Too many resume uploads. Try again in an hour." } }, "Too many resume uploads"],
-    ["offline", "abort", "Couldn't reach Nori"],
+    ["offline", "abort", "Couldn't reach the API at"],
   ]) {
     const { context, page } = await open(browser, "/onboarding/resume", { answers: { "POST /profile/resume-file": answer } });
     await page.locator('input[type="file"]').setInputFiles(RESUME);
@@ -291,7 +336,7 @@ async function flows(browser) {
     await wait(500);
     check(W, "contact: Back keeps what was typed", (await page.inputValue("#contact-phone")) === "(555) 010-1234", await page.inputValue("#contact-phone"));
     await clickText(page, "Continue");
-    await landsOn(page, "/onboarding/work");
+    check(W, "contact goes straight to search", await landsOn(page, "/onboarding/preferences"), page.url());
     const sent = lastBody(calls, "PUT /onboarding");
     check(W, "contact: saves only its fields", sent?.step === "contact" && Object.keys(sent.data).sort().join(",") === "city,country,email,fullName,github,linkedin,phone,pronouns,state,website", sent);
     await context.close();
@@ -303,60 +348,10 @@ async function flows(browser) {
     check(W, "contact: a failed save shows the error and keeps the values", (await alertText(page))?.includes("Invalid request") && (await page.inputValue("#contact-fullName")) === "Alex Rivera" && page.url().endsWith("/contact"), null);
     await context.close();
   }
-  // Work: required answers, the visa field, the payload.
-  {
-    const { context, page, calls } = await open(browser, "/onboarding/work", { progress: "authorization" });
-    await clickText(page, "Continue");
-    await wait(300);
-    check(W, "work: authorization and sponsorship are required", (await page.locator("main fieldset p.text-danger").count()) === 2, null);
-    await page.check('input[name="work-authorized"][value="no"]');
-    await page.check('input[name="work-sponsorship"][value="yes"]');
-    await page.selectOption("#work-status", "visa");
-    check(W, "work: 'On a visa' adds the visa type", await page.locator("#work-visa").isVisible(), null);
-    await page.fill("#work-visa", "H-1B");
-    await page.check('input[name="work-setup"][value="remote"]');
-    await clickText(page, "Continue");
-    await landsOn(page, "/onboarding/questions");
-    const sent = lastBody(calls, "PUT /onboarding")?.data;
-    check(W, "work: the payload", sent?.workAuth?.authorizedUS === false && sent.workAuth.needsSponsorship === true && sent.workAuth.status === "visa" && sent.workAuth.visaType === "H-1B" && sent.remotePreference === "remote", sent);
-    await context.close();
-  }
-  // Questions: over 18 is required; self-ID is sent only when touched; Nori covers its eyes while it's open.
-  for (const touched of [false, true]) {
-    const { context, page, calls } = await open(browser, "/onboarding/questions", { progress: "screening" });
-    if (!touched) {
-      await clickText(page, "Continue");
-      await wait(300);
-      check(W, "questions: over 18 is required", (await page.locator("main fieldset p.text-danger").textContent()) === "Choose Yes or No", null);
-    }
-    await page.check('input[name="questions-18"][value="yes"]');
-    await page.fill("#questions-salary", "120,000");
-    if (touched) {
-      await page.locator("main summary").click();
-      await wait(900);
-      check(W, "questions: Nori covers its eyes while self-ID is open", /^(cover|covered)$/.test((await noriRow(page)) ?? ""), await noriRow(page));
-      await page.selectOption("#questions-veteran", "I am not a protected veteran");
-    }
-    await clickText(page, "Continue");
-    await landsOn(page, "/onboarding/agreements");
-    const sent = lastBody(calls, "PUT /onboarding")?.data;
-    check(W, `questions: self-ID ${touched ? "sent when answered" : "left out when untouched"}`, touched ? sent?.eeo?.veteran === "I am not a protected veteran" : !("eeo" in (sent ?? {})), sent);
-    if (!touched) check(W, "questions: salary as a number a year", sent?.salaryExpectation?.amount === 120000 && sent.salaryExpectation.period === "year", sent?.salaryExpectation);
-    await context.close();
-  }
-  // Agreements: nothing is chosen at first, nothing is required; each kind is sent as yes, no or null.
-  {
-    const { context, page, calls } = await open(browser, "/onboarding/agreements", { progress: "attestations" });
-    check(W, "agreements: nothing is chosen at first", (await page.locator('main input[type="radio"]:checked').count()) === 0, null);
-    await page.check('input[name="agree-privacy"][value="yes"]');
-    await page.check('input[name="agree-arbitration"][value="no"]');
-    await page.check('input[name="agree-recording"][value="yes"]');
-    await page.locator('main div:has(> fieldset input[name="agree-recording"]) > button', { hasText: "Ask me each time" }).click();
-    await clickText(page, "Continue");
-    await landsOn(page, "/onboarding/preferences");
-    const sent = lastBody(calls, "PUT /onboarding");
-    const a = sent?.data?.attestations ?? {};
-    check(W, "agreements: each kind as yes, no or null", sent?.step === "attestations" && a.privacy === true && a.arbitration === false && a.recording === null && a.terms === null && Object.keys(a).length === 10, sent);
+  for (const [path, progress] of [["work", "authorization"], ["questions", "screening"], ["agreements", "attestations"]]) {
+    const { context, page, calls } = await open(browser, "/onboarding/" + path, { progress });
+    check(W, "legacy " + path + " resumes on search", await landsOn(page, "/onboarding/preferences"), page.url());
+    check(W, "no automatic answers", !calls.some((c) => c.key.startsWith("PUT")), calls);
     await context.close();
   }
   // Preferences: a title is required; chips add with Enter and come off with Backspace; Finish opens done.
@@ -374,8 +369,13 @@ async function flows(browser) {
     check(W, "preferences: Enter adds a chip, Backspace removes the last", chips.some((c) => c.includes("Product designer")) && !chips.some((c) => c.includes("Typo")), chips);
     const suggestions = await page.locator("main button", { hasText: /^\+ / }).allTextContents();
     check(W, "preferences: role titles from the resume are suggested", suggestions.some((s) => s.includes("UX designer")), suggestions);
+    check(W, "only three steps", await page.getByText("Step 3 of 3", { exact: false }).isVisible(), null);
+    await page.locator("main summary").click();
+    await page.fill("#prefs-min", "100,000");
     await clickText(page, "Finish");
-    await landsOn(page, "/onboarding/done");
+    check(W, "finish opens done", await landsOn(page, "/onboarding/done"), page.url());
+    const payload = lastBody(calls, "PUT /onboarding").data;
+    check(W, "only the search floor is saved", payload.preferences.salaryMin === 100000 && !("salaryExpectation" in payload), payload);
     const sent = lastBody(calls, "PUT /onboarding");
     check(W, "preferences: Finish saves and opens done", sent?.step === "preferences" && sent.data.preferences.titles.includes("Product designer") && sent.data.preferences.remote === "ok", sent);
     await context.close();
@@ -390,7 +390,7 @@ async function flows(browser) {
   }
   // Routing.
   for (const [label, path, o, dest] of [
-    ["/onboarding opens the saved step", "/onboarding", { progress: "screening" }, "/onboarding/questions"],
+    ["/onboarding opens the saved step", "/onboarding", { progress: "screening" }, "/onboarding/preferences"],
     ["a step ahead goes back to the saved one", "/onboarding/preferences", { progress: "contact" }, "/onboarding/contact"],
     ["a step behind is allowed", "/onboarding/contact", { progress: "screening" }, "/onboarding/contact"],
     ["signed out goes to sign-in", "/onboarding/contact", { signedOut: true }, "/signin"],
@@ -412,8 +412,7 @@ async function axe(browser) {
     ["/onboarding/resume", { progress: "contact" }, "graph"],
     ["/onboarding/contact", { progress: "contact" }, null],
     ["/onboarding/contact", { progress: "contact" }, "error"],
-    ["/onboarding/work", { progress: "authorization" }, "error"],
-    ["/onboarding/questions", { progress: "screening" }, "self-ID open"],
+    ["/onboarding/preferences", { progress: "screening" }, "filters open"],
     ["/onboarding/preferences", { progress: "preferences" }, null],
     ["/onboarding/done", { progress: "done", inbox: true }, null],
   ];
@@ -429,7 +428,7 @@ async function axe(browser) {
         }
         await wait(300);
       }
-      if (state === "self-ID open") {
+      if (state === "filters open") {
         await page.locator("main summary").click();
         await wait(300);
       }
@@ -457,7 +456,7 @@ async function keyboard(browser) {
       size: ringEl ? [Math.round(ringEl.getBoundingClientRect().width), Math.round(ringEl.getBoundingClientRect().height)] : [Math.round(r.width), Math.round(r.height)],
     };
   };
-  for (const [path, o] of [["/onboarding/resume", { progress: "resume" }], ["/onboarding/work", { progress: "authorization" }], ["/onboarding/preferences", { progress: "preferences" }]]) {
+  for (const [path, o] of [["/onboarding/resume", { progress: "resume" }], ["/onboarding/contact", { progress: "contact" }], ["/onboarding/preferences", { progress: "preferences" }]]) {
     const where = `chromium ${path} 1440x900 keyboard`;
     const { context, page } = await open(browser, path, o);
     const stops = [];
@@ -472,10 +471,10 @@ async function keyboard(browser) {
     const small = seen.filter((s) => s.size[0] < 24 || s.size[1] < 24);
     check(where, "targets at least 24 px (WCAG 2.5.8)", small.length === 0, small);
     if (path.endsWith("resume")) check(where, "the drop zone's file input is reachable", seen.some((s) => s.name === "INPUT" || /file/i.test(s.name)) || (await page.evaluate(() => !!document.querySelector("input[type=file]")?.matches(":focus-visible, :focus")) ? true : seen.length > 3), seen.map((s) => s.name));
-    if (path.endsWith("work")) {
-      await page.focus('input[name="work-authorized"][value="yes"]');
+    if (path.endsWith("preferences")) {
+      await page.focus('input[name="prefs-remote"][value="ok"]');
       await page.keyboard.press("ArrowRight");
-      check(where, "arrow keys move within a choice group", await page.isChecked('input[name="work-authorized"][value="no"]'), null);
+      check(where, "arrow keys move within a choice group", await page.isChecked('input[name="prefs-remote"][value="no"]'), null);
     }
     await context.close();
   }
@@ -483,7 +482,7 @@ async function keyboard(browser) {
 
 async function textSpacing(browser) {
   for (const [w, h] of [[1440, 900], [390, 844]]) {
-    for (const [path, o] of [["/onboarding/resume", { progress: "contact" }], ["/onboarding/contact", { progress: "contact" }], ["/onboarding/questions", { progress: "screening" }]]) {
+    for (const [path, o] of [["/onboarding/resume", { progress: "contact" }], ["/onboarding/contact", { progress: "contact" }], ["/onboarding/preferences", { progress: "screening" }]]) {
       const where = `chromium ${path} ${w}x${h} text spacing`;
       const { context, page } = await open(browser, path, o, { viewport: { width: w, height: h } });
       await page.addStyleTag({ content: "*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}p{margin-bottom:2em!important}" });
@@ -557,18 +556,6 @@ async function endToEnd(browser) {
   await wait(800);
   if (!(await page.inputValue("#contact-fullName"))) await page.fill("#contact-fullName", "Alex Rivera");
   await clickText(page, "Continue");
-  check(W, "work", await landsOn(page, "/onboarding/work"), page.url());
-  await wait(500);
-  await page.check('input[name="work-authorized"][value="yes"]');
-  await page.check('input[name="work-sponsorship"][value="no"]');
-  await clickText(page, "Continue");
-  check(W, "questions", await landsOn(page, "/onboarding/questions"), page.url());
-  await wait(500);
-  await page.check('input[name="questions-18"][value="yes"]');
-  await clickText(page, "Continue");
-  check(W, "agreements", await landsOn(page, "/onboarding/agreements"), page.url());
-  await wait(500);
-  await clickText(page, "Continue");
   check(W, "preferences", await landsOn(page, "/onboarding/preferences"), page.url());
   await wait(500);
   await page.fill("#prefs-titles", "Product designer");
@@ -591,6 +578,7 @@ for (const name of BROWSERS) {
   if (ONLY.includes("matrix")) await matrix(name, browser);
   if (name === "chromium") {
     if (ONLY.includes("flows")) await flows(browser);
+    if (ONLY.includes("flows") || ONLY.includes("consent")) await consentFlow(browser);
     if (ONLY.includes("axe")) await axe(browser);
     if (ONLY.includes("keyboard")) await keyboard(browser);
     if (ONLY.includes("spacing")) await textSpacing(browser);

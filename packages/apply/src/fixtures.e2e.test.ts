@@ -76,7 +76,8 @@ describe.skipIf(!run)("saved real forms, replayed locally", () => {
   }, TIMEOUT);
 
   it("Lever: native selects and radio groups by label with the decline fallback, checkbox cards, upload first", async () => {
-    const { ctx } = ctxFor("lever-leverdemo-ad208490", { "field:org": "Acme Analytics", "field:resume": "@resume" });
+    // The plan predates withdrawal; the now-empty profile must win.
+    const { ctx } = ctxFor("lever-leverdemo-ad208490", { "field:eeo[gender]": "Female", "Gender": "Female", "field:org": "Acme Analytics", "field:resume": "@resume" });
     const fill = (await pool.run("lever", (page) => leverDriver.fill(page, ctx))).value;
     expect(fill.status, JSON.stringify(fill.needsUser ?? fill.error)).toBe("filled");
     const by = (re: RegExp) => fill.fields.find((f) => re.test(f.label));

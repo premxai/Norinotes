@@ -11,12 +11,14 @@
  * Nothing here guesses: a required field with no value is a pending question. No fixed sleeps: every wait is for a
  * condition (a listbox, a chip, a suggestion) with a short cap.
  */
+import { classifySlot, disabilityOption, EEO_SLOTS } from "@norinote/answers";
 import path from "node:path";
 import type { Locator, Page } from "playwright";
 import { runScript, BATCH_SET_SCRIPT, VALIDATION_SCRIPT, FIELD_BLOCK_TEXT_SCRIPT, SELECT_OPTIONS_SCRIPT, CHOICE_LABELS_SCRIPT } from "./dom.js";
 import {
   classifyField, comboboxOptionTexts, eeoValue, foreignWorkCountry, norm, pendingFromField, phoneCountryValue, phoneDialCode, profileValue, questionId, type DiscoveredField,
 } from "./form.js";
+import { schemaFieldsFromDom } from "./schema.js";
 import { labelKey, type WidgetStrategy } from "./recipes.js";
 import type { DriverContext, FilledField, PendingQuestion } from "./types.js";
 
@@ -57,6 +59,10 @@ export function pickOption(texts: string[], value: string): number {
   const t = texts.map((x) => norm(clean(x)));
   const exact = t.findIndex((x) => x === v);
   if (exact >= 0) return exact;
+  if (/\bdisability\b/i.test(value)) {
+    const option = disabilityOption(value, t);
+    return option ? t.indexOf(option) : -1;
+  }
   const p = polarity(value);
   if (p && v.split(" ").length <= 3) {
     const hits = t.map((x, j) => ({ x, j })).filter(({ x }) => polarity(x) === p);
@@ -113,6 +119,7 @@ function resolve(ctx: DriverContext, fields: DiscoveredField[]): { todo: Resolve
   const todo: Resolved[] = [];
   const pending: PendingQuestion[] = [];
   const skipped: DiscoveredField[] = [];
+  const schema = schemaFieldsFromDom(fields);
   const classes = fields.map((f) => classifyField(f));
   // A lone unlabeled file input is almost always the resume upload.
   if (!classes.includes("resume")) {
@@ -121,7 +128,9 @@ function resolve(ctx: DriverContext, fields: DiscoveredField[]): { todo: Resolve
   }
   for (const [i, field] of fields.entries()) {
     const cls = field.kind === "file" || classes[i] !== "resume" ? classes[i]! : "custom";
-    let value = lookup(field);
+    // Prepared values can predate consent withdrawal. Resolve disclosures from the current profile only.
+    const disclosure = EEO_CLASSES.has(cls) || EEO_SLOTS.has(classifySlot(schema[i]!));
+    let value = disclosure ? undefined : lookup(field);
     let source = "plan";
     if (value === "@resume") value = ctx.resumePdfPath;
     if (value === undefined && (field.group === "phone_country" || field.widget === "phone-country")) { value = phoneCountryValue(ctx.profile); source = "profile"; }

@@ -8,7 +8,7 @@ import { JOBS } from "@norinote/queue";
 import { ensureProfile, requireUser } from "../auth/session.js";
 import { HttpError, parseBody, parseWith } from "../http.js";
 import {
-  advance, buildUpdate, ONBOARDING_STEPS, onboardingStepAnswered, ProfilePatch, readOnboarding, SKIPPABLE_STEPS, STEP_KEYS, toProfile, withSkipped, type OnboardingStepId,
+  advance, buildUpdate, DEFERRED_STEPS, ONBOARDING_STEPS, onboardingStepAnswered, ProfilePatch, readOnboarding, SKIPPABLE_STEPS, STEP_KEYS, toProfile, withSkipped, type OnboardingStepId,
 } from "../profile-model.js";
 import { ingestResume, type IngestResult } from "../resume-ingest.js";
 import { enqueueSoft, limitUser, type AppEnv, type Ctx } from "../types.js";
@@ -56,8 +56,17 @@ export function onboardingRoutes(ctx: Ctx): Hono<AppEnv> {
     const before = readOnboarding(current).step;
     const next = advance(readOnboarding(fresh).step, step);
     const markSkipped = skip && !onboardingStepAnswered(fresh, step as OnboardingStepId);
+    let preferences = update.preferences ?? fresh.preferences;
+    // The short flow jumps from contact to search. Preserve any earlier answers on resume.
+    if (step === "preferences" && before !== "done") {
+      for (const deferred of DEFERRED_STEPS) {
+        if (ONBOARDING_STEPS.indexOf(deferred) >= ONBOARDING_STEPS.indexOf(before) && !onboardingStepAnswered(fresh, deferred)) {
+          preferences = withSkipped(preferences, deferred, true, ctx.now(), next);
+        }
+      }
+    }
     const [row] = await db.update(profiles)
-      .set({ ...update, preferences: withSkipped(update.preferences ?? fresh.preferences, step as OnboardingStepId, markSkipped, ctx.now(), next), updatedAt: ctx.now() })
+      .set({ ...update, preferences: withSkipped(preferences, step as OnboardingStepId, markSkipped, ctx.now(), next), updatedAt: ctx.now() })
       .where(eq(profiles.userId, user.id)).returning();
     const saved = row ?? fresh;
 

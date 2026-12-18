@@ -154,7 +154,7 @@ function GraphBoard({ nodes, animate }: { nodes: GraphNode[]; animate: boolean }
               className={`relative flex min-h-[117px] flex-col gap-1.5 rounded-row border-[1.5px] border-line bg-surface px-3.5 py-3 transition-[opacity,translate] duration-[var(--dur-slow)] ease-out ${i < visible ? "opacity-100" : "translate-y-2 opacity-0"}`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="rounded-full bg-tint px-2 py-0.5 font-mono text-tag text-ink-2">{c.kind.label}</span>
+                <span className="rounded-full bg-tint px-2 py-0.5 font-mono text-tag text-ink">{c.kind.label}</span>
                 <span className="font-mono text-label text-ink-2">{dates(c.node)}</span>
               </div>
               <p className="line-clamp-2 text-[0.9375rem] leading-[1.3] font-semibold text-ink">
@@ -264,7 +264,7 @@ export function ResumeStep() {
     <StepShell
       index={0}
       title="Start with your resume"
-      lead="Nori reads it once and turns it into your career graph. That's how it knows which jobs you'll likely get."
+      lead="Nori uses your resume to prefill your details and suggest job titles."
       failure={failure}
       footer={
         phase === "graph" ? (
