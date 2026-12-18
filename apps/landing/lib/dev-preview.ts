@@ -1572,7 +1572,7 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
       .filter(({ application: a }) => a.status === "ready_to_finish" && (!ids || ids.includes(a.id)))
       .slice(0, 5).map((r) => r.application.id);
     previewApps = previewApps.map((r) => applicationIds.includes(r.application.id)
-      ? { ...r, application: { ...r.application, status: "applying", error: null, receipt: null } } : r);
+      ? { ...r, application: { ...r.application, status: "applying", error: null } } : r);
     return ok({ ok: true, applicationIds });
   }
   if (clean.startsWith("/applications/") && clean.endsWith("/outcomes")) {

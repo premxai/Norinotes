@@ -40,6 +40,9 @@ describe("applications needing input", () => {
     if (!code.ok) throw new Error(code.error);
     const id = code.data.find((r) => r.application.status === "awaiting_code")!.application.id;
     handleDevPreview(`/applications/${id}/code`, "POST");
-    expect(pending()).toEqual([]);
+    expect(pending()).toEqual(["applying"]);
+    const notion = detail("app-notion");
+    if (!notion.ok) throw new Error(notion.error);
+    expect(inputRequest(notion.data.application)).toBe("Solve captcha");
   });
 });
