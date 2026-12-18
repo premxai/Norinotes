@@ -226,7 +226,7 @@ async function resumeGraph(browser) {
   const W = "chromium flows";
   // Resume: upload, the reading panel and Nori reading, dashboard graph, optional sources, Continue.
   {
-    const { context, page, calls } = await open(browser, "/onboarding/resume", { readDelay: 1800, links: { github: "https://github.com/alex-sample", linkedin: "https://linkedin.com/in/alex-sample", website: "https://alex.example.test" } });
+    const { context, page, calls } = await open(browser, "/onboarding/resume", { readDelay: 1800, profile: { website: "https://alex.example.test" }, links: { github: "https://github.com/alex-sample", linkedin: "https://linkedin.com/in/alex-sample" } });
     await page.locator('input[type="file"]').setInputFiles(RESUME);
     await page.locator("text=Nori is reading your resume").waitFor({ timeout: 3000 }).catch(() => {});
     await wait(400);
@@ -235,6 +235,7 @@ async function resumeGraph(browser) {
     await page.locator(CANVAS).waitFor({ timeout: 6000 });
     check(W, "resume: graph links come from dashboard API", calls.some((c) => c.key === "GET /graph") && await page.getByText(`${EDGES.length} links`).isVisible(), null);
     check(W, "resume: no automatic source reads", !calls.some((c) => c.key === "POST /graph/sources") && await page.getByText(/LinkedIn is saved for forms only/).isVisible(), null);
+    check(W, "resume: saved portfolio is still offered when missing from upload", await page.getByRole("button", { name: "Connect portfolio" }).isVisible(), null);
     await page.selectOption(FACTS, "skill_0");
     check(W, "resume: skill shows its connected roles", await page.getByText("Connected to: Product designer, UX designer").isVisible(), null);
     await page.selectOption(FACTS, "r1");

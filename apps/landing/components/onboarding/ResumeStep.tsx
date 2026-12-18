@@ -104,7 +104,7 @@ export function ResumeStep() {
       ) : phase === "graph" ? (
         <>
           {s.ingest?.note && <p className="text-small text-ink-2">Read with basic parsing for now; the detailed read follows when the AI service is back. Nothing you need to do.</p>}
-          <ResumeGraph contact={s.ingest?.profilePatch ?? s.profile ?? {}} reduced={reduced}
+          <ResumeGraph contact={{ ...s.profile, ...s.ingest?.profilePatch }} reduced={reduced}
             busy={busy} onContinue={next} onReplace={replaceResume} />
         </>
       ) : paste ? (
