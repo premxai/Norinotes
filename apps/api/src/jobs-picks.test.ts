@@ -1,0 +1,62 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { MAX_JOB_AGE_HOURS, careerPoints, eq, jobSpecs, profiles, shortlist } from "@norinote/db";
+import { heuristicSpec, SPEC_VERSION } from "@norinote/match";
+import { makeApi, seedJob, seedShortlist, seedApplication, type Api } from "./testkit.js";
+
+let api: Api;
+const lane = (over: Record<string, unknown>) => ({ name: "Engineer", titles: ["Software Engineer"], locations: [], remote: true, minFit: 0.6, enabled: true, ...over });
+beforeAll(async () => { api = await makeApi(); });
+afterAll(() => api.close());
+
+describe("Picks before the first background match", () => {
+  it("scores eligible jobs without writing a shortlist or relaxing explicit filters", async () => {
+    const { cookie, user } = await api.signup("picks@example.com");
+    await api.call("PUT", "/api/lanes", { cookie, body: [lane({ locations: ["Austin"] })] });
+    const text = "Built production services with TypeScript, Python, Docker, Kubernetes and PostgreSQL.";
+    await api.db.insert(careerPoints).values({
+      userId: user.id, kind: "role", title: "Software Engineer", startDate: "2020-01", endDate: "2025-01",
+      text, skills: ["TypeScript", "Python", "Docker", "Kubernetes", "PostgreSQL"], sourceQuote: text,
+    });
+    const description = "Requirements: TypeScript, Python, Docker, Kubernetes and PostgreSQL. " + text.repeat(12);
+    const { job } = await seedJob(api.db, { description });
+    await api.db.insert(jobSpecs).values({ jobId: job.id, model: "test", version: SPEC_VERSION, spec: { ...heuristicSpec(job), seniority: "mid" } });
+    const basic = await seedJob(api.db, { description, title: "Senior Software Engineer" });
+    await seedJob(api.db, { description, company: "Skip Labs" });
+    await seedJob(api.db, { description, title: "Sous Chef" });
+    await seedJob(api.db, { description, remote: false, location: "Chicago, IL" });
+    await seedJob(api.db, { description: "Active security clearance required. " + description });
+    await seedJob(api.db, { description, closed: true });
+    await seedJob(api.db, { description, hoursAgo: MAX_JOB_AGE_HOURS + 1 });
+    await seedShortlist(api.db, user.id, (await seedJob(api.db, { description })).job.id, 0.95, { status: "dismissed" });
+    await seedApplication(api.db, user.id, (await seedJob(api.db, { description })).job.id);
+
+    const list = async (query = "") => (await api.call("GET", "/api/jobs?" + query, { cookie })).json;
+    await seedJob(api.db, { description, remote: false, location: "Austin, TX" });
+    const preferences = { remote: "only", excludeCompanies: ["Skip Labs"] };
+    const setLevels = (seniority: string[]) => api.db.update(profiles)
+      .set({ preferences: { ...preferences, seniority } }).where(eq(profiles.userId, user.id));
+    await setLevels(["mid", "senior"]);
+    const picks = await list();
+    await setLevels(["senior", "mid"]);
+    expect((await list()).map((r: { match: { score: number } }) => r.match.score))
+      .toEqual(picks.map((r: { match: { score: number } }) => r.match.score));
+    expect(picks.map((r: { job: { id: string } }) => r.job.id)).toEqual([job.id, basic.job.id]);
+    expect(picks[0].match.score).toBeGreaterThanOrEqual(0.9);
+    expect(picks[1].match.score).toBeGreaterThanOrEqual(0.6);
+    for (const floor of [0.6, 0.8, 0.85, 0.9]) {
+      const filtered = await list("minScore=" + floor);
+      expect(filtered.map((r: { job: { id: string } }) => r.job.id)).toEqual(floor === 0.6 ? [job.id, basic.job.id] : [job.id]);
+    }
+    expect(await list("view=new&lanes=false&minScore=0.9")).toMatchObject([{ job: { id: job.id } }]);
+    expect(await list("minScore=1")).toEqual([]);
+    expect(await list("q=Chef")).toEqual([]);
+    expect(await api.db.select().from(shortlist).where(eq(shortlist.userId, user.id))).toHaveLength(1);
+    expect((await api.call("POST", `/api/shortlist/${job.id}/dismiss`, { cookie })).status).toBe(200);
+    expect(await list()).toMatchObject([{ job: { id: basic.job.id } }]);
+    await api.db.update(profiles).set({ preferences: { remote: "no" } }).where(eq(profiles.userId, user.id));
+    expect(await list()).toMatchObject([{ job: { remote: false } }]);
+    await api.db.update(profiles).set({ preferences: {} }).where(eq(profiles.userId, user.id));
+    await api.call("PUT", "/api/lanes", { cookie, body: [lane({ minFit: 1 })] });
+    expect(await list()).toEqual([]);
+  });
+});

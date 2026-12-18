@@ -149,9 +149,10 @@ export function openAndFreshSql(now: Date) {
 /** The user has not already dismissed, applied to, or started an application for this job. A `maybe` row does not stop
  * the job being re-scored: the second look runs every time, so a job that reads above the lane floor later is promoted
  * out of the queue (`maybe -> new`). */
-function notActedOnSql(userId: SqlUser) {
+function notActedOnSql(userId: SqlUser, unscoredOnly = false) {
   return and(
-    sql`NOT EXISTS (SELECT 1 FROM ${shortlist} WHERE ${shortlist.userId} = ${userId} AND ${shortlist.jobId} = ${jobs.id} AND ${shortlist.status} <> 'new' AND ${shortlist.status} <> 'maybe')`,
+    sql`NOT EXISTS (SELECT 1 FROM ${shortlist} WHERE ${shortlist.userId} = ${userId} AND ${shortlist.jobId} = ${jobs.id}
+      ${unscoredOnly ? sql`` : sql`AND ${shortlist.status} <> 'new' AND ${shortlist.status} <> 'maybe'`})`,
     sql`NOT EXISTS (SELECT 1 FROM ${applications} WHERE ${applications.userId} = ${userId} AND ${applications.jobId} = ${jobs.id})`,
   );
 }
@@ -332,7 +333,34 @@ type ScoredItem = ShortlistCandidate & { title: string; companyName: string | nu
 /** Maybe rows save as `maybe`, best first, at most `MAYBE_LIMIT` of them: a queue the person can actually read. */
 type MaybeRow = { jobId: string; fit: number; fitMap: FitMapItem[]; reasons: string[] };
 
+/** Read-only cold start. Scan only metadata, then read full postings for a bounded set of exact lane matches. */
+export async function previewMatches(db: Db, userId: string, now: Date, filter?: SQL): Promise<ShortlistRow[]> {
+  const profile = await loadMatchProfile(db, userId, now);
+  if (!profile.points.length) return [];
+  if (!profile.lanes.length) {
+    const temporary = await loadTemporaryLane(db, userId, now);
+    if (!temporary) return [];
+    profile.lanes = [temporary];
+  }
+  const recent = await db.select({
+    jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, recency: recencySql(),
+  }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
+    .where(and(openAndFreshSql(now), filter, notActedOnSql(userId, true)))
+    .orderBy(desc(sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`), jobs.id).limit(2400);
+  const eligible = recent.filter((r) => matchingLanes(profile.lanes, r).length &&
+    !(profile.skipCompanies && isSkippedCompany(profile.skipCompanies, r.companyName))).slice(0, 100);
+  if (!eligible.length) return [];
+  const texts = await db.select({ id: jobs.id, description: jobs.descriptionText }).from(jobs)
+    .where(inArray(jobs.id, eligible.map((r) => r.jobId)));
+  const descriptions = new Map(texts.map((r) => [r.id, r.description]));
+  const candidates = eligible.map((r) => ({ ...r, description: descriptions.get(r.jobId), similarity: 0, rankLexically: true }));
+  const result = await scoreCandidates(db, profile, candidates, { now }, { heuristic: true, preview: true });
+  return result.scored.map(({ jobId, fit, fitMap, reasons }) => ({ jobId, fit, fitMap, reasons }));
+}
+
 type ScoreOptions = {
+  /** Read-only Jobs preview: no network calls or second-pass review queue. */
+  preview?: boolean;
   /** The profile the gates run against when the lanes in force differ from `profile.lanes` (temporary and widened lanes). */
   gateProfile?: MatchProfile;
   /**
@@ -378,7 +406,7 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
     if (gate.ok) passed.push(c);
     else out.gated.push({ jobId: c.jobId, reasons: gate.reasons });
   }
-  const vectors = await requirementVectors(
+  const vectors = so.preview ? new Map<string, number[]>() : await requirementVectors(
     passed.flatMap((c) => requirementTexts(buildRequirements(specs.get(c.jobId)!.spec, skills))),
     opts.embedFn ?? ((texts) => embed(texts)),
   );
@@ -420,7 +448,7 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
       out.belowMinFitIds.push(c.jobId);
       // Widened runs skip the maybe pass: the widening floor is already a maybe-level bar, and a lane job widening
       // dropped stays dropped. The plain lane scoring drop gets the second look.
-      if (!so.widened) maybePool.push(c);
+      if (!so.widened && !so.preview) maybePool.push(c);
       continue;
     }
     out.scored.push({

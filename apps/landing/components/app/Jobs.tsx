@@ -441,7 +441,7 @@ export function Jobs() {
 
           <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
 
-          {[0, 80, 85, 90].map((v) => (
+          {[0, 60, 80, 85, 90].map((v) => (
             <button
               key={v}
               type="button"
