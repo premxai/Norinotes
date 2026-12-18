@@ -475,11 +475,11 @@ function JobDetails({ job }: { job: Job }) {
 
 type DTab = "app" | "resume" | "job";
 
-function Detail({ id, row, heading }: { id: string; row: ApplicationRow | undefined; heading: RefObject<HTMLHeadingElement | null> }) {
+function Detail({ id, row, heading, onAction }: { id: string; row: ApplicationRow | undefined; heading: RefObject<HTMLHeadingElement | null>; onAction: () => void }) {
   const poll = useApplication(id);
-  const { applications } = usePanel();
   async function refresh() {
-    await Promise.all([poll.refresh(), applications.refresh()]);
+    onAction();
+    await poll.refresh();
   }
   const detail = poll.data;
   const [tab, setTab] = useState<DTab>("app");
@@ -746,7 +746,11 @@ export function Applications({ initialId = null }: { initialId?: string | null }
         }
         detail={
           openId ? (
-            <Detail key={openId} id={openId} row={openRow} heading={heading} />
+            <Detail key={openId} id={openId} row={openRow} heading={heading} onAction={() => {
+              // Keep the run visible when answering removes the auto-selected row from Needs you.
+              if (!picked && tab === "needs") pick(openId);
+              void list.refresh();
+            }} />
           ) : (
             <p className="m-auto p-6 text-center text-ink-2">{list.data ? "Pick an application to see where it is." : ""}</p>
           )
