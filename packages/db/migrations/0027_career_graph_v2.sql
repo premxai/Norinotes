@@ -31,9 +31,22 @@ WHERE status IN ('new','maybe')
   AND user_id IN (SELECT user_id FROM career_points WHERE review_status = 'pending_review');
 --> statement-breakpoint
 -- Do not let a prepared PDF or cached form answers bypass review on approval or retry.
-UPDATE applications SET status = 'failed', resume_id = NULL, answers = '{}', pending_questions = '[]',
+UPDATE applications a SET status = 'failed', resume_id = NULL, pending_questions = '[]',
+  answers = COALESCE((
+    SELECT jsonb_object_agg(item.key, item.value)
+    FROM jsonb_each_text(a.answers) AS item
+    WHERE NOT EXISTS (
+      SELECT 1 FROM answer_bank b WHERE b.user_id = a.user_id AND b.source = 'model' AND b.answer = item.value
+    ) AND NOT EXISTS (
+      SELECT 1 FROM jsonb_array_elements(a.receipt->'prepared'->'drafted') AS draft
+      WHERE item.key = 'field:' || (draft->>'key') AND item.value = draft->>'value'
+    )
+  ), '{}'::jsonb),
   prepared_at = NULL, approved_at = NULL, updated_at = now(),
   error = 'Career Graph verification changed. Review imported facts and retry to prepare a fresh application.'
 WHERE submitted_at IS NULL AND status <> 'submitted'
   AND (resume_id IS NOT NULL OR answers <> '{}' OR status IN ('preparing','prepared'))
+  AND user_id IN (SELECT user_id FROM career_points WHERE review_status = 'pending_review');
+--> statement-breakpoint
+DELETE FROM answer_bank WHERE source = 'model'
   AND user_id IN (SELECT user_id FROM career_points WHERE review_status = 'pending_review');
