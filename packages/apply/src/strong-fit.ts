@@ -1,12 +1,5 @@
-/**
- * Strong fits, fast: a new job that fits a person this well (shortlist fit 0.8 or more) is prepared ahead, right after
- * it is matched, so it can be sent within hours of posting instead of waiting for the next scheduled run or a click.
- * Only for people who asked Nori to act for them (the caller decides who: the schedule, or a linked Telegram).
- * Preparing is not sending: an application prepared ahead waits for the person's OK, unless the person turned on the
- * schedule (autopilot) and the apply decision says to send it: then it is sent as soon as it is prepared
- * (`autopilotStrongFit`).
- */
-import { and, applications, companies, eq, gte, inArray, jobs, runEvents, shortlist, sql, type Db } from "@norinote/db";
+/** Prepare only autopilot sends ahead. Review and Telegram-only matches stay on the shortlist until Apply. */
+import { and, applications, companies, desc, eq, gte, inArray, jobs, runEvents, shortlist, sql, type Db } from "@norinote/db";
 import { decideApplies, type ApplyAction, type ApplyGroup } from "@norinote/match";
 import { getNoriSettings, recentlyAppliedCompanies } from "./batch.js";
 import { isNoriPaused } from "./pause.js";
@@ -46,26 +39,39 @@ export async function prepareStrongFitsAhead(db: Db, userId: string, fits: reado
   if (mine.length === 0) return out;
   // Paused: Nori starts nothing on its own, so nothing is prepared ahead either.
   if (await isNoriPaused(db, userId)) return { created: [], skipped: mine.map((f) => ({ jobId: f.jobId, reason: "paused" })) };
+  if (!autopilotOn(await getSchedule(db, userId))) {
+    return { created: [], skipped: mine.map((f) => ({ jobId: f.jobId, reason: "autopilot_off" })) };
+  }
   const settings = await getNoriSettings(db, userId);
   const [today] = await db.select({ n: sql<number>`count(*)::int` }).from(runEvents).innerJoin(applications, eq(applications.id, runEvents.applicationId))
     .where(and(eq(applications.userId, userId), eq(runEvents.step, STRONG_FIT_STEP), gte(applications.createdAt, capDayStart(opts.now))));
-  let room = settings.dailyLimit - Number(today?.n ?? 0);
+  const used = (await dailyCapUse(db, userId, opts.now)).used;
+  let room = settings.dailyLimit - Math.max(used, Number(today?.n ?? 0));
   const skip = new Set(settings.skipCompanies.map(normalizeCompany));
   const recent = await recentlyAppliedCompanies(db, userId, opts.now);
-  const hardNo = new Set((await decideApplies(db, userId, { now: opts.now, jobIds: mine.map((f) => f.jobId) })).decisions.filter((d) => d.action === "skip").map((d) => d.jobId));
-  const rows = await db.select({ id: jobs.id, companyId: jobs.companyId, companyName: companies.name, atsType: jobs.atsType }).from(jobs)
-    .innerJoin(companies, eq(companies.id, jobs.companyId)).where(inArray(jobs.id, mine.map((f) => f.jobId)));
+  const rows = await db.select({ lane: sql<string | null>`to_jsonb(${shortlist})->>'lane'`, id: jobs.id, companyId: jobs.companyId, companyName: companies.name, atsType: jobs.atsType }).from(jobs)
+    .innerJoin(companies, eq(companies.id, jobs.companyId))
+    .innerJoin(shortlist, and(eq(shortlist.userId, userId), eq(shortlist.jobId, jobs.id), eq(shortlist.status, "new")))
+    .where(inArray(jobs.id, mine.map((f) => f.jobId)));
   const byId = new Map(rows.map((r) => [r.id, r]));
+  const eligible = rows.filter((r) => (r.lane == null || r.lane === "auto") && (!opts.atsTypes?.length || opts.atsTypes.includes(r.atsType)));
+  const { decisions } = await decideApplies(db, userId, { now: opts.now, jobIds: eligible.map((r) => r.id), maxSends: Math.max(0, room) });
+  const action = new Map(decisions.map((d) => [d.jobId, d.action]));
   const seen = new Set<string>();
-  for (const f of mine) {
+  // Respect the decision's company/variety selection even when its winner isn't first in the fit list.
+  const byJob = new Map(mine.map((f) => [f.jobId, f]));
+  const sends = decisions.filter((d) => d.action === "send").map((d) => byJob.get(d.jobId)!);
+  for (const f of [...sends, ...mine.filter((f) => action.get(f.jobId) !== "send")]) {
     const job = byId.get(f.jobId);
     const reason = !job ? "not_found"
       : opts.atsTypes?.length && !opts.atsTypes.includes(job.atsType) ? "not_supported"
       : skip.has(normalizeCompany(job.companyName)) ? "skipped_company"
       : recent.blocks(job.companyId, job.id) ? "applied_recently"
-      : hardNo.has(f.jobId) ? "not_a_fit"
+      : action.get(f.jobId) === "skip" ? "not_a_fit"
+      : job.lane != null && job.lane !== "auto" ? "ask"
       : seen.has(job.companyId) ? "same_company"
       : room <= 0 ? "daily_limit"
+      : action.get(f.jobId) !== "send" ? action.get(f.jobId) ?? "ask"
       : null;
     if (reason) { out.skipped.push({ jobId: f.jobId, reason }); continue; }
     seen.add(job!.companyId);
@@ -102,9 +108,11 @@ export type AutopilotResult = { started: boolean; reason?: string; detail?: stri
 export async function autopilotStrongFit(db: Db, applicationId: string, opts: { now: Date; atsTypes?: readonly string[] | null }): Promise<AutopilotResult> {
   const app = await loadApplication(db, applicationId);
   if (!app || app.status !== "prepared" || app.approvedAt || app.attempts > 0) return { started: false, reason: "not_waiting" };
-  const [marked] = await db.select({ data: runEvents.data }).from(runEvents)
-    .where(and(eq(runEvents.applicationId, app.id), eq(runEvents.step, STRONG_FIT_STEP))).limit(1);
-  if (!marked) return { started: false, reason: "not_strong_fit" };
+  const [marker] = await db.select({ step: runEvents.step }).from(runEvents)
+    .where(and(eq(runEvents.applicationId, app.id), inArray(runEvents.step, [STRONG_FIT_STEP, "safety_veto"])))
+    .orderBy(desc(runEvents.id)).limit(1);
+  if (!marker) return { started: false, reason: "not_strong_fit" };
+  if (marker.step === "safety_veto") return { started: false, reason: "ask" };
   if (await isNoriPaused(db, app.userId)) return { started: false, reason: "paused" };
   if (!autopilotOn(await getSchedule(db, app.userId))) return { started: false, reason: "autopilot_off" };
 
