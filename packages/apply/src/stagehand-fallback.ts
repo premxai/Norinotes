@@ -324,8 +324,17 @@ export function stagehandFallback(db: Db, company: string, ats = "unknown", opts
         if (submit || step === MAX_PAGES || await next.count() !== 1 || !await next.isEnabled()
           || await next.getAttribute("type") !== "button") return park();
         if (!sameOrigin()) return park();
+        const before = schemaFieldsFromDom(await discoverFields(page));
+        const layout = formFingerprint(ats, companyToken, before);
         await next.and(page.locator('button[type="button"],input[type="button"]')).click({ timeout: 4000 });
+        const deadline = Date.now() + 6000;
         await page.waitForTimeout(opts.settleMs ?? 500);
+        while (sameOrigin() && Date.now() < deadline) {
+          const current = await discoverFields(page).catch(() => []);
+          if (current.length && formFingerprint(ats, companyToken, schemaFieldsFromDom(current)) !== layout) break;
+          if (await page.locator(secretInputs.password).count() || await detectCaptcha(page)) break;
+          await page.waitForTimeout(150);
+        }
       }
       return park();
     } catch {

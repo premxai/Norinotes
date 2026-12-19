@@ -232,7 +232,7 @@ describe.skipIf(!chromiumInstalled())("Stagehand fallback on isolated applicatio
     const managedForm = stagehandFallback(t.db, ats, ats, { connect, allow, settleMs: 0, applicant: { userId, jobId } });
     html = form.replace('<button type="submit">Submit</button>', `
       <label>Portfolio<input type="file" name="portfolio"></label>
-      <button type="button" onclick="this.form.innerHTML=document.querySelector('template').innerHTML">Next</button>
+      <button type="button" onclick="setTimeout(() => this.form.innerHTML=document.querySelector('template').innerHTML, ${ats === 'icims' ? 650 : 0})">Next</button>
       <template>
         <label>Which shift?<select name="shift" required><option value="">Choose</option><option>Morning</option><option>Night</option></select></label>
         <fieldset><legend>Are you authorized to work in the United States?</legend>
