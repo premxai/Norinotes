@@ -30,6 +30,15 @@ Change a machine here first, then in code.
   and no code or captcha held the form), and none once the worker's 3 attempts are used up (the person's own answers and
   Retry start a fresh set).
 
+- **Workday accounts:** Only real runs with explicit profile consent, an owned `@in.norinote.xyz` address,
+  the inbox waiter and a worker `VAULT_MASTER_KEY` (32 random bytes encoded as base64) use the vault.
+  Reserve a unique encrypted credential as `pending` before Create Account; sign in on later runs.
+  A confirmed activation link or successful wizard entry marks it `verified`. Code/link waits (180 seconds)
+  stay in `applying`: account creation is not application submission. Failed verification, missing consent
+  or unusable credentials leave the account step to the person. Dry runs and live Finish never use the vault.
+  With `CLOUD_BROWSER_PROVIDER=browserbase` and `BROWSERBASE_API_KEY` (optional `BROWSERBASE_PROJECT_ID`),
+  Workday, iCIMS, Oracle and careers-site runs use isolated CDP sessions without provider recording or CAPTCHA
+  solving. Otherwise use the local pool. No retry on another network. Workday stays out of scheduled batches.
 - **One step left (`ready_to_finish`):** `applying → ready_to_finish` when the form is filled (every question answered) and
   a visible captcha or a sign-in page is all that is left (a bot-check page shown instead of the form, such as Cloudflare's
   "Performing security verification", counts as a captcha; a job system's own account step, such as Workday's Create

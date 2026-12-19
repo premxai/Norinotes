@@ -1,7 +1,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createBrowserPool, detectDriver, profileFromRows, workdayApplyUrl, workdayDriver, workdaySite, WORKDAY_REASON, WORKDAY_SIGN_IN_REASON, type BrowserPool, type DriverContext } from "./index.js";
 import { chromiumInstalled, startFixtureServer, type FixtureServer } from "./test-helpers.js";
 
@@ -31,6 +31,8 @@ describe("Workday URLs", () => {
     expect(workdayApplyUrl(posting)).toBe("https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1/apply/applyManually");
     expect(workdayApplyUrl(`${posting}/apply/applyManually`)).toBe("https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1/apply/applyManually");
     expect(workdayApplyUrl("https://acme.com/jobs/1")).toBeNull();
+    const shared = "https://wd5.myworkdaysite.com/recruiting/acme/External/job/NYC/Engineer_R1";
+    expect(workdayApplyUrl(shared)).toBe(shared + "/apply/applyManually");
   });
 
   it("says what the sign-in step needs, without ever asking for a password", () => {
@@ -129,6 +131,7 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
     serve("/acme/External/job/NYC/Engineer_R1", () => postingPage(SIGNED_IN.size > 0));
     serve("/acme/External/job/NYC/Engineer_R1/apply/applyManually", () => myInformationPage(SIGNED_IN.size > 0));
     serve("/review", reviewPage);
+    serve("/verify", () => "<p>Account successfully activated</p>");
     server = await startFixtureServer(pages);
     pool = createBrowserPool({ size: 1, artifactsDir: path.join(tmp, "artifacts"), timeoutMs: 80_000, spareContexts: 0 });
     ctx = {
@@ -157,6 +160,62 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
     expect(fill.fields).toEqual([]);
     expect(events.some((e) => e.step === "sign_in")).toBe(true);
   }, 90_000);
+
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it.each(["link", "code", "existing", "declined", "stale", "rejected"])("respects consent in the %s flow without exposing credentials", async (mode) => {
+    vi.stubEnv("ALLOW_REAL_SUBMIT", "true");
+    const create = mode !== "existing";
+    let verified = false;
+    let reserved = false;
+    let rejected = false;
+    const events: string[] = [];
+    const applyUrl = "https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1";
+    const password = "test-credential";
+    const fill = await pool.run("wd-vault", async (page) => {
+      await page.route("**/*", (route) => {
+        const path = new URL(route.request().url()).pathname;
+        const signup = create && !verified;
+        const form = `<input type="email"><input type="password">
+          ${signup ? '<input type="password"><label><input type="checkbox">Accept terms</label>' : ""}
+          <p>Password must contain a digit</p>
+          <p hidden>Account could not be created</p>
+          <button onclick="${mode === "rejected" ? "this.after('Account could not be created')" : `setTimeout(() => location.href='/${signup ? "confirm" : "review"}', 150)`}">${signup ? "Create Account" : "Sign In"}</button>`;
+        const prompt = `<p>Verify your email</p><input name="verificationCode">
+          <button onclick="location.href='/review'">Verify</button>`;
+        const wizard = myInformationPage(true).replace("Save and Continue", "Submit");
+        const body = (verified && mode !== "stale") || path === "/review" ? wizard : path === "/confirm" ? prompt : form;
+        return route.fulfill({ contentType: "text/html", body });
+      });
+      const result = await workdayDriver.fill(page, {
+        ...ctx, applyUrl, dryRun: false,
+        tenantAccount: async () => ({
+          create: create && !verified, email: "test@in.norinote.xyz", password, terms: mode !== "declined", privacy: false,
+          reserve: async () => {
+            reserved = (await page.locator('input[type="password"]').first().inputValue()) === password;
+            return reserved;
+          },
+          rejected: async () => { rejected = true; },
+          verified: async () => { verified = true; },
+        }),
+        waitForVerification: async () => mode === "code" ? { type: "code", code: "123456" } : { type: "link", link: server.origin + "/verify" },
+        onEvent: (...args) => { events.push(JSON.stringify(args)); },
+      });
+      expect(page.context().pages()).toHaveLength(1);
+      return result;
+    }, { personal: true });
+    expect(rejected).toBe(mode === "rejected");
+    if (mode === "declined" || mode === "rejected") {
+      expect(reserved).toBe(mode === "rejected");
+      expect(fill.value.needsUser?.kind).toBe("account");
+      return;
+    }
+    expect(reserved).toBe(true);
+    expect(verified).toBe(true);
+    expect(fill.value.status).toBe("filled");
+    expect(fill.value.fields.find((field) => field.label === "Given Name(s)")?.value).toBe("Ada");
+    expect(events.join(" ")).not.toContain(password);
+  });
 
   it("after the person signs in, opens the application again and fills the wizard page", async () => {
     const events: { step: string; message: string }[] = [];

@@ -5,6 +5,16 @@ stable and document additions here.
 
 Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, secure in production, sameSite lax.
 
+## Portal accounts
+
+- PUT `/api/profile` with `preferences.allowAccountCreation` (boolean, default off) opts in to creating
+  and using encrypted employer accounts. Turning it off prevents future automatic sign-ins.
+- GET `/api/accounts` returns the signed-in user's array of
+  `{ id, tenantHost, atsType, companyName, email, status, createdAt, lastUsedAt }`. Company and last use can be null.
+  No credential material is returned. There is no password reveal endpoint.
+- DELETE `/api/accounts/:id` removes the local credential (204; missing or another user's id: 404).
+  This does not close an employer account or revoke the profile preference.
+
 ## Auth
 - GET `/api/auth/session`
 - POST `/api/auth/signup`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/forgot-password`,
@@ -237,7 +247,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   (Enter, Tab, Backspace, Delete, Escape, ArrowUp/Down/Left/Right, Home, End, Space), `{ kind: "scroll", dy }`,
   `{ kind: "done" }` (check now), `{ kind: "cancel" }` (stop; back to one step left). Returns `{ ok: true }`; 409 when Nori
   is not waiting for the person on that application, 400 for anything else. Inputs go straight to the browser and are
-  never stored or logged: they may be a password. Nori never types into a sign-in page itself.
+  never stored or logged: they may be a password. Nori never types into a sign-in page during a live handoff.
 - Approve is refused with 429 when the daily limit is used up (`autoApplyDailyCap`, or the default 20 when it is 0, all
   approved today in the person's own time zone); nothing changes and the application stays prepared. An application approved earlier (from
   Telegram before it was prepared, or before its questions were answered) has already counted and is never refused.
