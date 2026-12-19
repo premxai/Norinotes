@@ -532,7 +532,7 @@ function pathId(path: string): string | null {
 
 export function Applications() {
   const { applications: list, browser } = usePanel();
-  const wide = useWide();
+  const wide = useWide() && !browser.open;
   const show = useSearchParams().get("show") ?? "";
   const tab = TABS.find(([, , u]) => u && u === show)?.[0] ?? OLD_SHOW[show] ?? "all";
   const [query, setQuery] = useState("");
@@ -605,6 +605,7 @@ export function Applications() {
   } else {
     body = (
       <ListDetail
+        compact={browser.open}
         open={!!picked}
         listWidth="clamp(300px, 36%, 420px)"
         listLabel="Your applications"
