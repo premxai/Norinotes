@@ -175,6 +175,17 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
     expect(events.some((e) => e.step === "sign_in")).toBe(true);
   }, 90_000);
 
+  it("reports a block on Apply even when the posting loaded", async () => {
+    const applyUrl = "https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1";
+    const run = await pool.run("wd-block", async (page) => {
+      await page.route("**/*", (route) => route.fulfill({
+        contentType: "text/html", body: "<input>" + (route.request().url() === applyUrl ? "Job posting" : "Access Denied"),
+      }));
+      return workdayDriver.fill(page, { ...ctx, applyUrl });
+    });
+    expect(run.value.needsUser?.kind).toBe("blocked");
+  });
+
   afterEach(() => { vi.restoreAllMocks(); });
 
   it.each(["link", "code", "existing", "declined", "stale", "rejected", "foreign", "shared", "shared-foreign", "expired", "expired-rejected"])("respects consent in the %s flow without exposing credentials", async (mode) => {

@@ -378,22 +378,29 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
   const needs = (kind: NonNullable<FillResult["needsUser"]>["kind"], reason: string): FillResult =>
     done({ status: "needs_user", needsUser: { kind, reason }, strategies: all.strategies });
 
+  async function accessBlock() {
+    const blockedBySite = await page.evaluate("document.body ? document.body.innerText : ''").then(String).catch(() => "");
+    const title = await page.title().catch(() => "");
+    if (BOT_CHECK_RE.test(title) || (blockedBySite.length < 2000 && BOT_CHECK_RE.test(blockedBySite))) {
+      ctx.onEvent("captcha", "A bot check showed instead of the Workday form", undefined, "warn");
+      return needs("captcha", CAPTCHA_REASON);
+    }
+    if (BLOCKED_RE.test(title) || (blockedBySite.length < 2000 && BLOCKED_RE.test(blockedBySite))) {
+      ctx.onEvent("needs_user", "The site turned automated access away", undefined, "warn");
+      return needs("blocked", BLOCKED_REASON);
+    }
+  }
+
   ctx.onEvent("navigate", `Opening ${ctx.applyUrl}`, { url: ctx.applyUrl });
   await page.goto(ctx.applyUrl, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
   await settle(page);
   await declineCookies(page);
-  const blockedBySite = await page.evaluate("document.body ? document.body.innerText : ''").then(String).catch(() => "");
-  const title = await page.title().catch(() => "");
-  if (BOT_CHECK_RE.test(title) || (blockedBySite.length < 2000 && BOT_CHECK_RE.test(blockedBySite))) {
-    ctx.onEvent("captcha", "A bot check showed instead of the posting", undefined, "warn");
-    return needs("captcha", CAPTCHA_REASON);
-  }
-  if (BLOCKED_RE.test(title) || (blockedBySite.length < 2000 && BLOCKED_RE.test(blockedBySite))) {
-    ctx.onEvent("needs_user", "The site turned automated access away", undefined, "warn");
-    return needs("blocked", BLOCKED_REASON);
-  }
+  const blocked = await accessBlock();
+  if (blocked) return blocked;
 
   let entry = await openApplication(page, ctx);
+  const applyBlock = await accessBlock();
+  if (applyBlock) return applyBlock;
   if (entry === "wall") {
     ctx.onEvent("sign_in", "Workday asks for an account or a sign-in before the application");
     const signedIn = await enterAccount(page, ctx).catch(() => false);
