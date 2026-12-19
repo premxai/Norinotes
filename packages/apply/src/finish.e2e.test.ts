@@ -92,6 +92,18 @@ describe.skipIf(!run)("Finish on local pages", () => {
     throw new Error("never handed off");
   }
 
+  it("reads Ashby screening button changes from the wrapper", async () => {
+    await pool.run("ashby-choice", async page => {
+      await page.setContent(`<form id="application_form"><div data-field-path="travel">
+        <label>Can you travel?</label><input type="checkbox" hidden>
+        <button type="button" onclick="this.parentNode.querySelector('input').checked=true">Yes</button>
+        <button type="button">No</button></div></form>`);
+      expect([...await snapshot(page)].map(([, v]) => v.value)).toEqual(["No"]);
+      await page.getByText("Yes").click();
+      expect([...await snapshot(page)].map(([, v]) => v.value)).toEqual(["Yes"]);
+    });
+  });
+
   it("pauses before filling, learns a correction and fills remaining fields without overwriting it", async () => {
     const app = await parked("/control");
     const inputs = createMemoryInputBus();

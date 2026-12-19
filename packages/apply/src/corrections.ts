@@ -25,10 +25,18 @@ const READ = String.raw`({ fields, sensitive, trap }) => {
       const help = (n.getAttribute('aria-describedby') || '').split(' ').map(id => document.getElementById(id)?.textContent).join(' ');
       const meta = [n.name,n.id,n.type,n.autocomplete,n.placeholder,n.getAttribute('aria-label'),help,
         ...[...n.labels || []].map(l => l.textContent)].join(' ');
+      if (f.widget === 'yesno') return blocked.test(meta + ' ' + n.textContent) || n.closest('[hidden],[aria-hidden=true]');
       return !/^(text|textarea|number|select-one|select-multiple|checkbox|radio)$/.test(n.type)
         || n.hasAttribute('data-norinote-code') || n.closest('[hidden],[aria-hidden=true]') || blocked.test(meta);
     })) return null;
     const n = nodes[0];
+    if (f.widget === 'yesno') {
+      const selected = n.querySelector('button[aria-pressed=true],button[aria-checked=true]');
+      const choice = selected?.textContent.trim().toLowerCase();
+      if (choice === 'yes' || choice === 'no') return choice === 'yes' ? 'Yes' : 'No';
+      const box = n.querySelector('input[type=checkbox]');
+      return box ? (box.checked ? 'Yes' : 'No') : '';
+    }
     if (n.type === 'checkbox' && nodes.length === 1) return n.checked ? 'Yes' : 'No';
     if (n.type === 'radio' || n.type === 'checkbox') return nodes.map((x,i) => x.checked && f.options?.[i]).filter(Boolean).join('; ');
     if (n.selectedOptions) return [...n.selectedOptions].map(o => o.value ? o.textContent.trim() : '').join('; ');
@@ -66,10 +74,15 @@ export async function learnChanges(db: Db, userId: string, before: Awaited<Retur
 export async function trackEdits(page: Page) {
   const edits = await page.evaluateHandle<(selectors: string[]) => boolean[]>(`(() => {
     const changed = new WeakSet();
-    const mark = e => { if (e.isTrusted) changed.add(e.target); };
-    for (const event of ['input', 'change']) document.addEventListener(event, mark, true);
+    const mark = e => {
+      if (!e.isTrusted) return;
+      if (e.type !== 'click') changed.add(e.target);
+      const wrapper = e.target.closest('button')?.closest('[data-field-path]');
+      if (wrapper) changed.add(wrapper);
+    };
+    for (const event of ['input', 'change', 'click']) document.addEventListener(event, mark, true);
     return selectors => {
-      for (const event of ['input', 'change']) document.removeEventListener(event, mark, true);
+      for (const event of ['input', 'change', 'click']) document.removeEventListener(event, mark, true);
       return selectors.map(s => [...document.querySelectorAll(s)].some(n => changed.has(n)));
     };
   })()`);
