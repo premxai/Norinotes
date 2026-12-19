@@ -246,6 +246,7 @@ describe.skipIf(!chromiumInstalled())("Stagehand fallback on isolated applicatio
       const result = await driver.fill(page, { ...ctx, applyUrl, managedForm, recordSubmitClick, answers: { "field:notice": "Yes" } });
       expect(result.pending).toEqual([]);
       expect(result.status).toBe("filled");
+      expect(result.fields).toContainEqual(expect.objectContaining({ label: "Email", value: ctx.profile.email }));
       expect(result.files).toEqual([{ label: "Resume", path: ctx.resumePdfPath }]);
       expect(await page.locator("select").inputValue()).toBe("Morning");
       expect(await page.locator("input[type=radio]").first().isChecked()).toBe(true);

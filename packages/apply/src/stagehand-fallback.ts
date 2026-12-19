@@ -148,6 +148,11 @@ async function fillPlanned(db: Db, page: Page, ctx: DriverContext, fields: Disco
     if (new Set(schema.map(f => f.key)).size !== schema.length) throw new Error("Ambiguous field keys");
     const plan = await planForm(db, { ...applicant, fields: schema, explicit: ctx.answers, ownDataOnly: true });
     answers = plan.answers;
+    for (const entry of plan.entries) {
+      if (entry.slot === "email" && entry.status === "ready" && entry.source !== "answers") {
+        answers[`field:${entry.key}`] = ctx.profile.email;
+      }
+    }
     blocked.push(...plan.pending);
     ready = allowed.filter((_, i) => plan.entries[i]?.status === "ready");
   }
