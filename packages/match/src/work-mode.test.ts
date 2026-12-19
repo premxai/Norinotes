@@ -14,6 +14,14 @@ type Case = {
 };
 const sensing = "Remote Sensing Engineer";
 const cases: Case[] = [
+  { text: "You must work onsite during candidate interviews.", accepts: "neither" },
+  { text: "You must be onsite during candidate interviews.", accepts: "neither" },
+  { text: "You must be onsite for your final interview.", accepts: "only" },
+  { text: "We not only require employees to work onsite.", accepts: "neither" },
+  { text: "We do not require relocation for employees working onsite three days a week.", accepts: "neither" },
+  { text: "We don't require relocation with three days onsite.", accepts: "neither" },
+  { text: "You may work onsite weekly or work remotely.", accepts: "only" },
+  { text: "We never require employees to work onsite three days a week.", accepts: "only" },
   { text: "We don't require employees to work onsite.", accepts: "only" },
   { text: "We do not expect staff to work onsite weekly.", accepts: "only" },
   { text: "We require candidates to be onsite for the final interview.", accepts: "only" },

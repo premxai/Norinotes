@@ -28,50 +28,60 @@ function assignment(clause: string) {
   if (mode) return mode.toLowerCase() === "remote" ? "remote" : "office";
 }
 
-// Only a schedule fragment or an employee/work directive establishes attendance.
-// "Interviews take place onsite weekly" has its own subject, not the applicant.
-function hasWorkSchedule(schedule: string): boolean {
-  const location = /\b(?:attendance|on[- ]?site|in[- ]person) #|# (?:on[- ]?site|in[- ]person)\b/gi;
-  const workContext = /\b(?:schedule|arrangement|work|working|come|go|report|with|requires?|required|expected|must|you must be|(?:you|employees|staff) (?:are|will be)|remote|remotely)\s*\/?$/i;
-  const continuation = /^(?:#|\/\s*(?:#|remote (?:the|for|on|remaining|rest))|(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b|(?:in|at|from|on|every|each|for|per|to|or|with|is|are|work)\b)/i;
-  for (const match of schedule.matchAll(location)) {
-    const before = schedule.slice(0, match.index).trim();
-    if (before && !workContext.test(before)) continue;
-    const after = schedule.slice(match.index + match[0].length).trim();
-    if (match[0].endsWith("#") || !after || continuation.test(after)) return true;
-  }
-  return false;
+// Resolve each attendance predicate independently. A waiver for another action
+// (e.g. relocation) is not permission to skip a scheduled day in the office.
+const ACTOR = /\b(?:you|employees?|candidates?|applicants?|hires?|staff|team members?|incumbent|individual|person)\b/gi;
+const ACTION = /\b(be based|be|work|report|come|go|attend|visit)$/i;
+const DIRECT = /(?:^|\bactor (?:(?:is|are|will be) )?)(?:must|shall|will|need to|expected to|required to)$/i;
+const INDIRECT = /\b(?:requires?|expects?) (?:all |its |our |the )?actor to$/i;
+const NEGATED = /\b(?:not|never|no longer|\w+n['’]t)(?: (?:currently|explicitly|generally|normally))?$/i;
+const PERMISSION = /\b(?:may|can|welcome to|optional|voluntary|no|not|(?:remotely|from home) or)$/i;
+const SCHEDULE_CONTEXT = /\b(?:schedule|arrangement|working|with|requires?|required|expected|must|actor (?:is|are|will be)|remote|remotely)\s*\/?$/i;
+const CONTINUATION = /^(?:#|\/\s*(?:#|remote (?:the|for|on|remaining|rest))|(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b|(?:in|at|from|on|every|each|for|per|to|or|with|is|are|work)\b)/i;
+
+function attendanceConflict(before: string, place: string, after: string): boolean {
+  const scheduled = before.endsWith("#") || after.startsWith("#");
+  const left = before.replace(/#$/, "").trim();
+  const right = after.replace(/^#/, "").trim();
+  const action = left.match(ACTION)?.[1];
+  const subject = left.replace(ACTION, "").trim().replace(ACTOR, "actor");
+  const obligation = subject.match(INDIRECT);
+  const governor = obligation ? subject.slice(0, obligation.index).trim() : subject;
+  if (NEGATED.test(governor) || PERMISSION.test(subject)
+    || /\b(?:not|never) (?:be )?(?:required|expected) to$/.test(subject)
+    || /^(?:(?:is|are|will be) )?(?:optional|voluntary|not required|not mandatory)\b/.test(right)) return false;
+
+  // Applicant interview attendance says nothing about regular work. Working
+  // onsite to conduct interviews is a job duty, not an applicant interview.
+  if (action !== "work" && /^(?:for|during|to attend) (?:the |your |an? )?(?:final |first |initial |job )?(?:interviews?|hiring process|selection process)\b/.test(right)) return false;
+  if (/^(?:support|users|customers|interviews?|training|events?|software|equipment)\b/.test(right)) return false;
+  if (action && (DIRECT.test(subject) || obligation)) return true;
+  if (place === "attendance" && /\b(?:mandatory|required)$/.test(left)) return true;
+  if ((place === "attendance" || left.endsWith("working") || right.startsWith("work "))
+    && /^(?:work )?(?:(?:is|are|will be) )?(?:mandatory|required|expected)\b/.test(right)) return true;
+
+  if (!scheduled || place === "hybrid") return false;
+  if (left && (!action || action === "be") && !SCHEDULE_CONTEXT.test(subject)) return false;
+  return after.startsWith("#") || !right || CONTINUATION.test(right);
 }
 
 function requiredAttendance(clause: string): boolean {
   if (!/\b(?:office|hybrid|on[- ]?site|in[- ]person)\b/i.test(clause)) return false;
   if (assignment(clause) === "office") return true;
-  // Bind obligation and frequency to the attendance action, not to the entire sentence.
-  const action = clause
-    .replace(/\b(?:not|never|no longer|\w+n['’]t) (?:\w+ly )?(?:require|expect)\b/gi, "optional")
-    .replace(/\b(?:on[- ]?site|in[- ]person|in (?:the |our )?office) (?:for|during|to attend) (?:[\w'-]+ ){0,4}(?:interviews?|interviewing|hiring process|selection process)\b/gi, "interview")
-    .replace(/\b(?:requires?|expects?) (?:all |its |our |the )?(?:you|employees?|candidates?|applicants?|hires?|staff|team members?|incumbent|individual|person) to\b/gi, "you must")
-    .replace(/\b(?:you|employees?|candidates?|applicants?|hires?|staff|team members?|incumbent|individual|person) (?:(?:are|is|will be) (?:expected|required) to|must|will|shall|need to) be\b/gi, "you must be")
-    .replace(/\b(?:not|never) (?:be |have to |going to be )?(?:required to|expected to|need to|have to)\b/gi, "optional")
-    .replace(/\b(?:in|at|to|from|attend)[- ](?:(?:the|our|an?|your|their) (?:[\w’'-]+ ){0,5})?office\b(?! (?:equipment|supplies|software|suite|365|tools))/gi, (place) => /^attend/i.test(place) ? "attend onsite" : "onsite")
-    .replace(/\b(?:on[- ]?site|in[- ]person|office) (?:attendance|presence|visits?|days?)\b/gi, "attendance");
-  if (/\b(?:no|not|optional|voluntary) (?:onsite |office )?attendance\b/i.test(action)) return false;
-  // The frequency can occur on either side of the workplace. Resolve permission on
-  // the action without that modifier; a choice of two offices still requires travel.
   const frequency = /\b(?:(?:at least |for |up to )?(?:\d+|one|two|three|four|five) days?(?: (?:a|per|each) week)?|weekly|twice a week)\b/gi;
-  // An adjective modifying another activity ("weekly onsite interviews") is not a work location.
-  const schedule = action.replace(frequency, "#")
+  const schedule = clause.toLowerCase()
+    .replace(/\b(?:in|at|to|from|attend)[- ](?:(?:the|our|an?|your|their) (?:[\w’'-]+ ){0,5})?office\b(?! (?:equipment|supplies|software|suite|365|tools))/gi, (place) => /^attend/i.test(place) ? "attend onsite" : "onsite")
+    .replace(/\b(?:on[- ]?site|in[- ]person|office) (?:attendance|presence|visits?|days?)\b/gi, "attendance")
+    .replace(frequency, "#")
     .replace(/[^\w\s#]+(?=\s*#)/g, " ")
     .replace(/[()\[\]–—+]/g, " ")
     .replace(/\s+/g, " ").trim();
-  const directive = schedule.replace(/# */g, "").trim();
-  const optionalSchedule = /\b(?:optional|voluntary|not required|not mandatory)\b/i.test(directive)
-    || /\b(?:may|can|welcome to) (?:work|be|come|go|attend|visit) (?:on[- ]?site|in[- ]person|attendance)\b/i.test(directive)
-    || /\b(?:remotely|from home) or (?:work |come |go )?on[- ]?site\b/i.test(directive);
-  const applicant = /(?:^|\b(?:you|employees?|candidates?|applicants?|hires?|staff|team members?|incumbent|individual|person) (?:(?:is|are|will be) )?)(?:must|shall|will|need to|expected to|required to) (?:be |work |report |come |go |attend |be based )(?:on[- ]?site|in[- ]person|hybrid)\b(?! (?:support|users|customers|interviews?|training|events?|software|equipment))/i;
-  return applicant.test(directive)
-    || /\b(?:mandatory|required) attendance\b|\b(?:attendance|on[- ]?site work|working on[- ]?site) (?:is |are |will be )?(?:mandatory|required|expected)\b/i.test(directive)
-    || (!optionalSchedule && hasWorkSchedule(schedule));
+  for (const match of schedule.matchAll(/\b(?:attendance|on[- ]?site|in[- ]person|hybrid)\b/g)) {
+    const before = schedule.slice(0, match.index).trim();
+    const after = schedule.slice(match.index + match[0].length).trim();
+    if (attendanceConflict(before, match[0], after)) return true;
+  }
+  return false;
 }
 
 function clauses(text: string): string[] {
