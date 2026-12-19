@@ -130,7 +130,7 @@ export function graphRoutes(ctx: Ctx): Hono<AppEnv> {
       await refreshEdges(tx, approved, ctx.now());
       return approved.length;
     });
-    if (verified) await enqueueSoft(ctx, JOBS.matchUser, { userId, reason: "graph" });
+    await enqueueSoft(ctx, JOBS.matchUser, { userId, reason: "graph" });
     return c.json({ verified, rejected: decisions.length - verified });
   });
 

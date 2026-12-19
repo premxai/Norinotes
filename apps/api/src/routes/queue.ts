@@ -23,8 +23,9 @@ export function queueRoutes(ctx: Ctx): Hono<AppEnv> {
     // A local day can be longer than 24 hours. Use the same JS midnight as approval, even for invalid saved zones.
     const recent = new Date(now.getTime() - 48 * 3_600_000);
     const counts = db.select({
-      firstRun: sql<boolean>`count(*) = 0
-        and not exists (select 1 from ${shortlist} where ${shortlist.userId} = ${userId})
+      firstRun: sql<boolean>`((count(*) = 0
+        and not exists (select 1 from ${shortlist} where ${shortlist.userId} = ${userId}))
+        or exists (select 1 from ${shortlist} where ${shortlist.userId} = ${userId} and ${shortlist.laneReason} = 'Awaiting a fresh match with verified facts'))
         and exists (select 1 from ${careerPoints} where ${verifiedFact} and ${careerPoints.userId} = ${userId})`.as("first_run"),
       submitted: sql<number>`count(*) filter (where ${applications.status} = 'submitted')::int`.as("submitted"),
       approvals: sql<string[] | null>`json_agg(${applications.approvedAt}) filter (where ${applications.approvedAt} >= ${recent.toISOString()}::timestamptz)`.as("approvals"),
