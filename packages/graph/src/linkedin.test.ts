@@ -14,3 +14,8 @@ it("limits inflated data, not just upload size", async () => {
   const zip = new JSZip().file("Positions.csv", "x".repeat(2_000_001));
   await expect(linkedinExport(await zip.generateAsync({ type: "uint8array", compression: "DEFLATE" }))).rejects.toThrow("Export too large");
 });
+
+it("does not infer a skill from a PDF employer without bullets", async () => {
+  const facts = await linkedinExport(makePdf(["Ada", "Experience", "Docker", "Recruiter", "January 2021 - Present (3 years)"]));
+  expect(facts[0]?.draft).toMatchObject({ title: "Recruiter", org: "Docker", skills: [] });
+});
