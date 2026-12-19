@@ -37,7 +37,7 @@ function requiredAttendance(clause: string): boolean {
     .replace(/\b(?:in|at|to|from|attend)[- ](?:(?:the|our|an?|your|their) (?:[\w’'-]+ ){0,5})?office\b(?! (?:equipment|supplies|software|suite|365|tools))/gi, (place) => /^attend/i.test(place) ? "attend onsite" : "onsite")
     .replace(/\b(?:on[- ]?site|in[- ]person|office) (?:attendance|presence|visits?|days?)\b/gi, "attendance");
   if (/\b(?:no|not|optional|voluntary) (?:onsite |office )?attendance\b/i.test(action)) return false;
-  const optionalSchedule = /\b(?:optional|voluntary|not required|not mandatory|(?:may|can|welcome to) (?:work|be|come|go|attend|visit))\b/i.test(action);
+  const optionalSchedule = /\b(?:optional|voluntary|not required|not mandatory|(?:may|can|welcome to|or) (?:work|be|come|go|attend|visit) (?:on[- ]?site|in[- ]person|attendance))\b/i.test(action);
   const applicant = /(?:^|\b(?:you|employees?|candidates?|applicants?|hires?|staff|team members?|incumbent|individual|person) (?:(?:is|are|will be) )?)(?:must|shall|will|need to|expected to|required to) (?:be |work |report |come |go |attend |be based )(?:on[- ]?site|in[- ]person|hybrid)\b(?! (?:support|users|customers|interviews?|training|events?|software|equipment))/i;
   return applicant.test(action)
     || /\b(?:mandatory|required) attendance\b|\b(?:attendance|on[- ]?site work|working on[- ]?site) (?:is |are |will be )?(?:mandatory|required|expected)\b/i.test(action)
