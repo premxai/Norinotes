@@ -179,6 +179,7 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
         const form = `<input type="email"><input type="password">
           ${signup ? '<input type="password"><label><input type="checkbox">Accept terms</label>' : ""}
           <p>Password must contain a digit</p>
+          <p hidden>Account could not be created</p>
           <button onclick="${mode === "rejected" ? "this.after('Account could not be created')" : `setTimeout(() => location.href='/${signup ? "confirm" : "review"}', 150)`}">${signup ? "Create Account" : "Sign In"}</button>`;
         const prompt = `<p>Verify your email</p><input name="verificationCode">
           <button onclick="location.href='/review'">Verify</button>`;

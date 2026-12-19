@@ -382,20 +382,26 @@ async function enterAccount(page: Page, ctx: DriverContext, afterActivation = fa
   await submit.waitFor(short);
   // Reserve first: no remote creation if encryption or the unique insert failed.
   if (!sameTenant() || !submitAllowed(ctx) || await detectCaptcha(page) || !await account.reserve()) return false;
-  const failureMessage = page.getByText(/password (?:does not meet|is too short)|account (?:could not be|was not) created/i).first();
-  const invalid = page.locator('input[type=password]:invalid, input[type=password][aria-invalid="true"]');
-  const rejected = await failureMessage.isVisible() ? invalid.first() : invalid.or(failureMessage).first();
+  const failureMessage = /password (?:does not meet|is too short)|account (?:could not be|was not) created/i;
+  const failed = async () => failureMessage.test(await page.locator("body").innerText(short));
+  const invalid = page.locator('input[type=password]:invalid, input[type=password][aria-invalid="true"]').filter({ visible: true });
+  const existingError = account.create && await failed();
   const since = new Date();
   await submit.click(short);
-  const wizard = page.locator('[data-automation-id="pageFooterNextButton"], [data-automation-id^="formField-"]').first();
-  const prompt = page.getByText(verificationPrompt).first();
-  const next = wizard.or(prompt).or(page.getByText(confirmed));
-  await (account.create ? next.or(rejected) : next).first().waitFor({ timeout: 15_000 });
-  if (!sameTenant()) return false;
-  if (account.create && await rejected.isVisible() && await passwords.count() === 2) {
-    await account.rejected();
-    return false;
+  const wizard = page.locator('[data-automation-id="pageFooterNextButton"], [data-automation-id^="formField-"]').filter({ visible: true }).first();
+  const prompt = page.getByText(verificationPrompt).filter({ visible: true }).first();
+  const success = page.getByText(confirmed).filter({ visible: true });
+  const next = wizard.or(prompt).or(success);
+  const deadline = Date.now() + 15_000;
+  while (Date.now() < deadline && !await next.first().isVisible()) {
+    if (account.create && sameTenant() && await passwords.count() === 2 &&
+      (await invalid.count() || (!existingError && await failed()))) {
+      await account.rejected();
+      return false;
+    }
+    await page.waitForTimeout(250);
   }
+  if (!sameTenant()) return false;
   if (await prompt.isVisible()) {
     if (afterActivation) return false;
     const verified = await verifyAccount(page, ctx, since);
@@ -412,7 +418,7 @@ async function enterAccount(page: Page, ctx: DriverContext, afterActivation = fa
       return await onSignIn(page) ? enterAccount(page, ctx, true) : true;
     }
   }
-  await wizard.or(page.getByText(confirmed)).first().waitFor(short);
+  await wizard.or(success).first().waitFor(short);
   if (!sameTenant() || await onSignIn(page)) return false;
   await account.verified();
   return true;
