@@ -42,6 +42,7 @@ export type OnEvent = (step: string, message: string, data?: Record<string, unkn
 
 /** What a driver needs to fill and submit one application. */
 export type DriverContext = {
+  managedForm?: UnknownFormHandler;
   tenantAccount?: ReturnType<typeof tenantAccount>;
   waitForVerification?: AwaitVerification;
   applicationId: string;
@@ -149,7 +150,7 @@ export interface Driver {
   followsCompanySite?: (url: string) => boolean | Promise<boolean>;
 }
 
-export type DriverName = "greenhouse" | "lever" | "ashby" | "workday" | "careers-site" | "smartrecruiters" | "workable" | "icims" | "rippling";
+export type DriverName = "greenhouse" | "lever" | "ashby" | "workday" | "careers-site" | "smartrecruiters" | "workable" | "icims" | "bamboohr" | "jazzhr" | "rippling";
 
 /** Fallback for a form no driver recognises: fill only, never submit. */
 export interface UnknownFormHandler {

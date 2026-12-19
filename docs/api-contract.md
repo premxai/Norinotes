@@ -357,8 +357,9 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   are plain sentences for the person. No model call.
 - GET `/api/nori/needs-you`: `{ items: [{ applicationId, jobId, title, company, applyUrl, status, needs: questions|code|captcha|
   account|offsite|unsupported|other, reason, questions, batchId, updatedAt }] }`, newest first. `unsupported` is a form
-  Nori cannot fill at all (SmartRecruiters, iCIMS, an unknown system, or a company site with no form): the person applies
-  there themselves. Workday parks as `account` (Finish to sign in; Nori then fills). `status` is `needs_user` or
+  Nori cannot fill with the configured drivers (including SmartRecruiters, iCIMS, BambooHR and JazzHR without
+  managed fallback). With fallback enabled, unresolved required fields instead use `questions` and the
+  existing answer endpoint. Workday parks as `account` (Finish to sign in; Nori then fills). `status` is `needs_user` or
   `ready_to_finish` (one step left: `needs` is captcha or account). Batch counts' `needsYou` include both.
 
 ## Nori chat

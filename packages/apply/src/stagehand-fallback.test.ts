@@ -1,7 +1,10 @@
 import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { formRecipes } from "@norinote/db";
+import { seedJob, seedUser } from "../../answers/src/test-fixtures.js";
+import * as managed from "./drivers/managed.js";
+import { detectDriver } from "./drivers/index.js";
+import { answerBank, formRecipes } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { chromium, type BrowserContext, type Page } from "playwright";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
@@ -81,10 +84,10 @@ describe.skipIf(!chromiumInstalled())("Stagehand fallback on isolated applicatio
     expect(await page.locator("input").first().inputValue()).toBe("Grace");
     expect(connect).toHaveBeenCalledOnce();
     const rows = await t.db.select().from(formRecipes);
-    expect(rows).toMatchObject([{ hits: 1, fields: [{ selector, slot: "first_name" }] }]);
+    expect(rows).toMatchObject([{ hits: 1, fields: [{ selector, slot: "first_name" }, { slot: "last_name" }, { slot: "email" }, { slot: "resume", strategy: "file" }] }]);
     expect(JSON.stringify(rows)).not.toMatch(/Ada|Grace|never store|@example/);
     html = form.replace("<form>", "<section><form>").replace("</form>", "</form></section>");
-    observe.mockResolvedValueOnce([{ method: "fill", description: "first_name", selector: selector.replace("/form", "/section/form") }]);
+    observe.mockResolvedValueOnce([{ method: "fill", description: "first_name", selector }]);
     expect(await handler.handle(page, ctx)).toMatchObject({ status: "filled" });
     expect(observe).toHaveBeenCalledTimes(2);
     expect(await t.db.select().from(formRecipes)).toMatchObject([{ heals: 1 }]);
@@ -211,6 +214,95 @@ describe.skipIf(!chromiumInstalled())("Stagehand fallback on isolated applicatio
     const handler = stagehandFallback(t.db, "link", "unknown", { connect, allow, settleMs: 0 });
     expect(await handler.handle(page, ctx)).toMatchObject({ status: "filled" });
     expect(page.url()).toBe(origin + "/apply");
+  });
+
+  it.each([
+    ["smartrecruiters", "jobs.smartrecruiters.com"],
+    ["icims", "careers-acme.icims.com"],
+    ["bamboohr", "acme.bamboohr.com"],
+    ["jazzhr", "acme.applytojob.com"],
+  ])("plans and replays a two-page %s application without submitting", async (ats, host) => {
+    const applyUrl = `https://${host}/Acme/123`;
+    const driver = detectDriver(applyUrl)!;
+    expect(driver.name).toBe(ats);
+    expect(router.browserTier(ats, { BROWSER_USE_API_KEY: "fixture" })).toBe("managed-cloud");
+    const { userId } = await seedUser(t.db, ats);
+    const { jobId } = await seedJob(t.db, ats);
+    await t.db.insert(answerBank).values({ userId, questionText: "Which shift?", answer: "Morning", source: "user" });
+    const managedForm = stagehandFallback(t.db, ats, ats, { connect, allow, settleMs: 0, applicant: { userId, jobId } });
+    html = form.replace('<button type="submit">Submit</button>', `
+      <label>Portfolio<input type="file" name="portfolio"></label>
+      <button type="button" onclick="setTimeout(() => this.form.innerHTML=document.querySelector('template').innerHTML, ${ats === 'icims' ? 650 : 0})">Next</button>
+      <template>
+        <label>Which shift?<select name="shift" required><option value="">Choose</option><option>Morning</option><option>Night</option></select></label>
+        <fieldset><legend>Are you authorized to work in the United States?</legend>
+          <label><input type="radio" name="auth" required>Yes</label><label><input type="radio" name="auth">No</label>
+        </fieldset>
+        <label><input type="checkbox" name="notice" required>Receive updates</label>
+        <button type="submit">Submit application</button>
+      </template>`);
+    const recordSubmitClick = vi.fn();
+    for (let run = 0; run < 2; run++) {
+      const result = await driver.fill(page, { ...ctx, applyUrl, managedForm, recordSubmitClick, answers: { "Receive updates": "Yes", "field:shift": "Night" } });
+      expect(result.pending).toEqual([]);
+      expect(result.status).toBe("filled");
+      expect(result.fields).toContainEqual(expect.objectContaining({ label: "Email", value: ctx.profile.email }));
+      expect(result.files).toEqual([{ label: "Resume", path: ctx.resumePdfPath }]);
+      expect(await page.locator("select").inputValue()).toBe("Morning");
+      expect(await page.locator("input[type=radio]").first().isChecked()).toBe(true);
+      expect(await page.locator("input[type=checkbox]").isChecked()).toBe(true);
+    }
+    expect(observe).toHaveBeenCalledOnce();
+    expect(recordSubmitClick).not.toHaveBeenCalled();
+    const rows = (await t.db.select().from(formRecipes)).filter(r => r.companyToken.endsWith(":" + ats));
+    expect(rows.map(r => r.hits)).toEqual([1, 1]);
+    expect(JSON.stringify(rows)).not.toMatch(/Morning|shift|@example|Lovelace/);
+  });
+
+  it("parks required attestations without consent and refuses a lone portfolio", async () => {
+    const applicant = { ...await seedUser(t.db, "attest"), ...await seedJob(t.db, "attest") };
+    html = form.replace("Prénom", "First name").replace("Resume", "Portfolio")
+      .replace("</form>", '<label><input type=checkbox name=terms required>I agree to the terms and conditions</label></form>');
+    const handler = stagehandFallback(t.db, "attest", "unknown", { connect, allow, settleMs: 0, applicant });
+    const result = await handler.handle(page, ctx);
+    expect(result.status).toBe("needs_user");
+    expect(result.pending.map(f => f.text)).toEqual(expect.arrayContaining(["Portfolio", "I agree to the terms and conditions"]));
+    expect(await page.locator("input[type=file]").inputValue()).toBe("");
+    expect(await page.locator("input[type=checkbox]").isChecked()).toBe(false);
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it("stops on page six and refuses submit-type Next controls", async () => {
+    const handler = stagehandFallback(t.db, "steps", "unknown", { connect, allow, settleMs: 0 });
+    html = `<form><label>Email<input type=email required></label><label id=step>Step 1<input></label>
+      <button type=button onclick="step.firstChild.data='Step '+(++window.n)">Next</button></form><script>window.n=1</script>`;
+    expect((await handler.handle(page, ctx)).status).toBe("needs_user");
+    expect(await page.locator("#step").textContent()).toBe("Step 6");
+    html = html.replace("type=button", "type=submit");
+    expect((await handler.handle(page, ctx)).status).toBe("needs_user");
+    expect(await page.locator("#step").textContent()).toBe("Step 1");
+  });
+
+  it("keeps the vault out of dry runs and never observes a resumed portal", async () => {
+    const applicant = { ...await seedUser(t.db, "wall"), ...await seedJob(t.db, "wall") };
+    const handler = stagehandFallback(t.db, "wall", "icims", { connect, allow, settleMs: 0, applicant });
+    html = '<input type=password>';
+    const tenantAccount = vi.fn(async () => null);
+    const wall = vi.spyOn(managed, "enterPortal").mockImplementation(async p => {
+      await p.setContent(form.replace("Prénom", "First name").replace("</form>", "<label>Portable<input></label></form>"));
+      return true;
+    });
+    expect(await handler.handle(page, { ...ctx, tenantAccount })).toMatchObject({ needsUser: { kind: "account" } });
+    expect(wall).not.toHaveBeenCalled();
+    expect(await handler.handle(page, { ...ctx, tenantAccount, dryRun: false })).toMatchObject({ status: "filled" });
+    expect(wall).toHaveBeenCalledOnce();
+    expect(connect).not.toHaveBeenCalled();
+  });
+
+  it("rechecks the resume if a later field clears the upload", async () => {
+    html = form.replace('type="email"', 'type="email" oninput="this.form.elements[3].value=String()"');
+    const handler = stagehandFallback(t.db, "cleared-file", "unknown", { connect, allow, settleMs: 0 });
+    expect(await handler.handle(page, ctx)).toMatchObject({ status: "needs_user", pending: [{ text: "Resume" }] });
   });
 
   it("parks robots refusals and challenges without connecting", async () => {

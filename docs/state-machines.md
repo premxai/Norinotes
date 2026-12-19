@@ -30,7 +30,13 @@ Change a machine here first, then in code.
   and no code or captcha held the form), and none once the worker's 3 attempts are used up (the person's own answers and
   Retry start a fresh set).
 
-- **Tenant accounts (Workday driver):** Only real runs with explicit profile consent, an owned `@in.norinote.xyz` address,
+- **Managed fallback:** SmartRecruiters, iCIMS, BambooHR, JazzHR and unsupported HTTPS forms require
+  `STAGEHAND_FALLBACK=true`, `OPENAI_API_KEY` and a managed browser. During `applying`, follow at most six pages.
+  Unanswered required fields go to `needs_user` with pending questions; user responses follow the existing
+  answer-bank path. Completed dry runs return to `prepared`. Only a real run with `ALLOW_REAL_SUBMIT=true`,
+  no pending questions and a successful `recordSubmitClick` can click Submit. No new transitions or batch defaults.
+
+- **Tenant accounts (Workday and managed fallback):** Only real runs with explicit profile consent, an owned `@in.norinote.xyz` address,
   the inbox waiter and a worker `VAULT_MASTER_KEY` (32 random bytes encoded as base64) use the vault.
   Reserve a unique encrypted credential as `pending` before Create Account; sign in on later runs.
   Credentials remain unique per user and tenant host; a different ATS cannot reuse that row. Shared
@@ -41,7 +47,7 @@ Change a machine here first, then in code.
   A confirmed activation link or successful wizard entry marks it `verified`. Code/link waits (up to 180 seconds)
   stay in `applying`: account creation is not application submission. Failed verification, missing consent
   or unusable credentials leave the account step to the person. Dry runs and live Finish never use the vault.
-  Workday, iCIMS, Oracle, careers-site and opt-in Stagehand can use isolated CDP sessions:
+  Workday, iCIMS, SmartRecruiters, BambooHR, JazzHR, Oracle, careers-site and opt-in Stagehand can use isolated CDP sessions:
   `CLOUD_BROWSER_PROVIDER=browser-use` (default) with `BROWSER_USE_API_KEY`, or `browserbase` with
   `BROWSERBASE_API_KEY` (optional `BROWSERBASE_PROJECT_ID`). No selected key means local pool and no Stagehand.
   No provider recording, automatic CAPTCHA solving or retry on another network. Fonts and media are filtered.
