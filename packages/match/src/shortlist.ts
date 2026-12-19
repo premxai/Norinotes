@@ -413,20 +413,25 @@ function requiresAttendance(job: JobLike, description: string): boolean {
 
 type WorkplaceJob = JobLike & { jobId: string };
 
-async function workplaceDescriptions(db: Db, profile: MatchProfile, candidates: readonly WorkplaceJob[]) {
+// These feeds set the flag from a structured field or location, never the job title.
+const TITLE_INDEPENDENT_FEEDS = new Set(["ashby", "lever", "smartrecruiters", "bamboohr", "icims", "careers-site"]);
+
+async function workplaceEvidence(db: Db, profile: MatchProfile, candidates: readonly WorkplaceJob[]) {
   const ids = candidates.filter((c) => profile.remotePreference === "only" ? c.remote
     : profile.remotePreference === "no" && SENSING.test(c.title)).map((c) => c.jobId);
-  if (!ids.length) return new Map<string, string>();
-  const rows = await db.select({ id: jobs.id, text: jobs.descriptionText }).from(jobs).where(inArray(jobs.id, ids));
-  return new Map(rows.map((r) => [r.id, r.text ?? ""]));
+  if (!ids.length) return new Map<string, { ats: string; text: string }>();
+  const rows = await db.select({ id: jobs.id, ats: jobs.atsType, text: jobs.descriptionText }).from(jobs).where(inArray(jobs.id, ids));
+  return new Map(rows.map((r) => [r.id, r]));
 }
 
-function workModeExclusion(profile: MatchProfile, job: WorkplaceJob, spec: StoredJobSpec | undefined, description = ""): string | undefined {
+function workModeExclusion(profile: MatchProfile, job: WorkplaceJob, spec: StoredJobSpec | undefined, evidence?: { ats: string; text: string }): string | undefined {
   if (!profile.remotePreference) return;
   const mode = spec?.location.remote;
+  const description = evidence?.text ?? "";
   // Both connectors and heuristic specs can derive "remote" from the same occupational title.
   const sensing = SENSING.test(job.title);
-  const independentRemote = sensing && (/\b(?:remote|work from home|wfh|anywhere)\b/i.test(job.title.replace(/\bremote[- ]sensing\b/gi, "") + " " + (job.location ?? ""))
+  const independentRemote = sensing && ((job.remote && TITLE_INDEPENDENT_FEEDS.has(evidence?.ats ?? ""))
+    || /\b(?:remote|work from home|wfh|anywhere)\b/i.test(job.title.replace(/\bremote[- ]sensing\b/gi, "") + " " + (job.location ?? ""))
     || /\b(?:fully remote|100% remote|work from home|work remotely|remote (?:role|position|job)|(?:role|position|job) is remote)\b/i.test(description));
   if (profile.remotePreference === "only") {
     if (!job.remote || (sensing && !independentRemote) || mode === "hybrid" || mode === "onsite" || requiresAttendance(job, description)) {
@@ -455,12 +460,12 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
   const withSpec = candidates.filter((c) => specs.has(c.jobId));
   out.withoutSpec = candidates.length - withSpec.length;
   // Gates first: requirement texts are embedded only for jobs that can reach the shortlist.
-  const descriptions = so.preview ? undefined : await workplaceDescriptions(db, profile, withSpec);
+  const workplaces = so.preview ? undefined : await workplaceEvidence(db, profile, withSpec);
   const passed: CandidateJob[] = [];
   for (const c of withSpec) {
     if (profile.skipCompanies && isSkippedCompany(profile.skipCompanies, c.companyName)) { out.gated.push({ jobId: c.jobId, reasons: ["A company you skip"] }); continue; }
     const spec = specs.get(c.jobId)!.spec;
-    const excluded = !so.preview && workModeExclusion(gateProfile, c, spec, descriptions?.get(c.jobId));
+    const excluded = !so.preview && workModeExclusion(gateProfile, c, spec, workplaces?.get(c.jobId));
     if (excluded) { out.gated.push({ jobId: c.jobId, reasons: [excluded] }); continue; }
     const gate = checkGates(spec, gateProfile, { title: c.title, location: c.location, remote: c.remote }, { now: opts.now });
     if (gate.ok) passed.push(c);
@@ -917,7 +922,7 @@ async function removeStaleRows(db: Db, profile: MatchProfile, laneFilter: SQL, e
     ));
   if (rows.length === 0) return;
   const specs = await loadSpecs(db, rows.map((r) => r.jobId));
-  const descriptions = await workplaceDescriptions(db, profile, rows);
+  const workplaces = await workplaceEvidence(db, profile, rows);
   const stale: string[] = [];
   for (const r of rows) {
     const job = { title: r.title, location: r.location, remote: r.remote };
@@ -928,7 +933,7 @@ async function removeStaleRows(db: Db, profile: MatchProfile, laneFilter: SQL, e
     const minFit = Math.min(...(fitLanes.length > 0 ? fitLanes : profile.lanes).map((l) => l.minFit), 1);
     const skipped = profile.skipCompanies ? isSkippedCompany(profile.skipCompanies, r.companyName) : false;
     const floor = r.status === "maybe" ? Math.min(minFit, MAYBE_MIN_FIT) : minFit;
-    if (!r.fitsLanes || !fitsLanesExactly(profile.lanes, job, !!engine) || skipped || workModeExclusion(profile, r, spec, descriptions.get(r.jobId)) || r.fit < floor || (spec && !checkGates(spec, profile, job, { now }).ok)) stale.push(r.jobId);
+    if (!r.fitsLanes || !fitsLanesExactly(profile.lanes, job, !!engine) || skipped || workModeExclusion(profile, r, spec, workplaces.get(r.jobId)) || r.fit < floor || (spec && !checkGates(spec, profile, job, { now }).ok)) stale.push(r.jobId);
   }
   if (stale.length === 0) return;
   await db.delete(shortlist).where(and(eq(shortlist.userId, profile.userId), inArray(shortlist.status, ["new", "maybe"]), inArray(shortlist.jobId, stale)));
