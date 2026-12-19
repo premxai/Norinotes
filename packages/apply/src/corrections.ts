@@ -64,7 +64,7 @@ export async function learnChanges(db: Db, userId: string, before: Awaited<Retur
 
 // Track trusted edits without inspecting contact values or confusing untouched defaults with edits.
 export async function trackEdits(page: Page) {
-  const edits = await page.evaluateHandle(`(() => {
+  const edits = await page.evaluateHandle<(selectors: string[]) => boolean[]>(`(() => {
     const changed = new WeakSet();
     const mark = e => { if (e.isTrusted) changed.add(e.target); };
     for (const event of ['input', 'change']) document.addEventListener(event, mark, true);
