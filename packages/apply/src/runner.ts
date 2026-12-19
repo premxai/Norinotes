@@ -372,7 +372,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     try {
       const root = ctx.formRoot ?? activePage;
       const before = kind === "account" || ctx.tenantAccount ? null : await snapshot(root).catch(() => null);
-      const edits = kind === "manual" ? await trackEdits(root) : null;
+      const edits = kind === "manual" || before ? await trackEdits(root) : null;
       const original = activePage.url?.();
       const passed = kind === "manual"
         ? await handOffToPerson(db, activePage, id, kind, { ...deps, inputs: deps.inputs! })

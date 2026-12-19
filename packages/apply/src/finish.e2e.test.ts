@@ -36,7 +36,13 @@ const SIGNIN_PAGE = `<html><body><div id="root"></div><script>
 </script></body></html>`;
 
 /** A visible captcha box on the form; its "I'm not a robot" button (inside the frame) takes it away. */
-const CAPTCHA_PAGE = `<html><body>${FORM.replace("</form>", '<iframe src="/recaptcha/api2/anchor?size=normal" width="304" height="78" style="position:absolute;left:400px;top:300px;border:0"></iframe></form>')}</body></html>`;
+const CAPTCHA_PAGE = `<html><body>${FORM.replace("</form>", `
+  <div data-field-path="travel"><label>Do you hold a nursing license?</label>
+    <input type="checkbox" hidden checked><button type="button">Yes</button>
+    <button type="button" style="position:absolute;left:100px;top:200px;width:80px;height:40px"
+      onclick="this.parentNode.querySelector('input').checked=false">No</button>
+  </div>
+  <iframe src="/recaptcha/api2/anchor?size=normal" width="304" height="78" style="position:absolute;left:400px;top:300px;border:0"></iframe></form>`)}</body></html>`;
 const ANCHOR = `<html><body style="margin:0"><button style="width:304px;height:78px" onclick="parent.document.querySelector('iframe').remove()">I'm not a robot</button></body></html>`;
 
 const run = chromiumInstalled();
@@ -182,8 +188,10 @@ describe.skipIf(!run)("Finish on local pages", () => {
     const inputs = createMemoryInputBus();
     const running = finishApplications(t.db, app.userId, [app.id], deps(inputs, app.url));
     await whenHandedOff(app.id);
+    await inputs.publish(app.id, { kind: "click", x: 140 / 1280, y: 220 / 900 });
     await inputs.publish(app.id, { kind: "click", x: 550 / 1280, y: 339 / 900 });
     const [res] = await running;
     expect(res, res?.message).toMatchObject({ status: "prepared" });
+    expect(await loadBank(t.db, app.userId)).toMatchObject([{ answer: "No", source: "user" }]);
   }, 90_000);
 });
