@@ -54,23 +54,33 @@ export async function learnChanges(db: Db, userId: string, before: Awaited<Retur
   preserved: Set<string>, strategies: Record<string, WidgetStrategy>) {
   for (const [key, { field, value }] of after) {
     const old = before.get(key);
-    if (!value || !old || old.value === value) continue;
+    if (!old || old.value === value) continue;
     preserved.add(key);
+    if (!value) continue;
     if (field.widget) strategies[labelKey(field.label)] = field.widget;
     await rememberCorrection(db, userId, field.label, value).catch(() => {});
   }
 }
 
-// Preservation only needs a presence bit; contact and other non-bank values never leave the page.
-export async function preserveFilled(page: Page, preserved: Set<string>) {
-  const fields = await discoverFields(page);
-  const present = await runScript<boolean[]>(page, `selectors => selectors.map(s => [...document.querySelectorAll(s)].some(n => {
-    if (n.type === 'password' || n.type === 'hidden') return false;
-    if (n.type === 'checkbox' || n.type === 'radio') return n.checked;
-    return !!n.value || !!n.querySelector('[aria-pressed=true]');
-  }))`, fields.map((f) => f.selector));
-  fields.forEach((field, i) => { if (present[i]) preserved.add(fieldIdentity(field)); });
-  return fields;
+// Track trusted edits without inspecting contact values or confusing untouched defaults with edits.
+export async function trackEdits(page: Page) {
+  const edits = await page.evaluateHandle(`(() => {
+    const changed = new WeakSet();
+    const mark = e => { if (e.isTrusted) changed.add(e.target); };
+    for (const event of ['input', 'change']) document.addEventListener(event, mark, true);
+    return selectors => {
+      for (const event of ['input', 'change']) document.removeEventListener(event, mark, true);
+      return selectors.map(s => [...document.querySelectorAll(s)].some(n => changed.has(n)));
+    };
+  })()`);
+  return async (fields: DiscoveredField[], preserved: Set<string>) => {
+    try {
+      const flags = await edits.evaluate((read, selectors) => read(selectors), fields.map(f => f.selector));
+      fields.forEach((field, i) => { if (flags[i]) preserved.add(fieldIdentity(field)); });
+    } finally {
+      await edits.dispose();
+    }
+  };
 }
 
 export class ControlStopped extends Error {}

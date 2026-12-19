@@ -17,11 +17,11 @@ import { isTerminal, MAX_ATTEMPTS, submitMayHaveHappened } from "./state.js";
 import { approveAndSubmit, loadApplication, logEvent, transitionApplication, type ApplicationRow } from "./store.js";
 import { JOB_CLOSED_REASON, OPEN_CHECK_FRESH_MS, type StillOpen } from "./still-open.js";
 import { startLiveFrames, type LiveFrameSink } from "./live.js";
-import { ControlStopped, learnChanges, preserveFilled, snapshot } from "./corrections.js";
+import { ControlStopped, learnChanges, trackEdits, snapshot } from "./corrections.js";
 import { fillFields } from "./fill.js";
 import { displayUrl, openScreencast } from "./screencast.js";
 import { applyLiveInput, type LiveInput, type LiveInputBus } from "./control.js";
-import { detectCaptcha } from "./form.js";
+import { detectCaptcha, discoverFields } from "./form.js";
 import { PASSWORD_SCRIPT, runScript } from "./dom.js";
 import type { Page } from "playwright";
 import type { RunHandle } from "./pool.js";
@@ -371,6 +371,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     await flush();
     try {
       const before = kind === "account" || ctx.tenantAccount ? null : await snapshot(activePage).catch(() => null);
+      const edits = kind === "manual" ? await trackEdits(activePage) : null;
       const original = activePage.url?.();
       const passed = kind === "manual"
         ? await handOffToPerson(db, activePage, id, kind, { ...deps, inputs: deps.inputs! })
@@ -381,7 +382,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
         const after = await snapshot(activePage).catch(() => null);
         if (after) await learnChanges(db, row.userId, before, after, preserved, strategies);
       }
-      if (kind === "manual") await preserveFilled(activePage, preserved);
+      if (edits) await edits(await discoverFields(activePage), preserved).catch(() => {});
       return true;
     } finally {
       controlling = false;
@@ -517,7 +518,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
         const state = await ctx.checkpoint();
         if (!state) break;
         if (state === "cancel") throw new ControlStopped();
-        const fields = await preserveFilled(page, preserved);
+        const fields = await discoverFields(page);
         if (!fields.length) throw new ControlStopped();
         const rest = await fillFields(page, ctx, fields, ctx.strategyHints);
         if (rest.pending.length) return { driverName, fill: { ...fill, status: "needs_user", pending: rest.pending,
