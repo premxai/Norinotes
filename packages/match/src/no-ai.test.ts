@@ -371,6 +371,12 @@ describe("posting evidence", () => {
     expect(read("Responsibilities:\nYou will need to manage a team of six engineers.").responsibilities.join(" ")).toContain("manage a team");
   });
 
+  it("recognizes capability requirements without treating ownership as a skill", () => {
+    const posting = read("You’ll need to be familiar with SQL and have experience building Python applications. You will need to be responsible for Kafka pipelines.");
+    expect(posting.skills.filter((s) => s.required).map((s) => s.name)).toEqual(["SQL", "Python"]);
+    expect(posting.responsibilities.join(" ")).toContain("Kafka");
+  });
+
   it("keeps action tools out of requirements even after a qualification", () => {
     const posting = read("Requirements: Python. You’ll need to improve the customer experience with Tableau.\n• Maintain Kafka pipelines.");
     expect(posting.skills.filter((s) => s.required).map((s) => s.name)).toEqual(["Python"]);

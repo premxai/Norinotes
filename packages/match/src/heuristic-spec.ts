@@ -116,7 +116,7 @@ function postingSections(text: string) {
     else if (/^you(?: will|['’]ll) need\b/i.test(line)) {
       const action = line.match(/^you(?: will|['’]ll) need to\s+(.+)/i)?.[1];
       // Classify the verb phrase, not nouns like “experience” in “improve the customer experience”.
-      const qualification = /^(?:have|know|bring|possess|hold|demonstrate|show|prove|be (?:proficient|experienced|fluent|certified|able|eligible|authorized))\b/i;
+      const qualification = /^(?:have|know|bring|possess|hold|demonstrate|show|prove|be (?!responsible\b|in charge\b|\w+ing\b)\w+)\b/i;
       section = action && !qualification.test(action) ? "duties" : "required";
     } else if (DUTIES.test(line)) section = "duties";
     else if (/^(?:nice[- ]to[- ]have|preferred|bonus|optional|desired)/i.test(line)) section = "preferred";
