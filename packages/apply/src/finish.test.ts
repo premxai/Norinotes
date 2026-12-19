@@ -1,5 +1,5 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import type { Page } from "playwright";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { chromium, type Browser, type Page } from "playwright";
 import { applications, companies, eq, jobs, resumes, runEvents, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import {
@@ -100,6 +100,36 @@ async function handoffOpen(id: string) {
 }
 
 describe("Finish in the live view", () => {
+  it("shows the managed live link only during the person's turn, never the CDP endpoint", async () => {
+    const { userId, id } = await parked();
+    await t.db.update(jobs).set({ atsType: "workday" }).where(eq(jobs.id, (await getApp(id)).jobId));
+    const { page, state } = fakePage();
+    const context = { newPage: async () => page, route() {}, unroute() {}, close: async () => {} };
+    Object.assign(page, { context: () => context, setDefaultTimeout() {}, bringToFront() {} });
+    const browser = { on() {}, newContext: async () => context, close: async () => {} } as unknown as Browser;
+    const liveUrl = "https://live.browser-use.com/view";
+    const cdpUrl = "wss://connect.browser-use.com/private";
+    const inputs = createMemoryInputBus();
+    try {
+      vi.stubEnv("ALLOW_REAL_SUBMIT", "false");
+      vi.stubEnv("CLOUD_BROWSER_PROVIDER", "browser-use");
+      vi.stubEnv("BROWSER_USE_API_KEY", "fixture");
+      vi.spyOn(chromium, "connectOverCDP").mockResolvedValue(browser);
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ id: "abc", liveUrl, cdpUrl })));
+      const running = finishApplications(t.db, userId, [id], finishDeps(sessionPool(page).pool, wallDriver("captcha", state), inputs));
+      expect(await handoffOpen(id)).toMatchObject({ kind: "captcha", live_url: liveUrl });
+      expect(JSON.stringify((await getApp(id)).receipt)).not.toContain(cdpUrl);
+      await inputs.publish(id, { kind: "cancel" });
+      expect((await running)[0]).toMatchObject({ status: "ready_to_finish" });
+      const events = await t.db.select().from(runEvents).where(eq(runEvents.applicationId, id));
+      expect(JSON.stringify([events, (await getApp(id)).receipt])).not.toMatch(/browser-use\.com/);
+    } finally {
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("hands the captcha to the person, plays their inputs, carries on once it's gone, and submits", async () => {
     const { userId, id } = await parked();
     const { page, state } = fakePage();

@@ -36,9 +36,12 @@ Change a machine here first, then in code.
   A confirmed activation link or successful wizard entry marks it `verified`. Code/link waits (180 seconds)
   stay in `applying`: account creation is not application submission. Failed verification, missing consent
   or unusable credentials leave the account step to the person. Dry runs and live Finish never use the vault.
-  With `CLOUD_BROWSER_PROVIDER=browserbase` and `BROWSERBASE_API_KEY` (optional `BROWSERBASE_PROJECT_ID`),
-  Workday, iCIMS, Oracle and careers-site runs use isolated CDP sessions without provider recording or CAPTCHA
-  solving. Otherwise use the local pool. No retry on another network. Workday stays out of scheduled batches.
+  Workday, iCIMS, Oracle, careers-site and opt-in Stagehand can use isolated CDP sessions:
+  `CLOUD_BROWSER_PROVIDER=browser-use` (default) with `BROWSER_USE_API_KEY`, or `browserbase` with
+  `BROWSERBASE_API_KEY` (optional `BROWSERBASE_PROJECT_ID`). No selected key means local pool and no Stagehand.
+  No provider recording, automatic CAPTCHA solving or retry on another network. Images, fonts and media
+  are filtered except during manual CAPTCHA handoff. Each run requests release even on connection failure.
+  Workday stays out of scheduled batches.
 - **One step left (`ready_to_finish`):** `applying → ready_to_finish` when the form is filled (every question answered) and
   a visible captcha or a sign-in page is all that is left (a bot-check page shown instead of the form, such as Cloudflare's
   "Performing security verification", counts as a captcha; a job system's own account step, such as Workday's Create
@@ -48,11 +51,11 @@ Change a machine here first, then in code.
   (`by: "user"`, approved), with a fresh set of attempts: Finish in the live view, or Retry. `ready_to_finish → failed` on
   Cancel. The worker never moves it on its own; Telegram groups these into "N applications need one tap". A site that
   refuses the browser outright (Access Denied, 403) is `needs_user` with kind `blocked`, not `failed` and not one step left.
-- **Finish session** (`apply.finish`, `finishApplications`): up to 5 applications, one after another on one fresh browser
-  context. Each moves `ready_to_finish → applying` when its turn comes, never earlier. While the person is at the wall the
+- **Finish session** (`apply.finish`, `finishApplications`): up to 5 applications in order. Consecutive local runs share
+  one fresh context; managed runs get one session each. Each moves `ready_to_finish → applying` when its turn comes, never earlier. While the person is at the wall the
   receipt holds `handoff`; afterwards the usual `applying` exits apply. A wall the person did not get past, or a run that
   broke, goes back to `ready_to_finish` (never a background retry: nobody would be there to take the step). The handoff
-  wait (10 minutes) stays well inside `staleRuns`' 25 minutes.
+  wait (10 minutes) stays well inside `staleRuns`' 25 minutes. Browser Use caps the entire session at four minutes.
 
 - **Hidden state that changes behaviour:**
   - `attempts`: at most 3 browser tries. A browser retry counts; the person's own answer or Retry starts again at 1.
