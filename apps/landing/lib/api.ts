@@ -107,10 +107,11 @@ export type JobPreview =
   | { available: false; ats: string | null; reason: string };
 
 /** How the person's profile meets a job (`toMatch` in apps/api): requirements they cover and don't, and the reasons. */
+export type MatchPriority = "required" | "preferred" | "unknown";
 export type Match = {
   jobId: string;
   score: number;
-  explanation: { matched: { requirement: string; label: string; required: boolean }[]; missing: { requirement: string; required: boolean }[]; reasons: string[] };
+  explanation: { matched: { requirement: string; label: string; required: boolean; priority?: MatchPriority }[]; missing: { requirement: string; required: boolean; priority?: MatchPriority }[]; reasons: string[] };
   widenedBy: string | null;
   computedAt: string;
 };
@@ -128,7 +129,7 @@ export type Requirements = {
 /** A row of GET /api/jobs: the job, the person's fit (null when it hasn't been scored for them) and their application. */
 export type JobListItem = { job: Job; match: Match | null; applicationStatus: AppStatus | null; saved?: boolean; locations?: number; locationNames?: string[] };
 /** `saved`: the person's saved jobs, newest saved first, whatever their age. `location`: the place contains it. */
-export type JobsQuery = { view: "best" | "new" | "saved"; sort?: "best" | "new"; q?: string; minScore?: number; maxAgeHours?: number; clearance?: "hide" | "show"; location?: string; remote?: boolean; onsite?: boolean; ats?: "greenhouse" | "ashby" | "lever"; lanes?: boolean; limit?: number };
+export type JobsQuery = { view: "discover" | "best" | "new" | "saved"; sort?: "best" | "new"; q?: string; minScore?: number; maxAgeHours?: number; clearance?: "hide" | "show"; location?: string; remote?: boolean; onsite?: boolean; ats?: "greenhouse" | "ashby" | "lever"; lanes?: boolean; limit?: number };
 
 /** One row of today's shortlist (`GET /api/shortlist`). */
 export type ShortlistEntry = {
@@ -658,7 +659,7 @@ export const api = {
     const p = new URLSearchParams({ view, lanes: String(lanes ?? view === "best"), limit: String(limit ?? 100) });
     if (sort) p.set("sort", sort);
     if (q) p.set("q", q);
-    if (minScore !== undefined && minScore > 0) p.set("minScore", String(minScore));
+    if (minScore !== undefined) p.set("minScore", String(minScore));
     if (maxAgeHours) p.set("maxAgeHours", String(maxAgeHours));
     if (clearance) p.set("clearance", clearance);
     if (location) p.set("location", location);

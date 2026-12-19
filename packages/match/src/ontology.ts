@@ -40,7 +40,7 @@ export type OntologyBridge = {
 };
 
 /** Words that name a kind of software, not a product: never a partial O*NET technology key on their own. */
-const GENERIC_TECH_WORDS = new Set(["server", "servers", "software", "studio", "suite", "suite", "platform", "cloud", "database", "databases", "manager", "management", "language", "edition", "engine", "tools", "tool", "system", "systems", "framework", "library", "service", "services", "applications", "application", "free", "open", "source", "basic", "professional", "developer"]);
+const GENERIC_TECH_WORDS = new Set(["automate", "server", "servers", "software", "studio", "suite", "platform", "cloud", "database", "databases", "manager", "management", "language", "edition", "engine", "tools", "tool", "system", "systems", "framework", "library", "service", "services", "applications", "application", "free", "open", "source", "basic", "professional", "developer"]);
 
 let bridgeCache: OntologyBridge | null = null;
 
@@ -84,14 +84,13 @@ export function ontologyBridge(): OntologyBridge {
     const stem = skill.label.match(/^(.*?)\s*\([^)]*\)$/)?.[1]?.trim();
     if (stem) putEsco(stem);
     for (const alt of skill.alt) putEsco(alt);
+    // Only canonical labels, not single-word synonyms like data (Statistics) or reporting (Journalism).
     // ESCO knowledge terms ("SQL", "SaaS", "blockchain") are noun-like and safe on one word; ESCO
     // skill/competence labels ("communication", "upsell") only fire in prose as a phrase of two or
     // more words, so ordinary sentences do not resolve to them.
     if (skill.type === "knowledge") {
-      for (const label of [skill.label, ...skill.alt]) {
-        const parts = ontologyKey(label).split(" ");
-        if (parts.length === 1 && parts[0]!.length >= 3) singleWordOk.add(parts[0]!);
-      }
+      const label = ontologyKey(skill.label);
+      if (!label.includes(" ") && label.length >= 3) singleWordOk.add(label);
     }
   }
   // O*NET technology skills: only the Hot Technology rows. O*NET flags those as the technologies that
@@ -199,7 +198,11 @@ export function ontologySkillsInText(text: string, bridge: OntologyBridge): stri
     for (const n of [4, 3, 2, 1]) {
       if (i + n > words.length) continue;
       const key = at(i, n);
-      if (key && !out.includes(key)) { out.push(key); break; }
+      if (key) {
+        if (!out.includes(key)) out.push(key);
+        i += n - 1;
+        break;
+      }
     }
   }
   return out;

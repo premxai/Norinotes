@@ -128,14 +128,15 @@ export function assessJob(job: JobForDecision, profile: MatchProfile, policy: Ap
     return { hardNo: null, group: "strong", reasons: ["Every must-have shows in your history", "At your level, in your kind of role"] };
   }
   const reasonable = alignment == null || alignment >= REASONABLE_TITLE;
-  const enough = evidencedShare == null ? job.heuristicSpec : evidencedShare >= policy.worthAShotMustShare;
+  const enough = evidencedShare != null && evidencedShare >= policy.worthAShotMustShare;
   if (enough && reasonable && ageHours < WORTH_A_SHOT_MAX_AGE_HOURS) {
     return {
       hardNo: null, group: "worth_a_shot",
-      reasons: [evidencedShare == null ? "The posting lists no must-haves Nori could check" : `${Math.round(evidencedShare * 100)}% of the must-haves show in your history`, "Posted in the last 2 days"],
+      reasons: [`${Math.round(evidencedShare * 100)}% of the must-haves show in your history`, "Posted in the last 2 days"],
     };
   }
   const why = !reasonable ? "A different kind of role from yours"
+    : evidencedShare == null ? "The posting lists no must-haves Nori could check"
     : !enough ? "Several must-haves don't show in your history"
     : !inBand ? "A level away from your experience"
     : ageHours >= WORTH_A_SHOT_MAX_AGE_HOURS ? "Posted more than 2 days ago"
@@ -238,8 +239,12 @@ export async function decideApplies(db: Db, userId: string, opts: DecideOptions)
   const rest: ApplyDecision[] = [];
   for (const r of rows) {
     const s = specs.get(r.jobId);
-    if (!s) { rest.push({ jobId: r.jobId, group: null, action: "ask", reasons: ["Nori hasn't read this posting yet"], fit: r.fit }); continue; }
+    if (profile.requiredRemote != null && profile.requiredRemote !== r.remote) {
+      rest.push({ jobId: r.jobId, group: null, action: "skip", reasons: ["Outside your remote preference"], fit: r.fit });
+      continue;
+    }
     if (isSkippedCompany(skip, r.companyName)) { rest.push({ jobId: r.jobId, group: null, action: "skip", reasons: ["A company you skip"], fit: r.fit }); continue; }
+    if (!s) { rest.push({ jobId: r.jobId, group: null, action: "ask", reasons: ["Nori hasn't read this posting yet"], fit: r.fit }); continue; }
     if (appliedRecently(r.companyId, r.jobId)) { rest.push({ jobId: r.jobId, group: null, action: "skip", reasons: [`You applied to this company in the last ${RECENT_COMPANY_DAYS} days`], fit: r.fit }); continue; }
     const a = assessJob({ ...r, fitMap: r.fitMap as JobForDecision["fitMap"], spec: s.spec, heuristicSpec: s.heuristic }, profile, policy, now);
     if (!a.group) { rest.push({ jobId: r.jobId, group: null, action: "skip", reasons: a.reasons, fit: r.fit }); continue; }

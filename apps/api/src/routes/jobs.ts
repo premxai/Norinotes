@@ -17,7 +17,7 @@ const flag = (dflt: boolean) => z.enum(["true", "false", "1", "0"]).optional().t
 const int = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
 
 const Query = z.object({
-  view: z.enum(["best", "new", "today", "saved", "applied"]).default("best"),
+  view: z.enum(["best", "discover", "new", "today", "saved", "applied"]).default("best"),
   sort: z.enum(["best", "new"]).optional(),
   lanes: z.enum(["true", "false", "1", "0"]).optional(),
   group: flag(true),
@@ -47,10 +47,12 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
 
   r.get("/", auth, async (c) => {
     const q = parseWith(Query, c.req.query());
+    const discover = q.view === "discover";
     const params: JobListParams = {
-      view: q.view,
-      sort: q.sort ?? (q.view === "best" ? "best" : "new"),
-      lanes: q.lanes === undefined ? q.view === "best" : q.lanes === "true" || q.lanes === "1",
+      view: q.view === "discover" ? "best" : q.view,
+      discover,
+      sort: q.sort ?? (discover || q.view === "best" ? "best" : "new"),
+      lanes: discover || (q.lanes === undefined ? q.view === "best" : q.lanes === "true" || q.lanes === "1"),
       maxAgeHours: q.maxAgeHours, clearance: q.clearance, limit: q.limit, q: q.q || undefined, minScore: q.minScore, status: q.status,
       group: q.view === "saved" || q.view === "applied" ? false : q.group, location: q.location || undefined, remote: q.remote,
       engineAts: ctx.config.engineAts, ats: q.ats, onsite: q.onsite,

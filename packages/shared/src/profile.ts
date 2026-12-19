@@ -63,3 +63,8 @@ export function parseProfilePreferences(raw: unknown): ProfilePreferences {
   const relocateBool = typeof relocate === "boolean" ? relocate : typeof relocate === "string" ? (/^(yes|true)$/i.test(relocate.trim()) ? true : /^(no|false)$/i.test(relocate.trim()) ? false : null) : null;
   return ProfilePreferences.parse({ ...o, willingToRelocate: relocateBool, heardAbout: str(o.heardAbout) });
 }
+
+/** A remote-enabled lane permits local work too. Only the profile can require or forbid remote. */
+export function requiredRemote(preferences: Record<string, unknown> | null | undefined): boolean | undefined {
+  return preferences?.remote === "only" ? true : preferences?.remote === "no" ? false : undefined;
+}

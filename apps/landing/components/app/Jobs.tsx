@@ -33,7 +33,7 @@ import {
 import { statusLabel } from "./LivePanel";
 import { StatusChip, type ChipTone } from "./v2/StatusChip";
 
-type Tab = "picks" | "all" | "saved" | "applied";
+type Tab = "discover" | "picks" | "all" | "saved" | "applied";
 type DTab = "overview" | "insights" | "preview" | "company";
 
 const PAGE_SIZE = 9;
@@ -80,7 +80,11 @@ function ago(job: Job) {
   return `${Math.floor(h / 24)}d ago`;
 }
 
-type CardTriage = { verdict: "apply" | "stretch" | "skip"; label: "Apply" | "Stretch" | "Skip"; reason: string };
+type CardTriage = { verdict: "apply" | "stretch" | "skip"; label: "Apply" | "Stretch" | "Skip" | "Review"; reason: string };
+
+function priorityLabel(item: { required: boolean; priority?: string }) {
+  return item.required ? "Required" : item.priority === "preferred" ? "Preferred" : "Priority unknown";
+}
 
 /** Cheap client-side triage verdict (Apply / Stretch / Skip) with 1-line reason before full fit eval. */
 function cardTriage(item: JobListItem): CardTriage {
@@ -95,7 +99,7 @@ function cardTriage(item: JobListItem): CardTriage {
     return { verdict: "skip", label: "Skip", reason: `Posted ${ageDays}d ago — likely filled` };
   }
   if (fit != null && fit < 0.55) {
-    return { verdict: "skip", label: "Skip", reason: gap ? `Low match (${Math.round(fit * 100)}%) · ${gap}` : `Low match (${Math.round(fit * 100)}%)` };
+    return { verdict: "stretch", label: "Review", reason: gap ? `Low match (${Math.round(fit * 100)}%) · ${gap}` : `Low match (${Math.round(fit * 100)}%)` };
   }
   const freshTag = ageDays != null && ageDays <= 7 ? (ageDays === 0 ? "Posted today" : `Posted ${ageDays}d ago`) : null;
   if (fit != null && fit >= 0.75 && !gap) {
@@ -157,7 +161,11 @@ export function Jobs() {
   const [tab, setTab] = useState<Tab>("picks");
   const [search, setSearch] = useState("");
   const [workMode, setWorkMode] = useState<"all" | "remote" | "onsite">("all");
-  const [minFit, setMinFit] = useState<number>(0);
+  const [picksFit, setPicksFit] = useState<number | null>(null);
+  const [browseFit, setBrowseFit] = useState<number | null>(null);
+  const [selectedFit, setMinFit] = tab === "picks" ? [picksFit, setPicksFit] as const : [browseFit, setBrowseFit] as const;
+  const minFit = selectedFit ?? 0;
+  const anyPicks = tab === "picks" && selectedFit === 0;
   const [atsFilter, setAtsFilter] = useState<"all" | "greenhouse" | "ashby" | "lever">("all");
   const [sortBy, setSortBy] = useState<"fit" | "newest">("fit");
   const [pageNum, setPageNum] = useState(1);
@@ -188,17 +196,17 @@ export function Jobs() {
   }, [search]);
 
   // Reset to page 1 when filters or tabs change
-  const filters = JSON.stringify([tab, search, workMode, minFit, atsFilter, sortBy]);
+  const filters = JSON.stringify([tab, search, workMode, selectedFit, atsFilter, sortBy]);
   const [previousFilters, setPreviousFilters] = useState(filters);
   if (filters !== previousFilters) {
     setPreviousFilters(filters);
     setPageNum(1);
   }
 
-  const queryView = tab === "applied" ? null : tab === "saved" ? "saved" : tab === "all" ? "new" : "best";
+  const queryView = tab === "applied" ? null : tab === "saved" ? "saved" : tab === "all" ? "new" : tab === "discover" ? "discover" : "best";
   const serverSort = sortBy === "fit" ? "best" : "new";
-  const serverMinScore = minFit > 0 ? minFit / 100 : undefined;
-  const filtered = debouncedSearch || workMode !== "all" || minFit > 0 || atsFilter !== "all" || sortBy !== "fit";
+  const serverMinScore = minFit > 0 ? minFit / 100 : anyPicks ? 0 : undefined;
+  const filtered = debouncedSearch || workMode !== "all" || anyPicks || minFit > 0 || atsFilter !== "all" || sortBy !== "fit";
   const jobsRes = useJobFeed(queryView, 180, filtered ? {
     sort: serverSort,
     q: debouncedSearch || undefined,
@@ -346,9 +354,9 @@ export function Jobs() {
     topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  const hasFilters = Boolean(search.trim()) || workMode !== "all" || minFit > 0 || atsFilter !== "all";
+  const hasFilters = Boolean(search.trim()) || workMode !== "all" || anyPicks || minFit > 0 || atsFilter !== "all";
   const drawerJob = detail?.job ?? activeItem?.job ?? null;
-  const drawerMatch = detail?.match ?? activeItem?.match ?? null;
+  const drawerMatch = activeItem?.match ?? detail?.match ?? null;
   const drawerApp = drawerJobId ? appByJob.get(drawerJobId) ?? null : null;
   const drawerSaved = drawerJobId
     ? (savedOverrides[drawerJobId] ?? detail?.job.saved ?? activeItem?.saved ?? false)
@@ -378,10 +386,10 @@ export function Jobs() {
             )}
           </div>
           <p className="mt-1 text-[13px] text-ink-2">
-            {jobsRes.preview
-              ? "Recent openings from All Jobs, not personalized picks."
-              : tab === "picks"
-              ? "Nori's Picks — highest-fit US roles ranked directly against your Career Graph and target lanes."
+            {tab === "picks"
+              ? "Recommended uses your search settings. Choose Any fit to remove the minimum score."
+              : tab === "discover"
+              ? "Additional roles based on your titles or past duties. Exploring them never triggers an automatic application."
               : tab === "all"
                 ? "All open US roles indexed across Greenhouse, Ashby, and Lever."
                 : tab === "saved"
@@ -390,10 +398,11 @@ export function Jobs() {
           </p>
         </div>
 
-        <div role="tablist" aria-label="Job sections" className="inline-flex rounded-[8px] border border-line bg-surface p-0.5">
+        <div role="tablist" aria-label="Job sections" className="inline-flex flex-wrap rounded-[8px] border border-line bg-surface p-0.5">
           {(
             [
               ["picks", "Nori's Picks"],
+              ["discover", "Explore more"],
               ["all", "All Jobs"],
               ["saved", "Saved"],
               ["applied", "Applied"],
@@ -451,16 +460,17 @@ export function Jobs() {
 
           <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
 
-          {[0, 60, 80, 85, 90].map((v) => (
+          {(tab === "picks" ? [null, 0, 60, 80, 85, 90] : [0, 60, 80, 85, 90]).map((v) => (
             <button
-              key={v}
+              key={v ?? "recommended"}
               type="button"
+              aria-pressed={(tab === "picks" ? selectedFit : minFit) === v}
               onClick={() => setMinFit(v)}
               className={`h-8 rounded-[7px] px-2.5 font-mono text-[12px] font-medium tabular-nums transition-colors ${
-                minFit === v ? "bg-info-tint text-info" : "bg-bg text-ink-2 hover:text-ink"
+                (tab === "picks" ? selectedFit : minFit) === v ? "bg-info-tint text-info" : "bg-bg text-ink-2 hover:text-ink"
               }`}
             >
-              {v === 0 ? "Any fit" : `${v}%+`}
+              {v === null ? "Recommended" : v === 0 ? "Any fit" : `${v}%+`}
             </button>
           ))}
 
@@ -495,7 +505,7 @@ export function Jobs() {
               onClick={() => {
                 setSearch("");
                 setWorkMode("all");
-                setMinFit(0);
+                setMinFit(null);
                 setAtsFilter("all");
               }}
               className="h-8 rounded-[7px] px-2 text-[12px] font-medium text-info hover:underline"
@@ -567,7 +577,7 @@ export function Jobs() {
       ) : pageRows.length === 0 ? (
         <div className="rounded-[10px] border border-line bg-surface p-10 text-center">
           <p className="text-[15px] font-semibold text-ink">
-            {jobsRes.preview ? "No recent openings for this search" : "No jobs match these filters"}
+            No jobs match these filters
           </p>
           <p className="mt-1 text-[13px] text-ink-2">Try widening your fit floor, work mode, or switching to All Jobs.</p>
           <div className="mt-4 flex items-center justify-center gap-2">
@@ -577,7 +587,7 @@ export function Jobs() {
                 onClick={() => {
                   setSearch("");
                   setWorkMode("all");
-                  setMinFit(0);
+                  setMinFit(null);
                   setAtsFilter("all");
                 }}
                 className="h-8 rounded-[7px] border border-line bg-bg px-3 text-[13px] font-medium text-ink hover:bg-tint"
@@ -1032,11 +1042,11 @@ export function Jobs() {
               {detailTab === "insights" && (
                 <div className="flex flex-col gap-4">
                   <div>
-                    <p className="text-[12px] font-semibold tracking-[0.06em] text-ink-2 uppercase">Matched from your Career Graph</p>
+                    <p className="text-[12px] font-semibold tracking-[0.06em] text-ink-2 uppercase">Evidence from your profile</p>
                     <div className="mt-2 flex flex-col gap-2">
                       {(drawerMatch?.explanation.matched ?? []).map((m) => (
                         <div key={m.requirement} className="rounded-[8px] border border-line bg-bg p-3">
-                          <p className="text-[14px] font-medium text-ink">{m.requirement}</p>
+                          <p className="text-[14px] font-medium text-ink">{m.requirement} · {priorityLabel(m)}</p>
                           <p className="mt-0.5 text-[13px] text-info">{m.label}</p>
                         </div>
                       ))}
@@ -1044,11 +1054,11 @@ export function Jobs() {
                   </div>
                   {(drawerMatch?.explanation.missing ?? []).length > 0 && (
                     <div>
-                      <p className="text-[12px] font-semibold tracking-[0.06em] text-ink-2 uppercase">Gaps to note</p>
+                      <p className="text-[12px] font-semibold tracking-[0.06em] text-ink-2 uppercase">Not confirmed in your profile</p>
                       <div className="mt-2 flex flex-col gap-1.5">
                         {drawerMatch!.explanation.missing.map((g) => (
                           <div key={g.requirement} className="rounded-[8px] border border-line bg-peach-tint/40 px-3 py-2 text-[13px] text-ink">
-                            {g.requirement} {g.required ? "(required)" : "(nice to have)"}
+                            {g.requirement} · {priorityLabel(g)}
                           </div>
                         ))}
                       </div>

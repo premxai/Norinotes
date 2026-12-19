@@ -71,6 +71,7 @@ describe("heuristicSpec", () => {
     expect(seniorityFromTitle("New Grad Software Engineer")).toBe("entry");
     expect(seniorityFromTitle("Staff Software Engineer")).toBe("staff");
     expect(seniorityFromTitle("Principal Engineer")).toBe("principal");
+    expect(seniorityFromTitle("Store Manager Trainee")).toBe("entry");
     expect(seniorityFromTitle("Engineering Manager")).toBe("manager");
     expect(seniorityFromTitle("Product Manager")).toBeNull();
     expect(seniorityFromTitle("Director of Engineering")).toBe("director");
@@ -345,5 +346,57 @@ describe("shortlistReading", () => {
     const unread = await seedUser(t.db);
     await seedPoint(t.db, unread, { title: "Backend Engineer", start: "2021-01", text: "python services", embed: false });
     expect(await shortlistReading(t.db, unread, [a, b])).toBe("basic");
+  });
+});
+
+describe("posting evidence", () => {
+  const read = (descriptionText: string) => heuristicSpec({ title: "Data Analyst", descriptionText, remote: true, location: "Remote - US" });
+
+  it("keeps incidental terms out of requirements but recognizes explicitly named disciplines and tools", () => {
+    const posting = read("Requirements: SQL, Excel. You will automate reporting for data services. Bonus: Tableau.");
+    expect(posting.skills.filter((s) => s.required).map((s) => s.name)).toEqual(["SQL", "Excel"]);
+    expect(posting.preferredSkills).toContain("Tableau");
+    const named = read("Minimum qualifications: Statistics, Journalism, Microsoft Power Automate.");
+    expect(named.skills.filter((s) => s.required).map((s) => s.name)).toEqual(expect.arrayContaining(["Statistics", "Journalism", "Microsoft Power Automate"]));
+  });
+
+  it("keeps need statements and the following requirements out of duties", () => {
+    const posting = read("Requirements:\nYou will need Python.\n• SQL\nYou will build dashboards.");
+    expect(posting.skills.filter((s) => s.required).map((s) => s.name)).toEqual(["Python", "SQL"]);
+    expect(posting.responsibilities.join(" ")).not.toContain("Python");
+    const qualifications = read("Qualifications:\nYou’ll need to demonstrate proficiency in Python.\n• SQL");
+    expect(qualifications.skills.filter((s) => s.required).map((s) => s.name)).toEqual(["Python", "SQL"]);
+    expect(qualifications.responsibilities).toEqual([]);
+    expect(read("Responsibilities: You will need to manage a team of six engineers.").responsibilities.join(" ")).toContain("manage a team");
+    expect(read("Responsibilities:\nYou will need to manage a team of six engineers.").responsibilities.join(" ")).toContain("manage a team");
+  });
+
+  it("recognizes capability requirements without treating ownership as a skill", () => {
+    const posting = read("You’ll need to be familiar with SQL and have experience building Python applications. You will need to be responsible for Kafka pipelines.");
+    expect(posting.skills.filter((s) => s.required).map((s) => s.name)).toEqual(["SQL", "Python"]);
+    expect(posting.responsibilities.join(" ")).toContain("Kafka");
+  });
+
+  it("keeps action tools out of requirements even after a qualification", () => {
+    const posting = read("Requirements: Python. You’ll need to improve the customer experience with Tableau.\n• Maintain Kafka pipelines.");
+    expect(posting.skills.filter((s) => s.required).map((s) => s.name)).toEqual(["Python"]);
+    expect(posting.responsibilities.join(" ")).toContain("Tableau");
+    expect(posting.responsibilities.join(" ")).toContain("Kafka");
+  });
+
+  it.each(["Python required, SQL preferred", "SQL preferred but Python required", "Requirements: Python and SQL is a plus"])(
+    "retains the mandatory clause in %s", (line) => {
+      const posting = read(line);
+      expect(posting.skills.filter((s) => s.required).map((s) => s.name)).toEqual(["Python"]);
+      expect(posting.preferredSkills).toContain("SQL");
+    },
+  );
+
+  it("keeps preferred tenure and duties out of hard requirements, including reversed sections", () => {
+    const posting = read("Preferred qualifications:\n10 years of experience with Java.\nRequired: Python.\nResponsibilities: Maintain Kafka pipelines.");
+    expect(posting.yearsMin).toBeNull();
+    expect(posting.skills.filter((s) => s.required).map((s) => s.name)).toEqual(["Python"]);
+    expect(posting.preferredSkills).toContain("Java");
+    expect(posting.preferredSkills).not.toContain("Kafka");
   });
 });

@@ -1,5 +1,5 @@
 import { and, asc, careerPointEmbeddings, careerPoints, eq, lanes, profiles, type Db } from "@norinote/db";
-import { companyKey, normalizeCountry, parseWorkAuthMap, readSkipCompanies, type CountryAuth } from "@norinote/shared";
+import { companyKey, requiredRemote, normalizeCountry, parseWorkAuthMap, readSkipCompanies, type CountryAuth } from "@norinote/shared";
 import { canonicalSkills, type SkillMap, DEFAULT_SKILL_MAP } from "./skills.js";
 import type { LaneLike } from "./lanes.js";
 import { countryOf, parseLocation } from "./location.js";
@@ -78,6 +78,7 @@ export type EvidencePoint = {
   startDate: string | null;
   endDate: string | null;
   text: string;
+  sourceQuote?: string | null;
   /** Canonical keys. */
   skills: string[];
   scope: Record<string, unknown>;
@@ -97,6 +98,7 @@ export type MatchProfile = {
   /** The resume text, searched by words for licences and certifications the career points missed. Null when none. */
   resumeText?: string | null;
   /** Companies the person never wants (keys from `companyKey`); they never reach the shortlist. */
+  requiredRemote?: boolean;
   skipCompanies?: ReadonlySet<string>;
 };
 
@@ -142,16 +144,19 @@ export function experienceYearsOf(points: readonly EvidencePoint[], now: Date): 
 }
 
 /** Loads one user's profile facts the matcher needs: work authorisation, enabled lanes, career points with embeddings. */
-export async function loadMatchProfile(db: Db, userId: string, now: Date, skills: SkillMap = DEFAULT_SKILL_MAP): Promise<MatchProfile> {
+export async function loadMatchProfile(db: Db, userId: string, now: Date, skills: SkillMap = DEFAULT_SKILL_MAP, options?: { lexicalOnly?: boolean }): Promise<MatchProfile> {
   const [profile] = await db.select().from(profiles).where(eq(profiles.userId, userId));
   const laneRows = await db.select().from(lanes).where(and(eq(lanes.userId, userId), eq(lanes.enabled, true))).orderBy(asc(lanes.createdAt));
-  const pointRows = await db
+  const pointRows: { p: typeof careerPoints.$inferSelect; embedding?: number[] | null }[] = options?.lexicalOnly
+    ? await db.select({ p: careerPoints }).from(careerPoints).where(eq(careerPoints.userId, userId))
+    : await db
     .select({ p: careerPoints, embedding: careerPointEmbeddings.embedding })
     .from(careerPoints)
     .leftJoin(careerPointEmbeddings, eq(careerPointEmbeddings.careerPointId, careerPoints.id))
     .where(eq(careerPoints.userId, userId));
   const points: EvidencePoint[] = pointRows.map(({ p, embedding }) => ({
     id: p.id, kind: p.kind, title: p.title, org: p.org, startDate: p.startDate, endDate: p.endDate, text: p.text,
+    ...(options?.lexicalOnly ? { sourceQuote: p.sourceQuote } : {}),
     skills: canonicalSkills(p.skills, skills), scope: p.scope, metrics: p.metrics, embedding: embedding ?? null,
   }));
   return {
@@ -161,6 +166,7 @@ export async function loadMatchProfile(db: Db, userId: string, now: Date, skills
     lanes: laneRows.map((l) => ({ id: l.id, name: l.name, titles: l.titles, locations: l.locations, remote: l.remote, minFit: l.minFit, enabled: true })),
     experienceYears: experienceYearsOf(points, now),
     resumeText: profile?.resumeText ?? null,
+    requiredRemote: requiredRemote(profile?.preferences),
     skipCompanies: new Set(readSkipCompanies(profile?.preferences).map(companyKey)),
     points,
   };
