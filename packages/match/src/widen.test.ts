@@ -87,6 +87,7 @@ describe("explicit work mode exclusions", () => {
     const local = [
       await posting("Remote Sensing", false, "Work on satellite data."),
       await posting("Remote Sensing Imagery", true, "This position is based on-site in San Francisco."),
+      await posting("Remote Sensing Data", false, "This is not a remote position."),
     ];
     const explicit = await posting("Remote Sensing Tools", true, "Build tools for satellite data.");
     await t.db.update(jobs).set({ atsType: "ashby" }).where(eq(jobs.id, explicit));
@@ -101,7 +102,7 @@ describe("explicit work mode exclusions", () => {
     await posting("Mobile", true, "In-office attendance is required twice a week.");
     await posting("Design", true, "Join our team.", "San Francisco, CA (Hybrid)");
     const baseline = await buildShortlist(t.db, userId, options);
-    expect(baseline.items).toHaveLength(10);
+    expect(baseline.items).toHaveLength(11);
     for (const [remote, keep] of [["only", eligible], ["no", local], ["only", eligible]] as const) {
       await t.db.update(profiles).set({ preferences: { remote } }).where(eq(profiles.userId, userId));
       const result = await buildShortlist(t.db, userId, options);

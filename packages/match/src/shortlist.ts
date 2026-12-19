@@ -394,6 +394,7 @@ type ScoreResult = {
 };
 
 const SENSING = /\bremote[- ]sensing\b/i;
+const REMOTE_DENIAL = /\b(?:(?:no|not|never) (?:an? )?(?:fully |100% )?(?:remote\b|work from home)|remote (?:work )?(?:is )?(?:not (?:allowed|available|offered|permitted|possible)|unavailable))\b/i;
 const OFFICE_MODE = /\b(?:hybrid|on[- ]?site|in[- ]office)\b/i;
 
 function requiresAttendance(job: JobLike, description: string): boolean {
@@ -430,11 +431,12 @@ function workModeExclusion(profile: MatchProfile, job: WorkplaceJob, spec: Store
   const description = evidence?.text ?? "";
   // Both connectors and heuristic specs can derive "remote" from the same occupational title.
   const sensing = SENSING.test(job.title);
+  const deniesRemote = REMOTE_DENIAL.test(description);
   const independentRemote = sensing && ((job.remote && TITLE_INDEPENDENT_FEEDS.has(evidence?.ats ?? ""))
     || /\b(?:remote|work from home|wfh|anywhere)\b/i.test(job.title.replace(/\bremote[- ]sensing\b/gi, "") + " " + (job.location ?? ""))
-    || /\b(?:fully remote|100% remote|work from home|work remotely|remote (?:role|position|job)|(?:role|position|job) is remote)\b/i.test(description));
+    || (!deniesRemote && /\b(?:fully remote|100% remote|work from home|work remotely|remote (?:role|position|job)|(?:role|position|job) is remote)\b/i.test(description)));
   if (profile.remotePreference === "only") {
-    if (!job.remote || (sensing && !independentRemote) || mode === "hybrid" || mode === "onsite" || requiresAttendance(job, description)) {
+    if (!job.remote || deniesRemote || (sensing && !independentRemote) || mode === "hybrid" || mode === "onsite" || requiresAttendance(job, description)) {
       return "You only want remote roles.";
     }
   } else if (sensing && !independentRemote) {
