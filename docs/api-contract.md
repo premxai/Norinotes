@@ -433,3 +433,5 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
 - GET `/api/health/ai`: `{ ok, configured, recentSpecs?, ruleBased?, time }`, for an uptime monitor. 503 at once when this
   process has no `OPENAI_API_KEY`, and when nearly all jobs read in the last hour came from the rule-based fallback
   (at least 5 of them, 80% or more); the counts are only there when the key is set.
+
+Paid graph imports (Firecrawl, Exa, EnrichLayer) require a confirmed email. Each provider has a shared UTC daily limit of 25 starts (including failed requests and retries), configurable via `GRAPH_PROVIDER_DAILY_LIMIT`; zero disables them. Each Firecrawl start covers at most eight pages.

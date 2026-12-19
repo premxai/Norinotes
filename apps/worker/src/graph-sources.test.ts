@@ -14,7 +14,7 @@ afterEach(() => { setProvider(null); vi.unstubAllEnvs(); });
 
 let seq = 0;
 async function source(kind: typeof graphSources.$inferSelect["kind"], value: string) {
-  const [u] = await t.db.insert(users).values({ email: `src${seq++}@example.test`, passwordHash: "x" }).returning();
+  const [u] = await t.db.insert(users).values({ email: `src${seq++}@example.test`, passwordHash: "x", emailVerifiedAt: NOW }).returning();
   const [s] = await t.db.insert(graphSources).values({ userId: u!.id, kind, value }).returning();
   return s!;
 }
@@ -204,4 +204,19 @@ it("bounds the Firecrawl request and passes only same-origin markdown to the quo
   expect(ai.calls).toHaveLength(1);
   const [point] = await t.db.select().from(careerPoints).where(eq(careerPoints.graphSourceId, src.id));
   expect(point).toMatchObject({ reviewStatus: "pending_review", sourceRef: src.value + "work", sourceQuote: quote });
+});
+
+it("shares daily crawl reservations across accounts and excludes unconfirmed users", async () => {
+  vi.stubEnv("FIRECRAWL_API_KEY", "fixture");
+  vi.stubEnv("GRAPH_PROVIDER_DAILY_LIMIT", "1");
+  const a = await source("portfolio_firecrawl", "https://a.example.com/");
+  const b = await source("portfolio_firecrawl", "https://b.example.com/");
+  await t.db.update(users).set({ emailVerifiedAt: null }).where(eq(users.id, a.userId));
+  const read = vi.fn<typeof fetch>(async () => new Response(null, { status: 503 }));
+  const run = (id: string) => readGraphSource(t.db, id, { fetch: read, now: () => new Date("2025-03-01") });
+  await run(a.id);
+  expect(read).not.toHaveBeenCalled();
+  await t.db.update(users).set({ emailVerifiedAt: NOW }).where(eq(users.id, a.userId));
+  await Promise.all([run(a.id), run(b.id)]);
+  expect(read).toHaveBeenCalledTimes(1);
 });

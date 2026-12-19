@@ -1,7 +1,7 @@
 /** Read only explicitly configured sources. Only review can promote a suggestion to evidence. */
 import { exa, githubGraph, linkedInApi, portfolio, publications } from "./graph-providers.js";
 import { AiUnavailableError, BudgetExceededError } from "@norinote/ai";
-import { eq, graphSources, type Db } from "@norinote/db";
+import { eq, graphSources, sql, systemLlmUsage, users, type Db } from "@norinote/db";
 import { draftsFromText, stageFacts, normalizeSkills, type ImportedFact, type DraftPoint } from "@norinote/graph";
 import { USER_AGENT, htmlToText, safeFetch, type HostLookup } from "@norinote/ingest";
 
@@ -108,6 +108,23 @@ export async function readGraphSource(db: Db, sourceId: string, deps: SourceRead
   await db.update(graphSources).set({ status: "reading", error: null }).where(eq(graphSources.id, src.id));
   try {
     const read = deps.fetch ?? fetch;
+    const providers: Record<string, string> = { linkedin_api: "ENRICHLAYER_API_KEY", portfolio_firecrawl: "FIRECRAWL_API_KEY", web_exa: "EXA_API_KEY" };
+    const key = providers[src.kind];
+    if (key) {
+      const [owner] = await db.select({ verified: users.emailVerifiedAt }).from(users).where(eq(users.id, src.userId));
+      if (!owner?.verified || !process.env[key]?.trim()) throw new Error("Provider unavailable");
+      // Reserve before dispatch: concurrent workers and retries share one daily allowance per provider.
+      const cap = Number(process.env.GRAPH_PROVIDER_DAILY_LIMIT ?? 25);
+      if (!Number.isSafeInteger(cap) || cap <= 0) throw new Error("Provider disabled");
+      const [reserved] = await db.insert(systemLlmUsage).values({
+        day: now().toISOString().slice(0, 10), model: "graph:" + src.kind, calls: 1,
+      }).onConflictDoUpdate({
+        target: [systemLlmUsage.day, systemLlmUsage.model],
+        set: { calls: sql`${systemLlmUsage.calls} + 1`, updatedAt: now() },
+        setWhere: sql`${systemLlmUsage.calls} < ${cap}`,
+      }).returning();
+      if (!reserved) throw new Error("Daily allowance reached");
+    }
     let facts: ImportedFact[];
     switch (src.kind) {
       case "github": {
