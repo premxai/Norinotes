@@ -5,8 +5,8 @@
  * whatever has not started. The batch counts as the person's approval for each of its applications.
  */
 import { and, applications, applyBatches, asc, companies, desc, eq, freshJobSql, gte, inArray, isNull, jobs, lanes, profiles, shortlist, sql, type Db } from "@norinote/db";
-import { DEFAULT_MIN_FIT, RECENT_COMPANY_DAYS, decideApplies, readAggressiveness, type Aggressiveness } from "@norinote/match";
-import { readSkipCompanies } from "@norinote/shared";
+import { DEFAULT_MIN_FIT, RECENT_COMPANY_DAYS, companyCooldown, loadMatchProfile, salaryState, decideApplies, readAggressiveness, type Aggressiveness } from "@norinote/match";
+import { isSkippedCompany, readSkipCompanies } from "@norinote/shared";
 import { lockTaken, stampLock, userSendLockKey } from "./locks.js";
 import { DEFAULT_DAILY_CAP } from "./day.js";
 import { isNoriPaused } from "./pause.js";
@@ -232,7 +232,7 @@ export async function drainBatches(db: Db, opts: { now?: Date } = {}): Promise<D
     return flag;
   };
   for (const batch of running) {
-    const apps = await db.select({ id: applications.id, status: applications.status, approvedAt: applications.approvedAt, createdAt: applications.createdAt })
+    const apps = await db.select({ id: applications.id, jobId: applications.jobId, status: applications.status, approvedAt: applications.approvedAt, createdAt: applications.createdAt })
       .from(applications).where(eq(applications.batchId, batch.id)).orderBy(asc(applications.createdAt));
     const inFlight = apps.some((a) => (IN_FLIGHT as readonly string[]).includes(a.status));
     const waiting = apps.filter((a) => (NOT_STARTED as readonly string[]).includes(a.status) && !a.approvedAt);
@@ -249,6 +249,24 @@ export async function drainBatches(db: Db, opts: { now?: Date } = {}): Promise<D
     const settings = await getNoriSettings(db, batch.userId);
     const next = waiting.find((a) => a.status === "prepared");
     if (!next) continue;
+    // Recheck live vetoes: a rejection or an edited posting can arrive while this batch waits.
+    const profile = await loadMatchProfile(db, batch.userId, now);
+    const cooldown = await companyCooldown(db, profile, now);
+    const [job] = await db.select({
+      companyId: jobs.companyId, name: companies.name, payDisclosed: jobs.payDisclosed, payMaxUsd: jobs.payMaxUsd,
+      lane: shortlist.lane,
+    }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
+      .leftJoin(shortlist, and(eq(shortlist.jobId, jobs.id), eq(shortlist.userId, batch.userId)))
+      .where(eq(jobs.id, next.jobId));
+    if (!job) continue;
+    const salary = salaryState(job, profile);
+    const veto = cooldown(job.companyId, next.jobId)
+      ?? (profile.skipCompanies && isSkippedCompany(profile.skipCompanies, job.name) ? "A company you skip" : null)
+      ?? (salary === "fail" ? "Below your salary floor" : salary === "unknown" && job.lane === "auto" ? "Unlisted salary" : null);
+    if (veto) {
+      await transitionApplication(db, next.id, "failed", { from: "prepared", error: veto, message: veto, by: "system", now });
+      continue;
+    }
     // Stop may have landed since this pass read the batch: approve only while it is still running, so a stopped batch
     // never sends one more.
     if (!(await stillRunning(db, batch.id))) continue;

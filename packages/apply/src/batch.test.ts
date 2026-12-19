@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { and, applications, applyBatches, companies, eq, jobs, shortlist, users } from "@norinote/db";
+import { and, applications, applyBatches, companies, eq, jobs, outcomes, shortlist, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { placeInGroup } from "@norinote/match/testing";
 import { countBatch, drainBatches, readNoriSettings, saveNoriSettings, startBatch, stopBatch, batchView } from "./batch.js";
@@ -39,6 +39,20 @@ describe("Nori settings", () => {
 });
 
 describe("starting a batch", () => {
+  it("stops a prepared job if the company rejects an older application while waiting", async () => {
+    const u = await user();
+    const id = await job("Late rejection");
+    const [row] = await t.db.select().from(jobs).where(eq(jobs.id, id));
+    const previous = await jobAt(row!.companyId, "Earlier role");
+    const [app] = await t.db.insert(applications).values({ userId: u, jobId: previous, status: "submitted", createdAt: new Date(0) }).returning();
+    const batch = await startBatch(t.db, u, [id]);
+    const applicationId = batch.added[0]!.applicationId;
+    await setStatus(applicationId, "prepared");
+    await t.db.insert(outcomes).values({ applicationId: app!.id, kind: "rejection" });
+    expect((await drainBatches(t.db)).filter((s) => s.batchId === batch.batchId)).toEqual([]);
+    expect(await statusOf(applicationId)).toMatchObject({ status: "failed", approvedAt: null, error: expect.stringContaining("150 days") });
+  });
+
   it("takes one job per company, never a skipped company, adopts an unsent application and leaves a sent one", async () => {
     const u = await user();
     await saveNoriSettings(t.db, u, { skipCompanies: ["Skipme"] });
