@@ -149,13 +149,13 @@ export interface Driver {
 
 export type DriverName = "greenhouse" | "lever" | "ashby" | "workday" | "careers-site" | "smartrecruiters" | "workable" | "icims" | "rippling";
 
-/** Fallback for a form no driver recognises: a future AI browser agent plugs in here. */
+/** Fallback for a form no driver recognises: fill only, never submit. */
 export interface UnknownFormHandler {
   handle(page: Page, ctx: DriverContext): Promise<FillResult>;
 }
 
 /**
- * Hook for a future AI browser agent (no browser-use or Stagehand dependency today). Called for an unknown job system or
+ * Optional read-back assistance hook. Called for an unknown job system or
  * when a field failed read-back after one heal. Resolve false (or leave the hook unset) and the application goes to
  * needs_user as it does now.
  */

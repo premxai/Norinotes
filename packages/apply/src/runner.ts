@@ -5,7 +5,8 @@ import type { Payload } from "@norinote/queue";
 import { defaultUnknownFormHandler, driverForPosting, DRIVERS } from "./drivers/index.js";
 import { FINISH_ACCOUNT_REASON, FINISH_CAPTCHA_REASON, submitAllowed } from "./flow.js";
 import { loadApplyInputs, type ApplyInputs } from "./inputs.js";
-import { runBrowser } from "./browser-router.js";
+import { stagehandFallback, type StagehandSecrets } from "./stagehand-fallback.js";
+import { runBrowser, stagehandEnabled } from "./browser-router.js";
 import { tenantAccount } from "./vault.js";
 import { PoolRunError, type BrowserPool, type PoolArtifacts } from "./pool.js";
 import { buildReceipt, type DraftedAnswer } from "./receipt.js";
@@ -43,6 +44,8 @@ export type ApplyDeps = {
   companyWaitMs?: number;
   /** Fallback for forms no driver recognises. Default: park as needs_user "This form type is not supported yet". */
   unknownForm?: UnknownFormHandler;
+  /** Optional per-application credential provider; never forward answers or Workday credentials to arbitrary sites. */
+  stagehandSecrets?: (applicationId: string) => Promise<StagehandSecrets | null>;
   drivers?: readonly Driver[];
   /** Test seam: how the inputs are read. Default: from the database. */
   loadInputs?: (db: Db, applicationId: string) => Promise<ApplyInputs>;
@@ -258,7 +261,7 @@ async function prepareStep(db: Db, row: ApplicationRow, deps: ApplyDeps): Promis
 // applying
 // ---------------------------------------------------------------------------------------------------------------------
 
-type BrowserOutcome = { fill: FillResult; submit?: SubmitResult; screenshotPath?: string; driverName: string };
+type BrowserOutcome = { fill: FillResult; submit?: SubmitResult; screenshotPath?: string; driverName: string; fallback?: boolean };
 
 /** The receipt as it is now with `patch` on top, for a move that sets the receipt: what was prepared stays. */
 async function receiptWith(db: Db, applicationId: string, patch: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -315,7 +318,12 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   // A posting kept on the company's own careers site has no ATS in its address: the job's stored ATS picks the driver,
   // which follows the page's Apply step (an Ashby job on a company page, as a Greenhouse one is followed today).
   const driver = driverForPosting(inputs.applyUrl, inputs.atsType, drivers);
-  const unknownForm = deps.unknownForm ?? defaultUnknownFormHandler;
+  const parked = driver?.name === "icims" || driver?.name === "smartrecruiters";
+  const eligible = !session && (!driver || parked || driver.name === "careers-site");
+  const useStagehand = eligible && !deps.unknownForm && stagehandEnabled(inputs.applyUrl);
+  const fallback = useStagehand
+    ? stagehandFallback(db, inputs.companyKey ?? inputs.companyName, inputs.atsType ?? driver?.name, { secrets: deps.stagehandSecrets })
+    : eligible ? deps.unknownForm : undefined;
   // Real submission only when ALLOW_REAL_SUBMIT is exactly "true" (checked again by the driver before the click).
   const dryRun = process.env.ALLOW_REAL_SUBMIT !== "true";
   const driverName = driver?.name ?? "unknown";
@@ -394,7 +402,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   let artifacts: PoolArtifacts = {};
   try {
     const watched = async (page: Page, handle: RunHandle): Promise<BrowserOutcome> => {
-      const sink = ctx.tenantAccount ? undefined : deps.liveFrames;
+      const sink = ctx.tenantAccount || fallback ? undefined : deps.liveFrames;
       const stopLive = sink ? startLiveFrames(page, (jpeg) => sink({ applicationId: id, userId: row.userId, jpeg }), deps.liveFrameMs ?? (session ? 500 : 1000)) : null;
       try {
         return await onPage(page, handle);
@@ -404,14 +412,19 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     };
     const run = session
       ? { value: await watched(session.page, session.handle), artifacts: {} }
-      : await runBrowser(deps.pool, inputs.atsType ?? driverName, id, watched, {
+      : await runBrowser(deps.pool, useStagehand ? "stagehand" : inputs.atsType ?? driverName, id, watched, {
         timeoutMs: (deps.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS) + (deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS) + (ctx.tenantAccount ? 180_000 : 0),
-        owner: row.userId, personal: !!ctx.tenantAccount,
+        owner: row.userId, personal: !!ctx.tenantAccount || useStagehand,
       });
     outcome = run.value;
     artifacts = run.artifacts;
     async function onPage(page: Parameters<Parameters<BrowserPool["run"]>[1]>[0], handle: Parameters<Parameters<BrowserPool["run"]>[1]>[1]): Promise<BrowserOutcome> {
-      let fill = driver ? await driver.fill(page, ctx) : await unknownForm.handle(page, ctx);
+      // No verified submit path for a fallback, even when the careers-site driver got us here.
+      if (fallback && (!driver || parked)) return { fill: await fallback.handle(page, ctx), driverName, fallback: true };
+      let fill = driver ? await driver.fill(page, ctx) : await defaultUnknownFormHandler.handle(page, ctx);
+      if (fallback && driver?.name === "careers-site" && fill.needsUser?.kind === "unsupported") {
+        return { fill: await fallback.handle(page, ctx), driverName, fallback: true };
+      }
       // A future AI browser agent may take over an unknown form or fields that failed read-back; unset, nothing changes.
       if (deps.aiFallback && fill.status === "needs_user" && (fill.needsUser?.kind === "unsupported" || (fill.needsUser?.kind === "questions" && fill.pending.length > 0 && !driver))) {
         const helped = await deps.aiFallback.assist(page, { applicationId: id, reason: driver ? "read_back_failed" : "unknown_form", fields: fill.pending.map((p) => ({ label: p.text, reason: "pending" })) }).catch(() => false);
@@ -468,7 +481,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   });
 
   // Filling stopped at a captcha or a sign-in with every answer in hand: one step left, for the person in the live view.
-  const finishReason = fill.status === "needs_user" && fill.pending.length === 0 && fill.needsUser ? FINISH_REASON[fill.needsUser.kind] : undefined;
+  const finishReason = !outcome.fallback && fill.status === "needs_user" && fill.pending.length === 0 && fill.needsUser ? FINISH_REASON[fill.needsUser.kind] : undefined;
   if (finishReason) {
     return done("ready_to_finish", await transitionApplication(db, id, "ready_to_finish", {
       from: "applying", error: finishReason, receipt: receiptFor(), message: finishReason, data: { kind: fill.needsUser!.kind },

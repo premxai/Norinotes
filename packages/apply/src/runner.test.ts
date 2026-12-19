@@ -510,6 +510,20 @@ describe("applying", () => {
     expect((await getApp(app.id)).error).toBe("Agent could not finish");
   });
 
+  it.each(["icims", "smartrecruiters", "careers-site"] as const)("never submits a fallback fill through %s", async name => {
+    process.env.ALLOW_REAL_SUBMIT = "true";
+    const { driver, calls } = fakeDriver({
+      fill: () => ({ ...filled(), status: "needs_user", needsUser: { kind: "unsupported", reason: "Unsupported" } }),
+    });
+    const handle = vi.fn(async () => filled());
+    const { app, d } = await prepared(deps({ driver: { ...driver, name }, unknownForm: { handle } }));
+    await approveAndSubmit(t.db, app.id);
+    expect(await runApplication(t.db, app.id, d)).toMatchObject({ status: "prepared" });
+    expect(handle).toHaveBeenCalledOnce();
+    expect(calls.submit).toHaveLength(0);
+    expect(calls.fill).toHaveLength(name === "careers-site" ? 1 : 0);
+  });
+
   it("waits for the emailed code: awaiting_code, then back to applying, then submitted", async () => {
     process.env.ALLOW_REAL_SUBMIT = "true";
     const { driver } = fakeDriver({

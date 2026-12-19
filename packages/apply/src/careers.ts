@@ -58,6 +58,8 @@ export type FollowOptions = {
   robotsAllow?: (url: string) => Promise<boolean>;
   /** Most Apply steps to follow. Defaults to 3. */
   maxHops?: number;
+  /** Inspect a non-native ATS like a custom site; follow links only, never click a potential submit button. */
+  inspectUnknown?: boolean;
   /** Time a page gets to render scripts, iframes and bot checks after load. Defaults to 2500 ms. */
   settleMs?: number;
 };
@@ -117,7 +119,7 @@ export async function greenhouseIframe(page: Page): Promise<Frame | null> {
 }
 
 /** The first visible Apply link or button: its href when it is a link to another page, else a click target. */
-const APPLY_SCRIPT = String.raw`function () {
+const APPLY_SCRIPT = String.raw`function (linksOnly) {
   function clean(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
   function visible(el) { if (!el.getClientRects().length) return false; var s = getComputedStyle(el); return s.visibility !== 'hidden' && s.display !== 'none'; }
   var re = /^(apply( now| today| here| online)?|apply (for|to) (this|the) (job|position|role|opening)|submit (an |your )?application|start (your )?application|i'm interested)\b/i;
@@ -132,6 +134,7 @@ const APPLY_SCRIPT = String.raw`function () {
     if (href && /^(mailto|tel|javascript):/i.test(href)) continue;
     el.setAttribute('data-norinote-apply', '1');
     var same = !href || href.split('#')[0] === location.href.split('#')[0];
+    if (linksOnly && same) continue;
     best = { text: text, href: same ? null : href };
     break;
   }
@@ -170,7 +173,7 @@ export function ashbyOffSite(url: string): boolean {
 }
 
 /** What the current page is, without leaving it. */
-export async function classifyPage(page: Page, response: Response | null, opts: Pick<FollowOptions, "detect">): Promise<Omit<CareerSite, "hops">> {
+export async function classifyPage(page: Page, response: Response | null, opts: Pick<FollowOptions, "detect" | "inspectUnknown">): Promise<Omit<CareerSite, "hops">> {
   const url = page.url();
   const status = response?.status();
   const host = parseHttpUrl(url)?.hostname ?? "";
@@ -189,7 +192,7 @@ export async function classifyPage(page: Page, response: Response | null, opts: 
   const driver = opts.detect(url);
   if (driver && (driver !== "greenhouse" || GH_EMBED_SRC.test(host))) return { ...base, kind: "known_ats", driver };
   const other = OTHER_ATS.find(([re]) => re.test(host));
-  if (other) return { ...base, kind: "other_ats", system: other[1] };
+  if (other && !opts.inspectUnknown) return { ...base, kind: "other_ats", system: other[1] };
 
   const gh = await greenhouseIframe(page);
   if (gh) {
@@ -241,7 +244,7 @@ export async function followToForm(page: Page, startUrl: string, opts: FollowOpt
   for (let hops = 0; ; hops++) {
     const seen = await classifyPage(page, res, opts);
     if (seen.kind !== "no_form" || hops >= maxHops) return { ...seen, hops };
-    const apply = await runScript<{ text: string; href: string | null } | null>(page, APPLY_SCRIPT).catch(() => null);
+    const apply = await runScript<{ text: string; href: string | null } | null>(page, APPLY_SCRIPT, opts.inspectUnknown).catch(() => null);
     if (!apply) return { ...seen, hops };
     opts.onEvent?.("follow_apply", `Following "${apply.text}"`, { href: apply.href });
     if (apply.href) {
@@ -251,6 +254,7 @@ export async function followToForm(page: Page, startUrl: string, opts: FollowOpt
       res = next;
       continue;
     }
+    if (opts.inspectUnknown) return { ...seen, hops };
     const before = page.url();
     const popup = page.context().waitForEvent("page", { timeout: 5000 }).catch(() => null);
     await page.locator("[data-norinote-apply]").first().click({ timeout: 5000 }).catch(() => {});
