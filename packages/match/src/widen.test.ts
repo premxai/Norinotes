@@ -95,7 +95,7 @@ describe("explicit work mode exclusions", () => {
       explicit,
       await posting("Remote Sensing Platform", true, "This role is fully remote."),
       await posting("Cloud", true, "Must have experience with hybrid cloud. Proficiency in Microsoft Office is required. No office attendance is required.", "Remote - US"),
-      await posting("Analytics", true, "Optional office visits. Work from home.", "Remote - US"),
+      await posting("Analytics", true, "Optional office visits. Work from home. Remote work is not permitted outside the US.", "Remote - US"),
     ];
     await posting("Search", true, "This is a hybrid role with mandatory office attendance.");
     await posting("Payments", true, "Employees must work from our San Francisco office three days per week.");

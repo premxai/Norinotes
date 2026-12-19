@@ -394,7 +394,8 @@ type ScoreResult = {
 };
 
 const SENSING = /\bremote[- ]sensing\b/i;
-const REMOTE_DENIAL = /\b(?:(?:no|not|never) (?:an? )?(?:fully |100% )?(?:remote\b(?![- ]sensing)|work from home)|remote (?:work )?(?:is )?(?:not (?:allowed|available|offered|permitted|possible)|unavailable))\b/i;
+// A qualified restriction ("not permitted outside the US") is not a blanket denial.
+const REMOTE_DENIAL = /\b(?:(?:no|not|never) (?:an? )?(?:fully |100% )?(?:remote(?: (?:role|position|job|work|option))?|work from home)|remote (?:work )?(?:is )?(?:not (?:allowed|available|offered|permitted|possible)|unavailable))\s*(?=$|[.!?;\n])/i;
 const OFFICE_MODE = /\b(?:hybrid|on[- ]?site|in[- ]office)\b/i;
 
 function requiresAttendance(job: JobLike, description: string): boolean {
