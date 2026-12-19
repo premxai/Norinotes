@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { boardCandidates, firecrawlUsage, jobs, users } from "@norinote/db";
+import { boardCandidates, firecrawlUsage, jobs, savedJobs, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { RobotsDisallowedError } from "../robots.js";
 import { UnsafeUrlError } from "../ssrf.js";
@@ -97,4 +97,36 @@ it("hands all six core boards to verification and stores only fresh long-tail jo
   expect(boards.find((b) => b.atsType === "workday")).toMatchObject({ atsToken: "acme|wd5|External", status: "new" });
   const stored = await t.db.select().from(jobs);
   expect(stored.filter((j) => j.postedAt)).toMatchObject([{ applyUrl: "https://custom.test/jobs/7" }]);
+});
+
+it("keeps the extracted application link and pay when discovery sees the same posting", async () => {
+  vi.stubEnv("ALEXANDRIA_DAILY_CREDIT_CAP", "25");
+  const url = "https://employer.test/jobs/99";
+  const read: typeof fetch = async (input) => String(input) === endpoint
+    ? Response.json({ success: true, data: { json } }) : new Response("", { status: 404 });
+  const added = await addFirecrawlJob(t.db, userId, url, { now, lookup, fetch: read });
+  expect(await t.db.select().from(savedJobs)).toContainEqual(expect.objectContaining({ userId, jobId: added.job.id }));
+  await discoverHirebase(t.db, userId, ["Engineer"], {
+    now, lookup, fetch: async () => Response.json({ success: true, data: { alexandria: [{ data: { jobs: [{
+      application_link: url, company_name: json.company, job_title: json.title, description: "Short", date_posted: now.toISOString(),
+    }] } }] } }),
+  });
+  const stored = (await t.db.select().from(jobs)).find((j) => j.id === added.job.id);
+  expect(stored).toMatchObject({ postedAt: now, applyUrl: "https://employer.test/apply", descriptionText: "Build things\nPay: $120k" });
+});
+
+it("refreshes corrected Hirebase details and dates when nobody imported the posting", async () => {
+  vi.stubEnv("ALEXANDRIA_DAILY_CREDIT_CAP", "40");
+  const url = "https://employer.test/jobs/100";
+  const discover = (title: string, location: string, date: Date) => discoverHirebase(t.db, userId, ["Engineer"], {
+    now, lookup, fetch: async () => Response.json({ success: true, data: { alexandria: [{ data: { jobs: [{
+      application_link: url, company_name: json.company, job_title: title, description: "Work in " + location,
+      locations: [location], date_posted: date.toISOString(),
+    }] } }] } }),
+  });
+  await discover("Engineer", "Austin, TX", new Date(now.getTime() - 86400000));
+  await discover("Senior Engineer", "Dallas, TX", now);
+  expect((await t.db.select().from(jobs)).filter((j) => j.applyUrl === url)).toMatchObject([{
+    title: "Senior Engineer", location: "Dallas, TX", descriptionText: "Work in Dallas, TX", postedAt: now,
+  }]);
 });

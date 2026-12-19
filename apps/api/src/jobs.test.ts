@@ -276,6 +276,8 @@ it("saves an unsupported link through structured scrape and queues understanding
     expect(JSON.parse(String(init.body))).toMatchObject({ formats: [{ type: "json" }] });
     return Response.json({ success: true, data: { json: { title: "Painter", company: "Paint Co", description: "Paint houses" } } });
   });
+  const previous = api.config.engineAts;
+  api.config.engineAts = ["greenhouse", "lever", "ashby", "workable", "rippling", "workday"];
   vi.stubGlobal("fetch", read);
   try {
     const add = () => api.call("POST", "/api/jobs/url", { cookie, body: { url: "https://93.184.216.34/unknown" } });
@@ -283,8 +285,11 @@ it("saves an unsupported link through structured scrape and queues understanding
     expect(res.status).toBe(201);
     expect(res.json.job).toMatchObject({ title: "Painter", companyName: "Paint Co" });
     expect(api.queuedOf("understand.job").at(-1)?.payload.jobId).toBe(res.json.job.id);
+    const list = await api.call("GET", "/api/jobs?view=new&q=Painter", { cookie });
+    expect(list.json).toMatchObject([{ job: { id: res.json.job.id } }]);
     expect((await add()).status).toBe(429);
   } finally {
+    api.config.engineAts = previous;
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
   }

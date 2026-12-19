@@ -147,8 +147,9 @@ it("supplements only opted-in enabled lanes with fewer than 20 fresh matches", a
   await t.db.insert(lanes).values([{ userId, name: "Music", titles }, { userId, name: "Off", titles: ["Flutist"], enabled: false }]);
   for (let i = 0; i < 19; i++) await job(t.db, id, titles[0]!);
   await job(t.db, id, titles[0]!, { postedAt: daysAgo(10) });
-  const read = vi.fn(async () => {});
-  const run = () => supplementThinLanes(t.db, userId, NOW, read);
+  await job(t.db, id, titles[0]!, { atsType: "careers-site" });
+  const read = vi.fn(async () => Response.json({ success: true, data: { alexandria: [{ data: { jobs: [] } }] } }));
+  const run = () => supplementThinLanes(t.db, userId, NOW, { fetch: read, engineAts: ["greenhouse"] });
   try {
     vi.stubEnv("FIRECRAWL_API_KEY", "fixture");
     vi.stubEnv("ALEXANDRIA_THIN_LANE_ENABLED", "false");
@@ -156,7 +157,7 @@ it("supplements only opted-in enabled lanes with fewer than 20 fresh matches", a
     expect(read).not.toHaveBeenCalled();
     vi.stubEnv("ALEXANDRIA_THIN_LANE_ENABLED", "true");
     await run();
-    expect(read).toHaveBeenCalledWith(t.db, userId, titles, { now: NOW });
+    expect(read).toHaveBeenCalledWith("https://api.firecrawl.dev/v2/scrape", expect.objectContaining({ body: expect.stringContaining("Violin Teacher") }));
     await job(t.db, id, titles[0]!);
     await run();
     expect(read).toHaveBeenCalledTimes(1);

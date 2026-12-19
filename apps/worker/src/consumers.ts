@@ -399,12 +399,10 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   // reach the user through the match batch as each one finishes. Then the shortlist is built from what is understood now.
   // Without the AI service, unembedded points stay for the next run and jobs and points are compared by skill overlap.
   await queue.work(JOBS.matchUser, instrument(log, JOBS.matchUser, async ({ userId }) => {
-    if (!config.engineAts.length || config.engineAts.includes("careers-site")) {
-      try {
-        await supplementThinLanes(db, userId, now());
-      } catch (err) {
-        if (!(err instanceof CreditLimitError)) log.warn("discovery.alexandria_failed", { userId });
-      }
+    try {
+      await supplementThinLanes(db, userId, now(), { engineAts: config.engineAts, fetch: deps.fetch });
+    } catch (err) {
+      if (!(err instanceof CreditLimitError)) log.warn("discovery.alexandria_failed", { userId });
     }
     const backlog = await unspeccedJobsForUser(db, userId, { now: now(), engineAts: config.engineAts });
     const understandQueued = await enqueueUnderstand(backlog);
