@@ -29,6 +29,7 @@ export const Application = z.object({
   resumeId: z.string().nullable(),
   /** Question id (or text) to the answer that will be entered. */
   answers: z.record(z.string(), z.string()),
+  answersBeforeGraphReview: z.record(z.string(), z.string()).optional(),
   pendingQuestions: z.array(PendingQuestion),
   /** Proof of submission: confirmation text, screenshot path, final URL. */
   receipt: z.record(z.string(), z.unknown()).nullable(),

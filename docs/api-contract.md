@@ -193,7 +193,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
 - GET `/api/applications/activity?days=182&tz=<IANA zone>` returning `{ days: [{ date: "YYYY-MM-DD", sent }], total,
   timezone }`: applications sent (submittedAt) per local day, every day listed oldest first, 0 when none. `days` 1-730
   (default 182); an unknown `tz` falls back to UTC.
-- GET `/api/applications/:id` returning `{ application, job, resume, events }`; `application` carries `createdAt`
+- GET `/api/applications/:id` returning `{ application, job, resume, events }`; `application` optionally includes `answersBeforeGraphReview` (owner-only legacy answers, not replayed on retry) and carries `createdAt`
   and `updatedAt`.
 - Every `application` (list, detail, POST) carries `batchId` (string or null) and `sendsOnItsOwn` (boolean): true when it
   has not started yet (queued, preparing or prepared) and Nori will send it without another click, because it is in a
