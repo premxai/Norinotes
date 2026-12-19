@@ -182,7 +182,7 @@ async function flows(browser) {
   {
     const { context, page } = await open(browser, "/nowhere-at-all");
     const links = await page.locator("main a").evaluateAll((as) => as.map((a) => `${a.textContent?.trim()} → ${a.getAttribute("href")}`));
-    check(W, "not found: Go to the home page and Open your dashboard", JSON.stringify(links) === JSON.stringify(["Go to the home page → /", "Open your dashboard → /overview"]), links);
+    check(W, "not found: Go to the home page and Open your dashboard", JSON.stringify(links) === JSON.stringify(["Go to the home page → /", "Open your dashboard → /queue"]), links);
     check(W, "a fresh 404 doesn't move focus", (await page.evaluate(() => document.activeElement?.tagName)) !== "H1", null);
     await page.waitForFunction(() => window.__rows.includes("look"), null, { timeout: 5000 }).catch(() => {});
     check(W, "Nori looks around", (await played(page)).includes("look"), await played(page));
@@ -212,9 +212,9 @@ async function flows(browser) {
   }
   {
     const { context, page, fixed } = await open(browser, "/inbox", { badInbox: true });
-    check(W, "something broke in the shell: the rail stays", (await h1(page)) === BROKE && (await page.locator("nav[aria-label=Dashboard] a", { hasText: "Overview" }).first().isVisible()), await h1(page));
+    check(W, "something broke in the shell: the rail stays", (await h1(page)) === BROKE && (await page.locator("nav[aria-label=Dashboard] a", { hasText: "Queue" }).first().isVisible()), await h1(page));
     const links = await page.locator("main a").evaluateAll((as) => as.map((a) => `${a.textContent?.trim()} → ${a.getAttribute("href")}`));
-    check(W, "in the shell: Go to Overview", links.includes("Go to Overview → /overview"), links);
+    check(W, "in the shell: Go to Queue", links.includes("Go to Queue → /queue"), links);
     fixed();
     await page.getByRole("button", { name: "Try again" }).click();
     const back = await page.locator("main", { hasText: "Nothing here yet" }).waitFor({ timeout: 8000 }).then(() => true, () => false);
@@ -223,9 +223,9 @@ async function flows(browser) {
   }
   {
     const { context, page } = await open(browser, "/you/settings");
-    check(W, "an unknown You address: the in-shell 404", (await h1(page)) === LOST && (await page.locator("main a", { hasText: "Go to Overview" }).count()) === 1, await h1(page));
-    await page.locator("main a", { hasText: "Go to Overview" }).click();
-    check(W, "Go to Overview works", await page.waitForURL((u) => u.pathname === "/overview", { timeout: 6000 }).then(() => true, () => false), page.url());
+    check(W, "an unknown You address: the in-shell 404", (await h1(page)) === LOST && (await page.locator("main a", { hasText: "Go to Queue" }).count()) === 1, await h1(page));
+    await page.locator("main a", { hasText: "Go to Queue" }).click();
+    check(W, "Go to Queue works", await page.waitForURL((u) => u.pathname === "/queue", { timeout: 6000 }).then(() => true, () => false), page.url());
     await context.close();
   }
 }

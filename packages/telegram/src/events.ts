@@ -1,5 +1,6 @@
-import { and, applications, companies, eq, gte, inArray, inboxMessages, isNull, jobs, runEvents, shortlist, sql, type Db } from "@norinote/db";
-import { APPLY_DECISION_STEP, STRONG_FIT_STEP } from "@norinote/apply";
+import { and, applications, channelMessages, companies, desc, eq, freshJobSql, gte, inArray, inboxMessages, isNull, jobs, lte, runEvents, shortlist, sql, type Db } from "@norinote/db";
+import { APPLY_DECISION_STEP, STRONG_FIT, STRONG_FIT_STEP, isNoriPaused } from "@norinote/apply";
+import { decideApplies } from "@norinote/match";
 import type { InlineKeyboard } from "./client.js";
 import { jobLink } from "./digest.js";
 import { clip, esc, plural } from "./format.js";
@@ -42,13 +43,17 @@ export async function submittedEvents(db: Db, userId: string, since: Date, webUr
  */
 export async function needsUserEvents(db: Db, userId: string, since: Date, webUrl: string): Promise<EventMessage[]> {
   const out: EventMessage[] = [];
-  for (const { app, title, company, applyUrl } of await appRows(db, userId, "needs_user", since)) {
+  const rows = await appRows(db, userId, "needs_user", since);
+  const vetoes = rows.length ? await db.select({ id: runEvents.applicationId, reason: runEvents.message }).from(runEvents)
+    .where(and(inArray(runEvents.applicationId, rows.map(({ app }) => app.id)), eq(runEvents.step, "safety_veto"))) : [];
+  for (const { app, title, company, applyUrl } of rows) {
     if (app.pendingQuestions.length > 0) continue;
     const reason = app.error ?? "Nori needs you to finish this application.";
-    const text = [`<b>Needs you</b>: ${esc(clip(title, 90))} at ${esc(clip(company, 60))}`, esc(clip(reason, 400))].join("\n");
+    const review = vetoes.some((v) => v.id === app.id && v.reason === reason);
+    const text = [`<b>${review ? "Review" : "Needs you"}</b>: ${esc(clip(title, 90))} at ${esc(clip(company, 60))}`, esc(clip(reason, 400))].join("\n");
     out.push({
       kind: "needs_user", dedupeKey: `needs_user:${app.id}:${app.attempts}:${shortHash(reason)}`, applicationId: app.id,
-      payload: { text, keyboard: { inline_keyboard: [[{ text: "Finish in Nori", url: appLink(webUrl, app.id) }, { text: "Open the posting", url: applyUrl }]] } },
+      payload: { text, keyboard: { inline_keyboard: [[{ text: review ? "Review" : "Finish in Nori", url: appLink(webUrl, app.id) }, { text: "Open the posting", url: applyUrl }]] } },
       urgent: !!app.approvedAt,
     });
   }
@@ -97,13 +102,30 @@ export async function codeNeededEvents(db: Db, userId: string, since: Date, webU
   }));
 }
 
-/**
- * New strong fits Nori prepared ahead (run event `strong_fit`) since `since`, still waiting for the person's OK: one
- * message each, with Apply (sends it now, within today's limit), Skip and Details. Not urgent, so quiet hours hold it.
- * When autopilot's apply decision (run event `apply_decision`) asked the person, the message is the one-tap prompt
- * ("Your call", with the decision's reason); a hard no (`skip`) gets no message.
- */
-export async function strongFitEvents(db: Db, userId: string, since: Date, o: { webUrl: string; secret: string }): Promise<EventMessage[]> {
+/** New matches need no application until Apply. Also keep alerts for prepared jobs still awaiting approval. */
+export async function strongFitEvents(db: Db, userId: string, since: Date, o: { webUrl: string; secret: string; now?: Date }): Promise<EventMessage[]> {
+  const now = o.now ?? new Date();
+  const fresh = await db.select({
+    jobId: jobs.id, title: jobs.title, company: companies.name, location: jobs.location, remote: jobs.remote,
+    fit: shortlist.fit, reasons: shortlist.reasons, lane: sql<string | null>`to_jsonb(${shortlist})->>'lane'`,
+  }).from(shortlist)
+    .innerJoin(jobs, eq(jobs.id, shortlist.jobId)).innerJoin(companies, eq(companies.id, jobs.companyId))
+    .leftJoin(applications, and(eq(applications.userId, shortlist.userId), eq(applications.jobId, shortlist.jobId)))
+    .where(and(
+      eq(shortlist.userId, userId), eq(shortlist.status, "new"), gte(shortlist.fit, STRONG_FIT), gte(shortlist.createdAt, since),
+      isNull(applications.id), isNull(jobs.closedAt), eq(companies.blocked, false), freshJobSql(now), lte(shortlist.createdAt, now),
+      sql`not exists (select 1 from ${channelMessages} where ${channelMessages.userId} = ${userId}
+        and (${channelMessages.dedupeKey} = 'strong_fit:job:' || ${jobs.id}
+          or (${channelMessages.kind} = 'digest' and ${channelMessages.payload}->'jobIds' ? ${jobs.id}::text)))`,
+    )).orderBy(desc(shortlist.fit));
+  const candidates = fresh.length && !(await isNoriPaused(db, userId)) ? fresh.filter((r) => r.lane !== "hidden") : [];
+  // Once lane assignment is available, use it rather than re-scoring on every notifier tick.
+  const legacy = candidates.filter((r) => r.lane == null);
+  const pending = legacy.length ? (await decideApplies(db, userId, {
+    now, jobIds: legacy.map((r) => r.jobId),
+  })).decisions : [];
+  const byJob = new Map(pending.map((d) => [d.jobId, d]));
+
   const rows = await db.select({ app: applications, title: jobs.title, company: companies.name, location: jobs.location, remote: jobs.remote, fit: shortlist.fit, reasons: shortlist.reasons })
     .from(applications).innerJoin(jobs, eq(jobs.id, applications.jobId)).innerJoin(companies, eq(companies.id, jobs.companyId))
     .leftJoin(shortlist, and(eq(shortlist.userId, applications.userId), eq(shortlist.jobId, applications.jobId)))
@@ -116,24 +138,31 @@ export async function strongFitEvents(db: Db, userId: string, since: Date, o: { 
       .where(and(inArray(runEvents.applicationId, rows.map((r) => r.app.id)), eq(runEvents.step, APPLY_DECISION_STEP))).orderBy(runEvents.id)
     : [];
   const decisionOf = new Map(decisions.map((d) => [d.applicationId, (d.data ?? {}) as { action?: string; reasons?: string[] }]));
-  return rows.filter(({ app }) => decisionOf.get(app.id)?.action !== "skip").map(({ app, title, company, location, remote, fit, reasons }) => {
+  const prepared = rows.map(({ app, ...row }) => ({ ...row, jobId: app.jobId, applicationId: app.id, decision: decisionOf.get(app.id) }))
+    .filter((r) => r.decision?.action !== "skip");
+  const unprepared = candidates.map((row) => ({
+    ...row, applicationId: null,
+    decision: row.lane == null ? byJob.get(row.jobId) : { action: row.lane === "auto" ? "send" : "ask", reasons: row.reasons },
+  }))
+    .filter((r) => r.decision && r.decision.action !== "skip");
+  return [...prepared, ...unprepared.slice(0, 20)].map(({ jobId, applicationId, decision, title, company, location, remote, fit, reasons }) => {
     const where = [location, remote && !/remote/i.test(location ?? "") ? "Remote" : null].filter(Boolean).join(" · ");
-    const decision = decisionOf.get(app.id);
     const ask = decision?.action === "ask";
     const why = ask ? decision?.reasons?.[0] : (reasons ?? []).find((r) => !r.startsWith("widened:") && r.trim() !== "");
     const text = [
       `<b>${ask ? "Your call" : "Strong fit"}</b>: ${esc(clip(title, 90))} at ${esc(clip(company, 60))}`,
       [where ? esc(clip(where, 80)) : null, fit != null ? `${Math.round(fit * 100)}% fit` : null].filter(Boolean).join(" · "),
       ...(why ? [`<i>${esc(clip(why, 160))}</i>`] : []),
-      "Nori has your resume and answers ready. Apply sends it now; early applicants hear back more often.",
+      applicationId ? "Nori has your resume and answers ready. Apply sends it now; early applicants hear back more often."
+        : "Tap Apply to tailor your resume and start the application.",
     ].filter((l) => l !== "").join("\n");
-    const id = packId(app.jobId);
+    const id = packId(jobId);
     const keyboard: InlineKeyboard = { inline_keyboard: [[
       { text: "Apply", callback_data: signCallback(o.secret, userId, "a", [id]) },
       { text: "Skip", callback_data: signCallback(o.secret, userId, "s", [id]) },
-      { text: "Details", url: jobLink(o.webUrl, app.jobId) },
+      { text: "Details", url: jobLink(o.webUrl, jobId) },
     ]] };
-    return { kind: "strong_fit", dedupeKey: `strong_fit:${app.id}`, applicationId: app.id, payload: { text, keyboard }, urgent: false };
+    return { kind: "strong_fit", dedupeKey: applicationId ? `strong_fit:${applicationId}` : `strong_fit:job:${jobId}`, applicationId, payload: { text, keyboard }, urgent: false };
   });
 }
 

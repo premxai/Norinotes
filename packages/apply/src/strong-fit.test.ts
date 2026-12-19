@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { and, applications, companies, eq, jobs, runEvents, shortlist, users } from "@norinote/db";
+import { and, applications, companies, eq, jobs, profiles, sql, runEvents, shortlist, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { placeInGroup, type DECISION_FIT_MAPS } from "@norinote/match/testing";
 import { saveNoriSettings } from "./batch.js";
@@ -14,6 +14,7 @@ const NOW = new Date("2026-11-26T18:00:00Z");
 let seq = 0;
 async function user() {
   const [u] = await t.db.insert(users).values({ email: `strong${seq++}@example.test`, passwordHash: "x" }).returning();
+  await saveSchedule(t.db, u!.id, { enabled: true });
   return u!.id;
 }
 async function job(company: string, opts: { companyId?: string; atsType?: "greenhouse" | "workday" } = {}) {
@@ -44,6 +45,7 @@ describe("prepareStrongFitsAhead", () => {
     const u = await user();
     const a = await job("Alpha");
     await fitOn(u, a.id, 0.9);
+    await placeInGroup(t.db, u, a.id, "strong");
     const res = await prepareStrongFitsAhead(t.db, u, await newStrongFits(t.db, [a.id]), { now: NOW });
     expect(res.created).toEqual([{ jobId: a.id, applicationId: expect.any(String), fit: 0.9 }]);
     const [app] = await t.db.select().from(applications).where(eq(applications.id, res.created[0]!.applicationId));
@@ -64,6 +66,7 @@ describe("prepareStrongFitsAhead", () => {
     const recentOther = await job("Recent", { companyId: recent.companyId });
     await t.db.insert(applications).values({ userId: u, jobId: recentOther.id, status: "submitted", createdAt: NOW });
     for (const j of [good, sameCompany, skipped, workday, recent]) await fitOn(u, j.id, 0.85);
+    for (const j of [good, sameCompany, skipped, workday, recent]) await placeInGroup(t.db, u, j.id, "strong");
     await fitOn(other, good.id, 0.85);
     const fits = await newStrongFits(t.db, [good.id, sameCompany.id, skipped.id, workday.id, recent.id]);
     const res = await prepareStrongFitsAhead(t.db, u, fits, { now: NOW, atsTypes: ["greenhouse"] });
@@ -92,6 +95,7 @@ describe("prepareStrongFitsAhead", () => {
     await saveNoriSettings(t.db, u, { dailyLimit: 2 });
     const js = [await job("P"), await job("Q"), await job("R")];
     for (const j of js) await fitOn(u, j.id, 0.9);
+    for (const j of js) await placeInGroup(t.db, u, j.id, "strong");
     const first = await prepareStrongFitsAhead(t.db, u, await newStrongFits(t.db, [js[0]!.id, js[1]!.id]), { now: NOW });
     expect(first.created.length).toBe(2);
     const second = await prepareStrongFitsAhead(t.db, u, await newStrongFits(t.db, [js[2]!.id]), { now: NOW });
@@ -106,13 +110,27 @@ describe("autopilot for strong fits", () => {
   async function preparedAhead(userId: string, company = "Auto", companyId?: string, group: keyof typeof DECISION_FIT_MAPS = "strong") {
     const j = await job(company, companyId ? { companyId } : {});
     await fitOn(userId, j.id, 0.9);
-    await placeInGroup(t.db, userId, j.id, group);
+    await placeInGroup(t.db, userId, j.id, "strong");
     const res = await prepareStrongFitsAhead(t.db, userId, await newStrongFits(t.db, [j.id]), { now: NOW });
     const id = res.created[0]!.applicationId;
+    await placeInGroup(t.db, userId, j.id, group);
     await t.db.update(applications).set({ status: "prepared", preparedAt: NOW }).where(eq(applications.id, id));
     return { id, job: j };
   }
   const statusOf = async (id: string) => (await t.db.select().from(applications).where(eq(applications.id, id)))[0]!;
+
+  it("checks calibration before preparation and again before sending", async () => {
+    const u = await user();
+    const j = await job("Not yet");
+    await fitOn(u, j.id, 0.9);
+    await placeInGroup(t.db, u, j.id, "strong", false);
+    const fits = await newStrongFits(t.db, [j.id]);
+    expect(await prepareStrongFitsAhead(t.db, u, fits, { now: NOW })).toEqual({ created: [], skipped: [{ jobId: j.id, reason: "ask" }] });
+    const a = await preparedAhead(u);
+    await t.db.update(profiles).set({ preferences: sql`${profiles.preferences} - 'calibrationOverride'` }).where(eq(profiles.userId, u));
+    expect(await autopilotStrongFit(t.db, a.id, { now: NOW })).toMatchObject({ started: false, reason: "ask", detail: "Autopilot Calibration (0/5)" });
+    expect(await statusOf(a.id)).toMatchObject({ status: "prepared", approvedAt: null });
+  });
 
   it("acts only while the schedule is on and not paused", () => {
     const on = { ...DEFAULT_SCHEDULE, enabled: true };
@@ -124,6 +142,7 @@ describe("autopilot for strong fits", () => {
   it("sends a prepared strong fit at once when the schedule is on, and never when it is off or paused", async () => {
     const off = await user();
     const a = await preparedAhead(off);
+    await saveSchedule(t.db, off, { enabled: false });
     expect(await autopilotStrongFit(t.db, a.id, { now: NOW })).toEqual({ started: false, reason: "autopilot_off" });
     await saveSchedule(t.db, off, { enabled: true, paused: true });
     expect(await autopilotStrongFit(t.db, a.id, { now: NOW })).toEqual({ started: false, reason: "autopilot_off" });
@@ -193,7 +212,7 @@ describe("autopilot for strong fits", () => {
     const u = await user();
     await saveSchedule(t.db, u, { enabled: true });
     const stretch = await preparedAhead(u, "Stretchy", undefined, "stretch");
-    expect(await autopilotStrongFit(t.db, stretch.id, { now: NOW })).toEqual({ started: false, reason: "ask", group: "stretch" });
+    expect(await autopilotStrongFit(t.db, stretch.id, { now: NOW })).toMatchObject({ started: false, reason: "ask", group: "stretch" });
     expect(await statusOf(stretch.id)).toMatchObject({ status: "prepared", approvedAt: null });
     const [logged] = await t.db.select().from(runEvents).where(and(eq(runEvents.applicationId, stretch.id), eq(runEvents.step, APPLY_DECISION_STEP)));
     expect(logged!.data).toMatchObject({ group: "stretch", action: "ask", reasons: [expect.any(String)] });
@@ -203,12 +222,17 @@ describe("autopilot for strong fits", () => {
     await placeInGroup(t.db, u, hardNo.job.id, "hard_no");
     expect(await autopilotStrongFit(t.db, hardNo.id, { now: NOW })).toEqual({ started: false, reason: "not_a_fit", detail: "Missing a must-have: Kubernetes", group: null });
 
+    const paced = await preparedAhead(u, "Paced");
     // Cautious: 10 a week. Ten approvals in the last 7 days use the week up.
     await saveNoriSettings(t.db, u, { aggressiveness: "cautious", dailyLimit: 50 });
     for (let i = 0; i < 10; i++) {
       await t.db.insert(applications).values({ userId: u, jobId: (await job(`Week ${i}`)).id, status: "submitted", approvedAt: new Date(NOW.getTime() - (i + 1) * 3_600_000) });
     }
-    const paced = await preparedAhead(u, "Paced");
+    const held = await job("Next week");
+    await fitOn(u, held.id, 0.9);
+    await placeInGroup(t.db, u, held.id, "strong");
+    expect(await prepareStrongFitsAhead(t.db, u, await newStrongFits(t.db, [held.id]), { now: NOW }))
+      .toEqual({ created: [], skipped: [{ jobId: held.id, reason: "later" }] });
     expect(await autopilotStrongFit(t.db, paced.id, { now: NOW })).toEqual({ started: false, reason: "weekly_pace", group: "strong" });
     expect(await statusOf(paced.id)).toMatchObject({ status: "prepared", approvedAt: null });
   });

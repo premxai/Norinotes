@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { applications, applyBatches, eq, profiles, shortlist } from "@norinote/db";
+import { applications, applyBatches, eq, jobs, outcomes, profiles, shortlist } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { APPLY_POLICIES, assessJob, decideApplies, readAggressiveness, type JobForDecision } from "./decision.js";
 import type { EvidencePoint } from "./profile.js";
@@ -60,16 +60,56 @@ describe("decideApplies", () => {
   beforeAll(async () => { t = await createTestDb(); });
   afterAll(() => t.close());
 
+  it("requires five submissions, not approvals, and unlocks existing matches without rescoring", async () => {
+    const userId = await seedUser(t.db);
+    const jobId = await seedJob(t.db, { companyId: await seedCompany(t.db), spec: baseSpec({ seniority: "mid" }) });
+    await t.db.insert(shortlist).values({ userId, jobId, fit: 0.95, fitMap: [must("Python", 1)], lane: "auto" });
+    const decision = async () => (await decideApplies(t.db, userId, { now: NOW })).decisions[0];
+    expect(await decision()).toMatchObject({ action: "ask", reasons: expect.arrayContaining(["Autopilot Calibration (0/5)"]) });
+    for (let i = 0; i < 5; i++) {
+      const other = await seedJob(t.db, { companyId: await seedCompany(t.db) });
+      await t.db.insert(applications).values({ userId, jobId: other, approvedAt: NOW, status: i < 4 ? "submitted" : "applying" });
+    }
+    expect((await decision())?.reasons[0]).toBe("Autopilot Calibration (4/5)");
+    await t.db.update(applications).set({ status: "submitted" }).where(eq(applications.userId, userId));
+    expect((await decision())?.action).toBe("send");
+    await t.db.update(profiles).set({ preferences: { calibrationTarget: 6, calibrationOverride: "true" } }).where(eq(profiles.userId, userId));
+    expect((await decision())?.reasons[0]).toBe("Autopilot Calibration (5/6)");
+  });
+
+  it("asks on unknown pay, skips below floor, and holds recent rejections for 150 days", async () => {
+    const userId = await seedUser(t.db);
+    await t.db.update(profiles).set({ preferences: { calibrationOverride: true, salaryMin: 100000 } }).where(eq(profiles.userId, userId));
+    await seedLane(t.db, userId, {});
+    await seedPoint(t.db, userId, { title: "Software Engineer", start: "2022-01", skills: ["Python"] });
+    const companyId = await seedCompany(t.db);
+    const jobId = await seedJob(t.db, { companyId, spec: baseSpec({ seniority: "mid" }) });
+    await t.db.insert(shortlist).values({ userId, jobId, fit: 0.95, fitMap: [must("Python", 1)], reasons: [], lane: "auto" });
+    const decision = async () => (await decideApplies(t.db, userId, { now: NOW, maxSends: 1 })).decisions[0];
+    expect(await decision()).toMatchObject({ action: "ask" });
+    await t.db.update(jobs).set({ payDisclosed: true, payMaxUsd: 99999 }).where(eq(jobs.id, jobId));
+    expect(await decision()).toMatchObject({ action: "skip" });
+    await t.db.update(jobs).set({ payMaxUsd: 100000 }).where(eq(jobs.id, jobId));
+    const old = await seedJob(t.db, { companyId });
+    const [app] = await t.db.insert(applications).values({ userId, jobId: old, canonicalUrl: "https://example.test/rejection", status: "submitted", createdAt: daysAgo(200) }).returning();
+    await t.db.insert(outcomes).values({ applicationId: app!.id, kind: "rejection", at: daysAgo(149) });
+    expect(await decision()).toMatchObject({ action: "skip", reasons: [expect.stringContaining("150 days")] });
+    await t.db.update(outcomes).set({ at: daysAgo(151) }).where(eq(outcomes.applicationId, app!.id));
+    expect(await decision()).toMatchObject({ action: "send" });
+    await t.db.update(shortlist).set({ lane: "review" }).where(eq(shortlist.jobId, jobId));
+    expect(await decision()).toMatchObject({ action: "ask" });
+  });
+
   it("sends within the weekly pace, one per company, spread across kinds of jobs; asks, holds and skips the rest", async () => {
     const userId = await seedUser(t.db);
-    await t.db.update(profiles).set({ preferences: { nori: { aggressiveness: "cautious" }, excludeCompanies: ["Skipped Co"] } }).where(eq(profiles.userId, userId));
+    await t.db.update(profiles).set({ preferences: { calibrationOverride: true, nori: { aggressiveness: "cautious" }, excludeCompanies: ["Skipped Co"] } }).where(eq(profiles.userId, userId));
     await seedLane(t.db, userId, { titles: ["Backend Engineer", "Frontend Engineer"], locations: [] });
     await seedPoint(t.db, userId, { title: "Software Engineer", org: "Acme", start: "2022-01", text: "Built payment APIs in Python and React", skills: ["python", "react"] });
     const strongMap = [must("Python", 0.8)];
     const add = async (name: string, title: string, fit: number, fitMap: unknown[], spec = baseSpec({ seniority: "mid" })) => {
       const companyId = await seedCompany(t.db, { name });
       const jobId = await seedJob(t.db, { companyId, title, spec, location: null, postedAt: hoursAgo(5) });
-      await t.db.insert(shortlist).values({ userId, jobId, fit, fitMap, reasons: [] });
+      await t.db.insert(shortlist).values({ lane: "auto", userId, jobId, fit, fitMap, reasons: [] });
       return { jobId, companyId };
     };
     const backend = await add("A", "Backend Engineer", 0.9, strongMap);
@@ -96,22 +136,23 @@ describe("decideApplies", () => {
 
   it("decides a job already applied to when asked by id: its own application does not count against its company", async () => {
     const userId = await seedUser(t.db);
+    await t.db.update(profiles).set({ preferences: { calibrationOverride: true } }).where(eq(profiles.userId, userId));
     const companyId = await seedCompany(t.db, { name: "Prepared Co" });
     const jobId = await seedJob(t.db, { companyId, title: "Software Engineer", spec: baseSpec({ seniority: "mid" }), location: null, postedAt: hoursAgo(5) });
-    await t.db.insert(shortlist).values({ userId, jobId, fit: 0.9, fitMap: [must("Python", 0.8)], reasons: [], status: "applied" });
+    await t.db.insert(shortlist).values({ lane: "auto", userId, jobId, fit: 0.9, fitMap: [must("Python", 0.8)], reasons: [], status: "applied" });
     await t.db.insert(applications).values({ userId, jobId, canonicalUrl: "https://example.test/prepared", status: "prepared", createdAt: hoursAgo(1) });
     expect((await decideApplies(t.db, userId, { now: NOW })).decisions).toEqual([]);
     expect((await decideApplies(t.db, userId, { now: NOW, jobIds: [jobId] })).decisions).toMatchObject([{ jobId, group: "strong", action: "send" }]);
     // Another job at the same company is still held back by it.
     const other = await seedJob(t.db, { companyId, title: "Software Engineer II", spec: baseSpec({ seniority: "mid" }), location: null, postedAt: hoursAgo(5) });
-    await t.db.insert(shortlist).values({ userId, jobId: other, fit: 0.9, fitMap: [must("Python", 0.8)], reasons: [] });
+    await t.db.insert(shortlist).values({ lane: "auto", userId, jobId: other, fit: 0.9, fitMap: [must("Python", 0.8)], reasons: [] });
     expect((await decideApplies(t.db, userId, { now: NOW, jobIds: [other] })).decisions).toMatchObject([{ jobId: other, action: "skip", reasons: ["You applied to this company in the last 60 days"] }]);
   });
 
 
   it("never sends a ghost job (reposted 3 or more times in 60 days) on its own: it asks", async () => {
     const userId = await seedUser(t.db);
-    await t.db.update(profiles).set({ preferences: { nori: { aggressiveness: "wide" } } }).where(eq(profiles.userId, userId));
+    await t.db.update(profiles).set({ preferences: { calibrationOverride: true, nori: { aggressiveness: "wide" } } }).where(eq(profiles.userId, userId));
     await seedLane(t.db, userId, { titles: ["Backend Engineer"], locations: [] });
     await seedPoint(t.db, userId, { title: "Software Engineer", org: "Acme", start: "2022-01", text: "Built payment APIs in Python", skills: ["python"] });
     const spec = baseSpec({ seniority: "mid" });
@@ -122,7 +163,7 @@ describe("decideApplies", () => {
         await seedJob(t.db, { companyId, title, location: null, firstSeenAt: hoursAgo(24 * days), postedAt: hoursAgo(24 * days), closedAt: hoursAgo(24 * (days - 5)) });
       }
       const jobId = await seedJob(t.db, { companyId, title, spec, location: null, postedAt: hoursAgo(5) });
-      await t.db.insert(shortlist).values({ userId, jobId, fit: 0.9, fitMap: strongMap, reasons: [] });
+      await t.db.insert(shortlist).values({ lane: "auto", userId, jobId, fit: 0.9, fitMap: strongMap, reasons: [] });
       return jobId;
     };
     const plain = await seed("A", "Backend Engineer", []);
@@ -139,7 +180,7 @@ describe("decideApplies", () => {
 
   it("counts a job already queued in a running batch against the weekly pace", async () => {
     const userId = await seedUser(t.db);
-    await t.db.update(profiles).set({ preferences: { nori: { aggressiveness: "cautious" } } }).where(eq(profiles.userId, userId));
+    await t.db.update(profiles).set({ preferences: { calibrationOverride: true, nori: { aggressiveness: "cautious" } } }).where(eq(profiles.userId, userId));
     const [batch] = await t.db.insert(applyBatches).values({ userId, status: "running", total: 10 }).returning();
     const queued = async (name: string) => {
       const companyId = await seedCompany(t.db, { name });
@@ -153,7 +194,7 @@ describe("decideApplies", () => {
     for (let i = 0; i < 10; i++) await queued(`Queued Co ${i}`);
     const companyId = await seedCompany(t.db, { name: "Fresh Co" });
     const freshJob = await seedJob(t.db, { companyId, title: "Software Engineer", spec: baseSpec({ seniority: "mid" }), location: null, postedAt: hoursAgo(5) });
-    await t.db.insert(shortlist).values({ userId, jobId: freshJob, fit: 0.9, fitMap: [must("Python", 0.8)], reasons: [] });
+    await t.db.insert(shortlist).values({ lane: "auto", userId, jobId: freshJob, fit: 0.9, fitMap: [must("Python", 0.8)], reasons: [] });
     const r = await decideApplies(t.db, userId, { now: NOW });
     expect(r).toMatchObject({ weekUsed: 10, weekLeft: 0 });
     expect(r.decisions).toMatchObject([{ jobId: freshJob, group: "strong", action: "later" }]);

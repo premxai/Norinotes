@@ -623,7 +623,7 @@ export function Overview() {
       <section className="flex flex-col gap-2.5">
         <div className="flex items-center justify-between">
           <h2 className="text-[12px] font-semibold tracking-[0.06em] text-ink-2 uppercase">
-            {best.preview ? "Recent openings" : "Nori’s picks"}
+            Nori’s picks
           </h2>
           <Link href="/jobs" className="inline-flex items-center gap-1 text-[13px] font-medium text-info no-underline hover:underline">
             View all jobs
@@ -631,9 +631,6 @@ export function Overview() {
           </Link>
         </div>
 
-        {best.matching && (
-          <div role="status"><StatusChip tone="working" busy>Checking for personal picks…</StatusChip></div>
-        )}
         {best.error && !cards.length ? (
           <div role="alert">Couldn’t load jobs. <button className="underline" onClick={() => void best.refresh()}>Retry</button></div>
         ) : best.loading && !cards.length ? (
@@ -644,9 +641,9 @@ export function Overview() {
           </div>
         ) : cards.length === 0 ? (
           <div className="rounded-[10px] border border-line bg-surface p-5 text-[13px] text-ink-2">
-            No recent openings right now.{" "}
+            No personal matches yet.{" "}
             <Link href="/jobs" className="font-medium text-info underline">
-              Browse all open US jobs
+              Open the job board
             </Link>
           </div>
         ) : (

@@ -3,6 +3,6 @@ import { ResumePage } from "@/components/app/ResumePage";
 
 export const metadata: Metadata = { title: "Resume & Answers", robots: { index: false, follow: false } };
 
-export default function ResumeRoute() {
-  return <ResumePage />;
+export default async function ResumeRoute({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
+  return <ResumePage initialTab={(await searchParams).tab === "answers" ? "answers" : "builder"} />;
 }

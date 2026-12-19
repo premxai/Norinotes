@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { and, applications, applyBatches, companies, eq, jobs, shortlist, users } from "@norinote/db";
+import { and, applications, applyBatches, companies, eq, jobs, outcomes, profiles, shortlist, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
-import { placeInGroup } from "@norinote/match/testing";
+import { placeInGroup, unlockAutopilot } from "@norinote/match/testing";
 import { countBatch, drainBatches, readNoriSettings, saveNoriSettings, startBatch, stopBatch, batchView } from "./batch.js";
 import { createApplication, retryApplication } from "./store.js";
 
@@ -10,8 +10,9 @@ beforeAll(async () => { t = await createTestDb(); });
 afterAll(() => t.close());
 
 let seq = 0;
-async function user() {
+async function user(calibrated = true) {
   const [u] = await t.db.insert(users).values({ email: `batch${seq++}@example.test`, passwordHash: "x" }).returning();
+  if (calibrated) await unlockAutopilot(t.db, u!.id);
   return u!.id;
 }
 async function job(company: string, title = "Engineer") {
@@ -39,6 +40,46 @@ describe("Nori settings", () => {
 });
 
 describe("starting a batch", () => {
+  it.each([true, false])("allows unknown pay only for explicit picks (selected: %s)", async (explicitlySelected) => {
+    const u = await user();
+    const id = await job("Unlisted pay");
+    await t.db.update(profiles).set({ preferences: { salaryFloorUsd: 90000, calibrationOverride: !explicitlySelected } }).where(eq(profiles.userId, u));
+    await t.db.insert(shortlist).values({ userId: u, jobId: id, fit: 0.9, lane: explicitlySelected ? "auto" : "review" });
+    const batch = await startBatch(t.db, u, [id], explicitlySelected ? { explicitlySelected } : {});
+    const applicationId = batch.added[0]!.applicationId;
+    await setStatus(applicationId, "prepared");
+    await drainBatches(t.db);
+    expect(await statusOf(applicationId)).toMatchObject(explicitlySelected
+      ? { approvedAt: expect.any(Date) }
+      : { status: "failed", approvedAt: null, error: "Unlisted salary" });
+  });
+
+  it("holds an automatic batch for approval during calibration", async () => {
+    const u = await user(false);
+    const batch = await startBatch(t.db, u, [await job("Waiting")]);
+    const id = batch.added[0]!.applicationId;
+    await setStatus(id, "prepared");
+    await drainBatches(t.db);
+    expect(await statusOf(id)).toMatchObject({ status: "prepared", approvedAt: null });
+    await unlockAutopilot(t.db, u);
+    expect(await drainBatches(t.db)).toContainEqual({ batchId: batch.batchId, applicationId: id });
+    await setStatus(id, "submitted");
+  });
+
+  it("stops a prepared job if the company rejects an older application while waiting", async () => {
+    const u = await user();
+    const id = await job("Late rejection");
+    const [row] = await t.db.select().from(jobs).where(eq(jobs.id, id));
+    const previous = await jobAt(row!.companyId, "Earlier role");
+    const [app] = await t.db.insert(applications).values({ userId: u, jobId: previous, status: "submitted", createdAt: new Date(0) }).returning();
+    const batch = await startBatch(t.db, u, [id]);
+    const applicationId = batch.added[0]!.applicationId;
+    await setStatus(applicationId, "prepared");
+    await t.db.insert(outcomes).values({ applicationId: app!.id, kind: "rejection" });
+    expect((await drainBatches(t.db)).filter((s) => s.batchId === batch.batchId)).toEqual([]);
+    expect(await statusOf(applicationId)).toMatchObject({ status: "failed", approvedAt: null, error: expect.stringContaining("150 days") });
+  });
+
   it("takes one job per company, never a skipped company, adopts an unsent application and leaves a sent one", async () => {
     const u = await user();
     await saveNoriSettings(t.db, u, { skipCompanies: ["Skipme"] });
@@ -302,4 +343,3 @@ describe("sending a batch", () => {
     expect(row!.status).toBe("applied");
   });
 });
-

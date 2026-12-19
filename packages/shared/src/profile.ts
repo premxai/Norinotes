@@ -2,6 +2,27 @@ import { z } from "zod";
 
 /** Pinned shapes of the free-form jsonb columns on `profiles`. Parsers never throw: unreadable values become null. */
 
+export const MatchingPreferences = z.object({
+  calibrationTarget: z.int().positive().optional(),
+  calibrationOverride: z.boolean().optional(),
+  salaryFloorUsd: z.number().positive().nullish(),
+  rejectionCooldownDays: z.int().nonnegative().max(3650).optional(),
+});
+
+export const readMatchingPreferences = (prefs: Record<string, unknown> = {}) => ({
+  salaryFloorUsd: MatchingPreferences.shape.salaryFloorUsd.safeParse(prefs.salaryFloorUsd ?? prefs.salaryMin).data ?? null,
+  rejectionCooldownDays: MatchingPreferences.shape.rejectionCooldownDays.safeParse(prefs.rejectionCooldownDays).data ?? 150,
+});
+
+export function readCalibration(preferences: Record<string, unknown> | undefined, used: number) {
+  const target = MatchingPreferences.shape.calibrationTarget.safeParse(preferences?.calibrationTarget).data ?? 5;
+  return { used, target, unlocked: used >= target || preferences?.calibrationOverride === true };
+}
+
+export function calibrationReason({ used, target }: ReturnType<typeof readCalibration>) {
+  return `Autopilot Calibration (${used}/${target})`;
+}
+
 const text = z.string().nullable().default(null);
 
 /** `profiles.contact`: how the user is reached and where they live. Stored as strings; a missing key means not given. */

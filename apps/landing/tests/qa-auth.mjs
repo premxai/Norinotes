@@ -221,7 +221,7 @@ async function flows(browser) {
   }
   for (const [label, path, step, dest] of [
     ["onboarding not finished", "/signin", "resume", "/onboarding"],
-    ["onboarding done", "/signin", "done", "/overview"],
+    ["onboarding done", "/signin", "done", "/queue"],
     ["a safe ?next=", "/signin?next=/privacy", "resume", "/privacy"],
     ["an unsafe ?next=", "/signin?next=//evil.example", "resume", "/onboarding"],
   ]) {
@@ -234,7 +234,7 @@ async function flows(browser) {
   }
   {
     const { context, page } = await open(browser, "/signup", { "GET /auth/session": { status: 200, body: { user: { id: "u1" } } }, "GET /onboarding": { status: 200, body: { step: "done" } } });
-    check(W, "signed in already: /signup moves on to the dashboard", await landsOn(page, "/overview"), page.url());
+    check(W, "signed in already: /signup moves on to the dashboard", await landsOn(page, "/queue"), page.url());
     await context.close();
   }
   // The email carries over between sign-in, sign-up and forgot (client-side navigation).

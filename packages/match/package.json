@@ -11,6 +11,7 @@
     "@norinote/db": "*",
     "@norinote/graph": "*",
     "@norinote/inbox": "*",
+    "@norinote/ingest": "*",
     "@norinote/shared": "*",
     "@norinote/ai": "*",
     "drizzle-orm": "^0.45.4",

@@ -86,7 +86,7 @@ export function SignInForm() {
         <div className="mt-1 flex flex-col gap-3">
           {form.failure && <FormError link={form.failure.link}>{form.failure.text}</FormError>}
           <SubmitButton busy={form.busy} label="Sign in" busyLabel="Signing in…" />
-          <StatusLine done={form.phase === "done"} text={form.busy ? "Signing in…" : form.phase === "done" ? `Signed in. Opening ${home === "/onboarding" ? "onboarding" : home === "/overview" || home === "/dashboard" ? "your dashboard" : "your page"}…` : ""} />
+          <StatusLine done={form.phase === "done"} text={form.busy ? "Signing in…" : form.phase === "done" ? `Signed in. Opening ${home === "/onboarding" ? "onboarding" : home === "/queue" || home === "/dashboard" ? "your dashboard" : "your page"}…` : ""} />
         </div>
       </form>
       <SwitchLink className="-mt-2 text-center tablet:hidden" />

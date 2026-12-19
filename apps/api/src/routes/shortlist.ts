@@ -6,6 +6,7 @@ import {
   MATCHER_SKIP_REASONS, WIDENED_BY, clearSkipEffect, loadSkipEffects, personActionForShortlistChange, recordOutcomeEvent,
   engineJobSql, previewMatches, shortlistReading, shortlistStatuses, widenedByOf, withoutWidenedReasons, type WidenedBy,
 } from "@norinote/match";
+import { normalizeCompany, normalizeTitle } from "@norinote/apply";
 import { JOBS } from "@norinote/queue";
 import { requireUser } from "../auth/session.js";
 import { intParam, notFound, parseBody, uuidParam } from "../http.js";
@@ -26,13 +27,13 @@ export function shortlistRoutes(ctx: Ctx): Hono<AppEnv> {
    * widened ones, each best fit first. `status` picks the list: "new" is Today, "maybe" is the second-look queue.
    */
   const loadRows = (userId: string, take: number, status: "new" | "maybe" = "new") => db.select({
-    id: shortlist.id, jobId: shortlist.jobId, fit: shortlist.fit, reasons: shortlist.reasons, status: shortlist.status, createdAt: shortlist.createdAt,
+    id: shortlist.id, jobId: shortlist.jobId, fit: shortlist.fit, lane: shortlist.lane, laneReason: shortlist.laneReason, flags: shortlist.flags, reasons: shortlist.reasons, status: shortlist.status, createdAt: shortlist.createdAt,
     jobTitle: jobs.title, location: jobs.location, remote: jobs.remote, applyUrl: jobs.applyUrl, atsType: jobs.atsType, postedAt: jobs.postedAt, companyName: companies.name,
     logoDomain: companyLogoDomain,
   }).from(shortlist)
     .innerJoin(jobs, eq(jobs.id, shortlist.jobId))
     .innerJoin(companies, eq(companies.id, jobs.companyId))
-    .where(and(eq(shortlist.userId, userId), eq(shortlist.status, status), isNull(jobs.closedAt), eq(companies.blocked, false), freshJobSql(ctx.now())))
+    .where(and(eq(shortlist.userId, userId), eq(shortlist.status, status), inArray(shortlist.lane, ["auto", "review"]), isNull(jobs.closedAt), eq(companies.blocked, false), freshJobSql(ctx.now())))
     .orderBy(sql`(EXISTS (SELECT 1 FROM unnest(${shortlist.reasons}) AS r WHERE r LIKE ${WIDENED_LIKE})) asc`, desc(shortlist.fit), desc(shortlist.createdAt)).limit(take);
 
   /** The person's companies to skip, as keys. */
@@ -61,7 +62,7 @@ export function shortlistRoutes(ctx: Ctx): Hono<AppEnv> {
     const limit = intParam(c.req.query("limit"), 50, 1, 200);
     const entries = await loadEntries(c.get("user").id, limit);
     return c.json(entries.map(({ row: s, locations, widenedBy }) => ({
-      id: s.id, jobId: s.jobId, fit: s.fit, reasons: withoutWidenedReasons(s.reasons), status: s.status, createdAt: s.createdAt.toISOString(),
+      id: s.id, jobId: s.jobId, fit: s.fit, lane: s.lane, laneReason: s.laneReason, flags: s.flags, reasons: withoutWidenedReasons(s.reasons), status: s.status, createdAt: s.createdAt.toISOString(),
       // Set when the job is here because the lanes were widened ("Showing similar roles while we look for more").
       widenedBy,
       locations: Math.max(1, locations.length), locationNames: locations.slice(0, 8),
@@ -106,7 +107,7 @@ export function shortlistRoutes(ctx: Ctx): Hono<AppEnv> {
     const limit = intParam(c.req.query("limit"), 20, 1, 200);
     const entries = await loadEntries(c.get("user").id, limit, "maybe");
     return c.json(entries.map(({ row: s, locations, widenedBy }) => ({
-      id: s.id, jobId: s.jobId, fit: s.fit, reasons: withoutWidenedReasons(s.reasons), status: s.status, createdAt: s.createdAt.toISOString(),
+      id: s.id, jobId: s.jobId, fit: s.fit, lane: s.lane, laneReason: s.laneReason, flags: s.flags, reasons: withoutWidenedReasons(s.reasons), status: s.status, createdAt: s.createdAt.toISOString(),
       widenedBy,
       locations: Math.max(1, locations.length), locationNames: locations.slice(0, 8),
       job: { id: s.jobId, companyName: s.companyName, companyLogoUrl: logo(s.logoDomain), title: s.jobTitle, location: s.location, remote: s.remote, applyUrl: s.applyUrl, atsType: s.atsType, postedAt: s.postedAt ? s.postedAt.toISOString() : null },
@@ -166,10 +167,14 @@ export async function dismissShortlistJob(ctx: Ctx, userId: string, jobId: strin
   }
   if (done.length > 0) {
     // Dismissing a role dismisses its postings in other cities too, so the same role does not come straight back.
-    const [job] = await db.select({ title: jobs.title, companyId: jobs.companyId }).from(jobs).where(eq(jobs.id, jobId)).limit(1);
-    if (job?.companyId) {
-      const siblings = await db.select({ id: jobs.id, title: jobs.title }).from(jobs).where(and(eq(jobs.companyId, job.companyId), isNull(jobs.closedAt)));
-      const ids = siblings.filter((s) => s.id !== jobId && normTitle(s.title) === normTitle(job.title)).map((s) => s.id);
+    const role = { id: jobs.id, title: jobs.title, company: companies.name };
+    const [job] = await db.select(role).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, jobId)).limit(1);
+    if (job) {
+      const siblings = await db.select(role).from(shortlist).innerJoin(jobs, eq(jobs.id, shortlist.jobId))
+        .innerJoin(companies, eq(companies.id, jobs.companyId))
+        .where(and(eq(shortlist.userId, userId), inArray(shortlist.status, ["new", "maybe"]), isNull(jobs.closedAt)));
+      const key = roleKey(job.company, job.title);
+      const ids = siblings.filter((s) => roleKey(s.company, s.title) === key).map((s) => s.id);
       if (ids.length) {
         await db.update(shortlist).set({ status: "dismissed", dismissedAt: now })
           .where(and(eq(shortlist.userId, userId), inArray(shortlist.status, ["new", "maybe"]), inArray(shortlist.jobId, ids)));
@@ -205,5 +210,6 @@ async function addSkipCompany(ctx: Ctx, userId: string, jobId: string): Promise<
 }
 
 const WIDENED_LIKE = "widened:%";
-const normTitle = (title: string) => title.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
-const roleKey = (company: string, title: string) => `${company.toLowerCase().trim()}|${normTitle(title)}`;
+// Preserve parenthetical team names on Skip; the send-time duplicate guard is intentionally broader.
+export const roleKey = (company: string, title: string) =>
+  JSON.stringify([normalizeCompany(company), normalizeTitle(title.replace(/[()[\]]/g, " "))]);

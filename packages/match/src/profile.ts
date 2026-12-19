@@ -1,5 +1,5 @@
 import { and, asc, careerPointEmbeddings, careerPoints, eq, lanes, profiles, type Db } from "@norinote/db";
-import { companyKey, normalizeCountry, parseWorkAuthMap, readSkipCompanies, type CountryAuth } from "@norinote/shared";
+import { companyKey, readMatchingPreferences, normalizeCountry, parseWorkAuthMap, readSkipCompanies, type CountryAuth } from "@norinote/shared";
 import { canonicalSkills, type SkillMap, DEFAULT_SKILL_MAP } from "./skills.js";
 import type { LaneLike } from "./lanes.js";
 import { countryOf, parseLocation } from "./location.js";
@@ -96,7 +96,11 @@ export type MatchProfile = {
   points: EvidencePoint[];
   /** The resume text, searched by words for licences and certifications the career points missed. Null when none. */
   resumeText?: string | null;
-  /** Companies the person never wants (keys from `companyKey`); they never reach the shortlist. */
+  /** Explicit profile restriction, independent of what the lanes allow. */
+  remotePreference?: "only" | "no";
+  salaryFloorUsd?: number | null;
+  rejectionCooldownDays?: number;
+  /** Explicit exclusions and active employers, normalized with companyKey. */
   skipCompanies?: ReadonlySet<string>;
 };
 
@@ -154,14 +158,21 @@ export async function loadMatchProfile(db: Db, userId: string, now: Date, skills
     id: p.id, kind: p.kind, title: p.title, org: p.org, startDate: p.startDate, endDate: p.endDate, text: p.text,
     skills: canonicalSkills(p.skills, skills), scope: p.scope, metrics: p.metrics, embedding: embedding ?? null,
   }));
+  const remote = profile?.preferences.remote;
+  const skipCompanies = new Set(readSkipCompanies(profile?.preferences).map(companyKey));
+  for (const { p } of pointRows) {
+    if (p.kind === "role" && p.endDate === null && companyKey(p.org)) skipCompanies.add(companyKey(p.org));
+  }
   return {
+    ...readMatchingPreferences(profile?.preferences ?? {}),
     userId,
+    remotePreference: remote === "only" || remote === "no" ? remote : undefined,
     location: profile?.location ?? null,
     workAuth: parseWorkAuth(profile?.workAuth, profile?.location),
     lanes: laneRows.map((l) => ({ id: l.id, name: l.name, titles: l.titles, locations: l.locations, remote: l.remote, minFit: l.minFit, enabled: true })),
     experienceYears: experienceYearsOf(points, now),
     resumeText: profile?.resumeText ?? null,
-    skipCompanies: new Set(readSkipCompanies(profile?.preferences).map(companyKey)),
+    skipCompanies,
     points,
   };
 }

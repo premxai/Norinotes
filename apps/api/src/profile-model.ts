@@ -2,7 +2,7 @@ import { HttpError } from "./http.js";
 import { z } from "zod";
 import { ATTESTATIONS, type Attestation } from "@norinote/answers";
 import type { profiles } from "@norinote/db";
-import { parseProfileContact, parseProfilePreferences, parseSalaryExpectation, normalizeCountry } from "@norinote/shared";
+import { MatchingPreferences, parseProfileContact, parseProfilePreferences, parseSalaryExpectation, normalizeCountry } from "@norinote/shared";
 
 /**
  * The profile as the dashboard sees it (`Profile` in apps/landing/lib/api.ts) versus how it is stored (packages/db):
@@ -71,6 +71,7 @@ export const ProfilePatch = z.object({
   autoApplyDailyCap: z.number().int().min(0).max(100).optional(),
   preferences: z.object({
     titles: list.optional(), locations: list.optional(), remote: z.enum(["only", "ok", "no"]).optional(),
+    ...MatchingPreferences.shape,
     salaryMin: z.number().nonnegative().optional(), stages: list.optional(), excludeCompanies: z.array(z.string().trim().min(1).max(200)).max(1000).optional(),
   }).optional(),
 });
@@ -201,6 +202,11 @@ export function buildUpdate(current: ProfileRow, patch: ProfilePatch): ProfileUp
     setPref("attestations", Object.keys(merged).length ? merged : null);
   }
   if (patch.preferences) for (const [k, v] of Object.entries(patch.preferences)) if (v !== undefined) { prefsTouched = true; prefs[k] = v; }
+  if (patch.preferences?.salaryFloorUsd !== undefined) {
+    prefs.salaryMin = patch.preferences.salaryFloorUsd ?? 0;
+  } else if (patch.preferences?.salaryMin !== undefined) {
+    delete prefs.salaryFloorUsd;
+  }
   // One skip list: saving excludeCompanies retires the older copy in Nori's settings.
   if (patch.preferences?.excludeCompanies !== undefined && prefs.nori && typeof prefs.nori === "object") {
     const { skipCompanies: _old, ...nori } = prefs.nori as Rec;

@@ -95,7 +95,7 @@ async function queueDue(deps: NotifierDeps, userId: string, linkedAt: Date, sett
   }
 
   const events = [
-    ...(settings.events.strongFit ? await strongFitEvents(db, userId, since, { webUrl, secret }) : []),
+    ...(settings.events.strongFit ? await strongFitEvents(db, userId, since, { webUrl, secret, now }) : []),
     ...(settings.events.submitted ? await submittedEvents(db, userId, since, webUrl) : []),
     ...(settings.events.needsUser ? await needsUserEvents(db, userId, since, webUrl) : []),
     ...(settings.events.needsUser ? await codeNeededEvents(db, userId, since, webUrl) : []),

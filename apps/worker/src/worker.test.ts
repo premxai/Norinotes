@@ -66,6 +66,7 @@ const mockFetch = (calls: string[]): typeof fetch => (async (input: string | URL
 }) as typeof fetch;
 
 const specFor = (over: Partial<JobSpecModelOutput> = {}): JobSpecModelOutput => ({
+  pay: null,
   mustHaves: [{ text: "Python", weight: 0.9 }, { text: "Kubernetes", weight: 0.6 }], niceToHaves: [{ text: "PostgreSQL", weight: 0.3 }],
   skills: [
     { name: "Python", level: "advanced", years: null, required: true },

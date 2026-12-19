@@ -7,7 +7,7 @@ export {
 } from "./demand.js";
 export { heuristicSpec, roleFamilyFromTitle, seniorityFromTitle, yearsFromText } from "./heuristic-spec.js";
 export type { HeuristicJob } from "./heuristic-spec.js";
-export { HARD_YEARS_GAP, SENIOR_MIN_YEARS, checkGates, jobPlace, requiredYears } from "./gates.js";
+export { HARD_YEARS_GAP, SENIOR_MIN_YEARS, salaryState, checkGates, jobPlace, requiredYears } from "./gates.js";
 export type { GateOptions, GateResult } from "./gates.js";
 export { buildShortlist, byRank, clearRequirementVectorCache, matchNewJobs, openAndFreshSql, notDismissedRoleSql, previewMatches, rankScore, saveShortlistRows, shortlistReading } from "./shortlist.js";
 export type {
@@ -74,7 +74,7 @@ export type { SimpleLane, TemporaryLane, WidenedBy, WideningStep } from "./widen
 export { inlineLanesFitSql } from "./lanes.js";
 export {
   AGGRESSIVENESS, APPLY_GROUPS, APPLY_POLICIES, CENTRAL_MUST_HAVE, DEFAULT_AGGRESSIVENESS, EVIDENCED_COVERAGE, HARD_LEVEL_GAP, LACKING_COVERAGE, OWN_FUNCTION,
-  REASONABLE_TITLE, RECENT_COMPANY_DAYS, WORTH_A_SHOT_MAX_AGE_HOURS, assessJob, decideApplies, readAggressiveness,
+  REASONABLE_TITLE, RECENT_COMPANY_DAYS, WORTH_A_SHOT_MAX_AGE_HOURS, assessJob, companyCooldown, loadCalibration, decideApplies, readAggressiveness,
 } from "./decision.js";
 export type { Aggressiveness, ApplyAction, ApplyDecision, ApplyDecisions, ApplyGroup, ApplyPolicy, DecideOptions, JobAssessment, JobForDecision } from "./decision.js";
 export { engineJobSql, readEngineAts } from "./engine.js";

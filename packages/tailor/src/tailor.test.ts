@@ -33,7 +33,7 @@ function scriptModel(script: { rewrite: (offered: Offered[]) => Reply; retry?: (
     chat: (req: ChatRequest) => {
       const purpose = req.jsonSchema!.name.replace("resume_", "");
       const body = JSON.parse(req.messages.at(-1)!.content) as Body;
-      if (purpose === "rewrite") return script.rewrite(body.bullets);
+      if (purpose === "rewrite") return { safetyVeto: false, safetyVetoReason: null, ...script.rewrite(body.bullets) };
       if (purpose === "retry") return script.retry ? script.retry(body.bullets) : { summary: "", bullets: [] };
       if (purpose === "critique") return script.critique ? script.critique() : { gaps: [], fixes: [] };
       return { summary: "", bullets: [] };
@@ -51,6 +51,20 @@ const keep = (offered: Offered[], rewrites: Record<string, string>, summary = GO
 const run = (w: World, extra: Partial<TailorInput> = {}) => tailorResume(t.db, { userId: w.userId, jobId: w.jobId, artifactsDir: dir, now: NOW, renderer: fakePdfRenderer().renderer, ...extra });
 
 describe("tailorResume", () => {
+  it("interrupts autopilot on the first rewrite, before retries or a PDF, but permits manual tailoring", async () => {
+    const w = await seedWorld(t.db, "veto", { withApplication: true });
+    const pdf = fakePdfRenderer();
+    const provider = scriptModel({
+      rewrite: (offered) => ({ ...keep(offered, {}), safetyVeto: true, safetyVetoReason: "Active clearance required" }),
+    });
+    await expect(run(w, { renderer: pdf.renderer, onSafetyVeto: (reason) => { throw new Error(reason); } })).rejects.toThrow("Active clearance required");
+    expect(provider.calls).toHaveLength(1);
+    expect(pdf.calls).toHaveLength(0);
+    const [app] = await t.db.select().from(applications).where(eq(applications.jobId, w.jobId));
+    expect(app!.resumeId).toBeNull();
+    expect((await run(w)).resumeId).toBeTruthy();
+  });
+
   it("rewrites in the posting's words, gates every bullet, retries once, and stores the report with the resume", async () => {
     const w = await seedWorld(t.db, "e2e", { withApplication: true });
     const good = "Delivered TypeScript REST APIs that served 2M requests per day for the billing and payments services at Acme";

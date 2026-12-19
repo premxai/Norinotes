@@ -14,7 +14,7 @@ const HOUR_MS = 3_600_000;
  */
 export function freshJobSql(now: Date, hours: number = MAX_JOB_AGE_HOURS): SQL {
   const since = new Date(now.getTime() - Math.min(hours, MAX_JOB_AGE_HOURS) * HOUR_MS).toISOString();
-  return sql`(${jobs.us} AND coalesce(${jobs.postedAt}, ${jobs.firstSeenAt}) >= ${since}::timestamptz AND (${jobs.postedAt} >= ${since}::timestamptz OR (${jobs.postedAt} IS NULL AND ${jobs.firstSeenAt} >= ${since}::timestamptz AND ${jobs.firstSeenAt} > ${companies.firstReadAt})))`;
+  return sql`(${jobs.us} AND (${jobs.originalPostedAt} IS NULL OR ${jobs.originalPostedAt} >= ${since}::timestamptz) AND coalesce(${jobs.postedAt}, ${jobs.firstSeenAt}) >= ${since}::timestamptz AND (${jobs.postedAt} >= ${since}::timestamptz OR (${jobs.postedAt} IS NULL AND ${jobs.firstSeenAt} >= ${since}::timestamptz AND ${jobs.firstSeenAt} > ${companies.firstReadAt})))`;
 }
 
 /**

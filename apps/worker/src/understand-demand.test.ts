@@ -39,6 +39,7 @@ const lane = (db: Db, userId: string, titles: string[], over: Partial<typeof lan
   db.insert(lanes).values({ userId, name: titles[0]!, titles, locations: [], remote: true, minFit: 0.1, ...over });
 
 const modelSpec: JobSpecModelOutput = {
+  pay: null,
   mustHaves: [{ text: "Python", weight: 0.9 }], niceToHaves: [],
   skills: [{ name: "Python", level: "advanced", years: null, required: true }, { name: "Kubernetes", level: "working", years: null, required: false }],
   seniority: "mid", roleFamily: "backend engineering", yearsMin: null, location: { remote: "remote", countries: ["United States"], cities: [] },

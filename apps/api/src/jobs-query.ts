@@ -62,13 +62,14 @@ export async function hasEnabledLanes(db: Db, userId: string): Promise<boolean> 
 const columns = (description: SQL<string> | typeof jobs.descriptionText) => ({
   id: jobs.id, companyId: jobs.companyId, atsType: jobs.atsType, externalId: jobs.externalId, title: jobs.title, location: jobs.location,
   remote: jobs.remote, descriptionText: description, applyUrl: jobs.applyUrl, postedAt: jobs.postedAt, firstSeenAt: jobs.firstSeenAt,
+  payMinUsd: jobs.payMinUsd, payMaxUsd: jobs.payMaxUsd, payDisclosed: jobs.payDisclosed, originalPostedAt: jobs.originalPostedAt, repostOfJobId: jobs.repostOfJobId,
   lastSeenAt: jobs.lastSeenAt, closedAt: jobs.closedAt, dedupeKey: jobs.dedupeKey, companyName: companies.name,
-  logoDomain: companyLogoDomain, savedAt: jobBookmarks.createdAt, fit: shortlist.fit, fitMap: shortlist.fitMap, reasons: shortlist.reasons, matchAt: shortlist.createdAt, appStatus: applications.status,
+  logoDomain: companyLogoDomain, savedAt: jobBookmarks.createdAt, lane: shortlist.lane, laneReason: shortlist.laneReason, flags: shortlist.flags, fit: shortlist.fit, fitMap: shortlist.fitMap, reasons: shortlist.reasons, matchAt: shortlist.createdAt, appStatus: applications.status,
 });
 
 export type JobListItem = {
   job: ReturnType<typeof toJob>;
-  match: ReturnType<typeof toMatch> | null;
+  match: (ReturnType<typeof toMatch> & { lane?: string | null; laneReason?: string | null; flags?: unknown }) | null;
   applicationStatus: string | null;
   /** The user saved this job (the Save button). */
   saved: boolean;
@@ -79,7 +80,7 @@ export type JobListItem = {
 /**
  * The jobs list for one user: open jobs from the shared index (one indexed scan, newest or best-fit first), joined with the
  * user's shortlist fit and application state. Filters that SQL cannot express (the US-citizenship / clearance detector) and
- * grouping by company and title run on pages of rows until `limit` results are found. Jobs the user added by link always
+ * grouping by company and title run on pages of rows until `limit` results are found. Outside Picks, jobs the user added by link always
  * belong, whatever their age or lane fit (in New today: links added in the last 24 hours).
  */
 export async function listJobs(db: Db, userId: string, p: JobListParams, now: Date, logo: LogoUrl = () => null): Promise<JobListItem[]> {
@@ -103,7 +104,7 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     const pattern = likePattern(p.q);
     conds.push(or(sql`${jobs.title} ilike ${pattern}`, sql`${companies.name} ilike ${pattern}`, sql`${jobs.location} ilike ${pattern}`));
   }
-  const picks = p.view === "best" && p.lanes && await hasEnabledLanes(db, userId);
+  const picks = p.view === "best" && p.lanes;
   const personalized = !ownList && (p.view === "best" || !!p.minScore);
   const skip = new Set<string>();
   if (personalized) {
@@ -114,14 +115,13 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     for (const name of readSkipCompanies(profile?.preferences)) skip.add(companyKey(name));
   }
   const stored: (SQL | undefined)[] = [];
-  if (p.view === "best" || (!ownList && p.minScore)) stored.push(or(isNull(shortlist.status), ne(shortlist.status, "dismissed")));
+  if (p.view === "best" || (!ownList && p.minScore)) stored.push(or(isNull(shortlist.status), and(ne(shortlist.status, "dismissed"), ne(shortlist.lane, "hidden"))));
   if (picks) {
     // Keep the indexed shortlist query separate: OR-ing in lane matches scans the whole fresh index.
     stored.push(isNotNull(shortlist.id), eq(shortlist.status, "new"));
   } else if (p.lanes && !ownList) {
     const fits = await laneCondition(db, userId, now);
-    // Jobs on the user's own shortlist (including ones added by widening) always belong to Best match.
-    if (fits) stored.push(p.view === "best" ? or(fits, and(isNotNull(shortlist.id), eq(shortlist.status, "new")), saved) : or(fits, saved));
+    if (fits) stored.push(or(fits, saved));
   }
   if (p.minScore) stored.push(sql`${shortlist.fit} >= ${p.minScore}`);
 
@@ -163,8 +163,7 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     if (page.length < pageSize) break;
   }
 
-  const coldStart = p.view === "best" && p.lanes && ![...picked.values()].some((row) => row.fit !== null);
-  if (!ownList && (coldStart || (!picked.size && p.minScore))) {
+  if (!ownList && !picked.size && (picks || p.minScore)) {
     const matches = await previewMatches(db, userId, now, and(...conds));
     const scores = new Map(matches.filter((m) => m.fit >= (p.minScore ?? 0)).map((m) => [m.jobId, m]));
     if (scores.size) {
@@ -176,11 +175,7 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
         row.reasons = match.reasons;
       }
       if (p.sort === "best") page.sort((a, b) => b.fit! - a.fit!);
-      // A résumé-derived lane may have returned unscored listings. Prefer scored Picks when available.
-      const fallback = [...picked.values()];
-      picked.clear();
       collect(page);
-      if (!picked.size) collect(fallback);
     }
   }
 
@@ -197,7 +192,7 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     const description = needFullText ? row.descriptionText.slice(0, LIST_DESCRIPTION_CHARS) : row.descriptionText;
     const item: JobListItem = {
       job: toJob({ ...row, descriptionText: description }, { name: row.companyName, logoUrl: logo(row.logoDomain) }, undefined, { payText: payTexts.get(row.id) ?? null }),
-      match: row.fit === null ? null : toMatch(row.id, { fit: row.fit, fitMap: row.fitMap ?? [], reasons: row.reasons ?? [], createdAt: row.matchAt ?? now }),
+      match: row.fit === null ? null : { lane: row.lane, laneReason: row.laneReason, flags: row.flags, ...toMatch(row.id, { fit: row.fit, fitMap: row.fitMap ?? [], reasons: row.reasons ?? [], createdAt: row.matchAt ?? now }) },
       applicationStatus: row.appStatus,
       saved: row.savedAt !== null,
     };
