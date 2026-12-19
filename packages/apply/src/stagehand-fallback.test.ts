@@ -243,7 +243,7 @@ describe.skipIf(!chromiumInstalled())("Stagehand fallback on isolated applicatio
       </template>`);
     const recordSubmitClick = vi.fn();
     for (let run = 0; run < 2; run++) {
-      const result = await driver.fill(page, { ...ctx, applyUrl, managedForm, recordSubmitClick, answers: { "field:notice": "Yes" } });
+      const result = await driver.fill(page, { ...ctx, applyUrl, managedForm, recordSubmitClick, answers: { "Receive updates": "Yes", "field:shift": "Night" } });
       expect(result.pending).toEqual([]);
       expect(result.status).toBe("filled");
       expect(result.fields).toContainEqual(expect.objectContaining({ label: "Email", value: ctx.profile.email }));

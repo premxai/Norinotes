@@ -139,7 +139,10 @@ function resumeSlot(f: DiscoveredField) {
 async function fillPlanned(db: Db, page: Page, ctx: DriverContext, fields: DiscoveredField[], applicant: Options["applicant"], hints: DriverContext["strategyHints"]) {
   // Exclude every other file before fillFields can infer a lone unknown upload as a resume.
   const allowed = fields.filter(f => f.kind !== "file" || resumeSlot(f))
-    .map(f => ({ ...f, key: f.key ?? f.name ?? f.id ?? f.label }));
+    .map(f => {
+      const key = f.key ?? f.name ?? f.id ?? f.label;
+      return { ...f, key: applicant ? formFingerprint("managed-answer", key, schemaFieldsFromDom([f])) : key };
+    });
   const blocked = fields.filter(f => f.required && f.kind === "file" && !resumeSlot(f)).map(pendingFromField);
   let answers = { ...ctx.answers };
   let ready = allowed;
