@@ -114,6 +114,7 @@ async function fillEmbedded(page: Page, ctx: DriverContext, started: number): Pr
   if (!frame) return { status: "failed", formUrl: page.url(), fields: [], files: [], pending: [], error: "The embedded form went away", durationMs: Date.now() - started };
   await frame.locator("form input:not([type=hidden])").first().waitFor({ state: "attached", timeout: 10_000 }).catch(() => {});
   const root = frame as unknown as Page;
+  ctx.formRoot = root;
   const fields = await discoverFields(root, GREENHOUSE_FORM_SELECTORS);
   ctx.onEvent("discovered", `Found ${fields.length} fields in the embedded form`, { fields: fields.map((f) => ({ label: f.label, kind: f.kind, required: f.required, widget: f.widget })) });
   if (!fields.length) return { status: "failed", formUrl: page.url(), fields: [], files: [], pending: [], error: "No application form fields found", durationMs: Date.now() - started };

@@ -18,7 +18,6 @@ import { approveAndSubmit, loadApplication, logEvent, transitionApplication, typ
 import { JOB_CLOSED_REASON, OPEN_CHECK_FRESH_MS, type StillOpen } from "./still-open.js";
 import { startLiveFrames, type LiveFrameSink } from "./live.js";
 import { ControlStopped, learnChanges, trackEdits, snapshot } from "./corrections.js";
-import { greenhouseIframe } from "./careers.js";
 import { fillFields } from "./fill.js";
 import { displayUrl, openScreencast } from "./screencast.js";
 import { applyLiveInput, type LiveInput, type LiveInputBus } from "./control.js";
@@ -367,13 +366,11 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   const preserved = new Set<string>();
   const strategies: Record<string, WidgetStrategy> = {};
   let controlling = false;
-  const formRoot = async () => driverName === "careers-site"
-    ? (await greenhouseIframe(activePage) as unknown as Page | null) ?? activePage : activePage;
   const control = async (kind: LiveHandoff["kind"]) => {
     controlling = true;
     await flush();
     try {
-      const root = await formRoot();
+      const root = ctx.formRoot ?? activePage;
       const before = kind === "account" || ctx.tenantAccount ? null : await snapshot(root).catch(() => null);
       const edits = kind === "manual" ? await trackEdits(root) : null;
       const original = activePage.url?.();
@@ -522,7 +519,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
         const state = await ctx.checkpoint();
         if (!state) break;
         if (state === "cancel") throw new ControlStopped();
-        const root = await formRoot();
+        const root = ctx.formRoot ?? activePage;
         const fields = await discoverFields(root);
         if (!fields.length) throw new ControlStopped();
         const rest = await fillFields(root, ctx, fields, ctx.strategyHints);

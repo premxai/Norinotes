@@ -44,6 +44,7 @@ export type OnEvent = (step: string, message: string, data?: Record<string, unkn
 export type DriverContext = {
   checkpoint?: () => Promise<"resume" | "cancel" | undefined>;
   preserved?: Set<string>;
+  formRoot?: Page;
   managedForm?: UnknownFormHandler;
   tenantAccount?: ReturnType<typeof tenantAccount>;
   waitForVerification?: AwaitVerification;
