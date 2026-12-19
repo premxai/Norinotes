@@ -177,6 +177,15 @@ describe.skipIf(!chromiumInstalled())("Stagehand fallback on isolated applicatio
     expect(JSON.stringify(createChatCompletion.mock.calls)).not.toMatch(/test@example.test|Ada Example/);
   });
 
+  it("skips an Apply button to follow a later link without clicking", async () => {
+    await page.route("**/jobs/10", route => route.fulfill({
+      contentType: "text/html", body: '<button>Apply now</button><a href="/apply">Apply online</a>',
+    }), { times: 1 });
+    const handler = stagehandFallback(t.db, "link", "unknown", { connect, allow, settleMs: 0 });
+    expect(await handler.handle(page, ctx)).toMatchObject({ status: "filled" });
+    expect(page.url()).toBe(origin + "/apply");
+  });
+
   it("parks robots refusals and challenges without connecting", async () => {
     const denied = stagehandFallback(t.db, "acme", "unknown", { connect, allow: async () => false });
     expect(await denied.handle(page, ctx)).toMatchObject({ status: "needs_user" });

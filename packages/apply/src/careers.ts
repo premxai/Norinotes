@@ -119,7 +119,7 @@ export async function greenhouseIframe(page: Page): Promise<Frame | null> {
 }
 
 /** The first visible Apply link or button: its href when it is a link to another page, else a click target. */
-const APPLY_SCRIPT = String.raw`function () {
+const APPLY_SCRIPT = String.raw`function (linksOnly) {
   function clean(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
   function visible(el) { if (!el.getClientRects().length) return false; var s = getComputedStyle(el); return s.visibility !== 'hidden' && s.display !== 'none'; }
   var re = /^(apply( now| today| here| online)?|apply (for|to) (this|the) (job|position|role|opening)|submit (an |your )?application|start (your )?application|i'm interested)\b/i;
@@ -134,6 +134,7 @@ const APPLY_SCRIPT = String.raw`function () {
     if (href && /^(mailto|tel|javascript):/i.test(href)) continue;
     el.setAttribute('data-norinote-apply', '1');
     var same = !href || href.split('#')[0] === location.href.split('#')[0];
+    if (linksOnly && same) continue;
     best = { text: text, href: same ? null : href };
     break;
   }
@@ -243,7 +244,7 @@ export async function followToForm(page: Page, startUrl: string, opts: FollowOpt
   for (let hops = 0; ; hops++) {
     const seen = await classifyPage(page, res, opts);
     if (seen.kind !== "no_form" || hops >= maxHops) return { ...seen, hops };
-    const apply = await runScript<{ text: string; href: string | null } | null>(page, APPLY_SCRIPT).catch(() => null);
+    const apply = await runScript<{ text: string; href: string | null } | null>(page, APPLY_SCRIPT, opts.inspectUnknown).catch(() => null);
     if (!apply) return { ...seen, hops };
     opts.onEvent?.("follow_apply", `Following "${apply.text}"`, { href: apply.href });
     if (apply.href) {
