@@ -252,9 +252,11 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   left): starts one Finish session and returns `{ ok: true, applicationIds }` in the order Nori takes them. 409 when none
   of them (or none at all) is `ready_to_finish`. Nori opens each in turn (status `applying`, the live view shows it),
   fills it again from its recipe and answers, and at the captcha or sign-in sets `receipt.handoff: { kind: "captcha" |
-  "account", since }`: the person's turn. The dashboard then makes the live view clickable and polls frames faster (a new
+  "account", since }`: the person's turn. Managed provider links grant control until the session stops, so
+  neither these links nor CDP URLs leave the worker. Only the guarded frame and input endpoints are used.
+  Browser Use sessions expire after at most four minutes including fill time. The dashboard makes the live view clickable and polls frames faster (a new
   one about every half second). When the wall is gone Nori clears `handoff` and submits; if the person stops or 10 minutes
-  pass it goes back to `ready_to_finish`. A sign-in carries over to the next application in the same session; the
+  pass it goes back to `ready_to_finish`. Sign-ins carry over only between consecutive local applications; the
   browser context, with every sign-in, is thrown away when the session ends. Nothing in a session is traced.
 - POST `/api/applications/:id/live/input` with one input, while `receipt.handoff` is set: `{ kind: "click", x, y }` (x and
   y are fractions 0 to 1 of the frame), `{ kind: "type", text }` (1 to 200 characters), `{ kind: "key", key, shift? }`

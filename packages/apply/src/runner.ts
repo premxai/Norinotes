@@ -1,12 +1,12 @@
 import type { ApplicationStatus } from "@norinote/shared";
-import { and, applications, asc, desc, eq, inArray, lt, runEvents, sql } from "@norinote/db";
+import { and, applications, asc, desc, eq, inArray, jobs, lt, runEvents, sql } from "@norinote/db";
 import type { Db } from "@norinote/db";
 import type { Payload } from "@norinote/queue";
 import { defaultUnknownFormHandler, driverForPosting, DRIVERS } from "./drivers/index.js";
 import { FINISH_ACCOUNT_REASON, FINISH_CAPTCHA_REASON, submitAllowed } from "./flow.js";
 import { loadApplyInputs, type ApplyInputs } from "./inputs.js";
 import { stagehandFallback, type StagehandSecrets } from "./stagehand-fallback.js";
-import { runBrowser, stagehandEnabled } from "./browser-router.js";
+import { browserTier, prepareManagedView, runBrowser, stagehandEnabled, verificationBudget } from "./browser-router.js";
 import { tenantAccount } from "./vault.js";
 import { PoolRunError, type BrowserPool, type PoolArtifacts } from "./pool.js";
 import { buildReceipt, type DraftedAnswer } from "./receipt.js";
@@ -22,7 +22,7 @@ import { PASSWORD_SCRIPT, runScript } from "./dom.js";
 import type { Page } from "playwright";
 import type { RunHandle } from "./pool.js";
 import type {
-  AiBrowserFallback, AwaitVerification, CodeWaiter, Driver, DriverContext, EventLevel, FillResult, NeedsUserKind, Preparer, SubmitResult, UnknownFormHandler,
+  AiBrowserFallback, AwaitVerification, CodeWaiter, Driver, DriverContext, EventLevel, FillResult, LiveHandoff, NeedsUserKind, Preparer, SubmitResult, UnknownFormHandler,
 } from "./types.js";
 
 export type ApplyDeps = {
@@ -350,6 +350,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     if (!marked) throw new Error("Could not record the submit click, so submit was not clicked");
   };
 
+  let activePage: Page;
   const ctx: DriverContext = {
     ...(!session && !dryRun && driverName === "workday" && deps.verification && process.env.VAULT_MASTER_KEY ? {
       tenantAccount: tenantAccount(db, row.userId, inputs.companyName),
@@ -370,9 +371,10 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     ...(deps.codes || deps.verification ? {
       waitForCode: async (hint: string) => {
         await flush();
+        const timeoutMs = verificationBudget(activePage, deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS);
+        if (!timeoutMs) return null;
         const since = now();
         await transitionApplication(db, id, "awaiting_code", { from: "applying", receipt: await receiptWith(db, id, { submitClicked: true, awaitingCode: true }), message: "Waiting for the emailed verification code" });
-        const timeoutMs = deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS;
         let code: string | null = null;
         let found = "Code received";
         if (deps.verification) {
@@ -384,7 +386,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
         }
         // The message says where the code came from, never the code itself.
         await transitionApplication(db, id, "applying", { from: "awaiting_code", receipt: await receiptWith(db, id, { submitClicked: true, awaitingCode: false }), message: code ? found : "No code arrived" });
-        return code;
+        return activePage.isClosed?.() ? null : code;
       },
     } : {}),
   };
@@ -402,6 +404,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   let artifacts: PoolArtifacts = {};
   try {
     const watched = async (page: Page, handle: RunHandle): Promise<BrowserOutcome> => {
+      activePage = page;
       const sink = ctx.tenantAccount || fallback ? undefined : deps.liveFrames;
       const stopLive = sink ? startLiveFrames(page, (jpeg) => sink({ applicationId: id, userId: row.userId, jpeg }), deps.liveFrameMs ?? (session ? 500 : 1000)) : null;
       try {
@@ -563,7 +566,7 @@ export type FinishDeps = ApplyDeps & {
 };
 
 /** Opens (or with null, closes) the hand-off on the receipt, merged in place like the submit click. */
-const setHandoff = (db: Db, applicationId: string, handoff: { kind: string; since: string } | null) =>
+const setHandoff = (db: Db, applicationId: string, handoff: LiveHandoff | null) =>
   db.update(applications)
     .set({ receipt: sql`coalesce(${applications.receipt}, '{}'::jsonb) || jsonb_build_object('handoff', ${JSON.stringify(handoff)}::jsonb)`, updatedAt: new Date() })
     .where(eq(applications.id, applicationId));
@@ -582,12 +585,13 @@ async function handOffToPerson(db: Db, page: Page, applicationId: string, kind: 
   const inbox: LiveInput[] = [];
   let wake: (() => void) | null = null;
   const off = await deps.inputs.subscribe(applicationId, (input) => { inbox.push(input); wake?.(); });
-  await setHandoff(db, applicationId, { kind, since: (deps.now ?? (() => new Date()))().toISOString() });
-  await logEvent(db, applicationId, "handoff", kind === "captcha"
-    ? "Your turn: solve the captcha in the live view. Nori carries on once it's gone."
-    : "Your turn: sign in in the live view. Nori fills the form once you're in. Nori never stores your password.", { data: { kind } });
   let outcome: "done" | "cancelled" | "timeout" = "timeout";
   try {
+    await prepareManagedView(page);
+    await setHandoff(db, applicationId, { kind, since: (deps.now ?? (() => new Date()))().toISOString() });
+    await logEvent(db, applicationId, "handoff", kind === "captcha"
+      ? "Your turn: solve the captcha in the live view. Nori carries on once it's gone."
+      : "Your turn: sign in in the live view. Nori fills the form once you're in. Nori never stores your password.", { data: { kind } });
     const deadline = Date.now() + timeoutMs;
     let lastLook = 0;
     let clearLooks = 0;
@@ -609,8 +613,7 @@ async function handOffToPerson(db: Db, page: Page, applicationId: string, kind: 
       wake = null;
     }
   } finally {
-    await off();
-    await setHandoff(db, applicationId, null);
+    await Promise.all([setHandoff(db, applicationId, null), off()]);
   }
   await logEvent(db, applicationId, "handoff_done", outcome === "done" ? "Thanks, Nori takes it from here"
     : outcome === "cancelled" ? "You stopped the live view" : `Nobody took the step in ${Math.round(timeoutMs / 60_000)} minutes`, { data: { kind, outcome } });
@@ -618,7 +621,7 @@ async function handOffToPerson(db: Db, page: Page, applicationId: string, kind: 
 }
 
 /**
- * A Finish session: the person's applications with one step left, one after another on one fresh browser context. Each is
+ * A Finish session: consecutive local applications share one fresh context. Managed sessions are isolated per job. Each is
  * filled again from its recipe and answers; at the captcha or sign-in Nori hands the page to the person in the live view,
  * waits until it is done, then submits. A sign-in carries over to the next application in the session; the context, and
  * with it every sign-in, is thrown away at the end. Nothing in the session is traced or kept as a failure screenshot.
@@ -626,6 +629,22 @@ async function handOffToPerson(db: Db, page: Page, applicationId: string, kind: 
  */
 export async function finishApplications(db: Db, userId: string, applicationIds: string[], deps: FinishDeps): Promise<StepResult[]> {
   const ids = [...new Set(applicationIds)].slice(0, MAX_FINISH_BATCH);
+  const rows = await db.select({ id: applications.id, ats: jobs.atsType }).from(applications)
+    .innerJoin(jobs, eq(jobs.id, applications.jobId))
+    .where(and(inArray(applications.id, ids), eq(applications.userId, userId), eq(applications.status, "ready_to_finish")));
+  const groups: { ats: string; ids: string[] }[] = [];
+  for (const id of ids) {
+    const ats = rows.find((r) => r.id === id)?.ats ?? "";
+    const last = groups.at(-1);
+    if (last && browserTier(last.ats) === "local-fly" && browserTier(ats) === "local-fly") last.ids.push(id);
+    else groups.push({ ats, ids: [id] });
+  }
+  const results: StepResult[] = [];
+  for (const group of groups) results.push(...await finishGroup(db, userId, group.ids, group.ats, deps));
+  return results;
+}
+
+async function finishGroup(db: Db, userId: string, ids: string[], ats: string, deps: FinishDeps): Promise<StepResult[]> {
   const results: StepResult[] = [];
   const perApp = (deps.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS) + (deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS) + (deps.handoffTimeoutMs ?? DEFAULT_HANDOFF_MS);
   const backToFinish = async (id: string, why: string) => {
@@ -634,7 +653,7 @@ export async function finishApplications(db: Db, userId: string, applicationIds:
   };
   let current: string | null = null;
   try {
-    await deps.pool.run(`finish-${userId}`, async (page, handle) => {
+    await runBrowser(deps.pool, ats, `finish-${userId}`, async (page, handle) => {
       const session: Session = { page, handle, handoff: (id, kind) => handOffToPerson(db, page, id, kind, deps) };
       for (const id of ids) {
         const row = await loadApplication(db, id);
@@ -650,9 +669,16 @@ export async function finishApplications(db: Db, userId: string, applicationIds:
         // A try that broke is not retried in the background, where nobody could take the step: it waits for Finish.
         results.push(step.retry && step.status === "applying" ? await backToFinish(id, `The run broke (${step.message ?? "unknown error"}).`) : step);
       }
-    }, { personal: true, owner: userId, timeoutMs: perApp * Math.max(1, ids.length) });
+    }, { manualFinish: true, personal: true, owner: userId, timeoutMs: perApp * Math.max(1, ids.length) });
   } catch (err) {
     if (current) results.push(await backToFinish(current, `The live view stopped (${err instanceof Error ? err.message : String(err)}).`));
+    else if (!results.length && browserTier(ats) === "managed-cloud") {
+      const message = "Could not open the managed live view. Press Finish to try again.";
+      for (const id of ids) {
+        await logEvent(db, id, "handoff_unavailable", message, { level: "warn" });
+        results.push(result(id, "ready_to_finish", { waiting: "user", message }));
+      }
+    }
   }
   return results;
 }
