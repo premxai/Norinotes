@@ -393,6 +393,12 @@ type ScoreResult = {
   maybes: ScoredItem[];
 };
 
+function workModeExclusion(profile: MatchProfile, remote: boolean, spec?: StoredJobSpec): string | undefined {
+  const mode = spec?.location.remote;
+  if (profile.remotePreference === "only" && (!remote || mode === "hybrid" || mode === "onsite")) return "You only want remote roles.";
+  if (profile.remotePreference === "no" && (remote || mode === "remote")) return "You excluded remote roles.";
+}
+
 /** Gates, then the detailed fit, for each candidate. Nothing is saved. Sorted well-specified first, then by `rankScore`. */
 async function scoreCandidates(db: Db, profile: MatchProfile, candidates: CandidateJob[], opts: MatchOptions, so: ScoreOptions = {}): Promise<ScoreResult> {
   const skills = opts.skills ?? DEFAULT_SKILL_MAP;
@@ -414,7 +420,10 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
   const passed: CandidateJob[] = [];
   for (const c of withSpec) {
     if (profile.skipCompanies && isSkippedCompany(profile.skipCompanies, c.companyName)) { out.gated.push({ jobId: c.jobId, reasons: ["A company you skip"] }); continue; }
-    const gate = checkGates(specs.get(c.jobId)!.spec, gateProfile, { title: c.title, location: c.location, remote: c.remote }, { now: opts.now });
+    const spec = specs.get(c.jobId)!.spec;
+    const excluded = !so.preview && workModeExclusion(profile, c.remote, spec);
+    if (excluded) { out.gated.push({ jobId: c.jobId, reasons: [excluded] }); continue; }
+    const gate = checkGates(spec, gateProfile, { title: c.title, location: c.location, remote: c.remote }, { now: opts.now });
     if (gate.ok) passed.push(c);
     else out.gated.push({ jobId: c.jobId, reasons: gate.reasons });
   }
@@ -879,7 +888,7 @@ async function removeStaleRows(db: Db, profile: MatchProfile, laneFilter: SQL, e
     const minFit = Math.min(...(fitLanes.length > 0 ? fitLanes : profile.lanes).map((l) => l.minFit), 1);
     const skipped = profile.skipCompanies ? isSkippedCompany(profile.skipCompanies, r.companyName) : false;
     const floor = r.status === "maybe" ? Math.min(minFit, MAYBE_MIN_FIT) : minFit;
-    if (!r.fitsLanes || !fitsLanesExactly(profile.lanes, job, !!engine) || skipped || r.fit < floor || (spec && !checkGates(spec, profile, job, { now }).ok)) stale.push(r.jobId);
+    if (!r.fitsLanes || !fitsLanesExactly(profile.lanes, job, !!engine) || skipped || workModeExclusion(profile, r.remote, spec) || r.fit < floor || (spec && !checkGates(spec, profile, job, { now }).ok)) stale.push(r.jobId);
   }
   if (stale.length === 0) return;
   await db.delete(shortlist).where(and(eq(shortlist.userId, profile.userId), inArray(shortlist.status, ["new", "maybe"]), inArray(shortlist.jobId, stale)));
