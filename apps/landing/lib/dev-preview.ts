@@ -1727,14 +1727,18 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
   if (clean.startsWith("/nori/chat/undo/")) return ok({ ok: true, summary: "Undid last change" });
 
   if (clean === "/channels/telegram/link" && method === "POST") {
+    const code = `DEMO-${Date.now()}`;
     return ok({
-      code: "DEMO-8421",
-      expiresAt: new Date(Date.now() + 600_000).toISOString(),
+      code,
+      expiresAt: new Date(Date.now() + 900_000).toISOString(),
       botUsername: "Nori_Note_bot",
-      link: "https://t.me/Nori_Note_bot?start=DEMO-8421",
+      link: `https://example.invalid/telegram?start=${code}`,
     });
   }
-  if (clean === "/channels/telegram") return ok(DEMO_TELEGRAM);
+  if (clean === "/channels/telegram") {
+    const unlinked = new URLSearchParams(window.location.search).get("telegram") === "unlinked";
+    return ok(unlinked ? { ...DEMO_TELEGRAM, linked: false, linkedAt: null } : DEMO_TELEGRAM);
+  }
   if (clean === "/ops/overview") {
     const days = Math.min(30, Math.max(7, Number(new URL(path, "http://local").searchParams.get("days") ?? 14)));
     const modelTemplates = [
@@ -2021,4 +2025,3 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
 
   return ok({});
 }
-
