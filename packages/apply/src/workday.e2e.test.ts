@@ -177,7 +177,8 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
         const signup = create && !verified;
         const form = `<input type="email"><input type="password">
           ${signup ? '<input type="password"><label><input type="checkbox">Accept terms</label>' : ""}
-          <button onclick="location.href='/${signup ? "confirm" : "review"}'">${signup ? "Create Account" : "Sign In"}</button>`;
+          <p>Password must contain a digit</p>
+          <button onclick="setTimeout(() => location.href='/${signup ? "confirm" : "review"}', 150)">${signup ? "Create Account" : "Sign In"}</button>`;
         const prompt = `<p>Verify your email</p><input name="verificationCode">
           <button onclick="location.href='/review'">Verify</button>`;
         const wizard = myInformationPage(true).replace("Save and Continue", "Submit");
