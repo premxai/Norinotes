@@ -120,7 +120,7 @@ export function patchValues(row: typeof careerPoints.$inferSelect, patch: Career
   if (patch.text !== undefined && patch.text !== row.text) {
     set.text = patch.text;
     if (row.source === "linkedin_export" || row.source === "linkedin_api") {
-      set.scope = extractScope(patch.text);
+      set.scope = Object.assign({}, ...patch.text.split("\n").map(extractScope));
     }
     const seen = new Set<string>();
     const items = patch.text.split("\n").flatMap(extractMetrics).filter((m) => {
