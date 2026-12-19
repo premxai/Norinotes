@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { careerPointEmbeddings, careerPoints, and, eq, inArray, sql, type Db } from "@norinote/db";
+import { careerPointEmbeddings, careerPoints, verifiedFact, and, eq, inArray, sql, type Db } from "@norinote/db";
 import { embed, embeddingModel } from "@norinote/ai";
 import { cleanForEmbedding } from "@norinote/shared";
 import { metricsOf } from "./store.js";
@@ -33,7 +33,7 @@ export async function embedCareerPoints(db: Db, userId: string, ids?: string[]):
     .select({ point: careerPoints, model: careerPointEmbeddings.model, contentHash: careerPointEmbeddings.contentHash })
     .from(careerPoints)
     .leftJoin(careerPointEmbeddings, eq(careerPointEmbeddings.careerPointId, careerPoints.id))
-    .where(and(eq(careerPoints.userId, userId), ids ? inArray(careerPoints.id, ids) : undefined));
+    .where(and(verifiedFact, eq(careerPoints.userId, userId), ids ? inArray(careerPoints.id, ids) : undefined));
   const stale = rows.filter((r) => !isFresh(r.point, r));
   for (let i = 0; i < stale.length; i += BATCH) {
     const batch = stale.slice(i, i + BATCH);
@@ -81,7 +81,7 @@ export async function profileEmbedding(db: Db, userId: string, now = new Date())
     .select({ point: careerPoints, vector: careerPointEmbeddings.embedding })
     .from(careerPoints)
     .innerJoin(careerPointEmbeddings, eq(careerPointEmbeddings.careerPointId, careerPoints.id))
-    .where(eq(careerPoints.userId, userId));
+    .where(and(verifiedFact, eq(careerPoints.userId, userId)));
   const weighted = rows
     .map((r) => ({ w: pointWeight(r.point, now), v: r.vector }))
     .sort((a, b) => b.w - a.w)

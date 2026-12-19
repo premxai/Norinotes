@@ -1,25 +1,27 @@
 /**
  * How career points are stored.
  *
- * - `career_points.source` is "resume" or "user" (a fact the user added). Resume points are replaced on every resume upload;
+ * - `career_points.source` identifies the resume, user, or named provider. Resume points are replaced on every resume upload;
  *   user facts are never touched. Older rows kept the marker in `scope.source`, and rows from before any marker count as
  *   resume points when they carry a source quote; both forms are still read.
  * - `metrics.items` is the list of `{ value, unit, measures }` found in the point.
  * - Dates are `YYYY` or `YYYY-MM`; a missing end date on a dated point means it is current.
  */
 import { and, careerPoints, eq, sql, type Db } from "@norinote/db";
-import type { CareerPoint } from "@norinote/shared";
+import { PointSource, type CareerPoint } from "@norinote/shared";
 import type { DraftPoint } from "./heuristic.js";
 import type { Metric } from "./text.js";
+import { refreshEdges } from "./edges.js";
 
-export type PointSource = "resume" | "user" | "github" | "site";
+export type { PointSource };
 type Row = typeof careerPoints.$inferSelect;
 
 export function pointSource(p: { source?: string | null; scope: Record<string, unknown>; sourceQuote: string | null }): PointSource {
   // A user marker in either place wins, so a user fact is never mistaken for a resume point.
   if (p.source === "user" || p.scope.source === "user") return "user";
-  if (p.source === "github" || p.source === "site") return p.source;
-  if (p.source === "resume" || p.scope.source === "resume") return "resume";
+  const source = PointSource.safeParse(p.source);
+  if (source.success) return source.data;
+  if (p.scope.source === "resume") return "resume";
   return p.sourceQuote ? "resume" : "user";
 }
 
@@ -32,7 +34,7 @@ export function toCareerPoint(r: Row): CareerPoint {
   return {
     id: r.id, kind: r.kind, title: r.title, org: r.org, startDate: r.startDate, endDate: r.endDate,
     text: r.text, skills: r.skills, scope: r.scope, metrics: r.metrics, sourceQuote: r.sourceQuote, source: r.source,
-    sourceRef: r.sourceRef,
+    sourceRef: r.sourceRef, reviewStatus: r.reviewStatus, confidence: r.confidence, externalId: r.externalId,
   };
 }
 
@@ -55,12 +57,16 @@ export async function replaceResumePoints(db: Db, userId: string, drafts: DraftP
     await tx.delete(careerPoints).where(and(eq(careerPoints.userId, userId), isResumeSourced));
     if (!drafts.length) return [];
     const rows = await tx.insert(careerPoints).values(drafts.map((d) => toInsert(userId, d, "resume"))).returning();
+    await refreshEdges(tx, rows);
     return rows.map(toCareerPoint);
   });
 }
 
 export async function insertUserPoints(db: Db, userId: string, drafts: DraftPoint[]): Promise<CareerPoint[]> {
   if (!drafts.length) return [];
-  const rows = await db.insert(careerPoints).values(drafts.map((d) => toInsert(userId, d, "user"))).returning();
-  return rows.map(toCareerPoint);
+  return db.transaction(async (tx) => {
+    const rows = await tx.insert(careerPoints).values(drafts.map((d) => toInsert(userId, d, "user"))).returning();
+    await refreshEdges(tx, rows);
+    return rows.map(toCareerPoint);
+  });
 }

@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { SQL } from "drizzle-orm";
 import { AiUnavailableError, complete, embed } from "@norinote/ai";
 import {
-  and, applications, asc, careerPointEmbeddings, careerPoints, companies, cosineDistance, desc, eq, freshJobSql, inArray, isNotNull, isNull, jobEmbeddings, jobSpecs, jobs, lanes,
+  and, applications, asc, careerPointEmbeddings, careerPoints, verifiedFact, companies, cosineDistance, desc, eq, freshJobSql, inArray, isNotNull, isNull, jobEmbeddings, jobSpecs, jobs, lanes,
   MAX_JOB_AGE_HOURS, notInArray, or, shortlist, sql, type Db,
 } from "@norinote/db";
 import { profileEmbedding } from "@norinote/graph";
@@ -244,7 +244,9 @@ export type ShortlistReading = "full" | "basic";
  */
 export async function shortlistReading(db: Db, userId: string, jobIds: readonly string[]): Promise<ShortlistReading> {
   if (jobIds.length === 0) return "full";
-  const [embedded] = await db.select({ id: careerPointEmbeddings.careerPointId }).from(careerPointEmbeddings).where(eq(careerPointEmbeddings.userId, userId)).limit(1);
+  const [embedded] = await db.select({ id: careerPointEmbeddings.careerPointId }).from(careerPointEmbeddings)
+      .innerJoin(careerPoints, eq(careerPoints.id, careerPointEmbeddings.careerPointId))
+      .where(and(verifiedFact, eq(careerPointEmbeddings.userId, userId))).limit(1);
   if (!embedded) return "basic";
   const specs = await loadSpecs(db, jobIds);
   const withEmbedding = new Set((await db.select({ jobId: jobEmbeddings.jobId }).from(jobEmbeddings).where(inArray(jobEmbeddings.jobId, [...jobIds]))).map((r) => r.jobId));
@@ -979,7 +981,7 @@ export async function matchNewJobs(db: Db, jobIds: readonly string[], opts: Matc
       or(isNotNull(jobEmbeddings.jobId), specExistsSql()),
       openAndFreshSql(opts.now),
       engineJobSql(opts.engineAts) ? and(engineJobSql(opts.engineAts), locationFitsSql()) : laneFitsSql(),
-      sql`EXISTS (SELECT 1 FROM ${careerPoints} WHERE ${careerPoints.userId} = ${lanes.userId})`,
+      sql`EXISTS (SELECT 1 FROM ${careerPoints} WHERE ${verifiedFact} AND ${careerPoints.userId} = ${lanes.userId})`,
       notActedOnSql(lanes.userId),
     ));
   result.lanePairs = pairs.length;

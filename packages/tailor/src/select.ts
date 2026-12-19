@@ -142,7 +142,8 @@ const reqWeight = (e: EvidenceEntry) => (e.mustHave ? 2 : 1) * e.weight;
  * - Skills: every skill the job names that the user really has first, in the job's spelling, then the rest.
  */
 export function selectContent(input: SelectInput): Selection {
-  const { points, spec } = input;
+  const { spec } = input;
+  const points = input.points.filter((p) => !p.reviewStatus || p.reviewStatus === "verified");
   const now = input.now ?? new Date();
   const evidence = input.evidence ?? buildEvidence({ spec, fitMap: input.fitMap, points });
   const containersMap = new Map<string, CareerPoint>();
@@ -207,17 +208,24 @@ export function selectContent(input: SelectInput): Selection {
   const extras = new Map<string, ResumeBullet[]>();
   // The same line can reach the resume twice (a role line and an achievement or project with the same words): show it once.
   // A fact (a number with the words around it) shown in one bullet is not shown again in another.
+  const weights = new Map(evidence.entries.map((e) => [e.text, reqWeight(e)]));
+  const covered = new Set<string>();
+  const gain = (terms: string[]) => terms.reduce((sum, term) => sum + (covered.has(term) ? 0 : weights.get(term) ?? 0), 0);
   const shown = new Set<string>();
   const shownTexts: string[] = [];
   const take = (cands: Candidate[], n: number, containerId?: string): ResumeBullet[] => {
     const chosen: Candidate[] = [];
-    for (const c of cands) {
-      if (chosen.length >= n) break;
+    // Recompute marginal value after each pick, including requirements covered by earlier roles.
+    const remaining = [...cands];
+    while (chosen.length < n && remaining.length) {
+      remaining.sort((a, b) => gain(b.covers) - gain(a.covers));
+      const c = remaining.shift()!;
       const k = norm(c.bullet.text);
       if (shown.has(k) || shownTexts.some((t) => sharesFact(c.bullet.text, t))) continue;
       shown.add(k);
       shownTexts.push(c.bullet.text);
       chosen.push(c);
+      for (const term of c.covers) covered.add(term);
     }
     for (const c of chosen) covers.set(c.bullet.id, c.covers);
     if (containerId) {
@@ -255,8 +263,15 @@ export function selectContent(input: SelectInput): Selection {
   // Projects: only those that cover something (the best three when the resume has no work history yet).
   const scoredProjects = projects.map((p) => { const cands = candidatesOf(p); return { p, cands, cov: coverage(p, cands) }; })
     .sort((a, b) => b.cov - a.cov || recency(a.p, b.p));
-  const chosenProjects = (experience.length === 0 ? scoredProjects.slice(0, 3) : scoredProjects.filter((x) => x.cov > 0).slice(0, MAX_PROJECTS));
-  const projectSection = chosenProjects.map(({ p, cands }) => ({ careerPointId: p.id, name: p.title, bullets: take(cands, MAX_PROJECT_BULLETS, p.id) })).filter((p) => p.bullets.length > 0);
+  const eligible = scoredProjects.filter((x) => !experience.length || x.cov > 0)
+    .map((x) => ({ ...x, terms: [...new Set(x.cands.flatMap((c) => c.covers))] }));
+  const projectSection: ResumeContent["projects"] = [];
+  while (eligible.length && projectSection.length < (experience.length ? MAX_PROJECTS : 3)) {
+    eligible.sort((a, b) => gain(b.terms) - gain(a.terms));
+    const { p, cands } = eligible.shift()!;
+    const bullets = take(cands, MAX_PROJECT_BULLETS, p.id);
+    if (bullets.length) projectSection.push({ careerPointId: p.id, name: p.title, bullets });
+  }
 
   const education = points.filter((p) => p.kind === "education").sort(recency).slice(0, 2).map((p) => ({
     careerPointId: p.id, school: p.org ?? p.title, ...(p.org ? { degree: p.title } : {}),

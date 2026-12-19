@@ -54,7 +54,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   422 for a skill node (skills change through the cards that name them), 404 for another user's card. The card keeps
   its source: a newer resume still replaces cards that came from a resume. 120 edits an hour.
 - Every card node has `source` (readable: "your resume", "a fact you added", "GitHub", "your website") and `origin:
-  { kind: "resume" | "user" | "github" | "site", ref, label }` (`ref`: the repo or page URL; `label`: the resume line it
+  { kind, ref, label }` (`ref`: the repo or page URL; `label`: the resume line it
   quotes, the repo as `owner/name`, or the site's host). Skill nodes have `origin: null`.
 - Sources the person names: GET `/api/graph/sources` returning `{ sources: [{ id, kind, value, status, error,
   factsAdded, lastReadAt, createdAt }] }` (`status`: pending, reading, done, failed; `error` says what to fix).
@@ -63,9 +63,23 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   source when it is already there; 400 for a bad value, 422 for a non-public address, 409 past 10 sources. GitHub and
   site sources are read by the worker (public repos that are the person's own, not forks or archived, become project
   cards; a site is read like a resume, quotes checked, and its robots.txt is honoured); a LinkedIn link is only kept,
-  never fetched. Nothing is ever searched for by the person's name. POST `/api/graph/sources/:id/refresh` reads it again
-  (its facts are replaced). DELETE `/api/graph/sources/:id` removes the source and every fact read from it, returning
-  `{ ok, factsRemoved }`; matching runs again.
+  never fetched. Set worker `GITHUB_GRAPH_TOKEN` for public GraphQL repositories and README evidence;
+  without it, GitHub falls back to public REST metadata.
+- Further POST `/api/graph/sources` kinds: `orcid` (ORCID iD, OpenAlex with optional `OPENALEX_API_KEY`, public ORCID fallback),
+  `linkedin_api` (profile URL, EnrichLayer), `portfolio_firecrawl` (site URL, up to eight pages), `web_exa` (name as
+  value plus required `affiliation` company or domain). The last three require `consent: true` and respectively
+  `ENRICHLAYER_API_KEY`, `FIRECRAWL_API_KEY`, `EXA_API_KEY` on the worker. Missing configuration fails the source without a request.
+- POST `/api/graph/linkedin-export`: multipart `file`, LinkedIn PDF or native ZIP, resume upload size limit.
+  Returns 200 `{ source }` of kind `linkedin_export`, or 422 for unreadable data. No provider required.
+- GET `/api/graph/review` returns `{ points }` with pending facts only, including id, source, sourceRef, sourceQuote,
+  externalId, confidence, reviewStatus and editable fields (statement stored as text).
+  POST `/api/graph/review` with `{ decisions: [{ id, action: "approve" | "reject" | "edit", patch? }] }` (1–100).
+  Only edit requires and accepts a patch (same shape as PATCH node); edits approve the corrected claim.
+  Returns `{ verified, rejected }`; 409 for duplicate, stale or unowned IDs. The whole batch succeeds or none does.
+  Only verified facts appear in the graph and inform matches, answers and resumes.
+- POST `/api/graph/sources/:id/refresh` replaces pending suggestions only. Decisions and edits survive refresh.
+  Re-upload exports to refresh them; saved LinkedIn links remain inert. DELETE `/api/graph/sources/:id` removes
+  the source and its facts, returning `{ ok, factsRemoved }`; matching runs again.
 
 ## Lanes
 - GET `/api/lanes`; PUT `/api/lanes` with the whole array (new lanes have no `id`). Shape is the shared `Lane`

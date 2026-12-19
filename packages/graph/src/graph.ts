@@ -1,6 +1,7 @@
-import { and, asc, careerPoints, eq, type Db } from "@norinote/db";
+import { and, asc, careerPoints, verifiedFact, eq, type Db } from "@norinote/db";
 import type { CareerPoint } from "@norinote/shared";
 import { normalizeSkills, skillParents } from "./skills.js";
+import { refreshEdges } from "./edges.js";
 import { toCareerPoint } from "./store.js";
 import { currentMonthIndex, extractMetrics, monthIndex } from "./text.js";
 
@@ -70,7 +71,7 @@ export function summarizeSkills(points: CareerPoint[], now = new Date()): SkillS
 
 /** The user's career points (newest first) and a skills summary for the graph view. */
 export async function getGraph(db: Db, userId: string, now = new Date()): Promise<Graph> {
-  const rows = await db.select().from(careerPoints).where(eq(careerPoints.userId, userId)).orderBy(asc(careerPoints.createdAt));
+  const rows = await db.select().from(careerPoints).where(and(verifiedFact, eq(careerPoints.userId, userId))).orderBy(asc(careerPoints.createdAt));
   const points = rows.map(toCareerPoint).sort((a, b) => (b.endDate ?? "9999").localeCompare(a.endDate ?? "9999") || (b.startDate ?? "").localeCompare(a.startDate ?? ""));
   return { points, skills: summarizeSkills(points, now) };
 }
@@ -97,8 +98,19 @@ export class CareerPointPatchError extends Error {}
  */
 export async function updateCareerPoint(db: Db, userId: string, id: string, patch: CareerPointPatch): Promise<CareerPoint | null> {
   if (!UUID.test(id)) return null;
-  const [row] = await db.select().from(careerPoints).where(and(eq(careerPoints.id, id), eq(careerPoints.userId, userId))).limit(1);
+  const [row] = await db.select().from(careerPoints).where(and(verifiedFact, eq(careerPoints.id, id), eq(careerPoints.userId, userId))).limit(1);
   if (!row) return null;
+  const set = patchValues(row, patch);
+  if (Object.keys(set).length === 0) return toCareerPoint(row);
+  return db.transaction(async (tx) => {
+    const [updated] = await tx.update(careerPoints).set(set).where(and(verifiedFact, eq(careerPoints.id, id), eq(careerPoints.userId, userId))).returning();
+    if (!updated) return null;
+    await refreshEdges(tx, [updated]);
+    return toCareerPoint(updated);
+  });
+}
+
+export function patchValues(row: typeof careerPoints.$inferSelect, patch: CareerPointPatch) {
   const set: Partial<typeof careerPoints.$inferInsert> = {};
   if (patch.title !== undefined) set.title = patch.title;
   if (patch.org !== undefined) set.org = patch.org || null;
@@ -119,14 +131,12 @@ export async function updateCareerPoint(db: Db, userId: string, id: string, patc
   if (start && end && (monthIndex(end, "end") ?? Infinity) < (monthIndex(start, "start") ?? -Infinity)) {
     throw new CareerPointPatchError("The end date is before the start date");
   }
-  if (Object.keys(set).length === 0) return toCareerPoint(row);
-  const [updated] = await db.update(careerPoints).set(set).where(and(eq(careerPoints.id, id), eq(careerPoints.userId, userId))).returning();
-  return updated ? toCareerPoint(updated) : null;
+  return set;
 }
 
 /** Deletes one of the user's points (its embedding goes with it). False when it was not theirs or does not exist. */
 export async function deleteCareerPoint(db: Db, userId: string, id: string): Promise<boolean> {
   if (!UUID.test(id)) return false;
-  const gone = await db.delete(careerPoints).where(and(eq(careerPoints.id, id), eq(careerPoints.userId, userId))).returning({ id: careerPoints.id });
+  const gone = await db.delete(careerPoints).where(and(verifiedFact, eq(careerPoints.id, id), eq(careerPoints.userId, userId))).returning({ id: careerPoints.id });
   return gone.length > 0;
 }

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, applications, careerPoints, companies, desc, eq, freshJobSql, inArray, isNull, jobs, profiles, shortlist, sql } from "@norinote/db";
+import { and, applications, careerPoints, verifiedFact, companies, desc, eq, freshJobSql, inArray, isNull, jobs, profiles, shortlist, sql } from "@norinote/db";
 import { z } from "zod";
 import { SkipReason, companyKey, isSkippedCompany, readSkipCompanies } from "@norinote/shared";
 import {
@@ -94,7 +94,7 @@ export function shortlistRoutes(ctx: Ctx): Hono<AppEnv> {
     if (any) return;
     const [apps] = await db.select({ id: applications.id }).from(applications).where(eq(applications.userId, userId)).limit(1);
     if (apps) return;
-    const [points] = await db.select({ n: sql<number>`count(*)::int` }).from(careerPoints).where(eq(careerPoints.userId, userId));
+    const [points] = await db.select({ n: sql<number>`count(*)::int` }).from(careerPoints).where(and(verifiedFact, eq(careerPoints.userId, userId)));
     if ((points?.n ?? 0) === 0) return;
     await enqueueSoft(ctx, JOBS.matchUser, { userId, reason: "manual" }, { dedupeKey: `first-shortlist:${userId}`, dedupeSeconds: 300 });
   }

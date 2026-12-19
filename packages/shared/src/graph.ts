@@ -5,6 +5,13 @@ export const CAREER_POINT_KINDS = ["role", "project", "achievement", "education"
 export const CareerPointKind = z.enum(CAREER_POINT_KINDS);
 export type CareerPointKind = z.infer<typeof CareerPointKind>;
 
+export const GraphSourceKind = z.enum(["github", "site", "linkedin", "linkedin_export", "linkedin_api", "portfolio_firecrawl", "web_exa", "orcid"]);
+export type GraphSourceKind = z.infer<typeof GraphSourceKind>;
+export const PointSource = GraphSourceKind.or(z.enum(["resume", "user"]));
+export type PointSource = z.infer<typeof PointSource>;
+export const ReviewStatus = z.enum(["verified", "pending_review", "rejected"]);
+export type ReviewStatus = z.infer<typeof ReviewStatus>;
+
 /** One fact in a user's career graph. `startDate` and `endDate` are `YYYY` or `YYYY-MM`; a missing end means current. */
 export const CareerPoint = z.object({
   id: z.string(),
@@ -21,12 +28,10 @@ export const CareerPoint = z.object({
   metrics: z.record(z.string(), z.unknown()),
   /** The exact words in the resume this point came from, so nothing is invented. */
   sourceQuote: z.string().nullable(),
-  /**
-   * `resume` points are replaced on every resume upload; `user` facts are never touched; `github` and `site` facts come
-   * from a source the person named and are replaced when it is read again.
-   */
-  source: z.enum(["resume", "user", "github", "site"]).default("resume"),
-  /** The repo or page a github/site fact came from. */
+  source: PointSource.default("resume"),
+  reviewStatus: ReviewStatus.optional(),
+  confidence: z.number().min(0).max(1).optional(),
+  externalId: z.string().nullable().optional(),
   sourceRef: z.string().nullable().optional(),
 });
 /** The input type, so `source` may be left out when building one by hand (it defaults to `resume` when parsed). */
