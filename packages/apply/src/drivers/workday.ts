@@ -384,8 +384,15 @@ async function enterAccount(page: Page, ctx: DriverContext, afterActivation = fa
   await submit.click(short);
   const wizard = page.locator('[data-automation-id="pageFooterNextButton"], [data-automation-id^="formField-"]').first();
   const prompt = page.getByText(verificationPrompt).first();
-  await wizard.or(prompt).or(page.getByText(confirmed)).first().waitFor({ timeout: 15_000 });
+  const rejected = page.locator('input[type=password]:invalid, input[type=password][aria-invalid="true"]')
+    .or(page.getByText(/password (?:does not meet|must contain|is too short)|account (?:could not be|was not) created/i)).first();
+  const next = wizard.or(prompt).or(page.getByText(confirmed));
+  await (account.create ? next.or(rejected) : next).first().waitFor({ timeout: 15_000 });
   if (!sameTenant()) return false;
+  if (account.create && await rejected.isVisible() && await passwords.count() === 2) {
+    await account.rejected();
+    return false;
+  }
   if (await prompt.isVisible()) {
     if (afterActivation) return false;
     const verified = await verifyAccount(page, ctx, since);

@@ -36,8 +36,13 @@ it("reserves one credential per tenant only with consent and an owned inbox", as
     const second = (await lookup(host))!;
     expect(await first.reserve()).toBe(true);
     expect(await second.reserve()).toBe(false);
-    expect(await lookup(host)).toMatchObject({ create: false, password: first.password });
-    await first.verified();
+    await first.rejected();
+    const retry = (await lookup(host))!;
+    expect(retry.create).toBe(true);
+    expect(await retry.reserve()).toBe(true);
+    expect(await lookup(host)).toMatchObject({ create: false, password: retry.password });
+    await retry.verified();
+    await retry.rejected();
     expect((await getTenantAccount(t.db, userId, host))?.status).toBe("verified");
   } finally { await t.close(); }
 });

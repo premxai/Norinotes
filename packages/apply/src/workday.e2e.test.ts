@@ -191,6 +191,7 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
             reserved = (await page.locator('input[type="password"]').first().inputValue()) === password;
             return reserved;
           },
+          rejected: async () => { throw new Error("Unexpected rejection"); },
           verified: async () => { verified = true; },
         }),
         waitForVerification: async () => mode === "link" ? { type: "link", link: server.origin + "/verify" } : { type: "code", code: "123456" },

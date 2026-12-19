@@ -94,6 +94,10 @@ export function tenantAccount(db: Db, userId: string, companyName?: string) {
         id ??= await saveTenantAccount(db, userId, host, email, password, companyName);
         return !!id;
       },
+      async rejected() {
+        if (row || !id) return;
+        await db.delete(atsAccounts).where(and(eq(atsAccounts.userId, userId), eq(atsAccounts.id, id), eq(atsAccounts.status, "pending")));
+      },
       async verified() {
         if (id) await markAccountVerified(db, userId, id);
       },
