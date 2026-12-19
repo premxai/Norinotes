@@ -202,6 +202,11 @@ export function buildUpdate(current: ProfileRow, patch: ProfilePatch): ProfileUp
     setPref("attestations", Object.keys(merged).length ? merged : null);
   }
   if (patch.preferences) for (const [k, v] of Object.entries(patch.preferences)) if (v !== undefined) { prefsTouched = true; prefs[k] = v; }
+  if (patch.preferences?.salaryFloorUsd !== undefined) {
+    prefs.salaryMin = patch.preferences.salaryFloorUsd ?? 0;
+  } else if (patch.preferences?.salaryMin !== undefined) {
+    delete prefs.salaryFloorUsd;
+  }
   // One skip list: saving excludeCompanies retires the older copy in Nori's settings.
   if (patch.preferences?.excludeCompanies !== undefined && prefs.nori && typeof prefs.nori === "object") {
     const { skipCompanies: _old, ...nori } = prefs.nori as Rec;

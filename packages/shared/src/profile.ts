@@ -8,7 +8,7 @@ export const MatchingPreferences = z.object({
 });
 
 export const readMatchingPreferences = (prefs: Record<string, unknown> = {}) => ({
-  salaryFloorUsd: MatchingPreferences.shape.salaryFloorUsd.safeParse(prefs.salaryFloorUsd).data ?? null,
+  salaryFloorUsd: MatchingPreferences.shape.salaryFloorUsd.safeParse(prefs.salaryFloorUsd ?? prefs.salaryMin).data ?? null,
   rejectionCooldownDays: MatchingPreferences.shape.rejectionCooldownDays.safeParse(prefs.rejectionCooldownDays).data ?? 150,
 });
 

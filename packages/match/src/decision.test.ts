@@ -62,7 +62,7 @@ describe("decideApplies", () => {
 
   it("asks on unknown pay, skips below floor, and holds recent rejections for 150 days", async () => {
     const userId = await seedUser(t.db);
-    await t.db.update(profiles).set({ preferences: { salaryFloorUsd: 100000 } }).where(eq(profiles.userId, userId));
+    await t.db.update(profiles).set({ preferences: { salaryMin: 100000 } }).where(eq(profiles.userId, userId));
     await seedLane(t.db, userId, {});
     await seedPoint(t.db, userId, { title: "Software Engineer", start: "2022-01", skills: ["Python"] });
     const companyId = await seedCompany(t.db);
