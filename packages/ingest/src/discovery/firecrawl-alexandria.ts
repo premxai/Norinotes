@@ -73,7 +73,7 @@ async function promoteBoard(db: Db, url: URL, name: string) {
   return true;
 }
 
-async function store(db: Db, page: URL, apply: URL, p: Posting, postedAt: Date | null, opts: AddJobOptions) {
+async function store(db: Db, page: URL, apply: URL, p: Posting, postedAt: Date | null, opts: AddJobOptions, importer?: string) {
   // Do not turn a user URL or a provider result into an unverified polling target.
   const token = "firecrawl:" + page.hostname + ":" + p.company.toLowerCase();
   const [company] = await db.insert(companies).values({
@@ -81,17 +81,23 @@ async function store(db: Db, page: URL, apply: URL, p: Posting, postedAt: Date |
   }).onConflictDoUpdate({ target: [companies.atsType, companies.atsToken], set: { name: p.company } }).returning();
   if (!company || company.blocked) throw new BlockedSourceError(p.company);
   const externalId = "firecrawl:" + createHash("sha256").update(page.href).digest("hex");
-  const [prior] = postedAt ? await db.select({ imported: savedJobs.jobId, applyUrl: jobs.applyUrl, postedAt: jobs.postedAt })
-    .from(jobs).leftJoin(savedJobs, eq(savedJobs.jobId, jobs.id))
-    .where(and(eq(jobs.atsType, "careers-site"), eq(jobs.externalId, externalId))).limit(1) : [];
-  // Only Scrape can supply a distinct apply link or an undated posting, even before the API saves it.
-  const preserveDetails = !!prior && (!!prior.imported || prior.applyUrl !== page.href || !prior.postedAt);
-  const { ids, newIds } = await upsertJobs(db, company.id, "careers-site", [{
-    atsType: "careers-site", externalId, companyName: p.company, companyToken: token, title: p.title,
-    location: p.location ?? null, remote: REMOTE_RE.test(p.location ?? "") || REMOTE_RE.test(p.title),
-    descriptionText: p.description + (p.pay ? "\nPay: " + p.pay : ""), applyUrl: apply.href, postedAt,
-  }], opts.now ?? new Date(), { keepText: true, preserveDetails });
-  return { id: ids[0]!, created: newIds.length > 0 };
+  return db.transaction(async (tx) => {
+    // Serialize both writers by page, even when no job row exists yet.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${externalId}))`);
+    const [prior] = postedAt ? await tx.select({ imported: savedJobs.jobId, applyUrl: jobs.applyUrl, postedAt: jobs.postedAt })
+      .from(jobs).leftJoin(savedJobs, eq(savedJobs.jobId, jobs.id))
+      .where(and(eq(jobs.atsType, "careers-site"), eq(jobs.externalId, externalId))).limit(1) : [];
+    // Only Scrape can supply a distinct apply link or an undated posting, even before the API saves it.
+    const preserveDetails = !!prior && (!!prior.imported || prior.applyUrl !== page.href || !prior.postedAt);
+    const { ids, newIds } = await upsertJobs(tx as unknown as Db, company.id, "careers-site", [{
+      atsType: "careers-site", externalId, companyName: p.company, companyToken: token, title: p.title,
+      location: p.location ?? null, remote: REMOTE_RE.test(p.location ?? "") || REMOTE_RE.test(p.title),
+      descriptionText: p.description + (p.pay ? "\nPay: " + p.pay : ""), applyUrl: apply.href, postedAt,
+    }], opts.now ?? new Date(), { keepText: true, preserveDetails });
+    const id = ids[0]!;
+    if (importer) await tx.insert(savedJobs).values({ userId: importer, jobId: id }).onConflictDoNothing();
+    return { id, created: newIds.length > 0 };
+  });
 }
 
 // Social URLs can trigger separately priced provider routing instead of a web scrape.
@@ -121,7 +127,7 @@ export async function addFirecrawlJob(db: Db, userId: string, raw: string, opts:
   const page = final && final !== url.href ? await readablePage(final, opts) : url;
   const apply = p.applyUrl ? await publicLink(new URL(p.applyUrl, page).href, opts) : page;
   await promoteBoard(db, apply, p.company);
-  const { id, created } = await store(db, url, apply, p, null, opts);
+  const { id, created } = await store(db, url, apply, p, null, opts, userId);
   const [job] = await db.select().from(jobs).where(eq(jobs.id, id));
   if (!job) throw new Error("Job not stored");
   return { job, created };

@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
-import { boardCandidates, firecrawlUsage, jobs, users } from "@norinote/db";
+import { boardCandidates, firecrawlUsage, jobs, savedJobs, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { RobotsDisallowedError } from "../robots.js";
 import { UnsafeUrlError } from "../ssrf.js";
@@ -105,6 +105,7 @@ it("keeps the extracted application link and pay when discovery sees the same po
   const read: typeof fetch = async (input) => String(input) === endpoint
     ? Response.json({ success: true, data: { json } }) : new Response("", { status: 404 });
   const added = await addFirecrawlJob(t.db, userId, url, { now, lookup, fetch: read });
+  expect(await t.db.select().from(savedJobs)).toContainEqual(expect.objectContaining({ userId, jobId: added.job.id }));
   await discoverHirebase(t.db, userId, ["Engineer"], {
     now, lookup, fetch: async () => Response.json({ success: true, data: { alexandria: [{ data: { jobs: [{
       application_link: url, company_name: json.company, job_title: json.title, description: "Short", date_posted: now.toISOString(),
