@@ -382,12 +382,13 @@ async function enterAccount(page: Page, ctx: DriverContext, afterActivation = fa
   await submit.waitFor(short);
   // Reserve first: no remote creation if encryption or the unique insert failed.
   if (!sameTenant() || !submitAllowed(ctx) || await detectCaptcha(page) || !await account.reserve()) return false;
+  const failureMessage = page.getByText(/password (?:does not meet|is too short)|account (?:could not be|was not) created/i).first();
+  const invalid = page.locator('input[type=password]:invalid, input[type=password][aria-invalid="true"]');
+  const rejected = await failureMessage.isVisible() ? invalid.first() : invalid.or(failureMessage).first();
   const since = new Date();
   await submit.click(short);
   const wizard = page.locator('[data-automation-id="pageFooterNextButton"], [data-automation-id^="formField-"]').first();
   const prompt = page.getByText(verificationPrompt).first();
-  const rejected = page.locator('input[type=password]:invalid, input[type=password][aria-invalid="true"]')
-    .or(page.getByRole("alert").filter({ hasText: /password (?:does not meet|is too short)|account (?:could not be|was not) created/i })).first();
   const next = wizard.or(prompt).or(page.getByText(confirmed));
   await (account.create ? next.or(rejected) : next).first().waitFor({ timeout: 15_000 });
   if (!sameTenant()) return false;

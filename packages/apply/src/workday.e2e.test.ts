@@ -163,11 +163,12 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
 
   afterEach(() => { vi.unstubAllEnvs(); });
 
-  it.each(["link", "code", "existing", "declined", "stale"])("respects consent in the %s flow without exposing credentials", async (mode) => {
+  it.each(["link", "code", "existing", "declined", "stale", "rejected"])("respects consent in the %s flow without exposing credentials", async (mode) => {
     vi.stubEnv("ALLOW_REAL_SUBMIT", "true");
     const create = mode !== "existing";
     let verified = false;
     let reserved = false;
+    let rejected = false;
     const events: string[] = [];
     const applyUrl = "https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1";
     const password = "test-credential";
@@ -178,7 +179,7 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
         const form = `<input type="email"><input type="password">
           ${signup ? '<input type="password"><label><input type="checkbox">Accept terms</label>' : ""}
           <p>Password must contain a digit</p>
-          <button onclick="setTimeout(() => location.href='/${signup ? "confirm" : "review"}', 150)">${signup ? "Create Account" : "Sign In"}</button>`;
+          <button onclick="${mode === "rejected" ? "this.after('Account could not be created')" : `setTimeout(() => location.href='/${signup ? "confirm" : "review"}', 150)`}">${signup ? "Create Account" : "Sign In"}</button>`;
         const prompt = `<p>Verify your email</p><input name="verificationCode">
           <button onclick="location.href='/review'">Verify</button>`;
         const wizard = myInformationPage(true).replace("Save and Continue", "Submit");
@@ -193,7 +194,7 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
             reserved = (await page.locator('input[type="password"]').first().inputValue()) === password;
             return reserved;
           },
-          rejected: async () => { throw new Error("Unexpected rejection"); },
+          rejected: async () => { rejected = true; },
           verified: async () => { verified = true; },
         }),
         waitForVerification: async () => mode === "code" ? { type: "code", code: "123456" } : { type: "link", link: server.origin + "/verify" },
@@ -202,8 +203,9 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
       expect(page.context().pages()).toHaveLength(1);
       return result;
     }, { personal: true });
-    if (mode === "declined") {
-      expect(reserved).toBe(false);
+    expect(rejected).toBe(mode === "rejected");
+    if (mode === "declined" || mode === "rejected") {
+      expect(reserved).toBe(mode === "rejected");
       expect(fill.value.needsUser?.kind).toBe("account");
       return;
     }
