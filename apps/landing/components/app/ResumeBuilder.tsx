@@ -305,7 +305,7 @@ export function resumeToLatex(r: SavedResume): string {
 \\begin{document}
 
 \\begin{center}
-{\\LARGE \\textbf{${escapeTex(r.fullName || "Your Name")}}}\\\\[2pt]
+{\\LARGE \\textbf{${escapeTex(r.fullName)}}}\\\\[2pt]
 {\\small ${contactParts.join(" \\textbar{} ")}}
 \\end{center}
 
@@ -316,7 +316,7 @@ ${sections.join("\n\n")}
 }
 
 /** Generates standalone print-ready ATS HTML matching the LaTeX baseline 1:1. */
-function resumeToPrintHtml(r: SavedResume): string {
+export function resumeToPrintHtml(r: SavedResume): string {
   const e = escapeHtml;
   const contactItems: string[] = [];
   if (r.contact.location.trim()) contactItems.push(e(r.contact.location.trim()));
@@ -399,7 +399,7 @@ li { margin: 0; }
 </head>
 <body>
 <header>
-  <h1>${e(r.fullName || "Your Name")}</h1>
+  <h1>${e(r.fullName)}</h1>
   ${contactItems.length ? `<p class="contact">${contactItems.join('<span class="sep">|</span>')}</p>` : ""}
 </header>
 ${sec("Summary", summary)}
@@ -412,118 +412,59 @@ ${sec("Certifications", certifications)}
 </html>`;
 }
 
-function buildStarterFromProfile(profile: Profile | undefined, email: string | undefined, graphNodes: GraphNode[]): SavedResume {
+export function buildStarterFromProfile(profile: Profile | undefined, email: string | undefined, graphNodes: GraphNode[]): SavedResume {
   const roles = graphNodes.filter((n) => n.type === "role");
   const projects = graphNodes.filter((n) => n.type === "project");
   const edu = graphNodes.filter((n) => n.type === "education");
   const skills = graphNodes.filter((n) => n.type === "skill");
   const certs = graphNodes.filter((n) => n.type === "certification");
 
-  const hasGraph = roles.length > 0 || projects.length > 0 || skills.length > 0;
-
   return {
     id: uid(),
     name: "Primary ATS Resume",
-    targetRole: "Data / Software Engineer",
+    targetRole: "",
     isDefault: true,
     updatedAt: new Date().toISOString(),
-    fullName: profile?.fullName || "Your Name",
+    fullName: profile?.fullName || "",
     contact: {
-      location: profile?.location || "San Francisco, CA",
+      location: profile?.location || "",
       phone: profile?.phone || "",
       email: email || "",
       linkedin: profile?.linkedin || "",
       github: profile?.github || "",
       website: profile?.website || "",
     },
-    summary: hasGraph
-      ? `Engineer with proven experience in ${skills.slice(0, 6).map((s) => s.props.title ?? s.label).join(", ")}. Focused on building reliable production systems and measurable outcomes.`
-      : "Data engineer and ML practitioner building Python/SQL pipelines, data-quality checks, APIs, and analytical workflows. Experienced turning source data and activity logs into tested datasets, features, reports, and reliable services.",
-    skills: hasGraph
+    summary: "",
+    skills: skills.length
       ? [{ id: uid(), group: "Core Skills", items: skills.map((s) => s.props.title ?? s.label).join(", ") }]
-      : [
-          { id: uid(), group: "Data Engineering", items: "Python, SQL, ETL, Batch Pipelines, Data Validation, Data Modeling" },
-          { id: uid(), group: "Databases and Analytics", items: "PostgreSQL, SQLite, Pandas, NumPy, Feature Engineering" },
-          { id: uid(), group: "Services and Integration", items: "FastAPI, REST APIs, Redis, API and File Integrations" },
-          { id: uid(), group: "Cloud and Delivery", items: "AWS, Docker, Git, GitHub Actions" },
-        ],
-    experience: roles.length
-      ? roles.map((r) => ({
-          id: uid(),
-          company: r.props.org ?? r.label,
-          companyUrl: "",
-          title: r.props.title ?? r.label,
-          titleUrl: "",
-          location: "",
-          start: r.startDate ?? "",
-          end: r.endDate ?? "Present",
-          bullets: r.props.statement ? [{ id: uid(), text: r.props.statement }] : [{ id: uid(), text: "" }],
-        }))
-      : [
-          {
-            id: uid(),
-            company: "Concentrix + Webhelp",
-            companyUrl: "",
-            title: "Generative AI Engineer",
-            titleUrl: "",
-            location: "Newark, CA",
-            start: "Feb 2024",
-            end: "Jul 2024",
-            bullets: [
-              {
-                id: uid(),
-                text: "Built a routing service for 50K requests/day across three AWS Bedrock and SageMaker models; fallback and latency-aware selection cut p95 from 4s to 1.5s.",
-              },
-              {
-                id: uid(),
-                text: "Added a 500-case validation suite, drift checks, and CloudWatch alerts; incidents fell 42% and detection time fell 35%.",
-              },
-            ],
-          },
-        ],
-    education: edu.length
-      ? edu.map((ed) => ({
-          id: uid(),
-          school: ed.props.org ?? ed.props.title ?? ed.label,
-          degree: ed.props.title ?? "",
-          field: "",
-          location: "",
-          start: ed.startDate ?? "",
-          end: ed.endDate ?? "",
-        }))
-      : [
-          {
-            id: uid(),
-            school: "Rochester Institute of Technology",
-            degree: "Master of Science",
-            field: "Artificial Intelligence",
-            location: "Rochester, NY",
-            start: "Aug 2024",
-            end: "May 2026",
-          },
-        ],
-    projects: projects.length
-      ? projects.map((p) => ({
-          id: uid(),
-          name: p.props.title ?? p.label,
-          linkLabel: "GitHub",
-          url: "",
-          bullets: p.props.statement ? [{ id: uid(), text: p.props.statement }] : [{ id: uid(), text: "" }],
-        }))
-      : [
-          {
-            id: uid(),
-            name: "Nori - AI Job Discovery and Automation Platform",
-            linkLabel: "norinote.xyz",
-            url: "https://www.norinote.xyz/",
-            bullets: [
-              {
-                id: uid(),
-                text: "Built bounded Python/FastAPI ingestion jobs, ATS and file/API adapters, Redis queues, and duplicate filtering around a registry covering 31,000+ companies.",
-              },
-            ],
-          },
-        ],
+      : [],
+    experience: roles.map((r) => ({
+      id: uid(),
+      company: r.props.org ?? r.label,
+      companyUrl: "",
+      title: r.props.title ?? r.label,
+      titleUrl: "",
+      location: "",
+      start: r.startDate ?? "",
+      end: r.endDate ?? "Present",
+      bullets: r.props.statement ? [{ id: uid(), text: r.props.statement }] : [{ id: uid(), text: "" }],
+    })),
+    education: edu.map((ed) => ({
+      id: uid(),
+      school: ed.props.org ?? ed.props.title ?? ed.label,
+      degree: ed.props.title ?? "",
+      field: "",
+      location: "",
+      start: ed.startDate ?? "",
+      end: ed.endDate ?? "",
+    })),
+    projects: projects.map((p) => ({
+      id: uid(),
+      name: p.props.title ?? p.label,
+      linkLabel: "",
+      url: "",
+      bullets: p.props.statement ? [{ id: uid(), text: p.props.statement }] : [{ id: uid(), text: "" }],
+    })),
     certifications: certs.map((c) => c.props.title ?? c.label),
   };
 }
@@ -1313,7 +1254,7 @@ export function ResumeBuilder({ profile, userEmail, onSynced }: Props) {
                       <input
                         type="text"
                         value={p.linkLabel}
-                        placeholder="Link label (e.g. GitHub, norinote.xyz)"
+                        placeholder="Link label (e.g. GitHub, Portfolio)"
                         onChange={(e) =>
                           patchActive((r) => ({
                             ...r,
@@ -1398,7 +1339,7 @@ export function ResumeBuilder({ profile, userEmail, onSynced }: Props) {
                       ...r,
                       projects: [
                         ...r.projects,
-                        { id: uid(), name: "", linkLabel: "GitHub", url: "", bullets: [{ id: uid(), text: "" }] },
+                        { id: uid(), name: "", linkLabel: "", url: "", bullets: [{ id: uid(), text: "" }] },
                       ],
                     }))
                   }
