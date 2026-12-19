@@ -37,12 +37,18 @@ function requiredAttendance(clause: string): boolean {
     .replace(/\b(?:in|at|to|from|attend)[- ](?:(?:the|our|an?|your|their) (?:[\w’'-]+ ){0,5})?office\b(?! (?:equipment|supplies|software|suite|365|tools))/gi, (place) => /^attend/i.test(place) ? "attend onsite" : "onsite")
     .replace(/\b(?:on[- ]?site|in[- ]person|office) (?:attendance|presence|visits?|days?)\b/gi, "attendance");
   if (/\b(?:no|not|optional|voluntary) (?:onsite |office )?attendance\b/i.test(action)) return false;
-  const optionalSchedule = /\b(?:optional|voluntary|not required|not mandatory|(?:may|can|welcome to|or) (?:work|be|come|go|attend|visit) (?:on[- ]?site|in[- ]person|attendance))\b/i.test(action);
+  // The frequency can occur on either side of the workplace. Resolve permission on
+  // the action without that modifier; a choice of two offices still requires travel.
+  const frequency = /\b(?:(?:at least |for |up to )?(?:\d+|one|two|three|four|five) days?(?: (?:a|per|each) week)?|weekly|twice a week)\b/gi;
+  const schedule = action.replace(frequency, "#");
+  const directive = schedule.replace(/# */g, "").trim();
+  const optionalSchedule = /\b(?:optional|voluntary|not required|not mandatory)\b/i.test(directive)
+    || /\b(?:may|can|welcome to) (?:work|be|come|go|attend|visit) (?:on[- ]?site|in[- ]person|attendance)\b/i.test(directive)
+    || /\b(?:remotely|from home) or (?:work |come |go )?on[- ]?site\b/i.test(directive);
   const applicant = /(?:^|\b(?:you|employees?|candidates?|applicants?|hires?|staff|team members?|incumbent|individual|person) (?:(?:is|are|will be) )?)(?:must|shall|will|need to|expected to|required to) (?:be |work |report |come |go |attend |be based )(?:on[- ]?site|in[- ]person|hybrid)\b(?! (?:support|users|customers|interviews?|training|events?|software|equipment))/i;
-  return applicant.test(action)
-    || /\b(?:mandatory|required) attendance\b|\b(?:attendance|on[- ]?site work|working on[- ]?site) (?:is |are |will be )?(?:mandatory|required|expected)\b/i.test(action)
-    || (!optionalSchedule && (/\b(?:attendance|on[- ]?site|in[- ]person) (?:at least |for )?(?:(?:\d+|one|two|three|four|five) days?|weekly|twice a week)\b/i.test(action)
-    || /\b(?:\d+|one|two|three|four|five) days? (?:(?:a|per|each) week )?(?:on[- ]?site|in[- ]person)\b/i.test(action)));
+  return applicant.test(directive)
+    || /\b(?:mandatory|required) attendance\b|\b(?:attendance|on[- ]?site work|working on[- ]?site) (?:is |are |will be )?(?:mandatory|required|expected)\b/i.test(directive)
+    || (!optionalSchedule && /\b(?:attendance|on[- ]?site|in[- ]person) #|# (?:on[- ]?site|in[- ]person)\b/i.test(schedule));
 }
 
 function clauses(text: string): string[] {
