@@ -50,7 +50,8 @@ describe("createPreparer", () => {
     const [pair] = await queryRows(t.db, sql`select * from shortlist where job_id = ${app!.jobId}`);
     expect(pair).toMatchObject({ status: "new", ...(pair?.lane != null ? { lane: "review", lane_reason: reason } : { reasons: [reason] }) });
 
-    await retryApplication(t.db, id);
+    if (migrated) await t.db.update(applications).set({ status: "failed", error: "Cancelled" }).where(eq(applications.id, id));
+    expect((await retryApplication(t.db, id)).ok).toBe(true);
     const manual = createPreparer(t.db, {
       checkLiveness: alwaysLive, answer: noAnswers,
       tailor: async (_, input) => {

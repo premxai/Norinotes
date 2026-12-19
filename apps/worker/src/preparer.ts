@@ -108,20 +108,21 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
         }
       }
 
+      const [marker] = await db.select({ step: runEvents.step, id: runEvents.id, message: runEvents.message }).from(runEvents)
+        .where(and(eq(runEvents.applicationId, applicationId), inArray(runEvents.step, [STRONG_FIT_STEP, "safety_veto"])))
+        .orderBy(desc(runEvents.id)).limit(1);
+      if (marker?.step === "safety_veto") {
+        // A queue retry between recording the veto and parking the runner is not a user resume.
+        const [resume] = await db.select({ id: runEvents.id }).from(runEvents)
+          .where(and(eq(runEvents.applicationId, applicationId), sql`${runEvents.id} > ${marker.id}`,
+            sql`(${runEvents.step}, ${runEvents.data}->>'from') in (('status:preparing', 'needs_user'), ('status:queued', 'failed'))`)).limit(1);
+        if (!resume) return { outcome: "needs_user", reason: marker.message };
+        // Keep parked jobs in batch summaries, but never inherit batch approval on resume.
+        if (app.batchId) await db.update(applications).set({ batchId: null }).where(eq(applications.id, applicationId));
+      }
+
       // Preparing again after the person answered questions: the tailored resume is already there.
       if (!app.resumeId) {
-        const [marker] = await db.select({ step: runEvents.step, id: runEvents.id, message: runEvents.message }).from(runEvents)
-          .where(and(eq(runEvents.applicationId, applicationId), inArray(runEvents.step, [STRONG_FIT_STEP, "safety_veto"])))
-          .orderBy(desc(runEvents.id)).limit(1);
-        if (marker?.step === "safety_veto") {
-          // A queue retry between recording the veto and parking the runner is not a user resume.
-          const [resume] = await db.select({ id: runEvents.id }).from(runEvents)
-            .where(and(eq(runEvents.applicationId, applicationId), eq(runEvents.step, "status:preparing"),
-              sql`${runEvents.id} > ${marker.id} and ${runEvents.data}->>'from' = 'needs_user'`)).limit(1);
-          if (!resume) return { outcome: "needs_user", reason: marker.message };
-          // Keep parked jobs in batch summaries, but never inherit batch approval on resume.
-          if (app.batchId) await db.update(applications).set({ batchId: null }).where(eq(applications.id, applicationId));
-        }
         const automatic = !app.approvedAt && marker?.step !== "safety_veto" && (marker?.step === STRONG_FIT_STEP || app.batchId != null);
         try {
           await tailor(db, {
