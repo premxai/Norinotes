@@ -721,8 +721,12 @@ export async function buildShortlist(db: Db, userId: string, opts: BuildShortlis
   // A job back above the lane floor leaves the maybe queue first, so the save below refreshes it where it stands.
   await promoteMaybeRows(db, userId, items.map((i) => i.jobId));
   const hidden = base.scored.filter((row) => row.lane === "hidden").slice(0, maxRows - all.length);
-  stats.saved = await saveShortlistRows(db, userId, [...all, ...hidden]);
-  stats.maybes = await saveMaybeRows(db, userId, base.maybes);
+  await db.transaction(async (tx) => {
+    await tx.delete(shortlist).where(and(eq(shortlist.userId, userId), inArray(shortlist.status, ["new", "maybe"]),
+      eq(shortlist.laneReason, "Awaiting a fresh match with verified facts")));
+    stats.saved = await saveShortlistRows(tx, userId, [...all, ...hidden]);
+    stats.maybes = await saveMaybeRows(tx, userId, base.maybes);
+  });
   const kept = [...all, ...hidden, ...base.maybes].map((i) => i.jobId);
   await removeStaleWidened(db, userId, all.map((i) => i.jobId));
   await removeStaleRows(db, profile, laneFilter, engine, kept, opts.now);
