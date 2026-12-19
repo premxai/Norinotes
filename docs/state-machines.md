@@ -30,10 +30,15 @@ Change a machine here first, then in code.
   and no code or captcha held the form), and none once the worker's 3 attempts are used up (the person's own answers and
   Retry start a fresh set).
 
-- **Workday accounts:** Only real runs with explicit profile consent, an owned `@in.norinote.xyz` address,
+- **Tenant accounts (Workday driver):** Only real runs with explicit profile consent, an owned `@in.norinote.xyz` address,
   the inbox waiter and a worker `VAULT_MASTER_KEY` (32 random bytes encoded as base64) use the vault.
   Reserve a unique encrypted credential as `pending` before Create Account; sign in on later runs.
-  A confirmed activation link or successful wizard entry marks it `verified`. Code/link waits (180 seconds)
+  Credentials remain unique per user and tenant host; a different ATS cannot reuse that row. Shared
+  Workday hosts also require the same tenant in the path. The account wall only opens inbox links
+  on the posting's exact HTTPS origin in the same context, without following redirects.
+  Only an explicit expiry form after sign-in with a verified credential can rotate the password;
+  update the vault after confirmation, never initiate unsolicited recovery.
+  A confirmed activation link or successful wizard entry marks it `verified`. Code/link waits (up to 180 seconds)
   stay in `applying`: account creation is not application submission. Failed verification, missing consent
   or unusable credentials leave the account step to the person. Dry runs and live Finish never use the vault.
   Workday, iCIMS, Oracle, careers-site and opt-in Stagehand can use isolated CDP sessions:
@@ -42,7 +47,14 @@ Change a machine here first, then in code.
   No provider recording, automatic CAPTCHA solving or retry on another network. Fonts and media are filtered.
   Images load only on manual Finish, since challenges can appear before detection or during sign-in.
   Each run requests release even on connection failure.
-  Workday stays out of scheduled batches.
+  Workday stays out of scheduled batches pending review of the 80–85% readiness target.
+  For a dry run, supply 15–20 distinct tenants to
+  `npx tsx scripts/eval/workday-live.mts --targets targets.json --limit 20` with the provider and key above.
+  Check the reported tier: without a key it runs locally. Each tenant uses one routed session for prepare
+  and fill. Bot checks (captcha/blocked) and wizard entry (an actual wizard step, not a sign-in wall)
+  are fractions of all attempted tenants. `proxyMB` and mean `proxyMBPerRun` estimate completed HTTP
+  request/response bytes in decimal MB, not billed proxy usage. Missing samples are null and excluded
+  from the mean. No account access or submission.
 - **One step left (`ready_to_finish`):** `applying → ready_to_finish` when the form is filled (every question answered) and
   a visible captcha or a sign-in page is all that is left (a bot-check page shown instead of the form, such as Cloudflare's
   "Performing security verification", counts as a captcha; a job system's own account step, such as Workday's Create

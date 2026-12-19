@@ -1,6 +1,11 @@
 import { createCipheriv, createDecipheriv, randomBytes, randomInt } from "node:crypto";
 import { and, atsAccounts, eq, inboxAddresses, profiles, type Db } from "@norinote/db";
 
+import type { AtsType } from "@norinote/shared";
+
+export type TenantAccount = NonNullable<Awaited<ReturnType<ReturnType<typeof tenantAccount>>>>;
+export type PortalAts = AtsType | "successfactors" | "dayforce";
+
 type Envelope = Pick<typeof atsAccounts.$inferSelect, "passwordCiphertext" | "iv" | "authTag" | "keyVersion">;
 
 function masterKey() {
@@ -63,9 +68,9 @@ export async function getTenantAccount(db: Db, userId: string, host: string) {
   return row;
 }
 
-export async function saveTenantAccount(db: Db, userId: string, tenantHost: string, email: string, password: string, companyName?: string) {
+export async function saveTenantAccount(db: Db, userId: string, tenantHost: string, email: string, password: string, atsType: PortalAts, companyName?: string) {
   const [saved] = await db.insert(atsAccounts).values({
-    userId, tenantHost, email, companyName, atsType: "workday",
+    userId, tenantHost, email, companyName, atsType,
     ...encryptSecret(password, binding(userId, tenantHost, email)),
   }).onConflictDoNothing().returning({ id: atsAccounts.id });
   return saved?.id;
@@ -76,13 +81,13 @@ export async function markAccountVerified(db: Db, userId: string, id: string) {
     .where(and(eq(atsAccounts.userId, userId), eq(atsAccounts.id, id)));
 }
 
-export function tenantAccount(db: Db, userId: string, companyName?: string) {
+export function tenantAccount(db: Db, userId: string, atsType: PortalAts, companyName?: string) {
   return async (host: string) => {
     const [profile] = await db.select({ preferences: profiles.preferences }).from(profiles).where(eq(profiles.userId, userId));
     const inbox = profile?.preferences.inbox as { useInboxEmail?: boolean } | undefined;
     if (profile?.preferences.allowAccountCreation !== true || inbox?.useInboxEmail === false) return null;
     const row = await getTenantAccount(db, userId, host);
-    if (row && (row.atsType !== "workday" || !["pending", "verified"].includes(row.status))) return null;
+    if (row && (row.atsType !== atsType || !["pending", "verified"].includes(row.status))) return null;
     const addresses = await db.select().from(inboxAddresses).where(eq(inboxAddresses.userId, userId));
     const email = addresses.find(({ address }) => /^[^@\s]+@in\.norinote\.xyz$/i.test(address) && (!row || address === row.email))?.address;
     if (!email) return null;
@@ -94,13 +99,23 @@ export function tenantAccount(db: Db, userId: string, companyName?: string) {
       terms: attestations?.terms === true,
       privacy: attestations?.privacy === true,
       async reserve() {
-        id ??= await saveTenantAccount(db, userId, host, email, password, companyName);
+        id ??= await saveTenantAccount(db, userId, host, email, password, atsType, companyName);
         return !!id;
       },
       async rejected() {
         if (row || !id) return;
         await db.delete(atsAccounts).where(and(eq(atsAccounts.userId, userId), eq(atsAccounts.id, id), eq(atsAccounts.status, "pending")));
       },
+      async rotate(newPassword: string) {
+        if (row?.status !== "verified") return false;
+        const [updated] = await db.update(atsAccounts).set({
+          ...encryptSecret(newPassword, binding(userId, host, email)), updatedAt: new Date(),
+        }).where(and(eq(atsAccounts.id, row.id), eq(atsAccounts.userId, userId),
+          eq(atsAccounts.status, "verified"), eq(atsAccounts.passwordCiphertext, row.passwordCiphertext)))
+          .returning({ id: atsAccounts.id });
+        return !!updated;
+      },
+      canReset: row?.status === "verified",
       async verified() {
         if (id) await markAccountVerified(db, userId, id);
       },
