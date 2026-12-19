@@ -445,17 +445,22 @@ describe("applications", () => {
 
   it("says whether an application is in a batch and whether Nori sends it on its own", async () => {
     const u = await api.signup("sends-own@example.com");
-    const [batch] = await api.db.insert(applyBatches).values({ userId: u.user.id, status: "running", total: 1 }).returning();
+    const [batch] = await api.db.insert(applyBatches).values({ userId: u.user.id, status: "running", explicitlySelected: true, total: 1 }).returning();
     const [stopped] = await api.db.insert(applyBatches).values({ userId: u.user.id, status: "stopped", total: 1 }).returning();
     const seed = async (company: string, extra: Partial<typeof applications.$inferInsert>) =>
       seedApplication(api.db, u.user.id, (await seedJob(api.db, { company })).job.id, { resumeId: null, ...extra });
     const inBatch = await seed("In Batch Co", { status: "prepared", batchId: batch!.id });
+    const [automatic] = await api.db.insert(applyBatches).values({ userId: u.user.id, status: "running", total: 1 }).returning();
+    const held = await seed("Calibration Co", { status: "prepared", batchId: automatic!.id });
     const waiting = await seed("Waiting Co", { status: "prepared" });
     const sendPressed = await seed("Send Pressed Co", { status: "preparing", approvedAt: new Date() });
     const stoppedBatch = await seed("Stopped Batch Co", { status: "prepared", batchId: stopped!.id });
 
     const list = (await api.call("GET", "/api/applications", { cookie: u.cookie })).json as { application: { id: string; batchId: string | null; sendsOnItsOwn: boolean } }[];
     const byId = Object.fromEntries(list.map((x) => [x.application.id, x.application]));
+    expect(byId[held.id]).toMatchObject({ sendsOnItsOwn: false });
+    const heldDetail = await api.call("GET", `/api/applications/${held.id}`, { cookie: u.cookie });
+    expect(heldDetail.json.application).toMatchObject({ sendsOnItsOwn: false });
     expect(byId[inBatch.id]).toMatchObject({ batchId: batch!.id, sendsOnItsOwn: true });
     expect(byId[waiting.id]).toMatchObject({ batchId: null, sendsOnItsOwn: false });
     expect(byId[sendPressed.id]).toMatchObject({ batchId: null, sendsOnItsOwn: true });

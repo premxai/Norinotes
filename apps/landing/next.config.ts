@@ -35,22 +35,21 @@ const nextConfig: NextConfig = {
     return demo ? [{ source: "/api/:path*", destination: "http://127.0.0.1:4102/api/:path*" }] : [];
   },
   transpilePackages: ["@norinote/nori-pet"],
-  // Sign-in and onboarding send people to /dashboard; the dashboard's first page is Overview (dashboard v2 plan). You's
+  // Sign-in and onboarding send people to /dashboard; the dashboard opens on Queue. You's
   // pages moved to Career graph and Settings. These are the old dashboard's addresses, which reach this site through
   // jobs.norinote.xyz (docs/deploy.md). The old /jobs?job=<id> needs none: the Jobs page opens that job.
   async redirects() {
     return [
       ...(demo ? [{ source: "/", destination: "/api/demo/start", permanent: false }] : []),
-      { source: "/dashboard", destination: "/overview", permanent: false },
-      // Today is retired: its page is Overview now. A Telegram link from before that (/today?job=…) still opens its job.
+      { source: "/dashboard", destination: "/queue", permanent: false },
+      // Today is retired: its page is Queue now. A Telegram link from before that (/today?job=…) still opens its job.
       { source: "/today", has: [{ type: "query", key: "job" }], destination: "/jobs", permanent: false },
-      { source: "/today", destination: "/overview", permanent: false },
+      { source: "/today", destination: "/queue", permanent: false },
       { source: "/login", destination: "/signin", permanent: false },
       { source: "/you", destination: "/graph", permanent: false },
       { source: "/you/search", destination: "/settings/search", permanent: false },
       { source: "/you/nori", destination: "/settings/profile", permanent: false },
       { source: "/you/account", destination: "/settings", permanent: false },
-      { source: "/profile", destination: "/settings/profile", permanent: false },
       { source: "/resume/:id", destination: "/applications", permanent: false },
     ];
   },

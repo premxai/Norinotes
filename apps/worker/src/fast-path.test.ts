@@ -57,6 +57,9 @@ async function strongFit(userId: string, fit = 0.9, group: keyof typeof DECISION
   // No career points: match.new-jobs leaves this row as it is, and only the strong-fit step acts on it.
   await t.db.insert(shortlist).values({ userId, jobId: j!.id, fit, status: "new" });
   await placeInGroup(t.db, userId, j!.id, group);
+  // Like match.new-jobs, persist the lane the notifier reads without reassessing the job.
+  const lane = group === "hard_no" ? "hidden" : group === "strong" ? "auto" : "review";
+  await t.db.update(shortlist).set({ lane }).where(eq(shortlist.jobId, j!.id));
   return j!.id;
 }
 

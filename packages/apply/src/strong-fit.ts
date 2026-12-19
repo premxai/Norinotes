@@ -128,7 +128,7 @@ export async function autopilotStrongFit(db: Db, applicationId: string, opts: { 
   const reasons = d?.reasons ?? ["Not on your list any more"];
   await logEvent(db, app.id, APPLY_DECISION_STEP, `Apply decision: ${action}${d?.group ? ` (${d.group.replace(/_/g, " ")})` : ""}`, { data: { group: d?.group ?? null, action, reasons } });
   if (action === "skip") return { started: false, reason: "not_a_fit", detail: reasons[0], group: null };
-  if (action === "ask") return { started: false, reason: "ask", group: d?.group ?? null };
+  if (action === "ask") return { started: false, reason: "ask", detail: reasons[0], group: d?.group ?? null };
   if (action === "later") return { started: false, reason: room === 0 ? "daily_limit" : decided.weekLeft === 0 ? "weekly_pace" : "later", group: d!.group };
 
   const res = await approveAndSubmit(db, app.id, { now: opts.now, limit: settings.dailyLimit });

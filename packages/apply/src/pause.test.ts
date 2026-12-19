@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applications, applyBatches, companies, eq, jobs, profiles, shortlist, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
-import { placeInGroup } from "@norinote/match/testing";
+import { placeInGroup, unlockAutopilot } from "@norinote/match/testing";
 import { batchView, drainBatches, getNoriSettings, saveNoriSettings, startBatch } from "./batch.js";
 import { isNoriPaused, readNoriPaused, setNoriPaused } from "./pause.js";
 import { DEFAULT_SCHEDULE, getSchedule, runSchedules, saveSchedule } from "./schedule.js";
@@ -88,6 +88,7 @@ describe("what the pause stops", () => {
 
   it("sends nothing from a running batch while paused, and carries on after", async () => {
     const u = await user();
+    await unlockAutopilot(t.db, u);
     const res = await startBatch(t.db, u, [await job(await company("Batch One")), await job(await company("Batch Two"))]);
     const ids = res.added.map((a) => a.applicationId);
     for (const id of ids) await preparedAt(id);

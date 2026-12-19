@@ -699,6 +699,7 @@ export function Applications() {
             Live run logs, tailored 1-page resumes, browser handoffs, and outcome tracking.
           </p>
         </div>
+        <Link href="/tracker" className="text-sm font-medium text-info">Analytics →</Link>
       </div>
       {body}
     </main>
