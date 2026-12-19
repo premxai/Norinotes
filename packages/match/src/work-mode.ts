@@ -32,7 +32,7 @@ function assignment(clause: string) {
 // "Interviews take place onsite weekly" has its own subject, not the applicant.
 function hasWorkSchedule(schedule: string): boolean {
   const location = /\b(?:attendance|on[- ]?site|in[- ]person) #|# (?:on[- ]?site|in[- ]person)\b/gi;
-  const workContext = /\b(?:schedule|arrangement|work|working|come|go|report|with|requires?|required|expected|must|(?:you|employees|staff) (?:are|will be)|remote|remotely)\s*\/?$/i;
+  const workContext = /\b(?:schedule|arrangement|work|working|come|go|report|with|requires?|required|expected|must|you must be|(?:you|employees|staff) (?:are|will be)|remote|remotely)\s*\/?$/i;
   const continuation = /^(?:#|\/\s*(?:#|remote (?:the|for|on|remaining|rest))|(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b|(?:in|at|from|on|every|each|for|per|to|or|with|is|are|work)\b)/i;
   for (const match of schedule.matchAll(location)) {
     const before = schedule.slice(0, match.index).trim();
@@ -48,6 +48,8 @@ function requiredAttendance(clause: string): boolean {
   if (assignment(clause) === "office") return true;
   // Bind obligation and frequency to the attendance action, not to the entire sentence.
   const action = clause
+    .replace(/\b(?:requires?|expects?) (?:all |its |our |the )?(?:you|employees?|candidates?|applicants?|hires?|staff|team members?|incumbent|individual|person) to\b/gi, "you must")
+    .replace(/\b(?:you|employees?|candidates?|applicants?|hires?|staff|team members?|incumbent|individual|person) (?:(?:are|is|will be) (?:expected|required) to|must|will|shall|need to) be\b/gi, "you must be")
     .replace(/\b(?:not|never) (?:be |have to |going to be )?(?:required to|expected to|need to|have to)\b/gi, "optional")
     .replace(/\b(?:in|at|to|from|attend)[- ](?:(?:the|our|an?|your|their) (?:[\w’'-]+ ){0,5})?office\b(?! (?:equipment|supplies|software|suite|365|tools))/gi, (place) => /^attend/i.test(place) ? "attend onsite" : "onsite")
     .replace(/\b(?:on[- ]?site|in[- ]person|office) (?:attendance|presence|visits?|days?)\b/gi, "attendance");
@@ -57,6 +59,7 @@ function requiredAttendance(clause: string): boolean {
   const frequency = /\b(?:(?:at least |for |up to )?(?:\d+|one|two|three|four|five) days?(?: (?:a|per|each) week)?|weekly|twice a week)\b/gi;
   // An adjective modifying another activity ("weekly onsite interviews") is not a work location.
   const schedule = action.replace(frequency, "#")
+    .replace(/[^\w\s#]+(?=\s*#)/g, " ")
     .replace(/[()\[\]–—+]/g, " ")
     .replace(/\s+/g, " ").trim();
   const directive = schedule.replace(/# */g, "").trim();
