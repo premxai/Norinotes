@@ -14,6 +14,10 @@ type Case = {
 };
 const sensing = "Remote Sensing Engineer";
 const cases: Case[] = [
+  { text: "Three days onsite / two days remote.", accepts: "neither" },
+  { text: "Schedule (3 days onsite + 2 days remote).", accepts: "neither" },
+  { text: "Two days remote — three days onsite.", accepts: "neither" },
+  { text: "Weekly onsite interviews / group sessions.", accepts: "only" },
   { text: "We hold weekly onsite interviews.", accepts: "only" },
   { text: "We hold weekly in-person events.", accepts: "only" },
   { text: "You will support weekly onsite training.", accepts: "only" },
