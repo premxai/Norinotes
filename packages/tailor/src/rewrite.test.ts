@@ -37,7 +37,7 @@ const GOOD: Record<string, string> = {
 const SUMMARY = "Backend Engineer with 8 years of experience building REST APIs in TypeScript and PostgreSQL services for billing systems. Built REST APIs serving 2M requests per day and cut billing query time by 40%.";
 type Req = { mode?: string; bullets: { id: string; sourceId: string; failures?: string[]; instructions?: string[] }[]; requirements?: { id: string; candidates: string[] }[] };
 const body = (req: ChatRequest) => JSON.parse(req.messages.at(-1)!.content) as Req;
-const reply = (bs: Req["bullets"], text: (id: string) => string, summary = "") => ({ summary, bullets: bs.map((b) => ({ id: b.id, sourceId: b.sourceId, text: text(b.id) })) });
+const reply = (bs: Req["bullets"], text: (id: string) => string, summary = "") => ({ safetyVeto: false, safetyVetoReason: null, summary, bullets: bs.map((b) => ({ id: b.id, sourceId: b.sourceId, text: text(b.id) })) });
 
 function script(handlers: Partial<Record<"rewrite" | "retry" | "critique" | "revise", (r: Req) => unknown>>) {
   const provider = createFakeProvider({

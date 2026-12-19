@@ -1,5 +1,5 @@
-import { applications, companies, eq, jobs, type Db } from "@norinote/db";
-import { applyYourselfReason, logEvent, prepareForm, saveAnswers, questionId, type BrowserPool, type PrepareFormDeps, type PrepareResult, type Preparer } from "@norinote/apply";
+import { and, applications, companies, desc, eq, inArray, jobs, runEvents, shortlist, sql, type Db } from "@norinote/db";
+import { STRONG_FIT_STEP, applyYourselfReason, logEvent, prepareForm, saveAnswers, questionId, type BrowserPool, type PrepareFormDeps, type PrepareResult, type Preparer } from "@norinote/apply";
 import { answerQuestions } from "@norinote/answers";
 import { tailorResume, type RenderScorer } from "@norinote/tailor";
 import { checkJobLiveness, type LivenessResult } from "./liveness.js";
@@ -47,6 +47,25 @@ async function loopTailorArgs(renderLoop: RenderLoopDeps | undefined, userId: st
   };
 }
 
+class SafetyVeto extends Error {}
+
+async function parkForReview(db: Db, applicationId: string, userId: string, jobId: string, reason: string) {
+  await db.transaction(async (tx) => {
+    const pair = and(eq(shortlist.userId, userId), eq(shortlist.jobId, jobId));
+    // The lane migration ships separately. Until then, keep the reason on the existing shortlist.
+    const [row] = await tx.select({ lane: sql<string | null>`to_jsonb(${shortlist})->>'lane'` }).from(shortlist).where(pair).limit(1);
+    if (row?.lane != null) {
+      await tx.execute(sql`update ${shortlist} set lane = 'review', lane_reason = ${reason}, status = 'new' where ${pair} and status <> 'dismissed'`);
+    } else {
+      await tx.update(shortlist).set({ status: "new", reasons: sql`array_prepend(${reason}::text, ${shortlist.reasons})` })
+        .where(and(pair, sql`${shortlist.status} <> 'dismissed'`));
+    }
+    // A manual retry after Review must not reactivate the batch's prior approval.
+    await tx.update(applications).set({ batchId: null }).where(eq(applications.id, applicationId));
+    await logEvent(tx, applicationId, "safety_veto", reason, { level: "warn", data: { safetyVeto: true, safetyVetoReason: reason } });
+  });
+}
+
 /**
  * The real Preparer: tailors the resume for the job (tailor package: one-page PDF, `applications.resume_id`), then answers
  * the standard questions (answers package) and stores the answers on the application. A form Nori will not fill at all
@@ -60,7 +79,10 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
   const answer = deps.answer ?? answerQuestions;
   return {
     async prepare(applicationId): Promise<PrepareResult> {
-      const [app] = await db.select({ userId: applications.userId, jobId: applications.jobId, resumeId: applications.resumeId }).from(applications).where(eq(applications.id, applicationId)).limit(1);
+      const [app] = await db.select({
+        userId: applications.userId, jobId: applications.jobId, resumeId: applications.resumeId,
+        approvedAt: applications.approvedAt, batchId: applications.batchId,
+      }).from(applications).where(eq(applications.id, applicationId)).limit(1);
       if (!app) return { outcome: "failed", error: "application not found" };
 
       // A job whose form Nori never fills is parked first: tailoring it would spend the model budget on an application
@@ -90,13 +112,22 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
 
       // Preparing again after the person answered questions: the tailored resume is already there.
       if (!app.resumeId) {
+        const [marker] = await db.select({ step: runEvents.step }).from(runEvents)
+          .where(and(eq(runEvents.applicationId, applicationId), inArray(runEvents.step, [STRONG_FIT_STEP, "safety_veto"])))
+          .orderBy(desc(runEvents.id)).limit(1);
+        const automatic = !app.approvedAt && (marker?.step === STRONG_FIT_STEP || app.batchId != null);
         try {
           await tailor(db, {
             userId: app.userId, jobId: app.jobId, applicationId,
+            onSafetyVeto: automatic ? (reason) => { throw new SafetyVeto(reason); } : undefined,
             ...(deps.artifactsDir ? { artifactsDir: deps.artifactsDir } : {}),
             ...await loopTailorArgs(deps.renderLoop, app.userId, app.jobId),
           });
         } catch (err) {
+          if (err instanceof SafetyVeto) {
+            await parkForReview(db, applicationId, app.userId, app.jobId, err.message);
+            return { outcome: "needs_user", reason: err.message };
+          }
           const message = err instanceof Error ? err.message : String(err);
           if (/no career points/i.test(message)) return { outcome: "needs_user", reason: "Upload your resume first: there is nothing to build an application from yet." };
           throw err;

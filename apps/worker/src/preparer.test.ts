@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { applications, companies, eq, jobs, runEvents, users } from "@norinote/db";
+import { applications, companies, eq, jobs, queryRows, runEvents, shortlist, sql, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
-import type { PrepareFormResult } from "@norinote/apply";
+import { autopilotStrongFit, createPrepareHandler, retryApplication, STRONG_FIT_STEP, type PrepareFormResult } from "@norinote/apply";
 import { createPreparer, tailorForApplication } from "./preparer.js";
+import { needsUserEvents } from "@norinote/telegram";
 import { checkJobLiveness } from "./liveness.js";
 
 let t: TestDb;
@@ -23,6 +24,41 @@ const noAnswers = (async () => ({ answers: {}, pending: [], sources: {}, skipped
 const alwaysLive = async () => ({ live: true as const });
 
 describe("createPreparer", () => {
+  it.each([false, true])("parks a safety veto before answers and submission (lane migration: %s)", async (migrated) => {
+    if (migrated) await t.db.execute(sql`alter table shortlist add column if not exists lane text default 'auto', add column if not exists lane_reason text`);
+    const id = await seedApp();
+    const [app] = await t.db.select().from(applications).where(eq(applications.id, id));
+    await t.db.insert(shortlist).values({ userId: app!.userId, jobId: app!.jobId, status: "applied", fit: 0.95 });
+    await t.db.insert(runEvents).values({ applicationId: id, step: STRONG_FIT_STEP, message: "Strong fit" });
+    const reason = "Requires an active license";
+    const preparer = createPreparer(t.db, {
+      checkLiveness: alwaysLive,
+      tailor: async (_, input) => input.onSafetyVeto!(reason),
+      answer: async () => { throw new Error("must not answer"); },
+    });
+    await createPrepareHandler(t.db, { preparer, pool: {} as never })({ applicationId: id });
+    const [after] = await t.db.select().from(applications).where(eq(applications.id, id));
+    expect(after).toMatchObject({ status: "needs_user", error: reason, approvedAt: null, resumeId: null });
+    const [alert] = await needsUserEvents(t.db, app!.userId, new Date(0), "https://app.test");
+    expect(alert!.payload.text).toContain(reason);
+    expect(alert!.payload.keyboard!.inline_keyboard[0]![0]).toEqual({ text: "Review", url: `https://app.test/applications/${id}` });
+    const [pair] = await queryRows(t.db, sql`select * from shortlist where job_id = ${app!.jobId}`);
+    expect(pair).toMatchObject({ status: "new", ...(pair?.lane != null ? { lane: "review", lane_reason: reason } : { reasons: [reason] }) });
+
+    await retryApplication(t.db, id);
+    const manual = createPreparer(t.db, {
+      checkLiveness: alwaysLive, answer: noAnswers,
+      tailor: async (_, input) => {
+        expect(input.onSafetyVeto).toBeUndefined();
+        return {} as never;
+      },
+      form: async () => ({ outcome: "prepared", pending: [], timings: {} }),
+    });
+    expect(await manual.prepare(id)).toEqual({ outcome: "prepared" });
+    await t.db.update(applications).set({ status: "prepared" }).where(eq(applications.id, id));
+    expect(await autopilotStrongFit(t.db, id, { now: new Date() })).toEqual({ started: false, reason: "ask" });
+  });
+
   it("tailors, then reads the form; questions only the person can answer park it with the pending questions", async () => {
     const id = await seedApp();
     const calls: string[] = [];

@@ -30,6 +30,8 @@ export type TailorInput = {
   jobId: string;
   /** The application this resume is for. Default: the user's application for the job (created queued if missing). */
   applicationId?: string;
+  /** Autopilot only: interrupt tailoring before revisions, rendering or persistence. */
+  onSafetyVeto?: (reason: string) => never;
   /** Where PDFs are written (`<dir>/resumes/<userId>/<resumeId>.pdf`). Default: $ARTIFACTS_DIR or ./data/artifacts. */
   artifactsDir?: string;
   /** Object storage the PDF is also copied to. Default: from S3_* (none when unset). */
@@ -313,7 +315,11 @@ export async function tailorResume(db: Db, input: TailorInput): Promise<TailorRe
   // 3. Model steps and the gate. A zero model budget skips them entirely: the deterministic resume stands as written.
   const opt: OptimiseResult = input.maxModelCalls === 0
     ? { changes: [], rejected: [], bullets: [], rounds: [], stopReason: "deterministic-only", summary: { text: null, failures: [] }, calls: [], model: null, error: null, aiUnavailable: false }
-    : await optimise({ selection, points, job: { title: jobRow.title, company: jobRow.company }, vocab, corpus, userId, db, now }, content);
+    : await optimise({
+      selection, points, vocab, corpus, userId, db, now,
+      job: { title: jobRow.title, company: jobRow.company, clearanceRequired: spec?.clearanceRequired, yearsMin: spec?.yearsMin },
+      onSafetyVeto: input.onSafetyVeto,
+    }, content);
   changes.push(...opt.changes);
 
   // Summary: the model's if it passed the gate, else facts only.
