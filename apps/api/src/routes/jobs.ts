@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { MAX_JOB_AGE_HOURS, and, companies, desc, eq, isNull, jobBookmarks, jobSpecs, jobs, savedJobs, shortlist, sql } from "@norinote/db";
-import { BlockedSourceError, JobNotFoundError, UnsafeUrlError, UnsupportedJobUrlError, addJobByUrl, listClosedRolesSince } from "@norinote/ingest";
+import { addFirecrawlJob, CreditLimitError, RobotsDisallowedError, BlockedSourceError, JobNotFoundError, UnsafeUrlError, UnsupportedJobUrlError, addJobByUrl, listClosedRolesSince } from "@norinote/ingest";
 import { loadCurrentSpec, summarizeSalaryBenchmarks } from "@norinote/match";
 import { JOBS } from "@norinote/queue";
 import { JobSpec } from "@norinote/shared";
@@ -130,8 +130,13 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
     const { url } = await parseBody(c, AddUrl);
     let added;
     try {
-      added = await addJob(db, url, { now: ctx.now() });
+      added = await addJob(db, url, { now: ctx.now() }).catch((err: unknown) => {
+        if (!(err instanceof UnsupportedJobUrlError) || !process.env.FIRECRAWL_API_KEY?.trim()) throw err;
+        return addFirecrawlJob(db, user.id, url, { now: ctx.now() });
+      });
     } catch (err) {
+      if (err instanceof CreditLimitError) throw new HttpError(429, err.message);
+      if (err instanceof RobotsDisallowedError) throw new HttpError(422, "That site disallows reading this posting.");
       if (err instanceof JobNotFoundError) throw new HttpError(404, err.message);
       if (err instanceof UnsupportedJobUrlError || err instanceof BlockedSourceError) throw new HttpError(422, err.message);
       if (err instanceof UnsafeUrlError) throw new HttpError(422, "That link cannot be used. Paste the public link of a job posting.");

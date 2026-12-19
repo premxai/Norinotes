@@ -200,3 +200,9 @@ Scored as how often (1–10) × how bad (1–10). Below 5: written down, code le
 | 3 | A failed onboarding load shows the error with no retry button. | `apps/landing` onboarding steps |
 | 2 | A batch whose last item is an approved dry-run application can show `done` slightly early. | `apps/worker/src/consumers.ts` prepare consumer |
 | — | Gmail connect passes no callback URL to Composio, so the person lands on Composio's page after approving. The dashboard now refreshes its Gmail status when they come back. Check whether Composio's link call accepts a callback. | `packages/inbox/src/gmail.ts` |
+
+### Firecrawl supplements
+
+A successful atomic reservation in `firecrawl_usage` (user, UTC date) precedes each paid job import, Hirebase search or Alexandria profile call. There is no retry refund. Exhaustion skips discovery without failing local matching; graph imports retain their existing failed/review states.
+
+Hirebase core ATS hits and recognized apply links enter `board_candidates` as `new` without resetting existing candidates. Normal verification owns promotion to direct polling. Other fresh Hirebase postings enter the catalog before the usual understanding backlog. Extracted postings use disabled, unscheduled careers-site company rows; pasted jobs also follow the existing saved-job path.

@@ -437,3 +437,10 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   (at least 5 of them, 80% or more); the counts are only there when the key is set.
 
 Paid graph imports (Firecrawl, Exa, EnrichLayer) require a confirmed email. Each provider has a shared UTC daily limit of 25 starts (including failed requests and retries), configurable via `GRAPH_PROVIDER_DAILY_LIMIT`; zero disables them. Each Firecrawl start covers at most eight pages.
+
+### Optional job coverage and LinkedIn enrichment
+
+- POST `/api/jobs/url` still tries the direct connector first. With `FIRECRAWL_API_KEY` on the API, unsupported public employer pages can be saved via structured Scrape. The same job response, save and understanding queue apply. Pay is retained in the description for salary extraction. Unsafe or robots-disallowed links and missing postings from extraction return 422; exhausted credit returns 429. Direct failures and closed jobs do not trigger paid retries.
+- With that key and `ALEXANDRIA_THIN_LANE_ENABLED=true` on the worker, matching checks each enabled titled lane against fresh local jobs before requesting Hirebase. Only lanes below 20 qualify; no temporary or widened lanes. The provider receives role titles and a US/7-day filter, not a profile. No change to direct ATS polling or submission permissions.
+- Consented, verified `linkedin_api` imports prefer `ENRICHLAYER_API_KEY`; when absent the worker can use Alexandria EnrichLayer with the Firecrawl key. The graph provider start limit still applies. Alexandria requires an enabled Firecrawl team.
+- Set `ALEXANDRIA_DAILY_CREDIT_CAP` consistently on API and worker (default 50 per user per UTC day, zero or invalid disables). The three new paths reserve their maximum before dispatch: 5 for JSON scrape, 10 for a profile and 2 per requested Hirebase job (up to 10 jobs). Failures and short responses retain reservations. Existing portfolio and liveness budgets are separate.

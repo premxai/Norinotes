@@ -220,3 +220,17 @@ it("shares daily crawl reservations across accounts and excludes unconfirmed use
   await Promise.all([run(a.id), run(b.id)]);
   expect(read).toHaveBeenCalledTimes(1);
 });
+
+it("uses Alexandria EnrichLayer with only the Firecrawl key", async () => {
+  vi.stubEnv("ENRICHLAYER_API_KEY", "");
+  vi.stubEnv("FIRECRAWL_API_KEY", "fixture");
+  const src = await source("linkedin_api", "https://www.linkedin.com/in/example");
+  const read: typeof fetch = async (url, init) => {
+    expect(url).toBe("https://api.firecrawl.dev/v2/scrape");
+    expect(JSON.parse(String(init?.body))).toEqual({ alexandria: {
+      provider: "enrichlayer", capability: "people/profile", options: { profile_url: src.value },
+    } });
+    return Response.json({ success: true, data: { alexandria: [{ data: { experiences: [{ title: "Engineer", company: "Example" }] } }] } });
+  };
+  expect(await readGraphSource(t.db, src.id, { fetch: read })).toMatchObject({ factsAdded: 1 });
+});

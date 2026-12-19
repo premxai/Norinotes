@@ -609,6 +609,12 @@ export const channelMessages = pgTable("channel_messages", {
   index("channel_messages_chat_message_idx").on(t.chatId, t.telegramMessageId),
 ]);
 
+export const firecrawlUsage = pgTable("firecrawl_usage", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  day: date("day", { mode: "string" }).notNull(),
+  credits: integer("credits").notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.day] })]);
+
 export const llmUsage = pgTable("llm_usage", {
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   /** UTC day, YYYY-MM-DD. */
@@ -688,7 +694,7 @@ export const schema = {
   atsAccounts,
   companies, jobs, jobSpecs, jobEmbeddings, users, sessions, authTokens, profiles, lanes, careerPoints, careerEdges,
   careerPointEmbeddings, shortlist, applications, resumes, answerBank, formRecipes, runEvents, inboxAddresses, inboxMessages,
-  channels, channelMessages, llmUsage, systemLlmUsage, outcomes, outcomeEvents, applyLocks,
+  channels, channelMessages, firecrawlUsage, llmUsage, systemLlmUsage, outcomes, outcomeEvents, applyLocks,
 };
 
 /** Sources explicitly named by the person, including provider-specific opt-ins. */

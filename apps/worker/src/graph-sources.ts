@@ -108,7 +108,10 @@ export async function readGraphSource(db: Db, sourceId: string, deps: SourceRead
   await db.update(graphSources).set({ status: "reading", error: null }).where(eq(graphSources.id, src.id));
   try {
     const read = deps.fetch ?? fetch;
-    const providers: Record<string, string> = { linkedin_api: "ENRICHLAYER_API_KEY", portfolio_firecrawl: "FIRECRAWL_API_KEY", web_exa: "EXA_API_KEY" };
+    const providers: Record<string, string> = {
+      linkedin_api: process.env.ENRICHLAYER_API_KEY?.trim() ? "ENRICHLAYER_API_KEY" : "FIRECRAWL_API_KEY",
+      portfolio_firecrawl: "FIRECRAWL_API_KEY", web_exa: "EXA_API_KEY",
+    };
     const key = providers[src.kind];
     if (key) {
       const [owner] = await db.select({ verified: users.emailVerifiedAt }).from(users).where(eq(users.id, src.userId));
@@ -136,7 +139,7 @@ export async function readGraphSource(db: Db, sourceId: string, deps: SourceRead
         }
         break;
       }
-      case "linkedin_api": facts = await linkedInApi(read, src.value); break;
+      case "linkedin_api": facts = await linkedInApi(db, src.userId, read, src.value, now()); break;
       case "web_exa": facts = await exa(read, src.value); break;
       case "orcid": facts = await publications(read, src.value); break;
       case "portfolio_firecrawl": facts = await portfolio(db, src.userId, read, src.value); break;

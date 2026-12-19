@@ -1,9 +1,9 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { MAX_JOB_AGE_HOURS, companies, eq, inArray, jobs, lanes, profiles, users, careerPoints, shortlist, sql, queryRows, type Db } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import type { BrowserPool } from "@norinote/apply";
 import { MemoryQueue, JOBS } from "@norinote/queue";
-import { BOOST_HOURS, boostCompanies, companiesFittingLanes } from "./boost.js";
+import { BOOST_HOURS, boostCompanies, companiesFittingLanes, supplementThinLanes } from "./boost.js";
 import { loadConfig } from "./config.js";
 import { silentLogger } from "./log.js";
 import { startWorker, type Worker } from "./worker.js";
@@ -138,4 +138,27 @@ describe("match.user boosts the companies a user is waiting on", () => {
     expect(rows.find((r) => r.id === waiting)!.nextPollAt?.toISOString()).toBe(NOW.toISOString());
     expect(rows.find((r) => r.id === unrelated)!.boostUntil).toBeNull();
   });
+});
+
+it("supplements only opted-in enabled lanes with fewer than 20 fresh matches", async () => {
+  const userId = await user(t.db);
+  const id = await company(t.db, "Lane threshold");
+  const titles = ["Violin Teacher"];
+  await t.db.insert(lanes).values([{ userId, name: "Music", titles }, { userId, name: "Off", titles: ["Flutist"], enabled: false }]);
+  for (let i = 0; i < 19; i++) await job(t.db, id, titles[0]!);
+  await job(t.db, id, titles[0]!, { postedAt: daysAgo(10) });
+  const read = vi.fn(async () => {});
+  const run = () => supplementThinLanes(t.db, userId, NOW, read);
+  try {
+    vi.stubEnv("FIRECRAWL_API_KEY", "fixture");
+    vi.stubEnv("ALEXANDRIA_THIN_LANE_ENABLED", "false");
+    await run();
+    expect(read).not.toHaveBeenCalled();
+    vi.stubEnv("ALEXANDRIA_THIN_LANE_ENABLED", "true");
+    await run();
+    expect(read).toHaveBeenCalledWith(t.db, userId, titles, { now: NOW });
+    await job(t.db, id, titles[0]!);
+    await run();
+    expect(read).toHaveBeenCalledTimes(1);
+  } finally { vi.unstubAllEnvs(); }
 });

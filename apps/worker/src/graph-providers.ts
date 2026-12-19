@@ -1,7 +1,7 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { draftsFromText, extractMetrics, findSkills, normalizeDate, normalizeSkills, type DraftPoint, type ImportedFact } from "@norinote/graph";
 import type { Db } from "@norinote/db";
-import { USER_AGENT } from "@norinote/ingest";
+import { enrichLinkedIn, USER_AGENT } from "@norinote/ingest";
 
 function required(key: string) {
   const value = process.env[key]?.trim();
@@ -81,13 +81,15 @@ export async function githubGraph(read: typeof fetch, login: string, token: stri
   return facts;
 }
 
-export async function linkedInApi(read: typeof fetch, url: string): Promise<ImportedFact[]> {
+export async function linkedInApi(db: Db, userId: string, read: typeof fetch, url: string, now: Date): Promise<ImportedFact[]> {
   type DateParts = { year: number; month?: number };
   type Experience = { title: string; company: string; description?: string; starts_at?: DateParts; ends_at?: DateParts };
   const date = (d?: DateParts) => d?.year ? normalizeDate([d.year, d.month].filter(Boolean).join("-")) : null;
-  const data = await request<{ experiences: Experience[] }>(read,
-    "https://enrichlayer.com/api/v2/profile?profile_url=" + encodeURIComponent(url),
-    { authorization: "Bearer " + required("ENRICHLAYER_API_KEY") });
+  type Profile = { experiences: Experience[] };
+  const data = process.env.ENRICHLAYER_API_KEY?.trim()
+    ? await request<Profile>(read, "https://enrichlayer.com/api/v2/profile?profile_url=" + encodeURIComponent(url),
+      { authorization: "Bearer " + required("ENRICHLAYER_API_KEY") })
+    : await enrichLinkedIn(db, userId, url, { fetch: read, now }) as Profile;
   return data.experiences.filter((e) => e.title).slice(0, 40).map((e) => ({
     ref: url, draft: { ...project(e.title, e.description || e.title), kind: "role", org: e.company || null,
       startDate: date(e.starts_at), endDate: date(e.ends_at) },
