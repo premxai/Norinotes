@@ -14,6 +14,9 @@ type Case = {
 };
 const sensing = "Remote Sensing Engineer";
 const cases: Case[] = [
+  { text: "This hybrid role requires onsite collaboration three days a week.", accepts: "neither" },
+  { text: "This fully remote position involves collaboration with onsite teams.", feed: false, accepts: "neither" },
+  { text: "This hybrid cloud position involves collaboration with onsite teams.", accepts: "only" },
   { text: "This job is hybrid in Boston.", accepts: "neither" },
   { text: "You must attend our London office.", accepts: "neither" },
   { text: "You must work onsite.", accepts: "neither" },

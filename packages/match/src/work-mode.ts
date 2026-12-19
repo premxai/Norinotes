@@ -21,7 +21,8 @@ export function needsWorkplaceText(preference: Preference, job: JobLike): boolea
 function assignment(clause: string) {
   const label = clause.match(/^(?:workplace|work (?:mode|arrangement|location)|location|schedule) (.+)$/i);
   const statement = clause.match(/\b(?:this|(?:the |this )?(?:position|role|job)) (?:is|will be) (?:an? )?(.+)$/i);
-  const value = label?.[1] ?? statement?.[1];
+  const direct = clause.match(/\b(?:this|the) ((?:(?:fully|100%) )?(?:hybrid|on[- ]?site|in[- ]office|remote) (?:role|position|job))\b/i);
+  const value = label?.[1] ?? statement?.[1] ?? direct?.[1];
   if (!value) return;
   const mode = value.match(/^(?:based |fully |100% )?(remote|hybrid|on[- ]?site|in[- ]office)(?=$| (?:in|at|from|within|role|position|job|work|schedule|model|arrangement)\b)/i)?.[1];
   if (mode) return mode.toLowerCase() === "remote" ? "remote" : "office";
