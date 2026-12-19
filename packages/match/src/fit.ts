@@ -190,6 +190,8 @@ function namedInTexts(name: string, texts: readonly string[]): boolean {
   return texts.some((t) => (lower.length >= 4 && t.includes(lower)) || (acronymRe != null && acronymRe.test(t)));
 }
 
+const TENURE = /\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*\+?\s*(?:years?|yrs?)\b/i;
+
 /** Requirements of a spec: must-haves, nice-to-haves, and listed skills that no requirement text already names. */
 export function buildRequirements(
   spec: StoredJobSpec,
@@ -214,7 +216,7 @@ export function buildRequirements(
     }
     // A certificate or degree the hire may obtain later ("ACLS within 6 months of hire") is not a must-have today.
     const postHire = POST_HIRE.test(text);
-    const parsed = postHire ? null : /(\d{1,2})\s*\+?\s*(?:years?|yrs?)\b/i.exec(text);
+    const parsed = postHire ? null : TENURE.exec(text);
     const years = parsed ? Number(parsed[1]) : (found.length === 1 && !postHire ? (specYears.get(found[0]!) ?? null) : null);
     for (const f of found) named.add(f);
     const weight = clamp(weights[text] ?? fallbackWeight);
@@ -373,7 +375,7 @@ function phraseMatch(req: Requirement, p: EvidencePoint, vector: number[] | unde
       && /\b(?:release|deploy|ship)\w*/i.test(corpus) && /\b(?:error budgets?|uptime|slo|availability)\b/i.test(corpus)) {
     return { point: p, relevance: 0.8, via: "behaviour", viaSkill: null };
   }
-  if (req.years && p.kind === "role" && p.startDate && /\d+\+?\s*years?\b/i.test(req.text)) {
+  if (req.years && p.kind === "role" && p.startDate && TENURE.test(req.text)) {
     const role = roleFamilyOf(p.title);
     const domain = /\b(backend|frontend|infrastructure|platform|mobile|security) engineering\s*$/i.exec(req.text)?.[1];
     const operations = /\boperating production (systems|services)\s*$/i.test(req.text)
@@ -616,7 +618,7 @@ function combineFit(args: ScoreFitArgs, scores: { req: Requirement; s: Requireme
     let cov = coverageOf(s.score);
     let note = noteFor(req, s);
     // A matching role proves the activity, not the stated minimum duration.
-    if (s.best?.via === "behaviour" && req.years && /\d+\+?\s*years?\b/i.test(req.text) && s.yearsOfEvidence < req.years) {
+    if (s.best?.via === "behaviour" && req.years && TENURE.test(req.text) && s.yearsOfEvidence < req.years) {
       cov = 0;
       note = `${note} Short of the ${req.years}-year minimum.`;
     }
