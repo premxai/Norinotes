@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { DUPLICATE_WINDOW_DAYS, normalizeCompany, normalizeTitle, submitMayHaveHappened, autopilotOn, capDayStart, readNoriPaused, readNoriSettings, readSchedule } from "@norinote/apply";
+import { DUPLICATE_WINDOW_DAYS, submitMayHaveHappened, autopilotOn, capDayStart, readNoriPaused, readNoriSettings, readSchedule } from "@norinote/apply";
 import { and, applications, careerPoints, companies, eq, freshJobSql, gte, inArray, isNull, jobs, or, profiles, shortlist, sql } from "@norinote/db";
 import { calibrationReason, companyKey, isSkippedCompany, readCalibration, readSkipCompanies } from "@norinote/shared";
 import { requireUser } from "../auth/session.js";
@@ -7,8 +7,9 @@ import { brandfetchLogo, companyLogoDomain, toMatch } from "../serialize.js";
 import { JOBS } from "@norinote/queue";
 import { enqueueSoft, type AppEnv, type Ctx } from "../types.js";
 
+import { roleKey } from "./shortlist.js";
+
 type Role = { company: string; title: string };
-const roleKey = (role: Role) => JSON.stringify([normalizeCompany(role.company), normalizeTitle(role.title)]);
 
 export function queueRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
@@ -78,14 +79,14 @@ export function queueRoutes(ctx: Ctx): Hono<AppEnv> {
     };
     const skip = new Set(readSkipCompanies(preferences).map(companyKey));
     const applied = new Set((rows[0]?.history?.roles ?? [])
-      .filter((r) => r.status !== "failed" || submitMayHaveHappened(r)).map(roleKey));
+      .filter((r) => r.status !== "failed" || submitMayHaveHappened(r)).map((r) => roleKey(r.company, r.title)));
     const places = new Map<string, string[]>();
     const entries = [];
     for (const { candidate: s } of rows) {
       if (!s || !s.id || (s.appStatus === "submitted" && (!s.submittedAt || s.submittedAt < start))) continue;
       const active = s.status === "applied";
       if (!active && isSkippedCompany(skip, s.company)) continue;
-      const key = roleKey(s);
+      const key = roleKey(s.company, s.title);
       const locations = s.location ? [s.location] : [];
       if (!active) {
         if (!s.applicationId && applied.has(key)) continue;

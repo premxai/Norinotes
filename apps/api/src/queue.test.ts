@@ -59,3 +59,14 @@ it("groups locations and suppresses alternate postings after applying", async ()
   expect((await api.call("POST", "/api/applications", { cookie, body: { jobId: first } })).status).toBe(201);
   expect(await get()).toMatchObject({ laneB: [] });
 });
+
+it("skips every posting represented by one Queue card", async () => {
+  const { cookie, user } = await api.signup("skiplocations@example.com");
+  const company = "Many Cities";
+  const first = (await seedJob(api.db, { company, title: "Sr. Engineer" })).job.id;
+  const second = (await seedJob(api.db, { company, title: "Senior Engineer", location: "Boston, MA" })).job.id;
+  await seedShortlist(api.db, user.id, first, 0.92);
+  await seedShortlist(api.db, user.id, second, 0.84);
+  expect((await api.call("POST", `/api/shortlist/${first}/dismiss`, { cookie, body: {} })).status).toBe(200);
+  expect((await api.call("GET", "/api/queue", { cookie })).json).toMatchObject({ laneB: [] });
+});
