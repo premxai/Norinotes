@@ -60,8 +60,6 @@ async function parkForReview(db: Db, applicationId: string, userId: string, jobI
       await tx.update(shortlist).set({ status: "new", reasons: sql`array_prepend(${reason}::text, ${shortlist.reasons})` })
         .where(and(pair, sql`${shortlist.status} <> 'dismissed'`));
     }
-    // A manual retry after Review must not reactivate the batch's prior approval.
-    await tx.update(applications).set({ batchId: null }).where(eq(applications.id, applicationId));
     await logEvent(tx, applicationId, "safety_veto", reason, { level: "warn", data: { safetyVeto: true, safetyVetoReason: reason } });
   });
 }
@@ -112,10 +110,19 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
 
       // Preparing again after the person answered questions: the tailored resume is already there.
       if (!app.resumeId) {
-        const [marker] = await db.select({ step: runEvents.step }).from(runEvents)
+        const [marker] = await db.select({ step: runEvents.step, id: runEvents.id, message: runEvents.message }).from(runEvents)
           .where(and(eq(runEvents.applicationId, applicationId), inArray(runEvents.step, [STRONG_FIT_STEP, "safety_veto"])))
           .orderBy(desc(runEvents.id)).limit(1);
-        const automatic = !app.approvedAt && (marker?.step === STRONG_FIT_STEP || app.batchId != null);
+        if (marker?.step === "safety_veto") {
+          // A queue retry between recording the veto and parking the runner is not a user resume.
+          const [resume] = await db.select({ id: runEvents.id }).from(runEvents)
+            .where(and(eq(runEvents.applicationId, applicationId), eq(runEvents.step, "status:preparing"),
+              sql`${runEvents.id} > ${marker.id} and ${runEvents.data}->>'from' = 'needs_user'`)).limit(1);
+          if (!resume) return { outcome: "needs_user", reason: marker.message };
+          // Keep parked jobs in batch summaries, but never inherit batch approval on resume.
+          if (app.batchId) await db.update(applications).set({ batchId: null }).where(eq(applications.id, applicationId));
+        }
+        const automatic = !app.approvedAt && marker?.step !== "safety_veto" && (marker?.step === STRONG_FIT_STEP || app.batchId != null);
         try {
           await tailor(db, {
             userId: app.userId, jobId: app.jobId, applicationId,
