@@ -394,19 +394,19 @@ type ScoreResult = {
 };
 
 const SENSING = /\bremote[- ]sensing\b/i;
-const REMOTE_DENIAL = /\b(?:(?:no|not|never) (?:an? )?(?:fully |100% )?(?:remote\b|work from home)|remote (?:work )?(?:is )?(?:not (?:allowed|available|offered|permitted|possible)|unavailable))\b/i;
+const REMOTE_DENIAL = /\b(?:(?:no|not|never) (?:an? )?(?:fully |100% )?(?:remote\b(?![- ]sensing)|work from home)|remote (?:work )?(?:is )?(?:not (?:allowed|available|offered|permitted|possible)|unavailable))\b/i;
 const OFFICE_MODE = /\b(?:hybrid|on[- ]?site|in[- ]office)\b/i;
 
 function requiresAttendance(job: JobLike, description: string): boolean {
   if (OFFICE_MODE.test(job.location ?? "") || /(?:^|[-–(|,] *)(?:hybrid|on[- ]?site|in[- ]office)\s*(?:$|[)|,])/i.test(job.title)) return true;
   // Require workplace context: "hybrid cloud" and "Microsoft Office required" are skills.
   return description.split(/[.!?;\n]|\b(?:but|however)\b/i).some((part) => {
-    const clause = part.replace(/\s+/g, " ").trim();
+    const clause = part.replace(/\s+/g, " ").replace(/\b(?:(?:Microsoft|MS|Libre|Open) ?Office|Office (?:365|suite|software))\b/gi, "software").trim();
     if (!/\b(?:office|hybrid|on[- ]?site|in[- ]person)\b/i.test(clause)) return false;
     if (/\b(?:no|not|optional|voluntary)\b.{0,25}\b(?:office|hybrid|on[- ]?site|in[- ]person|required)\b|\b(?:optional|voluntary|not required)\s*$/i.test(clause)) return false;
     if (/\b(?:hybrid|on[- ]?site|in[- ]office) (?:role|position|job|schedule|model|work|working|arrangement)\b/i.test(clause)
       || /\b(?:work(?:place| mode| arrangement| location)?|location|position|role|based)\s*(?:is|:|-)?\s*(?:a |an )?(?:hybrid|on[- ]?site|in[- ]office)\b/i.test(clause)) return true;
-    const workplace = /\b(?:on[- ]?site|in[- ]person|office (?:attendance|presence|visits?|days?)|(?:in|at|to|from|attend)\b.{0,35}\boffice)\b/i;
+    const workplace = /\b(?:on[- ]?site|in[- ]person|office (?:attendance|presence|visits?|days?)|(?:in|at|to|from|attend)[- ](?:(?:the|our|an?|your|their) (?:[\w-]+ ){0,3})?office)\b/i;
     const obligation = /\b(?:must|require[ds]?|mandatory|expected|need to|days? (?:a|per|each) week|weekly|twice a week|(?:\d+|one|two|three|four|five) days?)\b/i;
     return workplace.test(clause) && obligation.test(clause);
   });
