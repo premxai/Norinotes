@@ -190,7 +190,7 @@ function namedInTexts(name: string, texts: readonly string[]): boolean {
   return texts.some((t) => (lower.length >= 4 && t.includes(lower)) || (acronymRe != null && acronymRe.test(t)));
 }
 
-const TENURE = /\b(\d{1,2})(?:\s*(?:[-–—]|to)\s*\d{1,2})?\s*\+?\s*(?:years?|yrs?)\b/i;
+const TENURE = /(?<![\w.])(\d{1,2}(?:\.\d+)?|\.\d+)(?:\s*(?:[-–—]|to)\s*\d{1,2}(?:\.\d+)?)?\s*\+?\s*(?:years?|yrs?)\b/i;
 
 /** Requirements of a spec: must-haves, nice-to-haves, and listed skills that no requirement text already names. */
 export function buildRequirements(

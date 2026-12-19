@@ -12,9 +12,12 @@ const point = (over: Partial<EvidencePoint> = {}): EvidencePoint => ({
 const req = (over: Partial<Requirement> = {}): Requirement => ({ text: "Python", mustHave: true, weight: 1, skills: ["python"], years: null, ...over });
 
 describe("buildRequirements", () => {
-  it.each(["3–5 years", "3-5 yrs", "3 to 5 years", "3+ years"])("uses the minimum in %s", (duration) => {
+  it.each([
+    ["3–5 years", 3], ["3-5 yrs", 3], ["3 to 5 years", 3], ["3+ years", 3],
+    ["1.5–3 years", 1.5], ["1.5 to 2.5 years", 1.5], [".5+ years", 0.5],
+  ] as const)("uses the minimum in %s", (duration, minimum) => {
     const spec = baseSpec({ mustHaves: [duration + " in infrastructure engineering"] });
-    expect(buildRequirements(spec)[0]?.years).toBe(3);
+    expect(buildRequirements(spec)[0]?.years).toBe(minimum);
   });
 
   it("turns must-haves, nice-to-haves and unmentioned skills into weighted requirements", () => {
