@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { and, asc, careerPoints, verifiedFact, eq, graphSources, inArray, sql } from "@norinote/db";
 import { isPrivateAddress } from "@norinote/ingest";
-import { addFact, CareerPointPatchError, deleteCareerPoint, getGraph, importIdentity, linkedinExport, patchValues, refreshEdges, stageFacts, summarizeSkills, updateCareerPoint } from "@norinote/graph";
+import { addFact, CareerPointPatchError, deleteCareerPoint, findSkills, getGraph, importIdentity, linkedinExport, patchValues, refreshEdges, stageFacts, summarizeSkills, updateCareerPoint } from "@norinote/graph";
 import { BudgetExceededError } from "@norinote/ai";
 import { GraphSourceKind } from "@norinote/shared";
 import { JOBS } from "@norinote/queue";
@@ -127,7 +127,16 @@ export function graphRoutes(ctx: Ctx): Hono<AppEnv> {
         const { statement, ...rest } = decision.action === "edit" ? decision.patch : {};
         let patch;
         try {
-          patch = decision.action === "reject" ? {} : patchValues(target, { ...(target !== point ? { endDate: point.endDate } : {}), ...rest, text: statement });
+          const refresh = target !== point;
+          const originalSkills = refresh ? findSkills(target.sourceQuote ?? "") : [];
+          const unchangedSkills = refresh && originalSkills.length === target.skills.length
+            && originalSkills.every((skill) => target.skills.includes(skill));
+          patch = decision.action === "reject" ? {} : patchValues(target, {
+            ...(refresh ? { endDate: point.endDate } : {}),
+            ...(unchangedSkills ? { skills: point.skills } : {}),
+            ...rest,
+            text: statement ?? (refresh && target.text === target.sourceQuote ? point.text : undefined),
+          });
         } catch (err) {
           if (err instanceof CareerPointPatchError) throw new HttpError(400, err.message);
           throw err;
@@ -135,6 +144,7 @@ export function graphRoutes(ctx: Ctx): Hono<AppEnv> {
         if (target !== point) await tx.delete(careerPoints).where(eq(careerPoints.id, point.id));
         const [saved] = await tx.update(careerPoints).set({
           ...patch,
+          ...(target !== point ? { sourceQuote: point.sourceQuote } : {}),
           externalId: point.externalId ?? importIdentity(point.source, point.sourceRef ?? "", point),
           reviewStatus: decision.action === "reject" ? "rejected" : "verified",
         }).where(and(eq(careerPoints.userId, userId), eq(careerPoints.id, target.id))).returning();

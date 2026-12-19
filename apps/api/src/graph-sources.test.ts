@@ -145,9 +145,9 @@ it("isolates imports until atomic owner review; preserves decisions and provenan
 
 it("preserves corrected LinkedIn roles through approved closure and reopening", async () => {
   const { cookie, user } = await api.signup("term@example.test");
-  async function upload(end: string) {
+  async function upload(end: string, description = "Built Go tools") {
     const zip = new JSZip();
-    zip.file("Positions.csv", "Company Name,Title,Started On,Finished On,Description\nAcme,Engineer,Jan 2021," + end + ",Built Go tools");
+    zip.file("Positions.csv", "Company Name,Title,Started On,Finished On,Description\nAcme,Engineer,Jan 2021," + end + "," + description);
     const form = new FormData();
     form.set("file", new Blob([await zip.generateAsync({ type: "arraybuffer" })]), "Archive.zip");
     await api.call("POST", "/api/graph/linkedin-export", { cookie, form });
@@ -158,10 +158,12 @@ it("preserves corrected LinkedIn roles through approved closure and reopening", 
   const id = await upload("");
   await approve(id);
   await api.call("PATCH", "/api/graph/nodes/" + id, { cookie, body: { title: "Senior Engineer", skills: ["Go", "SQL"] } });
-  const ended = await upload("Dec 2023");
+  const ended = await upload("Dec 2023", "Built Redis services");
   expect(await ends()).toEqual([null]);
   await approve(ended);
   expect(await ends()).toEqual(["2023-12"]);
+  const [closed] = await api.db.select().from(careerPoints).where(eq(careerPoints.id, id));
+  expect(closed).toMatchObject({ text: "Built Redis services", sourceQuote: "Built Redis services", skills: ["Go", "SQL"] });
   await approve(await upload(""));
   expect(await ends()).toEqual([null]);
   const [role] = await api.db.select().from(careerPoints).where(eq(careerPoints.id, id));
