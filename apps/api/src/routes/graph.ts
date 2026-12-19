@@ -125,7 +125,18 @@ export function graphRoutes(ctx: Ctx): Hono<AppEnv> {
           externalId: point.externalId ?? importIdentity(point.source, point.sourceRef ?? "", point),
           reviewStatus: decision.action === "reject" ? "rejected" : "verified",
         }).where(and(pending(userId), eq(careerPoints.id, point.id))).returning();
-        if (saved?.reviewStatus === "verified") approved.push(saved);
+        if (saved?.reviewStatus !== "verified") continue;
+        approved.push(saved);
+        if (saved.kind === "role" && saved.endDate && point.graphSourceId && point.startDate
+          && (point.source === "linkedin_export" || point.source === "linkedin_api")) {
+          const openId = importIdentity(point.source, point.sourceRef ?? "", { ...point, endDate: null });
+          // Retire the previous open term only on approval, using its original identity even after edits.
+          const retired = await tx.update(careerPoints).set({ reviewStatus: "rejected" }).where(and(
+            verifiedFact, eq(careerPoints.userId, userId), eq(careerPoints.graphSourceId, point.graphSourceId),
+            eq(careerPoints.externalId, openId), sql`${careerPoints.endDate} is null`,
+          )).returning({ id: careerPoints.id });
+          if (retired.length) await tx.delete(careerPoints).where(inArray(careerPoints.derivedFrom, retired.map((r) => r.id)));
+        }
       }
       await refreshEdges(tx, approved, ctx.now());
       return approved.length;

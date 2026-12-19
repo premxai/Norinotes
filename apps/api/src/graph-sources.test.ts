@@ -141,3 +141,22 @@ it("isolates imports until atomic owner review; preserves decisions and provenan
   expect(await edges()).toEqual([]);
   expect((await profile()).points).toEqual([]);
 });
+
+it("retires an open LinkedIn role only after approving its end date", async () => {
+  const { cookie, user } = await api.signup("term@example.test");
+  async function upload(end: string) {
+    const zip = new JSZip();
+    zip.file("Positions.csv", "Company Name,Title,Started On,Finished On,Description\nAcme,Engineer,Jan 2021," + end + ",Built Go tools");
+    const form = new FormData();
+    form.set("file", new Blob([await zip.generateAsync({ type: "arraybuffer" })]), "Archive.zip");
+    await api.call("POST", "/api/graph/linkedin-export", { cookie, form });
+    return (await api.call("GET", "/api/graph/review", { cookie })).json.points[0].id;
+  }
+  const approve = (id: string) => api.call("POST", "/api/graph/review", { cookie, body: { decisions: [{ id, action: "approve" }] } });
+  const ends = async () => (await loadMatchProfile(api.db, user.id, new Date())).points.map((p) => p.endDate);
+  await approve(await upload(""));
+  const ended = await upload("Dec 2023");
+  expect(await ends()).toEqual([null]);
+  await approve(ended);
+  expect(await ends()).toEqual(["2023-12"]);
+});
