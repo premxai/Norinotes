@@ -6,7 +6,7 @@ import type { tenantAccount } from "./vault.js";
 
 export type { PendingQuestion };
 
-export type LiveHandoff = { kind: "captcha" | "account"; since: string };
+export type LiveHandoff = { kind: "captcha" | "account" | "manual"; since: string };
 
 /** Everything a form might ask about the person, assembled from `users`, `profiles` and the application. */
 export type ApplicantProfile = {
@@ -42,6 +42,8 @@ export type OnEvent = (step: string, message: string, data?: Record<string, unkn
 
 /** What a driver needs to fill and submit one application. */
 export type DriverContext = {
+  checkpoint?: () => Promise<"resume" | "cancel" | undefined>;
+  preserved?: Set<string>;
   managedForm?: UnknownFormHandler;
   tenantAccount?: ReturnType<typeof tenantAccount>;
   waitForVerification?: AwaitVerification;

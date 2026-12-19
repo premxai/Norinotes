@@ -479,6 +479,7 @@ export const resumes = pgTable("resumes", {
 export const answerBank = pgTable("answer_bank", {
   id: id(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  kind: text("kind").$type<"answer" | "story">().notNull().default("answer"),
   questionText: text("question_text").notNull(),
   questionEmbedding: vector("question_embedding", { dimensions: EMBEDDING_DIMENSIONS }),
   answer: text("answer").notNull(),

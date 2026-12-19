@@ -11,12 +11,13 @@
  * Nothing here guesses: a required field with no value is a pending question. No fixed sleeps: every wait is for a
  * condition (a listbox, a chip, a suggestion) with a short cap.
  */
+import { ControlStopped, fieldIdentity } from "./corrections.js";
 import { classifySlot, disabilityOption, EEO_SLOTS } from "@norinote/answers";
 import path from "node:path";
 import type { Locator, Page } from "playwright";
 import { runScript, BATCH_SET_SCRIPT, VALIDATION_SCRIPT, FIELD_BLOCK_TEXT_SCRIPT, SELECT_OPTIONS_SCRIPT, CHOICE_LABELS_SCRIPT } from "./dom.js";
 import {
-  classifyField, comboboxOptionTexts, eeoValue, foreignWorkCountry, norm, pendingFromField, phoneCountryValue, phoneDialCode, profileValue, questionId, type DiscoveredField,
+  discoverFields, classifyField, comboboxOptionTexts, eeoValue, foreignWorkCountry, norm, pendingFromField, phoneCountryValue, phoneDialCode, profileValue, questionId, type DiscoveredField,
 } from "./form.js";
 import { schemaFieldsFromDom } from "./schema.js";
 import { labelKey, type WidgetStrategy } from "./recipes.js";
@@ -614,6 +615,17 @@ async function fillOne(page: Page, f: DiscoveredField, value: string, hint?: Wid
  */
 export async function fillFields(page: Page, ctx: DriverContext, fields: DiscoveredField[], hints: Record<string, WidgetStrategy> = {}): Promise<FillOutcome> {
   const timings: FillTimings = { filesMs: 0, textMs: 0, choicesMs: 0, validateMs: 0 };
+  const resume = async () => {
+    const state = await ctx.checkpoint?.();
+    if (!state) return null;
+    if (state === "cancel") throw new ControlStopped();
+    const current = await discoverFields(page);
+    if (!current.length) throw new ControlStopped();
+    return fillFields(page, ctx, current, hints);
+  };
+  const resumed = await resume();
+  if (resumed) return resumed;
+  fields = fields.filter((field) => !ctx.preserved?.has(fieldIdentity(field)));
   const { todo, pending, skipped } = resolve(ctx, fields);
   for (const f of skipped) ctx.onEvent("field_skipped", `Skipped optional field "${f.label}"`, { label: f.label, kind: f.kind });
   for (const p of pending) ctx.onEvent("field_pending", `No answer for required field "${p.text}"`, { label: p.text });
@@ -649,6 +661,8 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
   t = Date.now();
   const texts = todo.filter((x) => x.value !== DECLINE_MARK && TEXT_KINDS.has(x.field.kind) && (hints[labelKey(x.field.label)] ?? x.field.widget ?? "text") === "text");
   if (texts.length) {
+    const next = await resume();
+    if (next) return next;
     const after = await runScript<(string | null)[]>(page, BATCH_SET_SCRIPT, texts.map((r) => [r.field.selector, r.value])).catch(() => texts.map(() => null));
     for (const [i, r] of texts.entries()) {
       // A phone widget with a country code beside it empties a value set with the code in it: type the digits instead.
@@ -671,6 +685,8 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
   // 3. Choices and autocompletes, one at a time (menus are global and steal focus).
   t = Date.now();
   for (const r of todo.filter((x) => x.field.kind !== "file" && !texts.includes(x))) {
+    const next = await resume();
+    if (next) return next;
     const t1 = Date.now();
     try {
       const res = await fillOne(page, r.field, r.value, hints[labelKey(r.field.label)]);
@@ -679,6 +695,9 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
     } catch (err) { fail(r, err); }
   }
   timings.choicesMs = Date.now() - t;
+
+  const afterChoices = await resume();
+  if (afterChoices) return afterChoices;
 
   // 4. Read back text once more (a page script can clear a value after we set it), then the validation scan.
   t = Date.now();

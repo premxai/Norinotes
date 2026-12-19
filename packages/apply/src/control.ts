@@ -15,6 +15,7 @@ export const LIVE_KEYS = ["Enter", "Tab", "Backspace", "Delete", "Escape", "Arro
 
 /** One input from the person. Coordinates are fractions of the frame (0 to 1), so any display size maps to the page. */
 export const LiveInput = z.discriminatedUnion("kind", [
+  z.object({ kind: z.enum(["mousedown", "mousemove", "mouseup"]), x: z.number().min(0).max(1), y: z.number().min(0).max(1) }),
   z.object({ kind: z.literal("click"), x: z.number().min(0).max(1), y: z.number().min(0).max(1) }),
   z.object({ kind: z.literal("type"), text: z.string().min(1).max(200) }),
   z.object({ kind: z.literal("key"), key: z.enum(LIVE_KEYS), shift: z.boolean().optional() }),
@@ -26,10 +27,13 @@ export const LiveInput = z.discriminatedUnion("kind", [
 ]);
 export type LiveInput = z.infer<typeof LiveInput>;
 
-export type LiveInputHandler = (input: LiveInput) => void;
+// Only the API can request a worker connection; never accept this variant as a browser input.
+const Signal = z.union([LiveInput, z.object({ kind: z.literal("take") }), z.object({ kind: z.literal("stream"), token: z.uuid(), since: z.string(), instance: z.string().regex(/^[a-z0-9]*$/) })]);
+type Signal = z.infer<typeof Signal>;
+export type LiveInputHandler = (input: Signal) => void;
 
 export interface LiveInputBus {
-  publish(applicationId: string, input: LiveInput): Promise<void>;
+  publish(applicationId: string, input: Signal): Promise<void>;
   /** Receive inputs for one application until the returned function is called. */
   subscribe(applicationId: string, onInput: LiveInputHandler): Promise<() => Promise<void>>;
   close(): Promise<void>;
@@ -45,7 +49,7 @@ function registry() {
       subs.set(id, set);
       return () => { set.delete(fn); if (!set.size) subs.delete(id); };
     },
-    deliver(id: string, input: LiveInput) {
+    deliver(id: string, input: Signal) {
       for (const fn of subs.get(id) ?? []) {
         try { fn(input); } catch { /* one handler's error must not stop the others */ }
       }
@@ -84,7 +88,7 @@ export function createPgInputBus(connectionString: string): LiveInputBus {
       await (listening ??= channel.listen((payload) => {
         try {
           const { a, i } = JSON.parse(payload) as { a: unknown; i: unknown };
-          const input = LiveInput.safeParse(i);
+          const input = Signal.safeParse(i);
           if (typeof a === "string" && input.success) reg.deliver(a, input.data);
         } catch { /* not ours */ }
       }).catch((err) => { listening = null; throw err; }));
@@ -103,9 +107,17 @@ export function liveInputBusFor(databaseUrl: string | undefined): LiveInputBus {
 /** Plays one input on the page. Clicks land at the same spot of the viewport the frame showed. */
 export async function applyLiveInput(page: Page, input: LiveInput): Promise<void> {
   switch (input.kind) {
+    case "mousedown":
+    case "mousemove":
+    case "mouseup":
     case "click": {
       const size = page.viewportSize() ?? { width: 1280, height: 900 };
-      await page.mouse.click(Math.round(input.x * size.width), Math.round(input.y * size.height));
+      const x = Math.min(size.width - 1, Math.round(input.x * size.width));
+      const y = Math.min(size.height - 1, Math.round(input.y * size.height));
+      if (input.kind === "click") return page.mouse.click(x, y);
+      await page.mouse.move(x, y);
+      if (input.kind === "mousedown") await page.mouse.down();
+      if (input.kind === "mouseup") await page.mouse.up();
       return;
     }
     case "type":

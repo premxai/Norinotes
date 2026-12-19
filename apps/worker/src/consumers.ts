@@ -458,7 +458,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   }), { concurrency: 2 });
 
   // apply.run: the browser step; afterwards, questions the form asked get answered from the person's own data when they can be.
-  const applyHandler = createApplyHandler(db, apply);
+  const applyHandler = createApplyHandler(db, { ...apply, inputs: deps.liveInputs ?? sharedMemoryInputBus() });
   // The queue's own retries for this run (attempt 1 is the first), after which nobody moves the row.
   const applyAttempts = QUEUE_CONFIG[JOBS.applyRun].retryLimit + 1;
   await queue.work(JOBS.applyRun, instrument(log, JOBS.applyRun, async (payload, ctx) => {

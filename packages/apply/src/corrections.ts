@@ -1,0 +1,76 @@
+import { AI_TRAP, isAiTrap, rememberCorrection } from "@norinote/answers";
+import type { Db } from "@norinote/db";
+import type { Page } from "playwright";
+import { runScript } from "./dom.js";
+import { classifyField, discoverFields, type DiscoveredField } from "./form.js";
+import { labelKey, type WidgetStrategy } from "./recipes.js";
+
+const privateField = /password|passcode|passwd|pwd|one.?time|otp|2fa|mfa|verif|authenticat|security.?code|access.?code|confirmation.?code|auth.?code|enter.{0,12}code|sms|postal.?code|captcha|turnstile|challenge.?response|ssn|s[._ -]s[._ -]n|social.?security|social.?insurance|passport|national.?id|tax.?id|birth|payment|billing|card|cc[-_ ]|cvv|cvc|expiry|expiration|ccnum|ccname|bank|routing|account.?number|iban|pin\b|secret|token|login|sign.?in|e.?mail|phone|gender|ethnic|race\b|disabilit|veteran|orientat|pronoun|demographic|self.identif/i;
+const privateValue = /\b\d{3}[- ]?\d{2}[- ]?\d{4}\b|(?:\d[ -]?){13,19}|^\d{4,8}$|\S+@\S+/;
+
+export function learnable(field: DiscoveredField) {
+  const metadata = [field.label, field.key, field.id, field.name, field.placeholder, field.autocomplete, field.selector, ...field.options ?? []].join(" ");
+  return !!field.label && !privateField.test(metadata) && !isAiTrap(metadata)
+    && ["custom", "work_auth", "sponsorship"].includes(classifyField(field))
+    && ["text", "textarea", "select", "radio", "checkbox"].includes(field.kind);
+}
+
+// Check actual controls again in-page, before accessing any values. A portal can swap a node after discovery.
+const READ = String.raw`({ fields, sensitive, trap }) => {
+  if (document.querySelector('input[type=password],input[autocomplete=one-time-code]')) return [];
+  const blocked = new RegExp(sensitive + '|' + trap, 'i');
+  return fields.map(f => {
+    const nodes = [...document.querySelectorAll(f.selector)];
+    if (!nodes.length || nodes.some(n => {
+      const help = (n.getAttribute('aria-describedby') || '').split(' ').map(id => document.getElementById(id)?.textContent).join(' ');
+      const meta = [n.name,n.id,n.type,n.autocomplete,n.placeholder,n.getAttribute('aria-label'),help,
+        ...[...n.labels || []].map(l => l.textContent)].join(' ');
+      return !/^(text|textarea|number|select-one|select-multiple|checkbox|radio)$/.test(n.type)
+        || n.hasAttribute('data-norinote-code') || n.closest('[hidden],[aria-hidden=true]') || blocked.test(meta);
+    })) return null;
+    const n = nodes[0];
+    if (n.type === 'checkbox' && nodes.length === 1) return n.checked ? 'Yes' : 'No';
+    if (n.type === 'radio' || n.type === 'checkbox') return nodes.map((x,i) => x.checked && f.options?.[i]).filter(Boolean).join('; ');
+    if (n.selectedOptions) return [...n.selectedOptions].map(o => o.value ? o.textContent.trim() : '').join('; ');
+    const value = n.value.trim();
+    return /^(?:\d[ -]?){4,9}$|(?:\d[ -]?){13,19}/.test(value) ? null : value;
+  });
+}`;
+
+export const fieldIdentity = (f: DiscoveredField) => labelKey(f.label) + "|" + (f.key || f.selector);
+
+export async function snapshot(page: Page) {
+  const fields = (await discoverFields(page)).filter(learnable);
+  const values = await runScript<(string | null)[]>(page, READ, { fields, sensitive: privateField.source, trap: AI_TRAP.source });
+  const map = new Map<string, { field: DiscoveredField; value: string }>();
+  fields.forEach((field, i) => {
+    const value = values[i];
+    if (typeof value === "string" && value.length <= 2000 && !privateValue.test(value)) map.set(fieldIdentity(field), { field, value });
+  });
+  return map;
+}
+
+export async function learnChanges(db: Db, userId: string, before: Awaited<ReturnType<typeof snapshot>>, after: Awaited<ReturnType<typeof snapshot>>,
+  preserved: Set<string>, strategies: Record<string, WidgetStrategy>) {
+  for (const [key, { field, value }] of after) {
+    const old = before.get(key);
+    if (!value || !old || old.value === value) continue;
+    preserved.add(key);
+    if (field.widget) strategies[labelKey(field.label)] = field.widget;
+    await rememberCorrection(db, userId, field.label, value).catch(() => {});
+  }
+}
+
+// Preservation only needs a presence bit; contact and other non-bank values never leave the page.
+export async function preserveFilled(page: Page, preserved: Set<string>) {
+  const fields = await discoverFields(page);
+  const present = await runScript<boolean[]>(page, `selectors => selectors.map(s => [...document.querySelectorAll(s)].some(n => {
+    if (n.type === 'password' || n.type === 'hidden') return false;
+    if (n.type === 'checkbox' || n.type === 'radio') return n.checked;
+    return !!n.value || !!n.querySelector('[aria-pressed=true]');
+  }))`, fields.map((f) => f.selector));
+  fields.forEach((field, i) => { if (present[i]) preserved.add(fieldIdentity(field)); });
+  return fields;
+}
+
+export class ControlStopped extends Error {}

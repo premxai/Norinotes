@@ -420,9 +420,9 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
   for (let pageNo = 1; pageNo <= PAGE_CAP; pageNo++) {
     if (await detectCaptcha(page)) {
       ctx.onEvent("captcha", "A captcha challenge is showing; leaving it for the person", undefined, "warn");
-      return needs("captcha", CAPTCHA_REASON);
+      if (!(await ctx.handoff?.("captcha"))) return needs("captcha", CAPTCHA_REASON);
     }
-    if (await onSignIn(page)) return needs("account", WORKDAY_SIGN_IN_REASON);
+    if (await onSignIn(page) && !(await ctx.handoff?.("account"))) return needs("account", WORKDAY_SIGN_IN_REASON);
     const step = await readWorkdayStep(page);
     if (step.name) sections.push(step.name);
     let fields = await workdayFields(page);
@@ -470,6 +470,9 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
     if (await findSubmitButton(page)) break;
     const next = await nextControl(page);
     if (!next) break;
+    const control = await ctx.checkpoint?.();
+    if (control === "cancel") return needs("other", "You stopped the live view.");
+    if (control === "resume") { pageNo--; continue; }
     const before = { step: step.index, signature: `${step.name}|${(await page.locator('[data-automation-id^="formField-"]').count().catch(() => 0))}` };
     ctx.onEvent("next_page", `Workday: going on from ${step.name || `step ${pageNo}`}`);
     await next.click({ timeout: 8000 }).catch(() => {});
