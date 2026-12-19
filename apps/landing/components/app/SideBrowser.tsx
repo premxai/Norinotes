@@ -28,7 +28,7 @@ export function useSideBrowser(closePanel: () => void, refresh: () => Promise<vo
   }
   async function finish(ids?: string[]) {
     show();
-    if (sending.current || batch) return;
+    if (sending.current || (batch && batch.baseline[batch.ids[0]!])) return;
     sending.current = true;
     setBusy(true);
     setError("");
