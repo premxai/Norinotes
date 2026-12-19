@@ -1,0 +1,48 @@
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { profiles } from "@norinote/db";
+import { makeApi, seedApplication, seedJob, seedShortlist, type Api } from "./testkit.js";
+
+let api: Api;
+const now = new Date();
+now.setUTCHours(10, 0, 0, 0);
+beforeAll(async () => { api = await makeApi({ now: () => now }); });
+afterAll(() => api.close());
+
+it("requires authentication and returns progress even for an empty queue", async () => {
+  expect((await api.call("GET", "/api/queue")).status).toBe(401);
+  const { cookie } = await api.signup("emptyqueue@example.com");
+  expect((await api.call("GET", "/api/queue", { cookie })).json).toMatchObject({
+    calibration: { used: 0, target: 5, unlocked: false }, laneA: [], laneB: [], dailyCap: { used: 0, limit: 20 },
+  });
+});
+
+it("projects persisted matches without rescoring, isolating users and counting approvals since local midnight", async () => {
+  const { cookie, user } = await api.signup("queue@example.com");
+  const other = await api.signup("otherqueue@example.com");
+  const get = async () => (await api.call("GET", "/api/queue", { cookie })).json;
+  const strong = (await seedJob(api.db)).job.id;
+  const review = (await seedJob(api.db)).job.id;
+  await seedShortlist(api.db, user.id, strong, 0.91, { lane: "auto", fitMap: [{ requirement: "Python", score: 1 }] });
+  await seedShortlist(api.db, user.id, review, 0.76, { status: "maybe", laneReason: "Unlisted salary" });
+  await seedShortlist(api.db, user.id, (await seedJob(api.db)).job.id, 1, { lane: "hidden" });
+  await seedShortlist(api.db, user.id, (await seedJob(api.db, { closed: true })).job.id, 1);
+  await seedShortlist(api.db, other.user.id, (await seedJob(api.db)).job.id, 1);
+  await seedApplication(api.db, other.user.id, strong, { status: "submitted", approvedAt: now });
+  expect(await get()).toMatchObject({
+    calibration: { used: 0, unlocked: false }, laneA: [], dailyCap: { used: 0 },
+    laneB: [{ jobId: strong, laneReason: "Autopilot Calibration (0/5)", matched: ["Python"], application: null },
+      { jobId: review, laneReason: "Unlisted salary" }],
+  });
+
+  const settings = { dailyCap: 7, preferences: { calibrationTarget: 2, noriSchedule: { enabled: true, timezone: "America/Los_Angeles" }, noriPaused: true } };
+  await api.db.insert(profiles).values({ userId: user.id, ...settings }).onConflictDoUpdate({ target: profiles.userId, set: settings });
+  for (const at of [now, new Date(now.getTime() - 6 * 3_600_000)]) {
+    const id = (await seedJob(api.db)).job.id;
+    await seedShortlist(api.db, user.id, id, 0.86, { lane: "auto", status: "applied" });
+    await seedApplication(api.db, user.id, id, { status: "submitted", submittedAt: at, approvedAt: at });
+  }
+  expect(await get()).toMatchObject({
+    calibration: { used: 2, target: 2, unlocked: true }, dailyCap: { used: 1, limit: 7 }, autopilot: { enabled: true, paused: true },
+    laneA: [{ jobId: strong }, { application: { status: "submitted" } }], laneB: [{ jobId: review }],
+  });
+});

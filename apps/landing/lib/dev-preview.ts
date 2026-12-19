@@ -1404,6 +1404,7 @@ let previewSources: GraphSource[] = structuredClone(DEMO_GRAPH_SOURCES);
 let previewInboxSettings: InboxSettings = structuredClone(DEMO_INBOX_ADDRESS.settings);
 let previewChat: NoriMessage[] = structuredClone(DEMO_NORI_CHAT);
 let previewJobs: JobListItem[] = structuredClone(DEMO_JOBS);
+const removedMatches = new Set<string>();
 let previewApps: ApplicationRow[] = structuredClone(DEMO_APPLICATIONS);
 let previewBatch: Batch = structuredClone(DEMO_BATCH);
 
@@ -1460,6 +1461,19 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
     return ok(previewLanes);
   }
 
+  if (clean === "/queue") {
+    const entries = DEMO_SHORTLIST.map((entry, i) => ({
+      ...entry, flags: {}, matched: DEMO_JOBS[i]?.match?.explanation.matched.map((m) => m.requirement) ?? [],
+      missing: [], application: null, lane: i === 0 ? "auto" : "review",
+      laneReason: i === 0 ? null : i === 1 ? "Unlisted salary" : "Stretch",
+    })).filter((e) => !removedMatches.has(e.jobId));
+    return ok({
+      calibration: { used: 6, target: 5, unlocked: true },
+      autopilot: { enabled: true, paused: previewSettings.paused },
+      dailyCap: { used: 6, limit: previewSettings.dailyLimit },
+      laneA: entries.filter((e) => e.lane === "auto"), laneB: entries.filter((e) => e.lane === "review"),
+    });
+  }
   if (clean === "/shortlist") return ok(DEMO_SHORTLIST);
   if (clean === "/shortlist/maybe") {
     const maybe = DEMO_JOBS.slice(5).map((j, i) => ({
@@ -1476,7 +1490,10 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
     return ok(maybe);
   }
   if (clean === "/shortlist/meta") return ok({ total: DEMO_SHORTLIST.length, widened: [], lanesMatched: DEMO_SHORTLIST.length, poolUsed: false });
-  if (clean.startsWith("/shortlist/") && clean.endsWith("/dismiss")) return ok({ ok: true, reason: null, addedToSkipList: false });
+  if (clean.startsWith("/shortlist/") && clean.endsWith("/dismiss")) {
+    removedMatches.add(clean.split("/")[2]!);
+    return ok({ ok: true, reason: null, addedToSkipList: false });
+  }
 
   if (clean === "/jobs") {
     const q = (qs.get("q") ?? "").toLowerCase();
@@ -1558,6 +1575,11 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
       job: found.job,
       resume: { id: `res-${Date.now()}`, pages: 1, createdAt: new Date().toISOString(), changes: [] },
     };
+    removedMatches.add(jobId);
+    if (!(body as { send?: boolean })?.send) {
+      newApp.application.status = "prepared";
+      newApp.application.approvedAt = null;
+    }
     previewApps = [newApp, ...previewApps];
     return ok(newApp.application);
   }

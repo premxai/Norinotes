@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { and, applications, companies, eq, jobs, runEvents, shortlist, users } from "@norinote/db";
+import { and, applications, companies, eq, jobs, profiles, sql, runEvents, shortlist, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { placeInGroup, type DECISION_FIT_MAPS } from "@norinote/match/testing";
 import { saveNoriSettings } from "./batch.js";
@@ -119,6 +119,19 @@ describe("autopilot for strong fits", () => {
   }
   const statusOf = async (id: string) => (await t.db.select().from(applications).where(eq(applications.id, id)))[0]!;
 
+  it("checks calibration before preparation and again before sending", async () => {
+    const u = await user();
+    const j = await job("Not yet");
+    await fitOn(u, j.id, 0.9);
+    await placeInGroup(t.db, u, j.id, "strong", false);
+    const fits = await newStrongFits(t.db, [j.id]);
+    expect(await prepareStrongFitsAhead(t.db, u, fits, { now: NOW })).toEqual({ created: [], skipped: [{ jobId: j.id, reason: "ask" }] });
+    const a = await preparedAhead(u);
+    await t.db.update(profiles).set({ preferences: sql`${profiles.preferences} - 'calibrationOverride'` }).where(eq(profiles.userId, u));
+    expect(await autopilotStrongFit(t.db, a.id, { now: NOW })).toMatchObject({ started: false, reason: "ask", detail: "Autopilot Calibration (0/5)" });
+    expect(await statusOf(a.id)).toMatchObject({ status: "prepared", approvedAt: null });
+  });
+
   it("acts only while the schedule is on and not paused", () => {
     const on = { ...DEFAULT_SCHEDULE, enabled: true };
     expect(autopilotOn(on)).toBe(true);
@@ -199,7 +212,7 @@ describe("autopilot for strong fits", () => {
     const u = await user();
     await saveSchedule(t.db, u, { enabled: true });
     const stretch = await preparedAhead(u, "Stretchy", undefined, "stretch");
-    expect(await autopilotStrongFit(t.db, stretch.id, { now: NOW })).toEqual({ started: false, reason: "ask", group: "stretch" });
+    expect(await autopilotStrongFit(t.db, stretch.id, { now: NOW })).toMatchObject({ started: false, reason: "ask", group: "stretch" });
     expect(await statusOf(stretch.id)).toMatchObject({ status: "prepared", approvedAt: null });
     const [logged] = await t.db.select().from(runEvents).where(and(eq(runEvents.applicationId, stretch.id), eq(runEvents.step, APPLY_DECISION_STEP)));
     expect(logged!.data).toMatchObject({ group: "stretch", action: "ask", reasons: [expect.any(String)] });

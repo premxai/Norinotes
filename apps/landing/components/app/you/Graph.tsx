@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type GraphEdge, type GraphNode, type GraphSource } from "@/lib/api";
 import {
@@ -34,7 +35,7 @@ function formatDates(n: GraphNode) {
   return n.startDate === n.endDate ? n.startDate! : `${n.startDate} – ${n.endDate}`;
 }
 
-export function CareerGraphPage() {
+export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
   const [graph, setGraph] = useState<{ nodes: GraphNode[]; edges: GraphEdge[] } | null>(null);
   const [sources, setSources] = useState<GraphSource[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -170,11 +171,29 @@ export function CareerGraphPage() {
 
   return (
     <main id="main" className="mx-auto flex w-full max-w-[1360px] flex-col gap-4 px-4 py-5 tablet:px-6 laptop:px-8 laptop:py-6">
+      {profile && (
+        <div className="flex flex-col gap-3">
+          <h1 className="text-[22px] font-semibold tracking-tight">Profile</h1>
+          <nav aria-label="Profile tools" className="grid gap-2 tablet:grid-cols-2 laptop:grid-cols-4">
+            {[
+              ["/resume?tab=answers", "Answer Vault", "Saved answers and resumes"],
+              ["/settings/search", "Search preferences", "Salary floor and blocked companies"],
+              ["/nori", "Auto Apply", "Daily cap and schedule"],
+              ["/settings/profile", "Personal details", "Contact and work authorization"],
+            ].map(([href, title, detail]) => (
+              <Link key={href} href={href!} className="rounded-xl border border-line bg-surface p-4 text-sm text-ink no-underline hover:border-info">
+                <strong>{title} →</strong>
+                <span className="mt-1 block text-[13px] text-ink-2">{detail}</span>
+              </Link>
+            ))}
+          </nav>
+        </div>
+      )}
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <div className="flex items-center gap-2">
-            <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-ink">Career Graph</h1>
+            {profile ? <h2 className="text-lg font-semibold">Career Graph</h2> : <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-ink">Career Graph</h1>}
             <span className="rounded-full bg-tint px-2 py-0.5 font-mono text-[12px] font-medium text-ink-2 tabular-nums">
               {factCount} facts · {skillCount} skills · {edges.length} links
             </span>

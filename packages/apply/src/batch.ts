@@ -5,7 +5,7 @@
  * whatever has not started. The batch counts as the person's approval for each of its applications.
  */
 import { and, applications, applyBatches, asc, companies, desc, eq, freshJobSql, gte, inArray, isNull, jobs, lanes, profiles, shortlist, sql, type Db } from "@norinote/db";
-import { DEFAULT_MIN_FIT, RECENT_COMPANY_DAYS, companyCooldown, loadMatchProfile, salaryState, decideApplies, readAggressiveness, type Aggressiveness } from "@norinote/match";
+import { DEFAULT_MIN_FIT, RECENT_COMPANY_DAYS, companyCooldown, loadMatchProfile, salaryState, loadCalibration, decideApplies, readAggressiveness, type Aggressiveness } from "@norinote/match";
 import { isSkippedCompany, readSkipCompanies } from "@norinote/shared";
 import { lockTaken, stampLock, userSendLockKey } from "./locks.js";
 import { DEFAULT_DAILY_CAP } from "./day.js";
@@ -250,6 +250,8 @@ export async function drainBatches(db: Db, opts: { now?: Date } = {}): Promise<D
     const settings = await getNoriSettings(db, batch.userId);
     const next = waiting.find((a) => a.status === "prepared");
     if (!next) continue;
+    // A scheduled batch may predate calibration or a change to the target. Leave it available for manual approval.
+    if (!batch.explicitlySelected && !(await loadCalibration(db, batch.userId)).calibration.unlocked) continue;
     // Recheck live vetoes: a rejection or an edited posting can arrive while this batch waits.
     const profile = await loadMatchProfile(db, batch.userId, now);
     const cooldown = await companyCooldown(db, profile, now);
