@@ -113,3 +113,19 @@ it("keeps the extracted application link and pay when discovery sees the same po
   const stored = (await t.db.select().from(jobs)).find((j) => j.id === added.job.id);
   expect(stored).toMatchObject({ postedAt: now, applyUrl: "https://employer.test/apply", descriptionText: "Build things\nPay: $120k" });
 });
+
+it("refreshes corrected Hirebase details and dates when nobody imported the posting", async () => {
+  vi.stubEnv("ALEXANDRIA_DAILY_CREDIT_CAP", "40");
+  const url = "https://employer.test/jobs/100";
+  const discover = (title: string, location: string, date: Date) => discoverHirebase(t.db, userId, ["Engineer"], {
+    now, lookup, fetch: async () => Response.json({ success: true, data: { alexandria: [{ data: { jobs: [{
+      application_link: url, company_name: json.company, job_title: title, description: "Work in " + location,
+      locations: [location], date_posted: date.toISOString(),
+    }] } }] } }),
+  });
+  await discover("Engineer", "Austin, TX", new Date(now.getTime() - 86400000));
+  await discover("Senior Engineer", "Dallas, TX", now);
+  expect((await t.db.select().from(jobs)).filter((j) => j.applyUrl === url)).toMatchObject([{
+    title: "Senior Engineer", location: "Dallas, TX", descriptionText: "Work in Dallas, TX", postedAt: now,
+  }]);
+});
