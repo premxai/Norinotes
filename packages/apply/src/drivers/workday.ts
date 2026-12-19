@@ -2,9 +2,8 @@
  * Workday's candidate sites (`{tenant}.wd{n}.myworkdayjobs.com`, `wd{n}.myworkdaysite.com`).
  *
  * Workday needs an account per employer, so the application is a wizard behind a sign-in page: Create Account/Sign In,
- * My Information, My Experience, Application Questions, Voluntary Disclosures, Review. Nori never creates an account
- * and never types a password: the sign-in page parks as one step left (`ready_to_finish`, kind `account`), the person
- * signs in or creates the account in Nori's live view, and Nori goes on filling the wizard from the answer plan.
+ * My Information, My Experience, Application Questions, Voluntary Disclosures, Review. Without an authorized
+ * vault the sign-in page parks as one step left (`ready_to_finish`, kind `account`).
  *
  * At prepare time the public questionnaire API is read (no account needed) so the answer bank and profile can cover
  * tenant questions before Finish. Contact pages stay behind the wall and are filled after the person signs in.
@@ -19,7 +18,7 @@ import type { Page } from "playwright";
 import { runScript, ERRORS_SCRIPT, PASSWORD_SCRIPT } from "../dom.js";
 import { fillFields, type FillOutcome } from "../fill.js";
 import { detectCaptcha, discoverFields, findSubmitButton, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "../form.js";
-import { BLOCKED_RE, BOT_CHECK_RE, CAPTCHA_REASON, BLOCKED_REASON, declineCookies, submitFlow } from "../flow.js";
+import { BLOCKED_RE, BOT_CHECK_RE, CAPTCHA_REASON, BLOCKED_REASON, declineCookies, submitAllowed, submitFlow } from "../flow.js";
 import type { Driver, DriverContext, FillResult, SubmitResult } from "../types.js";
 import { parseHttpUrl } from "./util.js";
 
@@ -30,7 +29,7 @@ import { parseHttpUrl } from "./util.js";
 export const WORKDAY_REASON = "This Workday site did not show an application form Nori can fill. Open the posting and apply yourself.";
 /** The sign-in wall of a Workday application, as one step left rather than a dead end. */
 export const WORKDAY_SIGN_IN_REASON =
-  "One step left: Workday asks you to sign in or create an account with this employer. Press Finish and sign in yourself in Nori's live view; Nori fills the form and sends it. Nori never creates accounts and never stores your password.";
+  "One step left: Workday asks you to sign in or create an account with this employer. Press Finish and sign in yourself in Nori's live view. Without your permission Nori never creates accounts and never stores your password.";
 
 const WORKDAY_HOST = /(^|\.)(myworkdayjobs|myworkdaysite)\.com$/i;
 const LOCALE = /^[a-z]{2}-[a-z]{2}$/i;
@@ -63,7 +62,10 @@ export function workdaySite(url: string): WorkdaySite | null {
   return { tenant: rest[1]!, host: u.hostname, site: rest[2]!, jobPath };
 }
 
-const postingUrl = (s: WorkdaySite): string => `https://${s.host}/${s.site}/${s.jobPath}`;
+function postingUrl(s: WorkdaySite): string {
+  const tenantPath = s.host.endsWith(".myworkdaysite.com") ? `recruiting/${s.tenant}/` : "";
+  return `https://${s.host}/${tenantPath}${s.site}/${s.jobPath}`;
+}
 
 /**
  * The wizard's own address for a posting: Workday serves `/apply/applyManually` under the posting, and loads the flow
@@ -311,6 +313,97 @@ async function openApplication(page: Page, ctx: DriverContext): Promise<Entry> {
   return "missing";
 }
 
+const verificationPrompt = /verify your (?:email|account)|check your (?:email|inbox)|verification code|activation link/i;
+const confirmed = /(?:email(?: address)?|account) (?:has been |is |was )?(?:successfully )?(?:verified|activated)|verification (?:successful|complete)/i;
+const short = { timeout: 6000 };
+
+async function verifyAccount(page: Page, ctx: DriverContext, since: Date) {
+  const result = await ctx.waitForVerification?.({ applicationId: ctx.applicationId, since, accept: "any", timeoutMs: 180_000 });
+  if (!result) return false;
+  if (result.type === "code") {
+    if (new URL(page.url()).origin !== new URL(ctx.applyUrl).origin) return false;
+    await page.locator('input[autocomplete="one-time-code"], input[data-automation-id="verificationCode"], input[name="verificationCode"]').fill(result.code, short);
+    await page.getByRole("button", { name: /^verify(?: code| email)?$/i }).click(short);
+    return "code";
+  }
+
+  // Only the inbox waiter supplies links. Don't follow a trusted site's redirects to another destination.
+  const tab = await page.context().newPage();
+  try {
+    await tab.route("**/*", async (route) => {
+      if (!route.request().isNavigationRequest()) return route.continue();
+      if (route.request().url() !== result.link) return route.abort();
+      const response = await route.fetch({ maxRedirects: 0, timeout: 12_000 }).catch(() => null);
+      if (!response?.ok()) return route.abort();
+      await route.fulfill({ response });
+    });
+    await tab.goto(result.link, { waitUntil: "domcontentloaded", timeout: 15_000 });
+    await tab.getByText(confirmed).first().waitFor(short);
+    return "link";
+  } finally {
+    await tab.close();
+  }
+}
+
+async function enterAccount(page: Page, ctx: DriverContext, afterActivation = false): Promise<boolean> {
+  if (!submitAllowed(ctx) || !ctx.tenantAccount || await detectCaptcha(page)) return false;
+  const site = workdaySite(ctx.applyUrl);
+  const posting = new URL(ctx.applyUrl);
+  if (!site || posting.protocol !== "https:" || posting.port || !/^[a-z0-9-]+$/i.test(site.tenant)) return false;
+  const shared = site.host.endsWith(".myworkdaysite.com");
+  if (shared ? !/^wd\d+\.myworkdaysite\.com$/.test(site.host) : !/^[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com$/.test(site.host)) return false;
+  const sameTenant = () => {
+    const url = new URL(page.url());
+    return url.origin === posting.origin && (!shared || workdaySite(page.url())?.tenant === site.tenant);
+  };
+  if (!sameTenant()) return false;
+  const account = await ctx.tenantAccount(shared ? site.tenant + "." + site.host : site.host);
+  if (!account || (afterActivation && account.create)) return false;
+
+  const passwords = page.locator('input[type="password"]:visible');
+  if (account.create && await passwords.count() < 2) {
+    await page.locator('[data-automation-id="createAccountLink"]').or(page.getByRole("link", { name: /^create account$/i })).first().click(short);
+    await passwords.nth(1).waitFor(short);
+  } else if (!account.create && !await passwords.count()) {
+    await page.locator('[data-automation-id="SignInWithEmailButton"]').click(short);
+    await passwords.first().waitFor(short);
+  }
+  if (!sameTenant() || await passwords.count() !== (account.create ? 2 : 1) || await detectCaptcha(page)) return false;
+  await page.locator('input[type="email"]:visible, input[data-automation-id="email"]:visible').fill(account.email, short);
+  await passwords.first().fill(account.password, short);
+  if (account.create) {
+    await passwords.nth(1).fill(account.password, short);
+    const terms = page.getByRole("checkbox", { name: /terms|privacy (?:notice|policy)/i });
+    if (await terms.isVisible()) await terms.check(short);
+  }
+  const submit = page.getByRole("button", { name: account.create ? /^create account$/i : /^sign in(?: with email)?$/i });
+  await submit.waitFor(short);
+  // Reserve first: no remote creation if encryption or the unique insert failed.
+  if (!sameTenant() || !submitAllowed(ctx) || await detectCaptcha(page) || !await account.reserve()) return false;
+  const since = new Date();
+  await submit.click(short);
+  const wizard = page.locator('[data-automation-id="pageFooterNextButton"], [data-automation-id^="formField-"]').first();
+  const prompt = page.getByText(verificationPrompt).first();
+  await wizard.or(prompt).or(page.getByText(confirmed)).first().waitFor({ timeout: 15_000 });
+  if (!sameTenant()) return false;
+  if (await prompt.isVisible()) {
+    if (afterActivation) return false;
+    const verified = await verifyAccount(page, ctx, since);
+    if (!verified) return false;
+    if (verified === "link") {
+      await account.verified();
+      await page.reload({ waitUntil: "domcontentloaded", timeout: 15_000 });
+      await settle(page);
+      if (!sameTenant()) return false;
+      return await onSignIn(page) ? enterAccount(page, ctx, true) : true;
+    }
+  }
+  await wizard.or(page.getByText(confirmed)).first().waitFor(short);
+  if (!sameTenant() || await onSignIn(page)) return false;
+  await account.verified();
+  return true;
+}
+
 /** Save and Continue, or the footer's Continue: the button that moves the wizard on (never the one that sends it). */
 async function nextControl(page: Page) {
   if (await findSubmitButton(page)) return null;
@@ -366,13 +459,14 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
   }
 
   let entry = await openApplication(page, ctx);
-  // The sign-in step: the person does this one thing in Nori's live view, then Nori carries on.
   if (entry === "wall") {
-    ctx.onEvent("sign_in", "Workday asks for an account or a sign-in before the application", { url: page.url() });
-    const passed = ctx.handoff ? await ctx.handoff("account") : false;
+    ctx.onEvent("sign_in", "Workday asks for an account or a sign-in before the application");
+    const signedIn = await enterAccount(page, ctx).catch(() => false);
+    if (!signedIn && !ctx.handoff && await detectCaptcha(page)) return needs("captcha", CAPTCHA_REASON);
+    const passed = signedIn || (ctx.handoff ? await ctx.handoff("account") : false);
     if (!passed) return needs("account", WORKDAY_SIGN_IN_REASON);
     ctx.onEvent("sign_in_done", "Signed in; opening the application again");
-    entry = await openApplication(page, ctx);
+    entry = signedIn && await onWizard(page) ? "wizard" : await openApplication(page, ctx);
     if (entry === "wall") return needs("account", WORKDAY_SIGN_IN_REASON);
   }
   if (entry === "missing") {
@@ -519,10 +613,9 @@ export const workdayDriver: Driver = {
   detect: (url) => workdaySite(url) !== null,
   // Posting URL is enough for prepare: the public questionnaire API does not need the /apply path.
   formUrl: (url) => (workdaySite(url) ? postingUrl(workdaySite(url)!) : null),
-  // Tenant questions are readable from the public API; the sign-in wall still parks the click until the person Finishes.
+  // Tenant questions are readable from the public API without a portal credential.
   readable: true,
   readForm: readWorkdayForm,
   fill: (page, ctx) => fillWorkday(page, ctx),
   submit: (page, ctx): Promise<SubmitResult> => submitFlow(page, ctx, { name: "workday" }),
 };
-

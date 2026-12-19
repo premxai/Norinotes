@@ -20,6 +20,7 @@ import { graphRoutes } from "./routes/graph.js";
 import { healthRoutes } from "./routes/health.js";
 import { inboundRoutes, inboxRoutes } from "./routes/inbox.js";
 import { jobRoutes } from "./routes/jobs.js";
+import { accountRoutes } from "./routes/accounts.js";
 import { laneRoutes } from "./routes/lanes.js";
 import { onboardingRoutes } from "./routes/onboarding.js";
 import { opsRoutes } from "./routes/ops.js";
@@ -77,6 +78,7 @@ export function createApp(deps: ApiDeps): Hono<AppEnv> {
   app.route("/api", profileRoutes(ctx));
   app.route("/api/onboarding", onboardingRoutes(ctx));
   app.route("/api/graph", graphRoutes(ctx));
+  app.route("/api/accounts", accountRoutes(ctx));
   app.route("/api/lanes", laneRoutes(ctx));
   app.route("/api/jobs", jobRoutes(ctx));
   app.route("/api/companies", companyRoutes(ctx));

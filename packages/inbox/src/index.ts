@@ -34,5 +34,5 @@ export {
 } from "./signature.js";
 export type { VerifyResult } from "./signature.js";
 export { htmlToText, isTrackingPixel, sanitizeHtml, stripTrackingParams } from "./text.js";
-export { awaitVerification, createCodeWaiter, findVerification } from "./waiter.js";
+export { awaitVerification, createCodeWaiter, createVerificationWaiter, findVerification } from "./waiter.js";
 export type { AwaitVerificationArgs, CodeWaiterLike, CodeSource, CodeWaiterOptions, VerificationResult } from "./waiter.js";

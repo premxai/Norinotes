@@ -5,6 +5,8 @@ import type { Payload } from "@norinote/queue";
 import { defaultUnknownFormHandler, driverForPosting, DRIVERS } from "./drivers/index.js";
 import { FINISH_ACCOUNT_REASON, FINISH_CAPTCHA_REASON, submitAllowed } from "./flow.js";
 import { loadApplyInputs, type ApplyInputs } from "./inputs.js";
+import { runBrowser } from "./browser-router.js";
+import { tenantAccount } from "./vault.js";
 import { PoolRunError, type BrowserPool, type PoolArtifacts } from "./pool.js";
 import { buildReceipt, type DraftedAnswer } from "./receipt.js";
 import { companyGateFor, type CompanyGate } from "./gate.js";
@@ -341,6 +343,10 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   };
 
   const ctx: DriverContext = {
+    ...(!session && !dryRun && driverName === "workday" && deps.verification && process.env.VAULT_MASTER_KEY ? {
+      tenantAccount: tenantAccount(db, row.userId, inputs.companyName),
+      waitForVerification: deps.verification,
+    } : {}),
     applicationId: id,
     applyUrl: inputs.applyUrl,
     jobTitle: inputs.jobTitle,
@@ -388,7 +394,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   let artifacts: PoolArtifacts = {};
   try {
     const watched = async (page: Page, handle: RunHandle): Promise<BrowserOutcome> => {
-      const sink = deps.liveFrames;
+      const sink = ctx.tenantAccount ? undefined : deps.liveFrames;
       const stopLive = sink ? startLiveFrames(page, (jpeg) => sink({ applicationId: id, userId: row.userId, jpeg }), deps.liveFrameMs ?? (session ? 500 : 1000)) : null;
       try {
         return await onPage(page, handle);
@@ -398,7 +404,10 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     };
     const run = session
       ? { value: await watched(session.page, session.handle), artifacts: {} }
-      : await deps.pool.run(id, watched, { timeoutMs: (deps.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS) + (deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS), owner: row.userId });
+      : await runBrowser(deps.pool, inputs.atsType ?? driverName, id, watched, {
+        timeoutMs: (deps.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS) + (deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS) + (ctx.tenantAccount ? 180_000 : 0),
+        owner: row.userId, personal: !!ctx.tenantAccount,
+      });
     outcome = run.value;
     artifacts = run.artifacts;
     async function onPage(page: Parameters<Parameters<BrowserPool["run"]>[1]>[0], handle: Parameters<Parameters<BrowserPool["run"]>[1]>[1]): Promise<BrowserOutcome> {

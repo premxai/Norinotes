@@ -2,6 +2,7 @@ import type { Page } from "playwright";
 import type { PendingQuestion } from "@norinote/shared";
 import type { DiscoveredField } from "./form.js";
 import type { WidgetStrategy } from "./recipes.js";
+import type { tenantAccount } from "./vault.js";
 
 export type { PendingQuestion };
 
@@ -39,6 +40,8 @@ export type OnEvent = (step: string, message: string, data?: Record<string, unkn
 
 /** What a driver needs to fill and submit one application. */
 export type DriverContext = {
+  tenantAccount?: ReturnType<typeof tenantAccount>;
+  waitForVerification?: AwaitVerification;
   applicationId: string;
   applyUrl: string;
   jobTitle?: string;

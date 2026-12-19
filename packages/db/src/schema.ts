@@ -502,6 +502,23 @@ export const runEvents = pgTable("run_events", {
   data: jsonb("data").$type<Record<string, unknown>>(),
 }, (t) => [index("run_events_application_ts_idx").on(t.applicationId, t.ts)]);
 
+export const atsAccounts = pgTable("ats_accounts", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  atsType: text("ats_type").notNull(),
+  tenantHost: text("tenant_host").notNull(),
+  companyName: text("company_name"),
+  email: text("email").notNull(),
+  passwordCiphertext: text("password_ciphertext").notNull(),
+  iv: text("iv").notNull(),
+  authTag: text("auth_tag").notNull(),
+  keyVersion: integer("key_version").notNull().default(1),
+  status: text("status").$type<"pending" | "verified" | "reset_needed" | "failed">().notNull().default("pending"),
+  lastUsedAt: ts("last_used_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [uniqueIndex("ats_accounts_user_host_uq").on(t.userId, t.tenantHost)]);
+
 export const inboxAddresses = pgTable("inbox_addresses", {
   id: id(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -650,6 +667,7 @@ export const outcomeEvents = pgTable("outcome_events", {
 ]);
 
 export const schema = {
+  atsAccounts,
   companies, jobs, jobSpecs, jobEmbeddings, users, sessions, authTokens, profiles, lanes, careerPoints,
   careerPointEmbeddings, shortlist, applications, resumes, answerBank, formRecipes, runEvents, inboxAddresses, inboxMessages,
   channels, channelMessages, llmUsage, systemLlmUsage, outcomes, outcomeEvents, applyLocks,
