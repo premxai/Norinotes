@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { and, asc, careerPoints, verifiedFact, eq, graphSources, inArray, sql } from "@norinote/db";
 import { isPrivateAddress } from "@norinote/ingest";
-import { addFact, CareerPointPatchError, deleteCareerPoint, getGraph, linkedinExport, patchValues, refreshEdges, stageFacts, summarizeSkills, updateCareerPoint } from "@norinote/graph";
+import { addFact, CareerPointPatchError, deleteCareerPoint, getGraph, importIdentity, linkedinExport, patchValues, refreshEdges, stageFacts, summarizeSkills, updateCareerPoint } from "@norinote/graph";
 import { BudgetExceededError } from "@norinote/ai";
 import { GraphSourceKind } from "@norinote/shared";
 import { JOBS } from "@norinote/queue";
@@ -121,7 +121,9 @@ export function graphRoutes(ctx: Ctx): Hono<AppEnv> {
           throw err;
         }
         const [saved] = await tx.update(careerPoints).set({
-          ...patch, reviewStatus: decision.action === "reject" ? "rejected" : "verified",
+          ...patch,
+          externalId: point.externalId ?? importIdentity(point.source, point.sourceRef ?? "", point),
+          reviewStatus: decision.action === "reject" ? "rejected" : "verified",
         }).where(and(pending(userId), eq(careerPoints.id, point.id))).returning();
         if (saved?.reviewStatus === "verified") approved.push(saved);
       }

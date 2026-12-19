@@ -115,7 +115,7 @@ export async function readGraphSource(db: Db, sourceId: string, deps: SourceRead
         if (token) facts = await githubGraph(read, src.value, token, now());
         else {
           const { drafts, refs } = await readGithub(src.value, deps);
-          facts = drafts.map((draft, i) => ({ draft, ref: refs[i]!, externalId: "github:repo:" + src.value + "/" + draft.title }));
+          facts = drafts.map((draft, i) => ({ draft, ref: refs[i]! }));
         }
         break;
       }

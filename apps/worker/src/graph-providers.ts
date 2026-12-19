@@ -60,7 +60,7 @@ export async function githubGraph(read: typeof fetch, login: string, token: stri
       || repo.nameWithOwner.split("/")[0]?.toLowerCase() !== login.toLowerCase()) continue;
     seen.add(repo.nameWithOwner);
     const ref = repo.url;
-    const externalId = "github:repo:" + repo.nameWithOwner;
+    const externalId = "github:repo:" + repo.nameWithOwner.toLowerCase();
     const lines = (repo.readme?.text ?? "").slice(0, 16_000).split(/\r?\n/).map((l) => l.trim())
       .filter((l) => l.length >= 25 && l.length <= 500 && !/^(?:[#!<`]|\[!)/.test(l));
     const draft = project(repo.name, repo.description || lines[0] || repo.name);

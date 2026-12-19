@@ -121,6 +121,8 @@ it("isolates imports until atomic owner review; preserves decisions and provenan
   expect(await pending()).toHaveLength(3);
   expect((await review([edit, approve, reject])).json).toEqual({ verified: 2, rejected: 1 });
   expect((await review([approve])).status).toBe(409);
+  zip.file("Positions.csv", 'Company Name,Title,Started On,Finished On,Description\n"Acme, Inc",Engineer,Jan 2021,Dec 2022,Updated description\nBeta,Intern,2019,2020,Changed text');
+  form.set("file", new Blob([await zip.generateAsync({ type: "arraybuffer" })]), "Archive.zip");
   expect((await upload()).json.source.factsAdded).toBe(0);
   expect(await pending()).toEqual([]);
   expect((await profile()).points.map((p) => p.title).sort()).toEqual(["Engineer", "Redis"]);
