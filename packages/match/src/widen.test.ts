@@ -98,7 +98,7 @@ describe("explicit work mode exclusions", () => {
       await posting("Analytics", true, "Optional office visits. Work from home. Remote work is not permitted outside the US.", "Remote - US"),
     ];
     await posting("Search", true, "This is a hybrid role with mandatory office attendance.");
-    await posting("Payments", true, "Employees must work from our San Francisco office three days per week.");
+    await posting("Payments", true, "Employees must work from our New York, NY office twice a week.");
     await posting("Mobile", true, "In-office attendance is required twice a week.");
     await posting("Design", true, "Join our team.", "San Francisco, CA (Hybrid)");
     const baseline = await buildShortlist(t.db, userId, options);
