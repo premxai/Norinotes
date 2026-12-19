@@ -32,16 +32,10 @@ WHERE status IN ('new','maybe')
 --> statement-breakpoint
 -- Do not let a prepared PDF or cached form answers bypass review on approval or retry.
 UPDATE applications a SET status = 'failed', resume_id = NULL, pending_questions = '[]',
-  answers = COALESCE((
-    SELECT jsonb_object_agg(item.key, item.value)
-    FROM jsonb_each_text(a.answers) AS item
-    WHERE NOT EXISTS (
-      SELECT 1 FROM answer_bank b WHERE b.user_id = a.user_id AND b.source = 'model' AND b.answer = item.value
-    ) AND NOT EXISTS (
-      SELECT 1 FROM jsonb_array_elements(a.receipt->'prepared'->'drafted') AS draft
-      WHERE item.key = 'field:' || (draft->>'key') AND item.value = draft->>'value'
-    )
-  ), '{}'::jsonb),
+  -- Legacy answers have no reliable per-field author. Keep them recoverable, never replay them as explicit input.
+  receipt = CASE WHEN a.answers = '{}' THEN a.receipt ELSE
+    COALESCE(a.receipt, '{}'::jsonb) || jsonb_build_object('answersBeforeGraphReview', a.answers) END,
+  answers = '{}',
   prepared_at = NULL, approved_at = NULL, updated_at = now(),
   error = 'Career Graph verification changed. Review imported facts and retry to prepare a fresh application.'
 WHERE submitted_at IS NULL AND status <> 'submitted'
