@@ -144,7 +144,7 @@ export async function strongFitEvents(db: Db, userId: string, since: Date, o: { 
     ...row, applicationId: null,
     decision: row.lane == null ? byJob.get(row.jobId) : { action: row.lane === "auto" ? "send" : "ask", reasons: row.reasons },
   }))
-    .filter((r) => r.decision && r.decision.action !== "skip" && r.decision.action !== "later");
+    .filter((r) => r.decision && r.decision.action !== "skip");
   return [...prepared, ...unprepared.slice(0, 20)].map(({ jobId, applicationId, decision, title, company, location, remote, fit, reasons }) => {
     const where = [location, remote && !/remote/i.test(location ?? "") ? "Remote" : null].filter(Boolean).join(" · ");
     const ask = decision?.action === "ask";

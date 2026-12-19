@@ -61,6 +61,16 @@ async function strongFit(userId: string, fit = 0.9, group: keyof typeof DECISION
 }
 
 describe("fast path: strong fits are prepared right after matching, and autopilot sends them", () => {
+  it("offers both jobs even when autopilot would hold a second send at the same company", async () => {
+    const userId = await person("telegram");
+    const first = await strongFit(userId);
+    const second = await strongFit(userId);
+    const [job] = await t.db.select().from(jobs).where(eq(jobs.id, first));
+    await t.db.update(jobs).set({ companyId: job!.companyId }).where(eq(jobs.id, second));
+    const alerts = await strongFitEvents(t.db, userId, new Date(0), { webUrl: "https://app.test", secret: "s" });
+    expect(alerts.map((a) => a.dedupeKey).sort()).toEqual([first, second].sort().map((id) => `strong_fit:job:${id}`));
+  });
+
   it("prepares only scheduled sends and offers Telegram-only matches without an application", async () => {
     const queue = new MemoryQueue();
     const worker = await startWorker({ db: t.db, queue, config: { ...loadConfig({}), matchBatchMs: 0, explainTop: 0 }, log: silentLogger, now: () => NOW, scheduler: false, seed: false, pool, preparer, applyOverrides: { drivers: [driver], stillOpen: undefined } });
