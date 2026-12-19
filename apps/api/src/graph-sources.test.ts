@@ -119,6 +119,7 @@ it("isolates imports until atomic owner review; preserves decisions and provenan
   expect((await review([edit], (await api.signup("review-other@example.test")).cookie)).status).toBe(409);
   expect((await review([reject, { ...edit, patch: { endDate: "2001" } }])).status).toBe(400);
   expect(await pending()).toHaveLength(3);
+  await api.db.update(careerPoints).set({ endDate: "2000" }).where(eq(careerPoints.id, reject.id));
   expect((await review([edit, approve, reject])).json).toEqual({ verified: 2, rejected: 1 });
   expect((await review([approve])).status).toBe(409);
   zip.file("Positions.csv", 'Company Name,Title,Started On,Finished On,Description\n"Acme, Inc",Engineer,Jan 2021,Dec 2022,Updated description\nBeta,Intern,2019,2020,Changed text');

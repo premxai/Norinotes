@@ -127,7 +127,7 @@ export function graphRoutes(ctx: Ctx): Hono<AppEnv> {
         const { statement, ...rest } = decision.action === "edit" ? decision.patch : {};
         let patch;
         try {
-          patch = patchValues(target, { ...(target !== point ? { endDate: point.endDate } : {}), ...rest, text: statement });
+          patch = decision.action === "reject" ? {} : patchValues(target, { ...(target !== point ? { endDate: point.endDate } : {}), ...rest, text: statement });
         } catch (err) {
           if (err instanceof CareerPointPatchError) throw new HttpError(400, err.message);
           throw err;
