@@ -5,6 +5,7 @@ import { z } from "zod";
 import { and, applications, applyBatches, asc, companies, desc, eq, inArray, inboxMessages, jobs, or, queryRows, resumes, runEvents, shortlist, sql, type Db } from "@norinote/db";
 import { applicationInFlight, runLastSeen, RUN_FRESH_MS, approveAndSubmit, approveBeforePrepared, clearSubmitClick, createApplication, dailyCapReached, LiveInput, liveFrameKey, logEvent, markSent, MAX_FINISH_BATCH, retryApplication, saveAnswers, submitMayHaveHappened, transitionApplication, unansweredQuestions, type ApplicationRow, type ApproveResult } from "@norinote/apply";
 import { saveAnswer } from "@norinote/answers";
+import { loadCalibration } from "@norinote/match";
 import { JOBS } from "@norinote/queue";
 import { requireConfirmedEmail, requireUser } from "../auth/session.js";
 import { HttpError, intParam, notFound, parseBody, uuidParam } from "../http.js";
@@ -35,11 +36,20 @@ export async function ownedApplication(db: Db, userId: string, id: string): Prom
   return row;
 }
 
-/** Whether the application's batch is still running (false when it is in none). */
-async function batchRunning(db: Db, batchId: string | null): Promise<boolean> {
-  if (!batchId) return false;
-  const [batch] = await db.select({ status: applyBatches.status }).from(applyBatches).where(eq(applyBatches.id, batchId)).limit(1);
-  return batch?.status === "running";
+const batchFields = { status: applyBatches.status, explicitlySelected: applyBatches.explicitlySelected };
+type Batch = Pick<typeof applyBatches.$inferSelect, "status" | "explicitlySelected"> | null;
+
+// A running scheduled batch held for calibration still needs a manual Send button.
+async function batchSender(db: Db, userId: string, rows: { batch: Batch }[]) {
+  const scheduled = rows.some(({ batch }) => batch?.status === "running" && !batch.explicitlySelected);
+  const unlocked = scheduled && (await loadCalibration(db, userId)).calibration.unlocked;
+  return (batch: Batch) => batch?.status === "running" && (batch.explicitlySelected || unlocked);
+}
+
+async function batchRunning(db: Db, app: ApplicationRow): Promise<boolean> {
+  if (!app.batchId) return false;
+  const [batch] = await db.select(batchFields).from(applyBatches).where(eq(applyBatches.id, app.batchId)).limit(1);
+  return batch ? (await batchSender(db, app.userId, [{ batch }]))(batch) : false;
 }
 
 /**
@@ -161,7 +171,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const [resume] = app.resumeId ? await db.select().from(resumes).where(and(eq(resumes.id, app.resumeId), eq(resumes.applicationId, app.id))).limit(1) : [];
     const events = await db.select().from(runEvents).where(eq(runEvents.applicationId, app.id)).orderBy(asc(runEvents.ts), asc(runEvents.id)).limit(500);
     return {
-      application: toApplication(app, artifacts, { batchRunning: await batchRunning(db, app.batchId) }),
+      application: toApplication(app, artifacts, { batchRunning: await batchRunning(db, app) }),
       job: toJob(row.job, { name: row.companyName, logoUrl: logo(row.logoDomain) }),
       resume: resume ? toResume(resume) : null,
       events: events.map(toRunEvent),
@@ -194,23 +204,25 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const active = inArray(applications.status, ["queued", "preparing", "prepared", "applying", "awaiting_code", "needs_user", "ready_to_finish"]);
     if (c.req.query("view") === "activity") {
       const rows = await db.select({
-        status: applications.status, approvedAt: applications.approvedAt, receipt: applications.receipt, batch: applyBatches.status,
+        status: applications.status, approvedAt: applications.approvedAt, receipt: applications.receipt, batch: batchFields,
       }).from(applications).leftJoin(applyBatches, eq(applyBatches.id, applications.batchId)).where(and(mine, active));
+      const sends = await batchSender(db, c.get("user").id, rows);
       return c.json(rows.map((a) => ({
-        status: a.status, sendsOnItsOwn: sendsOnItsOwn(a, a.batch === "running"),
+        status: a.status, sendsOnItsOwn: sendsOnItsOwn(a, sends(a.batch)),
         receipt: { handoff: a.status === "applying" ? a.receipt?.handoff ?? null : null },
       })));
     }
     // Keep pending requests reachable even after 200 more recent applications.
     const recent = db.select({ id: applications.id }).from(applications).where(mine).orderBy(desc(applications.createdAt)).limit(200);
-    const rows = await db.select({ app: applications, job: jobs, companyName: companies.name, logoDomain: companyLogoDomain, resume: resumes, batchStatus: applyBatches.status }).from(applications)
+    const rows = await db.select({ app: applications, job: jobs, companyName: companies.name, logoDomain: companyLogoDomain, resume: resumes, batch: batchFields }).from(applications)
       .innerJoin(jobs, eq(jobs.id, applications.jobId))
       .innerJoin(companies, eq(companies.id, jobs.companyId))
       .leftJoin(resumes, and(eq(resumes.id, applications.resumeId), eq(resumes.applicationId, applications.id)))
       .leftJoin(applyBatches, eq(applyBatches.id, applications.batchId))
       .where(and(mine, or(active, inArray(applications.id, recent)))).orderBy(desc(applications.createdAt));
+    const sends = await batchSender(db, c.get("user").id, rows);
     return c.json(rows.map((x) => ({
-      application: toApplication(x.app, artifacts, { batchRunning: x.batchStatus === "running" }),
+      application: toApplication(x.app, artifacts, { batchRunning: sends(x.batch) }),
       job: toJob({ ...x.job, descriptionText: x.job.descriptionText.slice(0, LIST_DESCRIPTION_CHARS) }, { name: x.companyName, logoUrl: logo(x.logoDomain) }),
       resume: x.resume ? toResume(x.resume) : null,
     })));
@@ -226,7 +238,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     }
     const res = await startApplication(ctx, userId, jobId);
     const app = send ? await sendApplication(ctx, userId, res.application) : res.application;
-    return c.json(toApplication(app, artifacts, { batchRunning: await batchRunning(db, app.batchId) }), res.created ? 201 : 200);
+    return c.json(toApplication(app, artifacts, { batchRunning: await batchRunning(db, app) }), res.created ? 201 : 200);
   });
 
   r.get("/:id", auth, async (c) => c.json(await detail(await ownedApplication(db, c.get("user").id, uuidParam(c)))));
