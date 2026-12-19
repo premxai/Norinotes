@@ -60,7 +60,10 @@ export function withCareerSites(hosted: Driver, others: readonly Driver[], opts:
       const started = Date.now();
       let site = await followToForm(page, ctx.applyUrl, { detect, onEvent: ctx.onEvent });
       // In a Finish session the person passes a bot check in the live view; then the walk starts again, once.
-      if (site.kind === "captcha" && ctx.handoff && (await ctx.handoff("captcha"))) site = await followToForm(page, ctx.applyUrl, { detect, onEvent: ctx.onEvent });
+      if (site.kind === "captcha" && ctx.handoff && (await ctx.handoff("captcha"))) {
+        ctx.preserved?.clear();
+        site = await followToForm(page, ctx.applyUrl, { detect, onEvent: ctx.onEvent });
+      }
       ctx.onEvent("career_site", `Company careers site: ${site.kind}`, { kind: site.kind, driver: site.driver, system: site.system, hops: site.hops, fields: site.fields, url: site.url, status: site.status },
         site.kind === "known_ats" ? "info" : "warn");
       const park = (kind: NeedsUserKind, reason: string): FillResult =>

@@ -13,6 +13,8 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { careersSiteDriver } from "./index.js";
 import { POSTING_GONE_REASON, ROBOTS_REASON } from "./drivers/career-site.js";
 import { NO_FORM_REASON } from "./drivers/careers-site.js";
+import { trackEdits } from "./corrections.js";
+import { discoverFields } from "./form.js";
 import { createBrowserPool, type BrowserPool, type DriverContext } from "./index.js";
 import { chromiumInstalled, startFixtureServer, type FixtureServer } from "./test-helpers.js";
 
@@ -100,6 +102,27 @@ describe.skipIf(!run)("the careers-site driver on the company's own form", () =>
 
   const fill = (p: string, over: Partial<DriverContext> = {}) =>
     pool.run("careers-site-e2e", (page: Page) => careersSiteDriver.fill(page, ctxFor(p, over).ctx), { timeoutMs: 80_000 }).then((r) => r.value);
+
+  it("refills a required email when restarting the walk after a captcha replaces the form", async () => {
+    const form = PAGES["/careers/engineer"]!.replace('name="email"', 'name="email" required');
+    const preserved = new Set<string>();
+    const result = await pool.run("captcha-restart", async (p) => {
+      const { ctx } = ctxFor("/careers/bot-check", {
+        preserved,
+        handoff: async () => {
+          await p.setContent(form);
+          const edits = await trackEdits(p);
+          await p.locator("input[type=email]").fill("edited@example.test");
+          await edits(await discoverFields(p), preserved);
+          expect(preserved.size).toBe(1);
+          await p.route("**/careers/bot-check", route => route.fulfill({ contentType: "text/html", body: form }));
+          return true;
+        },
+      });
+      return careersSiteDriver.fill(p, ctx);
+    });
+    expect(result.value.fields.find(f => /email/i.test(f.label))?.value).toBe(PROFILE.email);
+  }, TIMEOUT);
 
   it("fills the company's own single-page form from the profile and the plan, and never submits", async () => {
     const out = await fill("/careers/engineer");
