@@ -5,6 +5,14 @@ import { locationFits, type JobLike } from "./lanes.js";
 import { parseLocation, placeAllowed, placeLabel, type ParsedLocation } from "./location.js";
 import { allowedCountries, normalizeCountry, type CountryAuth, type MatchProfile } from "./profile.js";
 
+export type JobPay = { payDisclosed?: boolean; payMaxUsd?: number | null };
+
+export function salaryState(job: JobPay, profile: Pick<MatchProfile, "salaryFloorUsd">): "pass" | "unknown" | "fail" {
+  if (!profile.salaryFloorUsd) return "pass";
+  if (!job.payDisclosed || job.payMaxUsd == null) return "unknown";
+  return job.payMaxUsd < profile.salaryFloorUsd ? "fail" : "pass";
+}
+
 export type GateResult = { ok: boolean; reasons: string[] };
 
 /** Roughly how many years each seniority asks for when the posting gives no number. */
@@ -63,8 +71,9 @@ export type GateOptions = {
  *
  * `job` is optional: without it the location rules use what the job spec says about where the role is.
  */
-export function checkGates(spec: JobSpec, profile: MatchProfile, job?: Partial<JobLike>, opts: GateOptions = {}): GateResult {
+export function checkGates(spec: JobSpec, profile: MatchProfile, job?: Partial<JobLike> & JobPay, opts: GateOptions = {}): GateResult {
   const reasons: string[] = [];
+  if (job && salaryState(job, profile) === "fail") reasons.push("Below your salary floor");
   const us = profile.workAuth.countries.US ?? NO_INFO;
 
   // Citizenship and clearance. The detector is US specific, so this is checked against the user's US status.

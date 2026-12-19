@@ -26,13 +26,13 @@ export function shortlistRoutes(ctx: Ctx): Hono<AppEnv> {
    * widened ones, each best fit first. `status` picks the list: "new" is Today, "maybe" is the second-look queue.
    */
   const loadRows = (userId: string, take: number, status: "new" | "maybe" = "new") => db.select({
-    id: shortlist.id, jobId: shortlist.jobId, fit: shortlist.fit, reasons: shortlist.reasons, status: shortlist.status, createdAt: shortlist.createdAt,
+    id: shortlist.id, jobId: shortlist.jobId, fit: shortlist.fit, lane: shortlist.lane, laneReason: shortlist.laneReason, flags: shortlist.flags, reasons: shortlist.reasons, status: shortlist.status, createdAt: shortlist.createdAt,
     jobTitle: jobs.title, location: jobs.location, remote: jobs.remote, applyUrl: jobs.applyUrl, atsType: jobs.atsType, postedAt: jobs.postedAt, companyName: companies.name,
     logoDomain: companyLogoDomain,
   }).from(shortlist)
     .innerJoin(jobs, eq(jobs.id, shortlist.jobId))
     .innerJoin(companies, eq(companies.id, jobs.companyId))
-    .where(and(eq(shortlist.userId, userId), eq(shortlist.status, status), isNull(jobs.closedAt), eq(companies.blocked, false), freshJobSql(ctx.now())))
+    .where(and(eq(shortlist.userId, userId), eq(shortlist.status, status), inArray(shortlist.lane, ["auto", "review"]), isNull(jobs.closedAt), eq(companies.blocked, false), freshJobSql(ctx.now())))
     .orderBy(sql`(EXISTS (SELECT 1 FROM unnest(${shortlist.reasons}) AS r WHERE r LIKE ${WIDENED_LIKE})) asc`, desc(shortlist.fit), desc(shortlist.createdAt)).limit(take);
 
   /** The person's companies to skip, as keys. */
@@ -61,7 +61,7 @@ export function shortlistRoutes(ctx: Ctx): Hono<AppEnv> {
     const limit = intParam(c.req.query("limit"), 50, 1, 200);
     const entries = await loadEntries(c.get("user").id, limit);
     return c.json(entries.map(({ row: s, locations, widenedBy }) => ({
-      id: s.id, jobId: s.jobId, fit: s.fit, reasons: withoutWidenedReasons(s.reasons), status: s.status, createdAt: s.createdAt.toISOString(),
+      id: s.id, jobId: s.jobId, fit: s.fit, lane: s.lane, laneReason: s.laneReason, flags: s.flags, reasons: withoutWidenedReasons(s.reasons), status: s.status, createdAt: s.createdAt.toISOString(),
       // Set when the job is here because the lanes were widened ("Showing similar roles while we look for more").
       widenedBy,
       locations: Math.max(1, locations.length), locationNames: locations.slice(0, 8),
@@ -106,7 +106,7 @@ export function shortlistRoutes(ctx: Ctx): Hono<AppEnv> {
     const limit = intParam(c.req.query("limit"), 20, 1, 200);
     const entries = await loadEntries(c.get("user").id, limit, "maybe");
     return c.json(entries.map(({ row: s, locations, widenedBy }) => ({
-      id: s.id, jobId: s.jobId, fit: s.fit, reasons: withoutWidenedReasons(s.reasons), status: s.status, createdAt: s.createdAt.toISOString(),
+      id: s.id, jobId: s.jobId, fit: s.fit, lane: s.lane, laneReason: s.laneReason, flags: s.flags, reasons: withoutWidenedReasons(s.reasons), status: s.status, createdAt: s.createdAt.toISOString(),
       widenedBy,
       locations: Math.max(1, locations.length), locationNames: locations.slice(0, 8),
       job: { id: s.jobId, companyName: s.companyName, companyLogoUrl: logo(s.logoDomain), title: s.jobTitle, location: s.location, remote: s.remote, applyUrl: s.applyUrl, atsType: s.atsType, postedAt: s.postedAt ? s.postedAt.toISOString() : null },

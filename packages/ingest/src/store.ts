@@ -74,6 +74,7 @@ export async function upsertJobs(db: Db, companyId: string, atsType: AtsType, in
       .where(and(eq(jobs.atsType, atsType), inArray(jobs.externalId, chunk.map((j) => j.externalId))));
     const have = new Map(existing.map((e) => [e.externalId, e]));
 
+    const changed = sql`excluded.description_text <> '' and excluded.description_text is distinct from ${jobs.descriptionText}`;
     const rows = await db.insert(jobs).values(chunk.map((j) => {
       const title = clean(j.title).trim();
       const location = j.location ? clean(j.location).trim() || null : null;
@@ -108,6 +109,9 @@ export async function upsertJobs(db: Db, companyId: string, atsType: AtsType, in
         // A list feed without text (Workday) must not wipe a description that fetchJob filled in, and a job that is not
         // fresh (sent as '') keeps what it has: nothing if it was trimmed, its text if a user still needs it.
         descriptionText: sql`case when excluded.description_text = '' then ${jobs.descriptionText} else excluded.description_text end`,
+        payMinUsd: sql`case when ${changed} then null else ${jobs.payMinUsd} end`,
+        payMaxUsd: sql`case when ${changed} then null else ${jobs.payMaxUsd} end`,
+        payDisclosed: sql`case when ${changed} then false else ${jobs.payDisclosed} end`,
         applyUrl: sql`excluded.apply_url`,
         postedAt: sql`coalesce(excluded.posted_at, ${jobs.postedAt})`,
         lastSeenAt: sql`excluded.last_seen_at`,

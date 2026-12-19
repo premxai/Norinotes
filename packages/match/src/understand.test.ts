@@ -1,10 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createFakeProvider, setProvider } from "@norinote/ai";
-import { eq, jobEmbeddings, jobSpecs } from "@norinote/db";
+import { eq, jobs, jobEmbeddings, jobSpecs } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { JobSpec } from "@norinote/shared";
 import { SPEC_VERSION, finalizeSpec, jobEmbeddingText, understandJob, type JobSpecModelOutput } from "./understand.js";
-import { seedCompany, seedJob } from "./test-helpers.js";
+import { daysAgo, seedCompany, seedJob } from "./test-helpers.js";
 import { heuristicSpec } from "./heuristic-spec.js";
 
 let t: TestDb;
@@ -17,6 +17,7 @@ afterAll(() => t.close());
 afterEach(() => setProvider(null));
 
 const modelOutput = (over: Partial<JobSpecModelOutput> = {}): JobSpecModelOutput => ({
+  pay: null,
   mustHaves: [{ text: "3+ years of Python", weight: 0.9 }, { text: "Production experience with k8s", weight: 0.7 }, { text: "3+ years of Python", weight: 0.2 }],
   niceToHaves: [{ text: "Terraform", weight: 7 }],
   skills: [
@@ -43,6 +44,20 @@ const useModel = (out: JobSpecModelOutput) => {
 };
 
 describe("understandJob", () => {
+  it("annualizes hourly USD and inherits the original date of a recent same-company repost", async () => {
+    useModel(modelOutput({ pay: { min: 50, max: 60, period: "hour", currency: "USD" } }));
+    const companyId = await seedCompany(t.db);
+    const post = async (age: number) => {
+      const id = await seedJob(t.db, { companyId, description: "Python APIs. $50-60 per hour.", postedAt: daysAgo(age), firstSeenAt: daysAgo(age) });
+      await understandJob(t.db, id);
+      return (await t.db.select().from(jobs).where(eq(jobs.id, id)))[0]!;
+    };
+    await post(160);
+    const original = await post(30);
+    expect(original.repostOfJobId).toBeNull();
+    expect(await post(1)).toMatchObject({ payDisclosed: true, payMinUsd: 104000, payMaxUsd: 124800, repostOfJobId: original.id, originalPostedAt: daysAgo(30) });
+  });
+
   it("writes a contract-valid spec with normalised skills, then embeds a compact job text", async () => {
     const fake = useModel(modelOutput());
     const jobId = await seedJob(t.db, { companyId, title: "Backend Engineer", description: "Build APIs in Python on Kubernetes.", remote: true });

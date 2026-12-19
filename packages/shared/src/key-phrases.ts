@@ -25,7 +25,7 @@ export const SOFT_BEHAVIOURS: readonly SoftBehaviour[] = [
   },
   {
     key: "communication", req: /\bcommunicat\w*|\bwritten\b|\bverbal\b|\bexplaining\b|\bpresenting\b/i, phrase: null,
-    evidence: /\bwrote\b|\bwritten\b|\bwrite\w*|\bdocs?\b|\bdocument\w*|\brelease notes\b|\bdecision log\b|\bspecs?\b|\bpresent(?:ed|s|ing)?\b|\bnarrat\w*|\brunbooks?\b/i,
+    evidence: /\bwrote\b|\bwritten\b|\bwrite\w*|\bdocs?\b|\bdocument\w*|\brelease notes?\b|\bdecision log\b|\bspecs?\b|\bpresent(?:ed|s|ing)?\b|\bnarrat\w*|\brunbooks?\b/i,
   },
   {
     key: "reliability", req: /\bon[- ]?call(?:\s+\w+){0,2}\s+(?:rotat\w*|coverage|pages?)\b|\bcarry(?:ing)? the pager\b|\bpostmortem\w*|\bincident\w* (?:response|management|reviews?)\b|\bnarrat\w* outages?\b|\boutage\w*\b|\breliabilit\w*\b|\bpage[d]?\b|\bpager\b/i, phrase: null,

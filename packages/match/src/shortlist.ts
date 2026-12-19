@@ -9,18 +9,19 @@ import { profileEmbedding } from "@norinote/graph";
 import { isSkippedCompany } from "@norinote/shared";
 import { matchTargetOf, widenedTooFar, type MatchTarget } from "./alignment.js";
 import { calibrateFit } from "./calibration.js";
-import { buildRequirements, relevantYears, requirementTexts, requirementWords, scoreFit, type FitMapItem, type FitResult, type QualityLevel } from "./fit.js";
-import { MAYBE_LIMIT, MAYBE_MIN_FIT, scoreMaybeFit } from "./maybe.js";
+import { buildRequirements, relevantYears, requirementTexts, requirementWords, evaluateFit, type FitMapItem, type FitResult, type QualityLevel } from "./fit.js";
+import { MAYBE_LIMIT, MAYBE_MIN_FIT, MAYBE_SOFTENING } from "./maybe.js";
 import { withReason } from "./reasons.js";
 import { workModeExclusion, needsWorkplaceText } from "./work-mode.js";
-import { checkGates } from "./gates.js";
+import { APPLY_POLICIES, assessJob, companyCooldown } from "./decision.js";
+import { checkGates, salaryState } from "./gates.js";
 import { heuristicSpec } from "./heuristic-spec.js";
 import { engineJobSql } from "./engine.js";
 import { inlineLanesFitSql, laneFitsSql, locationFits, locationFitsSql, matchingLanes, previewTitleFilter, type JobLike, type LaneLike } from "./lanes.js";
-import { HYBRID_DENSE_ALPHA, HYBRID_OVERSAMPLE, corpus, normaliseScores, queryText, scoreBm25, specDocument } from "./bm25.js";
+import { corpus, queryText, scoreBm25, specDocument } from "./bm25.js";
 import { lexicalOverlap, lexicalProfile, lexicalSimilarity } from "./lexical.js";
 import { warnSwallowed } from "./log.js";
-import { applyGhostPenalty } from "./ghost.js";
+import { applyGhostPenalty, ghostPenaltyOf } from "./ghost.js";
 import { applyOutcomeLearning } from "./outcome-learning.js";
 import { placeFactor } from "./location.js";
 import { applySkipFeedback } from "./skip-feedback.js";
@@ -32,10 +33,7 @@ import {
   WIDEN_MIN_FIT, WIDEN_TARGET, loadRemoteExcluded, loadTemporaryLane, widenedReason, wideningPlan, type SimpleLane, type WidenedBy, type WideningStep,
 } from "./widen.js";
 
-/** At most this many pages of `candidates` vector-ranked lane jobs are scored before the shortlist widens. */
-const LANE_PAGES = 3;
-/** Dense window cap for one fusion: beyond this the over-fetch stops paying for its spec reads. */
-const HYBRID_MAX_SCAN = 400;
+const FIT_PAGE = 30;
 const EMBED_BATCH = 256;
 const EMBED_CONCURRENCY = 4;
 
@@ -68,7 +66,7 @@ export type BuildShortlistOptions = MatchOptions & {
    * service was unavailable): every job is then ranked by skill overlap instead of vector similarity.
    */
   profileEmbedding: number[] | null;
-  /** How many vector-ranked jobs get the detailed fit. Default 200. Up to the same number of lexically ranked jobs (spec, no embedding) may be added. */
+  /** Retrieval depth per arm (default 200). Only score another page if the requested list is short. */
   candidates?: number;
   /** Widen the shortlist (adjacent titles, remote, role pool) when the lanes give fewer than 20 candidates. Default true. */
   widen?: boolean;
@@ -93,7 +91,7 @@ export type ShortlistCandidate = {
 export type MatchStats = {
   /** Jobs that came out of the SQL filter and vector rank. */
   considered: number;
-  /** Their ids, nearest to the profile first. */
+  /** Their ids in fused retrieval order. */
   candidateIds: string[];
   /** Candidates without a stored spec yet (understand has not finished). */
   withoutSpec: number;
@@ -118,7 +116,13 @@ export type MatchStats = {
   temporaryLane: boolean;
 };
 
-type CandidateJob = {
+const safetyColumns = {
+  companyId: jobs.companyId, atsType: jobs.atsType, payDisclosed: jobs.payDisclosed, payMaxUsd: jobs.payMaxUsd,
+  repostOfJobId: jobs.repostOfJobId, originalPostedAt: jobs.originalPostedAt,
+};
+type JobSafety = Pick<typeof jobs.$inferSelect, keyof typeof safetyColumns>;
+
+type CandidateJob = JobSafety & {
   jobId: string;
   title: string;
   location: string | null;
@@ -138,7 +142,7 @@ type CandidateJob = {
 
 /** SQL for the columns every candidate query reads besides the basics. */
 const descriptionCharsSql = () => sql<number>`length(${jobs.descriptionText})`.mapWith(Number);
-const recencySql = () => sql<string>`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`.mapWith((v) => (v == null ? null : new Date(v as string)));
+const recencySql = () => sql<string>`coalesce(${jobs.originalPostedAt}, ${jobs.postedAt}, ${jobs.firstSeenAt})`.mapWith((v) => (v == null ? null : new Date(v as string)));
 
 // ---- shared SQL conditions --------------------------------------------------------------------------------------------
 
@@ -296,7 +300,8 @@ async function explainTop(db: Db, profile: MatchProfile, items: Array<ShortlistC
   }
 }
 
-export type ShortlistRow = Pick<ShortlistCandidate, "jobId" | "fit" | "fitMap" | "reasons">;
+type Routing = Partial<Pick<typeof shortlist.$inferSelect, "lane" | "laneReason" | "flags">>;
+export type ShortlistRow = Routing & Pick<ShortlistCandidate, "jobId" | "fit" | "fitMap" | "reasons">;
 
 /**
  * Insert rows as `new`, or refresh the fit, fit map and reasons of a row that is still `new`. A dismissed or applied row is
@@ -305,10 +310,11 @@ export type ShortlistRow = Pick<ShortlistCandidate, "jobId" | "fit" | "fitMap" |
 export async function saveShortlistRows(db: Db, userId: string, rows: readonly ShortlistRow[]): Promise<number> {
   if (rows.length === 0) return 0;
   const saved = await db.insert(shortlist)
-    .values(rows.map((r) => ({ userId, jobId: r.jobId, fit: r.fit, fitMap: r.fitMap, reasons: r.reasons, status: "new" as const })))
+    .values(rows.map((r) => ({ userId, jobId: r.jobId, fit: r.fit, fitMap: r.fitMap, reasons: r.reasons, lane: r.lane, laneReason: r.laneReason, flags: r.flags, status: "new" as const })))
     .onConflictDoUpdate({
       target: [shortlist.userId, shortlist.jobId],
-      set: { fit: sql`excluded.fit`, fitMap: sql`excluded.fit_map`, reasons: sql`excluded.reasons` },
+      set: { fit: sql`excluded.fit`, fitMap: sql`excluded.fit_map`, reasons: sql`excluded.reasons`,
+        lane: sql`excluded.lane`, laneReason: sql`excluded.lane_reason`, flags: sql`excluded.flags` },
       setWhere: eq(shortlist.status, "new"),
     })
     .returning({ jobId: shortlist.jobId });
@@ -324,10 +330,11 @@ export async function saveMaybeRows(db: Db, userId: string, rows: readonly Maybe
   if (rows.length === 0) return 0;
   const picked = [...rows].sort((a, b) => b.fit - a.fit).slice(0, MAYBE_LIMIT);
   const saved = await db.insert(shortlist)
-    .values(picked.map((r) => ({ userId, jobId: r.jobId, fit: r.fit, fitMap: r.fitMap, reasons: r.reasons, status: "maybe" as const })))
+    .values(picked.map((r) => ({ userId, jobId: r.jobId, fit: r.fit, fitMap: r.fitMap, reasons: r.reasons, lane: r.lane, laneReason: r.laneReason, flags: r.flags, status: "maybe" as const })))
     .onConflictDoUpdate({
       target: [shortlist.userId, shortlist.jobId],
-      set: { fit: sql`excluded.fit`, fitMap: sql`excluded.fit_map`, reasons: sql`excluded.reasons` },
+      set: { fit: sql`excluded.fit`, fitMap: sql`excluded.fit_map`, reasons: sql`excluded.reasons`,
+        lane: sql`excluded.lane`, laneReason: sql`excluded.lane_reason`, flags: sql`excluded.flags` },
       setWhere: eq(shortlist.status, "maybe"),
     })
     .returning({ jobId: shortlist.jobId });
@@ -341,10 +348,10 @@ async function promoteMaybeRows(db: Db, userId: string, jobIds: readonly string[
     .where(and(eq(shortlist.userId, userId), eq(shortlist.status, "maybe"), inArray(shortlist.jobId, [...jobIds])));
 }
 
-type ScoredItem = ShortlistCandidate & { title: string; companyName: string | null; quality?: QualityLevel; recency?: Date | null };
+type ScoredItem = Routing & ShortlistCandidate & { title: string; companyName: string | null; quality?: QualityLevel; recency?: Date | null };
 
 /** Maybe rows save as `maybe`, best first, at most `MAYBE_LIMIT` of them: a queue the person can actually read. */
-type MaybeRow = { jobId: string; fit: number; fitMap: FitMapItem[]; reasons: string[] };
+type MaybeRow = Routing & { jobId: string; fit: number; fitMap: FitMapItem[]; reasons: string[] };
 
 /** Read-only cold start. Scan only metadata, then read full postings for a bounded set of exact lane matches. */
 export async function previewMatches(db: Db, userId: string, now: Date, filter?: SQL): Promise<ShortlistRow[]> {
@@ -356,19 +363,19 @@ export async function previewMatches(db: Db, userId: string, now: Date, filter?:
     profile.lanes = [temporary];
   }
   const recent = await db.select({
-    jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, recency: recencySql(),
+    jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, ...safetyColumns, recency: recencySql(),
   }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
     .where(and(openAndFreshSql(now), previewTitleFilter(profile.lanes), inlineLanesFitSql(profile.lanes), filter, notActedOnSql(userId, true)))
     .orderBy(desc(sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`), jobs.id).limit(2400);
   const eligible = recent.filter((r) => matchingLanes(profile.lanes, r).length &&
-    !(profile.skipCompanies && isSkippedCompany(profile.skipCompanies, r.companyName))).slice(0, 100);
+    !(profile.skipCompanies && isSkippedCompany(profile.skipCompanies, r.companyName))).slice(0, FIT_PAGE);
   if (!eligible.length) return [];
   const texts = await db.select({ id: jobs.id, description: jobs.descriptionText }).from(jobs)
     .where(inArray(jobs.id, eligible.map((r) => r.jobId)));
   const descriptions = new Map(texts.map((r) => [r.id, r.description]));
   const candidates = eligible.map((r) => ({ ...r, description: descriptions.get(r.jobId), similarity: 0, rankLexically: true }));
   const result = await scoreCandidates(db, profile, candidates, { now }, { heuristic: true, preview: true });
-  return result.scored.map(({ jobId, fit, fitMap, reasons }) => ({ jobId, fit, fitMap, reasons }));
+  return result.scored.filter((item) => item.lane !== "hidden");
 }
 
 type ScoreOptions = {
@@ -417,18 +424,19 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
   }
   const out: ScoreResult = { scored: [], withoutSpec: 0, gated: [], belowMinFit: 0, scoredCount: 0, belowMinFitIds: [], maybes: [] };
   /** Dropouts the maybe pass re-examines after the scoring loop (plain lane scoring only). */
-  const maybePool: CandidateJob[] = [];
+  const maybes: ScoredItem[] = [];
   const withSpec = candidates.filter((c) => specs.has(c.jobId));
   out.withoutSpec = candidates.length - withSpec.length;
   // Gates first: requirement texts are embedded only for jobs that can reach the shortlist.
   const workplaces = so.preview ? undefined : await workplaceEvidence(db, profile, withSpec);
+  const cooldown = await companyCooldown(db, profile, opts.now);
   const passed: CandidateJob[] = [];
   for (const c of withSpec) {
     if (profile.skipCompanies && isSkippedCompany(profile.skipCompanies, c.companyName)) { out.gated.push({ jobId: c.jobId, reasons: ["A company you skip"] }); continue; }
     const spec = specs.get(c.jobId)!.spec;
-    const excluded = !so.preview && workModeExclusion(gateProfile, c, spec.location.remote, workplaces?.get(c.jobId));
+    const excluded = cooldown(c.companyId, c.jobId) || !so.preview && workModeExclusion(gateProfile, c, spec.location.remote, workplaces?.get(c.jobId));
     if (excluded) { out.gated.push({ jobId: c.jobId, reasons: [excluded] }); continue; }
-    const gate = checkGates(spec, gateProfile, { title: c.title, location: c.location, remote: c.remote }, { now: opts.now });
+    const gate = checkGates(spec, gateProfile, c, { now: opts.now });
     if (gate.ok) passed.push(c);
     else out.gated.push({ jobId: c.jobId, reasons: gate.reasons });
   }
@@ -460,11 +468,12 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
     }
     const similarity = c.rankLexically && lp ? lexicalSimilarity(lexicalOverlap({ title: c.title, spec }, lp, skills)) : c.similarity;
     const descriptionChars = c.descriptionChars ?? (c.description != null ? c.description.length : null);
-    const result = scoreFit({
+    const evaluate = evaluateFit({
       spec, points: profile.points, vectors, similarity, experienceYears: profile.experienceYears,
       laneName: fitLanes[0]?.name ?? null, now: opts.now, skills,
       jobTitle: c.title, target, quality: { heuristic, descriptionChars }, placeFactor: placeFactor(c.location, c.remote), resumeText: profile.resumeText,
     });
+    const result = evaluate();
     out.scoredCount++;
     // The lane floor reads the calibrated probability, not the raw score: 0.6 means "more likely than not a strong
     // candidate" (see calibration.ts and docs/eval/calibration-run1.md).
@@ -474,7 +483,15 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
       out.belowMinFitIds.push(c.jobId);
       // Widened runs skip the maybe pass: the widening floor is already a maybe-level bar, and a lane job widening
       // dropped stays dropped. The plain lane scoring drop gets the second look.
-      if (!so.widened && !so.preview) maybePool.push(c);
+      if (!so.widened && !so.preview) {
+        const review = evaluate(MAYBE_SOFTENING);
+        const fit = calibrateFit(review.fit, spec.roleFamily);
+        if (fit >= MAYBE_MIN_FIT) maybes.push({
+          jobId: c.jobId, fit, fitMap: review.fitMap, reasons: maybeReasons(review), similarity,
+          title: c.title, companyName: c.companyName, confidence: review.confidence, quality: review.components.quality,
+          recency: c.recency ?? null, rankScore: rankScore(review.fit, review.confidence, c.recency, opts.now),
+        });
+      }
       continue;
     }
     out.scored.push({
@@ -495,72 +512,74 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
   // Ghost jobs (ghost.ts): reposted three or more times in 60 days rank a little lower and say so.
   await applyGhostPenalty(db, out.scored);
 
-  // The maybe pass (maybe.ts): the lane floor's dropouts get one second look with the measured softeners. A softened
-  // score only ever produces a `maybe` row for the person to review - it never reaches the decision, so the apply gate
-  // does not loosen. Widening above already said no for good.
-  const maybes: ScoredItem[] = [];
-  if (!so.widened) {
-    for (const c of maybePool) {
-      const { spec, heuristic } = specs.get(c.jobId)!;
-      const similarity = c.rankLexically && lp ? lexicalSimilarity(lexicalOverlap({ title: c.title, spec }, lp, skills)) : c.similarity;
-      const result = scoreMaybeFit({
-        spec, points: profile.points, vectors, similarity, experienceYears: profile.experienceYears,
-        laneName: matchingLanes(gateProfile.lanes, c)[0]?.name ?? null, now: opts.now, skills,
-        jobTitle: c.title, target, quality: { heuristic, descriptionChars: c.descriptionChars ?? (c.description != null ? c.description.length : null) },
-        placeFactor: placeFactor(c.location, c.remote), resumeText: profile.resumeText,
-      });
-      const probability = calibrateFit(result.fit, spec.roleFamily);
-      if (probability < MAYBE_MIN_FIT) continue;
-      maybes.push({
-        jobId: c.jobId, fit: probability, fitMap: result.fitMap, reasons: maybeReasons(result), similarity,
-        title: c.title, companyName: c.companyName, confidence: result.confidence, quality: result.components.quality,
-        recency: c.recency ?? null, rankScore: rankScore(result.fit, result.confidence, c.recency, opts.now),
-      });
-    }
-  }
   out.maybes = maybes.sort(byRank).slice(0, MAYBE_LIMIT);
   // The nudges and penalties above move the raw fit; the stored fit is the calibrated probability of the result.
   for (const item of out.scored) {
     item.fit = calibrateFit(item.fit, specs.get(item.jobId)!.spec.roleFamily);
   }
+  for (const item of [...out.scored, ...out.maybes]) {
+    const job = byId.get(item.jobId)!;
+    const { spec, heuristic } = specs.get(item.jobId)!;
+    const ghostRepost = !!job.repostOfJobId || !!job.originalPostedAt || ghostPenaltyOf(item.reasons) > 0;
+    const atsTier = ["greenhouse", "lever", "ashby", "workable", "rippling"].includes(job.atsType) ? 1 : 2;
+    const pay = salaryState(job, profile);
+    item.flags = { salaryState: pay, ghostRepost, atsTier };
+    const maybe = out.maybes.includes(item);
+    const assessment = maybe ? null : assessJob({
+      ...job, postedAt: job.recency ?? null, fit: item.fit, fitMap: item.fitMap, spec, heuristicSpec: heuristic,
+    }, gateProfile, APPLY_POLICIES.balanced, opts.now);
+    item.laneReason = assessment?.hardNo ?? (pay === "unknown" ? "Unlisted salary" : ghostRepost ? "Reposted job"
+      : maybe ? "Second look" : atsTier === 2 ? "Portal review" : item.fit < 0.8 ? "Below auto threshold"
+      : assessment?.group !== "strong" ? assessment?.reasons[0] ?? "Needs review" : null);
+    item.lane = assessment?.hardNo ? "hidden" : item.laneReason ? "review" : "auto";
+  }
   out.scored.sort(byRank);
   return out;
 }
 
-/**
- * Fuses the dense arm with BM25 over the spec text (bm25.ts): the cosine order re-sorted by
- * `HYBRID_DENSE_ALPHA * similarity + (1 - HYBRID_DENSE_ALPHA) * bm25`, both normalised over the window (TM2C2
- * fusion). Jobs without a spec keep their dense order below every described one. Returns the best `keep` rows.
- */
-async function fuseDenseWithBm25(
-  db: Db, profile: MatchProfile, rows: CandidateJob[], target: MatchTarget, skills: SkillMap, keep: number,
-): Promise<CandidateJob[]> {
-  if (rows.length === 0) return rows;
-  const specs = await loadSpecs(db, rows.map((r) => r.jobId));
+/** PostgreSQL retrieves a separate window across the entire eligible catalog, not just the vector hits. */
+async function keywordCandidates(db: Db, profile: MatchProfile, fitsUser: SQL | undefined, opts: BuildShortlistOptions, limit: number) {
+  const skills = opts.skills ?? DEFAULT_SKILL_MAP;
   const lp = lexicalProfile(profile.points, skills);
-  const docs: string[] = [];
-  const docOf = new Map<string, string | null>();
-  for (const r of rows) {
-    const spec = specs.get(r.jobId)?.spec;
-    const doc = spec ? specDocument(r.title, spec) : null;
-    docOf.set(r.jobId, doc);
-    if (doc) docs.push(doc);
-  }
+  const roleTitles = matchTargetOf(profile, opts.now).roleTitles;
+  const query = queryText({ roleTitles, skills: [...lp.skills], pointTexts: [] });
+  // Only alphanumerics enter the tsquery grammar; skill names can include punctuation and operators.
+  const terms = [...new Set(query.toLowerCase().match(/[a-z][a-z0-9]{1,63}/g))].slice(0, 128);
+  if (!terms.length) return [];
+  const search = sql`to_tsquery('simple', ${terms.join(" | ")})`;
+  const document = sql`to_tsvector('simple', ${jobSpecs.spec})`;
+  const distance = opts.profileEmbedding ? cosineDistance(jobEmbeddings.embedding, opts.profileEmbedding) : sql<null>`null`;
+  const rows = await db.select({
+    jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, ...safetyColumns,
+    descriptionChars: descriptionCharsSql(), recency: recencySql(), distance, spec: jobSpecs.spec,
+  }).from(jobSpecs)
+    .innerJoin(jobs, eq(jobs.id, jobSpecs.jobId))
+    .innerJoin(companies, eq(companies.id, jobs.companyId))
+    .leftJoin(jobEmbeddings, eq(jobEmbeddings.jobId, jobs.id))
+    .where(and(fitsUser, sql`${document} @@ ${search}`,
+      sql`NOT EXISTS (SELECT 1 FROM job_specs newer WHERE newer.job_id = ${jobs.id} AND newer.version > ${jobSpecs.version})`))
+    .orderBy(desc(sql`ts_rank(${document}, ${search})`), jobs.id).limit(limit);
+  const docs = rows.map((r) => specDocument(r.title, r.spec));
   const stats = corpus(docs);
-  const profileQuery = queryText({ roleTitles: target.roleTitles, skills: [...lp.skills], pointTexts: [] });
-  const queryTokens = requirementWords(profileQuery);
-  const scores = rows.map((r) => {
-    const doc = docOf.get(r.jobId);
-    if (!doc) return 0;
-    return scoreBm25({ docTokens: requirementWords(doc), queryTokens, df: stats.df, corpusSize: stats.corpusSize, avgDocLength: stats.avgDocLength });
+  const queryTokens = requirementWords(query);
+  return rows.map(({ spec, distance, ...r }, i) => {
+    const score = scoreBm25({ ...stats, docTokens: requirementWords(docs[i]!), queryTokens });
+    const lexical = distance == null;
+    const similarity = lexical ? lexicalSimilarity(lexicalOverlap({ title: r.title, spec }, lp, skills)) : 1 - Number(distance);
+    return { ...r, lexical, similarity, score };
+  }).filter((r) => !r.lexical || r.similarity >= LEXICAL_MIN_SIMILARITY)
+    .sort((a, b) => b.score - a.score);
+}
+
+/** Reciprocal rank fusion keeps cosine and BM25 on their own scales, and scores each ID once. */
+function fuseRanks(dense: CandidateJob[], keywords: CandidateJob[]): CandidateJob[] {
+  const ranked = new Map<string, { job: CandidateJob; score: number }>();
+  for (const arm of [dense, keywords]) arm.forEach((job, i) => {
+    const hit = ranked.get(job.jobId) ?? { job, score: 0 };
+    hit.score += 1 / (11 + i);
+    ranked.set(job.jobId, hit);
   });
-  const lexN = normaliseScores(scores);
-  const fused = rows.map((r, i) => HYBRID_DENSE_ALPHA * r.similarity + (1 - HYBRID_DENSE_ALPHA) * lexN[i]!);
-  return rows
-    .map((r, i) => ({ r, fused: fused[i]! }))
-    .sort((a, b) => b.fused - a.fused || (a.r.jobId < b.r.jobId ? -1 : 1))
-    .slice(0, keep)
-    .map((x) => x.r);
+  return [...ranked.values()].sort((a, b) => b.score - a.score).map((r) => r.job);
 }
 
 function newStats(candidates: CandidateJob[]): MatchStats {
@@ -582,16 +601,17 @@ async function fitAndSave(db: Db, profile: MatchProfile, candidates: CandidateJo
   stats.scored = r.scoredCount;
   stats.gated = r.gated;
   stats.belowMinFit = r.belowMinFit;
-  const top = r.scored.slice(0, limit);
+  const top = r.scored.filter((row) => row.lane !== "hidden").slice(0, limit);
+  const hidden = r.scored.filter((row) => row.lane === "hidden").slice(0, limit - top.length);
   stats.laneMatches = top.length;
 
   if (opts.explain) await explainTop(db, profile, top, opts.explain.top ?? 3);
 
   // A job back above the lane floor leaves the maybe queue first, so the save below refreshes it where it is.
   await promoteMaybeRows(db, profile.userId, top.map((i) => i.jobId));
-  stats.saved = await saveShortlistRows(db, profile.userId, top);
+  stats.saved = await saveShortlistRows(db, profile.userId, [...top, ...hidden]);
   stats.maybes = await saveMaybeRows(db, profile.userId, r.maybes);
-  stats.items = top.map(({ jobId, fit, fitMap, reasons, similarity, confidence, rankScore }) => ({ jobId, fit, fitMap, reasons, similarity, confidence, rankScore }));
+  stats.items = [...top, ...hidden].map(({ jobId, fit, fitMap, reasons, similarity, confidence, rankScore }) => ({ jobId, fit, fitMap, reasons, similarity, confidence, rankScore }));
   return stats;
 }
 
@@ -603,8 +623,7 @@ async function fitAndSave(db: Db, profile: MatchProfile, candidates: CandidateJo
  * 1. SQL filter: open, posted within 7 days (`freshJobSql`), company not blocked, fits an enabled lane by title and
  *    location or remote, not already dismissed, applied or in progress. A user with no lane yet gets a temporary one from
  *    their most recent role and their location.
- * 2. Vector rank by cosine distance to the profile embedding on `job_embeddings`, keep `candidates` (200); when fewer than
- *    `limit` of those pass, score the next pages (up to 3) before widening.
+ * 2. Fuse independent vector and keyword rankings. Fit 30 at a time until the list fills or the pool runs out.
  * 3. Detailed fit on those against the user's career points, gates applied, lane `minFit` honoured, best `limit` saved.
  * 4. Fewer than 20 shortlist candidates: widen (see widen.ts): adjacent titles, remote, the role-family pool (never older jobs).
  *    Widened candidates get the same fit and must clear `WIDEN_MIN_FIT`; lane jobs that failed the gates or the lane
@@ -634,12 +653,12 @@ export async function buildShortlist(db: Db, userId: string, opts: BuildShortlis
     : sql`EXISTS (SELECT 1 FROM ${lanes} WHERE ${lanes.userId} = ${userId} AND ${lanes.enabled} AND ${engine ? locationFitsSql() : laneFitsSql()})`;
   const fitsUser = and(openAndFreshSql(opts.now), laneFilter, engine, notActedOnSql(userId));
 
-  const vectorPage = async (offset: number, count = limit): Promise<CandidateJob[]> => {
+  const vectorCandidates = async (): Promise<CandidateJob[]> => {
     if (!opts.profileEmbedding) return [];
     const distance = cosineDistance(jobEmbeddings.embedding, opts.profileEmbedding);
     const rows = await db
       .select({
-        jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, distance,
+        jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, ...safetyColumns, distance,
         descriptionChars: descriptionCharsSql(), recency: recencySql(),
       })
       .from(jobs)
@@ -647,56 +666,22 @@ export async function buildShortlist(db: Db, userId: string, opts: BuildShortlis
       .innerJoin(companies, eq(companies.id, jobs.companyId))
       .where(fitsUser)
       .orderBy(asc(distance), jobs.id)
-      .limit(count)
-      .offset(offset);
-    return rows.map((r) => ({
-      jobId: r.jobId, title: r.title, location: r.location, remote: r.remote, companyName: r.companyName, similarity: 1 - Number(r.distance),
-      descriptionChars: r.descriptionChars, recency: r.recency,
-    }));
+      .limit(limit);
+    return rows.map(({ distance, ...r }) => ({ ...r, similarity: 1 - Number(distance) }));
   };
   const maxRows = opts.limit ?? 20;
-  const fits = (c: JobLike) => fitsLanesExactly(profile.lanes, c, !!engine);
-  // The rank is a convex combination: the dense arm is over-fetched so BM25 (bm25.ts) can pull an exact-skill job
-  // back in when its embedding drifted, then the fused order is cut back to the candidate count.
-  let nextOffset = 0;
-  const fuse = async (rows: CandidateJob[]) => fuseDenseWithBm25(db, profile, rows, matchTargetOf(profile, opts.now), opts.skills ?? DEFAULT_SKILL_MAP, rows.length);
-  const denseWindow = await vectorPage(0, Math.min(limit * HYBRID_OVERSAMPLE, HYBRID_MAX_SCAN));
-  nextOffset = denseWindow.length;
-  // The fused order of the whole window is the candidate stream: slices of `limit` hand out to the fit scoring, and
-  // a further dense page is only fetched (and fused onto the end) when the window is truly exhausted.
-  let fusedAll = await fuse(denseWindow);
-  let cursor = 0;
-  let page: CandidateJob[] = [];
-  const serveNext = async (): Promise<void> => {
-    for (;;) {
-      const slice = fusedAll.slice(cursor, cursor + limit);
-      if (slice.length > 0) {
-        cursor += slice.length;
-        page = slice;
-        return;
-      }
-      if (nextOffset <= 0) { page = []; return; }
-      const more = await vectorPage(nextOffset);
-      nextOffset += more.length;
-      if (more.length === 0) { nextOffset = -1; page = []; return; }
-      fusedAll = [...fusedAll, ...await fuse(more)];
-    }
-  };
-  await serveNext();
-  const candidates: CandidateJob[] = [...page, ...await lexicalCandidates(db, profile, fitsUser, opts, limit)].filter(fits);
+  const [dense, keywords, fallback] = await Promise.all([
+    vectorCandidates(), keywordCandidates(db, profile, fitsUser, opts, limit), lexicalCandidates(db, profile, fitsUser, opts, limit),
+  ]);
+  const lexical = new Map([...keywords, ...fallback].map((r) => [r.jobId, r]));
+  const pool = fuseRanks(dense, [...lexical.values()].slice(0, limit))
+    .filter((c) => fitsLanesExactly(profile.lanes, c, !!engine));
+  const candidates = pool.slice(0, FIT_PAGE);
   const base = await scoreCandidates(db, profile, candidates, opts);
-  // Many lane jobs but most of a full page rejected (a new grad among senior roles): read the next pages before widening.
-  const mostlyRejected = (r: ScoreResult, n: number) => r.gated.length + r.belowMinFit >= n / 2;
-  let last: ScoreResult = base;
-  let lastN = candidates.length;
-  for (let pages = 1; base.scored.length < maxRows && page.length === limit && mostlyRejected(last, lastN) && pages < LANE_PAGES; pages++) {
-    await serveNext();
-    if (page.length === 0) break;
-    const fitting = page.filter(fits);
-    candidates.push(...fitting);
-    const more = await scoreCandidates(db, profile, fitting, opts);
-    last = more;
-    lastN = fitting.length;
+  while (base.scored.filter((row) => row.lane !== "hidden").length < maxRows && candidates.length < pool.length) {
+    const page = pool.slice(candidates.length, candidates.length + FIT_PAGE);
+    candidates.push(...page);
+    const more = await scoreCandidates(db, profile, page, opts);
     base.scored = [...base.scored, ...more.scored].sort(byRank);
     base.gated.push(...more.gated);
     base.belowMinFitIds.push(...more.belowMinFitIds);
@@ -706,20 +691,22 @@ export async function buildShortlist(db: Db, userId: string, opts: BuildShortlis
     base.scoredCount += more.scoredCount;
   }
 
-  const stats = newStats(candidates);
+  base.maybes = base.maybes.sort(byRank).slice(0, MAYBE_LIMIT);
+  const stats = newStats(pool);
   stats.temporaryLane = temporary;
   stats.withoutSpec = base.withoutSpec;
   stats.scored = base.scoredCount;
   stats.gated = base.gated;
   stats.belowMinFit = base.belowMinFit;
-  const items: ScoredItem[] = base.scored.slice(0, maxRows);
+  const items = base.scored.filter((row) => row.lane !== "hidden").slice(0, maxRows);
+
   stats.laneMatches = items.length;
 
   const widenedItems: Array<ScoredItem & { widenedBy: WidenedBy }> = [];
   const target = Math.min(WIDEN_TARGET, maxRows);
   if (opts.widen !== false && items.length < target) {
     // Everything the lanes already produced, gated out or scored below the lane minimum stays out of the widened list.
-    const seen = new Set<string>([...items.map((i) => i.jobId), ...base.gated.map((g) => g.jobId), ...base.belowMinFitIds]);
+    const seen = new Set([...base.scored.map((i) => i.jobId), ...base.gated.map((g) => g.jobId), ...base.belowMinFitIds]);
     widenedItems.push(...await widenShortlist(db, userId, profile, opts, {
       seen, have: items.length, target, roleKeys: new Set(items.map((i) => roleKey(i.companyName, i.title))), gated: stats.gated,
     }));
@@ -731,14 +718,15 @@ export async function buildShortlist(db: Db, userId: string, opts: BuildShortlis
 
   // A job back above the lane floor leaves the maybe queue first, so the save below refreshes it where it stands.
   await promoteMaybeRows(db, userId, items.map((i) => i.jobId));
-  stats.saved = await saveShortlistRows(db, userId, all);
+  const hidden = base.scored.filter((row) => row.lane === "hidden").slice(0, maxRows - all.length);
+  stats.saved = await saveShortlistRows(db, userId, [...all, ...hidden]);
   stats.maybes = await saveMaybeRows(db, userId, base.maybes);
-  const kept = [...all, ...base.maybes].map((i) => i.jobId);
+  const kept = [...all, ...hidden, ...base.maybes].map((i) => i.jobId);
   await removeStaleWidened(db, userId, all.map((i) => i.jobId));
   await removeStaleRows(db, profile, laneFilter, engine, kept, opts.now);
   stats.widened = widenedItems.map((w) => ({ jobId: w.jobId, by: w.widenedBy }));
   stats.poolUsed = widenedItems.some((w) => w.widenedBy === "role_pool");
-  stats.items = all.map((i) => ({
+  stats.items = [...all, ...hidden].map((i) => ({
     jobId: i.jobId, fit: i.fit, fitMap: i.fitMap, reasons: i.reasons, similarity: i.similarity,
     widenedBy: (i as { widenedBy?: WidenedBy }).widenedBy ?? null, confidence: i.confidence, rankScore: i.rankScore,
   }));
@@ -780,9 +768,10 @@ async function widenShortlist(db: Db, userId: string, profile: MatchProfile, opt
     const gateLanes: SimpleLane[] = step.pool ? [{ titles: [], locations: step.pool.metro ? [step.pool.metro] : [], remote: step.pool.remote }] : step.lanes;
     const gateProfile: MatchProfile = { ...profile, lanes: gateLanes.map((l, i) => ({ id: `widen-${i}`, name: profile.lanes[0]?.name ?? "widened", minFit: 0, ...l, enabled: true })) };
     const r = await scoreCandidates(db, profile, candidates, opts, { gateProfile, widened: true, heuristic: true });
-    for (const g of r.gated) { st.seen.add(g.jobId); st.gated.push(g); }
-    for (const id of r.belowMinFitIds) st.seen.add(id);
+    for (const c of candidates) st.seen.add(c.jobId);
+    st.gated.push(...r.gated);
     for (const s of r.scored) {
+      if (s.lane === "hidden") continue;
       if (out.length + st.have >= st.target) break;
       const key = roleKey(s.companyName, s.title);
       if (st.roleKeys.has(key)) continue;
@@ -798,7 +787,7 @@ async function widenShortlist(db: Db, userId: string, profile: MatchProfile, opt
 async function laneCandidates(db: Db, userId: string, step: WideningStep, opts: BuildShortlistOptions, seen: ReadonlySet<string>): Promise<CandidateJob[]> {
   const distance = opts.profileEmbedding ? cosineDistance(jobEmbeddings.embedding, opts.profileEmbedding) : sql<null>`null`;
   const rows = await db
-    .select({ jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, description: sql<string>`left(${jobs.descriptionText}, 12000)`, distance, descriptionChars: descriptionCharsSql(), recency: recencySql() })
+    .select({ jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, ...safetyColumns, description: sql<string>`left(${jobs.descriptionText}, 12000)`, distance, descriptionChars: descriptionCharsSql(), recency: recencySql() })
     .from(jobs)
     .innerJoin(companies, eq(companies.id, jobs.companyId))
     .leftJoin(jobEmbeddings, eq(jobEmbeddings.jobId, jobs.id))
@@ -820,7 +809,7 @@ async function poolCandidates(db: Db, userId: string, step: WideningStep, opts: 
   const distance = opts.profileEmbedding ? cosineDistance(jobEmbeddings.embedding, opts.profileEmbedding) : sql<null>`null`;
   // Same filters as the pool plus the user's own: the pool is shared and cached, so it may hold a job closed or acted on since.
   const rows = await db
-    .select({ jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, description: sql<string>`left(${jobs.descriptionText}, 12000)`, distance, descriptionChars: descriptionCharsSql(), recency: recencySql() })
+    .select({ jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, ...safetyColumns, description: sql<string>`left(${jobs.descriptionText}, 12000)`, distance, descriptionChars: descriptionCharsSql(), recency: recencySql() })
     .from(jobs)
     .innerJoin(companies, eq(companies.id, jobs.companyId))
     .leftJoin(jobEmbeddings, eq(jobEmbeddings.jobId, jobs.id))
@@ -829,7 +818,7 @@ async function poolCandidates(db: Db, userId: string, step: WideningStep, opts: 
   return rows.sort((a, b) => (order.get(a.jobId) ?? 0) - (order.get(b.jobId) ?? 0)).slice(0, WIDEN_SCAN).map(widenCandidate);
 }
 
-type WidenRow = {
+type WidenRow = JobSafety & {
   jobId: string; title: string; location: string | null; remote: boolean; companyName: string | null; description: string; distance: unknown;
   descriptionChars: number | null; recency: Date | null;
 };
@@ -837,7 +826,7 @@ type WidenRow = {
 function widenCandidate(r: WidenRow): CandidateJob {
   const hasVector = r.distance !== null && r.distance !== undefined;
   return {
-    jobId: r.jobId, title: r.title, location: r.location, remote: r.remote, companyName: r.companyName, description: r.description,
+    ...r, description: r.description,
     descriptionChars: r.descriptionChars, recency: r.recency,
     similarity: hasVector ? 1 - Number(r.distance) : 0, ...(hasVector ? {} : { rankLexically: true }),
   };
@@ -871,7 +860,7 @@ async function removeStaleWidened(db: Db, userId: string, keepJobIds: readonly s
 async function removeStaleRows(db: Db, profile: MatchProfile, laneFilter: SQL, engine: SQL | undefined, keepJobIds: readonly string[], now: Date): Promise<void> {
   const rows = await db
     .select({
-      jobId: shortlist.jobId, fit: shortlist.fit, status: shortlist.status, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name,
+      jobId: shortlist.jobId, fit: shortlist.fit, status: shortlist.status, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, ...safetyColumns,
       fitsLanes: sql<boolean>`${laneFilter}`,
     })
     .from(shortlist)
@@ -884,6 +873,7 @@ async function removeStaleRows(db: Db, profile: MatchProfile, laneFilter: SQL, e
   if (rows.length === 0) return;
   const specs = await loadSpecs(db, rows.map((r) => r.jobId));
   const workplaces = await workplaceEvidence(db, profile, rows);
+  const cooldown = await companyCooldown(db, profile, now);
   const stale: string[] = [];
   for (const r of rows) {
     const job = { title: r.title, location: r.location, remote: r.remote };
@@ -894,7 +884,7 @@ async function removeStaleRows(db: Db, profile: MatchProfile, laneFilter: SQL, e
     const minFit = Math.min(...(fitLanes.length > 0 ? fitLanes : profile.lanes).map((l) => l.minFit), 1);
     const skipped = profile.skipCompanies ? isSkippedCompany(profile.skipCompanies, r.companyName) : false;
     const floor = r.status === "maybe" ? Math.min(minFit, MAYBE_MIN_FIT) : minFit;
-    if (!r.fitsLanes || !fitsLanesExactly(profile.lanes, job, !!engine) || skipped || workModeExclusion(profile, r, spec?.location.remote, workplaces.get(r.jobId)) || r.fit < floor || (spec && !checkGates(spec, profile, job, { now }).ok)) stale.push(r.jobId);
+    if (!r.fitsLanes || !fitsLanesExactly(profile.lanes, job, !!engine) || skipped || cooldown(r.companyId, r.jobId) || salaryState(r, profile) === "fail" || workModeExclusion(profile, r, spec?.location.remote, workplaces.get(r.jobId)) || r.fit < floor || (spec && !checkGates(spec, profile, job, { now }).ok)) stale.push(r.jobId);
   }
   if (stale.length === 0) return;
   await db.delete(shortlist).where(and(eq(shortlist.userId, profile.userId), inArray(shortlist.status, ["new", "maybe"]), inArray(shortlist.jobId, stale)));
@@ -910,13 +900,13 @@ const LEXICAL_MIN_SIMILARITY = 0.2;
  * Jobs with an embedding belong to the vector path; a job with neither is not ranked. Jobs that share nothing with the
  * user are left out.
  */
-async function lexicalCandidates(db: Db, profile: MatchProfile, fitsUser: ReturnType<typeof and>, opts: MatchOptions, limit: number): Promise<CandidateJob[]> {
+async function lexicalCandidates(db: Db, profile: MatchProfile, fitsUser: ReturnType<typeof and>, opts: BuildShortlistOptions, limit: number): Promise<CandidateJob[]> {
   const rows = await db
-    .select({ jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, descriptionChars: descriptionCharsSql(), recency: recencySql() })
+    .select({ jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, ...safetyColumns, descriptionChars: descriptionCharsSql(), recency: recencySql() })
     .from(jobs)
     .innerJoin(companies, eq(companies.id, jobs.companyId))
     .leftJoin(jobEmbeddings, eq(jobEmbeddings.jobId, jobs.id))
-    .where(and(isNull(jobEmbeddings.jobId), specExistsSql(), fitsUser))
+    .where(and(opts.profileEmbedding ? isNull(jobEmbeddings.jobId) : undefined, specExistsSql(), fitsUser))
     .orderBy(desc(sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`))
     .limit(LEXICAL_SCAN_LIMIT);
   return (await rankLexically(db, profile, rows, opts.skills ?? DEFAULT_SKILL_MAP, LEXICAL_MIN_SIMILARITY)).slice(0, limit);
@@ -977,7 +967,7 @@ export async function matchNewJobs(db: Db, jobIds: readonly string[], opts: Matc
 
   const pairs = await db
     .selectDistinct({
-      userId: lanes.userId, jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name,
+      userId: lanes.userId, jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, ...safetyColumns,
       descriptionChars: descriptionCharsSql(), recency: recencySql(),
     })
     .from(jobs)
@@ -1020,7 +1010,7 @@ export async function matchNewJobs(db: Db, jobIds: readonly string[], opts: Matc
     const close: CandidateJob[] = userPairs
       .filter((p) => similarity.has(p.jobId))
       .map((p) => ({
-        jobId: p.jobId, title: p.title, location: p.location, remote: p.remote, companyName: p.companyName, similarity: similarity.get(p.jobId)!,
+        ...p, similarity: similarity.get(p.jobId)!,
         descriptionChars: p.descriptionChars, recency: p.recency,
       }))
       .filter((c) => c.similarity >= minSimilarity);

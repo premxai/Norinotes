@@ -137,6 +137,7 @@ describe("understandJob without the AI service", () => {
     await understandJob(t.db, jobId);
 
     const out: JobSpecModelOutput = {
+      pay: null,
       mustHaves: [{ text: "Python", weight: 1 }], niceToHaves: [], skills: [{ name: "Python", level: "expert", years: 5, required: true }],
       seniority: "senior", roleFamily: "backend engineering", yearsMin: 5, location: { remote: "unknown", countries: [], cities: [] },
       citizenshipRequired: false, clearanceRequired: false, sponsorship: "unknown", responsibilities: [],

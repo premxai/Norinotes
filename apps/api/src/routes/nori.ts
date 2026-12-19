@@ -108,7 +108,7 @@ export function noriRoutes(ctx: Ctx): Hono<AppEnv> {
       jobIds = await recommendedJobIds(db, user.id, { now, limit: Math.min(body.limit ?? 10, room), atsTypes: ctx.config.batchAts });
     }
     if (jobIds.length === 0) throw new HttpError(409, "No jobs for Nori to send right now", "Nori sends new matches it would apply to on its own, within this week's pace. Pick jobs yourself to send others.");
-    const res = await startBatch(db, user.id, jobIds, { now: ctx.now(), atsTypes: ctx.config.batchAts });
+    const res = await startBatch(db, user.id, jobIds, { now, atsTypes: ctx.config.batchAts, explicitlySelected: "jobIds" in body });
     for (const a of res.added) if (a.created) await enqueueSoft(ctx, JOBS.prepareApplication, { applicationId: a.applicationId });
     if (!res.batchId) {
       const counts = new Map<string, number>();

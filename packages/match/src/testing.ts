@@ -23,5 +23,5 @@ export async function placeInGroup(db: Db, userId: string, jobId: string, kind: 
     citizenshipRequired: false, clearanceRequired: false, sponsorship: "unknown", responsibilities: [], requirementWeights: {},
   };
   await db.insert(jobSpecs).values({ jobId, version: SPEC_VERSION, spec, model: "test" }).onConflictDoNothing();
-  await db.update(shortlist).set({ fitMap: [...DECISION_FIT_MAPS[kind]] }).where(and(eq(shortlist.userId, userId), eq(shortlist.jobId, jobId)));
+  await db.update(shortlist).set({ lane: "auto", fitMap: [...DECISION_FIT_MAPS[kind]] }).where(and(eq(shortlist.userId, userId), eq(shortlist.jobId, jobId)));
 }

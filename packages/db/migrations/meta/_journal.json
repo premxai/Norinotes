@@ -183,6 +183,20 @@
       "when": 1796408000000,
       "tag": "0025_system_llm_usage",
       "breakpoints": true
+    },
+    {
+      "idx": 26,
+      "version": "7",
+      "when": 1797648500026,
+      "tag": "0026_catalog_enrichment",
+      "breakpoints": true
+    },
+    {
+      "idx": 27,
+      "version": "7",
+      "when": 1797648500027,
+      "tag": "0029_queue_lanes_and_calibration",
+      "breakpoints": true
     }
   ]
 }

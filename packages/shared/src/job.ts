@@ -39,6 +39,9 @@ export const CITIZENSHIP_SCOPES = ["citizen", "us_person"] as const;
  * same schema works as an OpenAI strict JSON schema.
  */
 export const JobSpec = z.object({
+  pay: z.object({
+    min: z.number().nullable(), max: z.number().nullable(), currency: z.string(), period: z.enum(["year", "month", "hour"]),
+  }).nullable().default(null),
   mustHaves: z.array(z.string()),
   niceToHaves: z.array(z.string()),
   skills: z.array(z.object({
