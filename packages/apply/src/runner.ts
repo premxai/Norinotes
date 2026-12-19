@@ -530,7 +530,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     }));
   }
   // The click met a captcha challenge: the challenge holds the form until it is solved, so nothing was sent yet.
-  if (submit.status === "needs_user" && submit.needsUser?.kind === "captcha") {
+  if (!outcome.fallback && submit.status === "needs_user" && submit.needsUser?.kind === "captcha") {
     return done("ready_to_finish", await transitionApplication(db, id, "ready_to_finish", {
       from: "applying", error: FINISH_CAPTCHA_REASON, receipt: { ...receiptFor(), captchaHeld: true }, message: FINISH_CAPTCHA_REASON, data: { kind: "captcha", afterSubmit: true },
     }));
