@@ -13,6 +13,9 @@
  * Legal slots (work authorisation, sponsorship, criminal history, salary, relocation, start date, age, consent) only ever
  * come from the profile. EEO: the profile's choice, else the form's "decline to self-identify" option.
  */
+import { nearCopyOf, RECENT_DRAFT_DAYS, type EarlierDraft } from "./similarity.js";
+export * from "./similarity.js";
+import { voiceExamples, VOICE_RULE } from "./voice.js";
 import { z } from "zod";
 import { complete, embed, type Usage } from "@norinote/ai";
 import { and, applications, companies, eq, gte, jobs, ne, type Db } from "@norinote/db";
@@ -187,7 +190,7 @@ type SmallItem = { key: string; label: string; type: string; required: boolean; 
  * never drafted, whatever box they come in. A question that is neither is left to the person.
  */
 const FACTUAL_QUESTION = /\b(years?|how (many|much|long)|have you (ever )?(used|worked|held|been|had)|do you (have|hold|know|use)|experience (with|in|using)|proficien|familiar|fluent|certif|licen[cs]|degree|gpa|visa|sponsor|citizen|authori[sz]|salary|compensation|pay|rate|start|notice|availab|relocat|commut|location|located|based|criminal|convict|background check|gender|race|ethnic|veteran|disabilit|orientation|pronoun|referr|refer|relative|worked (here|at|for) .{0,20}before|interviewed|non-?compete|agreement|clearance)\b/;
-const STORY_QUESTION = /\b(why|what (excites|interests|motivates|draws|attracts|appeals)|interested in|excited about|passionate about|proud|accomplish|achievement|a (project|time|challenge|problem)|tell us about (yourself|you|a)|about yourself|walk us through|anything else|additional information|else (we|you)|cover (note|letter)|introduce yourself)\b/;
+export const STORY_QUESTION = /\b(why|what (excites|interests|motivates|draws|attracts|appeals)|interested in|excited about|passionate about|proud|accomplish|achievement|a (project|time|challenge|problem)|tell us about (yourself|you|a)|about yourself|walk us through|anything else|additional information|else (we|you)|cover (note|letter)|introduce yourself)\b/;
 
 export type QuestionKind = "story" | "factual" | "other";
 
@@ -196,39 +199,6 @@ export function questionKind(label: string): QuestionKind {
   const l = label.toLowerCase().replace(/[’`]/g, "'");
   if (FACTUAL_QUESTION.test(l) || findTerms(label).length > 0) return "factual";
   return STORY_QUESTION.test(l) ? "story" : "other";
-}
-
-/** How far back a new draft is compared with the person's earlier ones, and how close counts as a copy. */
-export const RECENT_DRAFT_DAYS = 90;
-export const NEAR_COPY = { anyCompany: 0.7, sameCompany: 0.45 };
-
-/** Three-word shingles of a text, lowercased, punctuation dropped. */
-function shingles(text: string): Set<string> {
-  const w = text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim().split(" ").filter(Boolean);
-  const out = new Set<string>();
-  for (let i = 0; i + 2 < w.length; i++) out.add(`${w[i]} ${w[i + 1]} ${w[i + 2]}`);
-  return out;
-}
-
-/** Jaccard similarity of two texts' three-word shingles, 0 to 1. */
-export function draftSimilarity(a: string, b: string): number {
-  const x = shingles(a), y = shingles(b);
-  if (!x.size || !y.size) return 0;
-  let shared = 0;
-  for (const s of x) if (y.has(s)) shared++;
-  return shared / (x.size + y.size - shared);
-}
-
-export type EarlierDraft = { value: string; company: string };
-
-/**
- * The earlier draft a new one copies, or null. Examples quote the same career points every time, so some overlap is
- * expected; a copy is a draft that is mostly the same text (another company), or noticeably the same text for a company
- * that will read both.
- */
-export function nearCopyOf(text: string, company: string, earlier: readonly EarlierDraft[]): EarlierDraft | null {
-  const same = (c: string) => c.trim().toLowerCase() === company.trim().toLowerCase();
-  return earlier.find((d) => draftSimilarity(text, d.value) >= (same(d.company) ? NEAR_COPY.sameCompany : NEAR_COPY.anyCompany)) ?? null;
 }
 
 /** The person's drafts on their other applications in the last RECENT_DRAFT_DAYS (`receipt.prepared.drafted`). */
@@ -465,12 +435,14 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
     else drafts.push(f);
   }
   if (drafts.length) {
+    const voice = await voiceExamples(db, input.userId);
     let reply: z.infer<typeof LargeReply> | null = null;
     try {
       const res = await complete({
-        tier: "large", system: LARGE_SYSTEM, prefix: candidatePrefix(points), schema: LargeReply, schemaName: "long_answers", strict: true, temperature: 0.2,
+        tier: "large", system: LARGE_SYSTEM + (voice.length ? VOICE_RULE : ""), prefix: candidatePrefix(points), schema: LargeReply, schemaName: "long_answers", strict: true, temperature: 0.2,
         input: JSON.stringify({
           job: { title: ctx.job.title, company: ctx.job.company, mustHaves: ctx.job.spec?.mustHaves.slice(0, 8) ?? [], posting: ctx.job.description.slice(0, 2500) },
+          voice,
           questions: drafts.map((f) => ({ key: f.key, question: f.label.slice(0, 800) })),
         }),
         userId: input.userId, db, maxOutputTokens: 450 * drafts.length + 200,
@@ -484,6 +456,7 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
     const byKey = new Map((reply?.answers ?? []).map((r) => [r.key, r]));
     // Drafts on this form count too: two questions must not get the same answer.
     const earlier = reply ? await earlierDrafts(db, input.userId, input.jobId) : [];
+    earlier.push(...voice.map((value) => ({ value, company: "" })));
     for (const f of drafts) {
       const d = byKey.get(f.key);
       const problem = d ? draftProblem(d, facts, posting, f.label) : "Your profile does not support an honest answer to this question";

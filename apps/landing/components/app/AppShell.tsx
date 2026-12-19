@@ -21,10 +21,12 @@ import {
   SunIcon,
   XIcon,
 } from "./Icons";
+import { BrowserBadge, SideBrowser, useSideBrowser } from "./SideBrowser";
 import { LivePanel } from "./LivePanel";
 
 export type Panel = { kind: "job"; entry: ShortlistEntry } | { kind: "apps"; ids: string[]; index: number };
 type PanelApi = {
+  browser: ReturnType<typeof useSideBrowser>;
   panel: Panel | null;
   open: (p: Panel) => void;
   close: () => void;
@@ -278,7 +280,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, []);
 
   const me = usePolling(gate === "in" ? "me" : null, api.me, 300_000);
-  const showList = path === "/overview" || path === "/jobs" || path.startsWith("/applications");
+  const [browserOpen, setBrowserOpen] = useState(false);
+  const showList = browserOpen || path === "/overview" || path === "/jobs" || path.startsWith("/applications");
   const applications = usePolling(gate === "in" && showList ? "applications" : null, api.applications,
     (rows) => rows?.some((r) => isMoving(r.application)) ? 4000 : 30_000);
   const activity = usePolling(gate === "in" && !showList ? "application-activity" : null, api.applicationActivity,
@@ -301,7 +304,13 @@ export function AppShell({ children }: { children: ReactNode }) {
     router.push("/");
   }
 
+  const browser = useSideBrowser(() => setPanel(null), applications.refresh, browserOpen, setBrowserOpen);
+  const count = (showList ? applications.data?.map((r) => r.application) : activity.data)?.filter(
+    (a) => a.status === "ready_to_finish" || (a.status === "applying" && a.receipt?.handoff),
+  ).length ?? 0;
+  const badge = <BrowserBadge browser={browser} count={count} />;
   const ctx: PanelApi = {
+    browser,
     panel,
     opener,
     applications,
@@ -313,6 +322,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     },
     open: (p) => {
       opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      browser.close();
       setPanel(p);
     },
     close: () => {
@@ -481,9 +491,12 @@ export function AppShell({ children }: { children: ReactNode }) {
               transition: grid-template-columns 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
             }
           }
+          @media (min-width: 1200px) {
+            .norinote-shell-grid { grid-template-columns: ${browser.open ? sidebarWidth + " minmax(0,1fr) min(46vw,760px)" : gridTemplate}; }
+          }
         `}</style>
         <div className="norinote-shell-grid min-h-svh w-full">
-          {/* Desktop / Tablet Collapsible Sidebar (NO top bar!) */}
+          {/* Desktop / Tablet Collapsible Sidebar */}
           <aside
             aria-label="Workspace navigation"
             className="sticky top-0 z-[30] hidden h-svh border-r border-line bg-surface px-2.5 py-2.5 tablet:block"
@@ -508,11 +521,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <span className="text-[14px] font-semibold tracking-[-0.02em] text-ink">Nori</span>
               </Link>
             </div>
-            {needsCount > 0 && (
-              <Link href="/applications?show=needs-you" className="ml-auto mr-2 rounded-full bg-peach-tint px-2 py-1 text-[12px] font-semibold text-needs no-underline">
-                Applications · {needsCount}
-              </Link>
-            )}
+            {badge}
           </div>
 
           {mobileOpen && (
@@ -533,6 +542,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
           {/* Main Workspace Area */}
           <div className="flex min-h-svh min-w-0 flex-col bg-bg">
+            <div className="sticky top-0 z-20 hidden h-11 shrink-0 items-center justify-end border-b border-line bg-surface px-4 tablet:flex">{badge}</div>
             {unverified && gate === "in" && (
               <div
                 role="status"
@@ -564,6 +574,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           {panel && <LivePanel />}
+          {browser.open && <SideBrowser browser={browser} rows={applications.data ?? []} />}
         </div>
       </div>
     </PanelContext.Provider>

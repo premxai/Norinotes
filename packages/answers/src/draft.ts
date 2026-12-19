@@ -1,3 +1,5 @@
+import { voiceExamples, VOICE_RULE } from "./voice.js";
+import { nearCopyOf } from "./similarity.js";
 import { z } from "zod";
 import { complete } from "@norinote/ai";
 import type { Db } from "@norinote/db";
@@ -71,7 +73,9 @@ export async function draftAnswer(
 ): Promise<{ answer: string; model: string } | null> {
   if (points.length === 0) return null;
   const long = q.type === "textarea";
+  const voice = await voiceExamples(db, userId);
   const input = JSON.stringify({
+    voice,
     question: q.text, box: long ? "textarea" : "one-line text",
     job: {
       title: job.title, company: job.company,
@@ -79,9 +83,10 @@ export async function draftAnswer(
       posting: job.description.slice(0, 1500),
     },
   });
-  const res = await complete({ tier: "small", system: SYSTEM, prefix: candidatePrefix(points), input, schema: Draft, schemaName: "answer_draft", strict: true, userId, db });
+  const res = await complete({ tier: "small", system: SYSTEM + (voice.length ? VOICE_RULE : ""), prefix: candidatePrefix(points), input, schema: Draft, schemaName: "answer_draft", strict: true, userId, db });
   const answer = res.output.answer.trim();
   if (!res.output.answerable || !answer) return null;
+  if (nearCopyOf(answer, job.company, voice.map((value) => ({ value, company: "" })))) return null;
   if (words(answer) > (long ? 130 : 40)) return null;
   const known = new Set([...numbersIn(points.map((p) => `${p.text} ${p.title} ${JSON.stringify(p.metrics)} ${JSON.stringify(p.scope)} ${p.startDate ?? ""} ${p.endDate ?? ""}`).join(" ")), ...numbersIn(`${job.title} ${job.description}`)]);
   if (numbersIn(answer).some((n) => !known.has(n))) return null;

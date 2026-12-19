@@ -117,7 +117,7 @@ const CODE = /^[A-Za-z0-9 -]{3,20}$/;
  * employer's page (status awaiting_code, about 8 minutes) for the person to type it here. `onGone`: the API said the
  * application isn't waiting any more (409); the page refreshes and shows where it is now.
  */
-function CodeBox({ id, refresh, onGone }: { id: string; refresh: () => Promise<void>; onGone: (why: string) => void }) {
+export function CodeBox({ id, refresh, onGone }: { id: string; refresh: () => Promise<void>; onGone: (why: string) => void }) {
   const [value, setValue] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -245,7 +245,7 @@ function ApplicationView({ id }: { id: string }) {
 export function ApplicationBody({ detail, refresh, onPage = false }: { detail: ApplicationDetail; refresh: () => Promise<void>; onPage?: boolean }) {
   const id = detail.application.id;
   const status = detail.application.status;
-  const { unverified } = usePanel();
+  const { unverified, browser } = usePanel();
   const [resent, setResent] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -330,7 +330,7 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
           </button>
         </div>
       )}
-      <WatchNori key={`live:${a.id}`} application={a} events={detail.events} company={detail.job.companyName} refresh={() => void refresh()} wide={onPage}>
+      <WatchNori key={`live:${a.id}`} application={a} events={detail.events} openBrowser={() => browser.watch(a.id)} wide={onPage}>
         {lines.length > 0 && (
           <ol aria-label="What Nori has done, newest first" className="flex flex-col gap-2.5">
             {lines.map((e, i) => {
@@ -394,7 +394,7 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
               Marked as sent
             </button>
             <button type="button" onClick={() => void act(() => api.notSent(a.id))} aria-disabled={busy || undefined} className={BTN_OUTLINE}>
-              It didn&rsquo;t go through
+              Confirm not submitted
             </button>
           </div>
         </div>
@@ -408,7 +408,7 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
             {a.error ?? "This site asked for a captcha or a sign-in."} Press Finish and do that one step yourself in Nori&rsquo;s live view; Nori fills in the rest. Nori never solves captchas or stores passwords.
           </p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => void act(() => api.finish([a.id]))} aria-disabled={busy || undefined} className={BTN_PRIMARY}>
+            <button type="button" onClick={() => void browser.finish([a.id])} aria-disabled={busy || undefined} className={BTN_PRIMARY}>
               {busy ? "Opening…" : "Finish"}
             </button>
             {safeHref(detail.job.applyUrl) && (

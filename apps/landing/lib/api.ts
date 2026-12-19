@@ -163,11 +163,11 @@ export type AppStatus = "queued" | "preparing" | "prepared" | "applying" | "awai
 export type Question = { id: string; text: string; type: string; options: string[]; required: boolean };
 
 /** The person's turn in a Finish session: the live view takes their clicks and keys (POST /applications/:id/live/input). */
-export type Handoff = { kind: "captcha" | "account"; since: string };
+export type Handoff = { kind: "captcha" | "account" | "manual"; since: string };
 export type LiveKey = "Enter" | "Tab" | "Backspace" | "Delete" | "Escape" | "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Home" | "End" | "Space";
 /** One input for the employer's page; click x and y are fractions (0 to 1) of the frame. */
 export type LiveInput =
-  | { kind: "click"; x: number; y: number }
+  | { kind: "mousedown" | "mousemove" | "mouseup" | "click"; x: number; y: number }
   | { kind: "type"; text: string }
   | { kind: "key"; key: LiveKey; shift?: boolean }
   | { kind: "scroll"; dy: number }
@@ -728,6 +728,7 @@ export const api = {
   /** Starts one Finish session for these (or the oldest 5 with one step left); the ids come back in the order Nori takes them. 409: none to finish. */
   finish: (ids?: string[]) => call<{ ok: true; applicationIds: string[] }>("/applications/finish", { json: ids ? { ids } : {} }),
   /** One click, key, typed text or scroll for the employer's page while Nori waits on the person. 409: it isn't waiting. */
+  takeControl: (id: string) => call<{ ok: true }>(`/applications/${encodeURIComponent(id)}/live/take`, { json: {} }),
   liveInput: (id: string, input: LiveInput) => call<{ ok: true }>(`/applications/${encodeURIComponent(id)}/live/input`, { json: input }),
   agentStatus: () => call<AgentStatus>("/agent/status"),
   // Part 4b.

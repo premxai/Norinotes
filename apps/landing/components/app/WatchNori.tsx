@@ -1,7 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
-import { api, type Application, type Handoff, type LiveInput, type LiveKey, type RunEvent } from "@/lib/api";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
+import { API_URL, api, type Application, type Handoff, type LiveInput, type LiveKey, type RunEvent } from "@/lib/api";
 import { isCancelled } from "@/lib/app-state";
 
 /*
@@ -13,7 +13,7 @@ import { isCancelled } from "@/lib/app-state";
 const ACTIVE: Application["status"][] = ["applying", "awaiting_code"];
 
 /** Polls the live frame every `everyMs` while `active`; once when it isn't, for the run's last frame. */
-function useLiveFrame(id: string, active: boolean, started: boolean, everyMs: number) {
+export function useLiveFrame(id: string, active: boolean, started: boolean, everyMs: number) {
   const [url, setUrl] = useState<string | null>(null);
   const shown = useRef<string | null>(null);
   useEffect(() => {
@@ -55,49 +55,58 @@ const KEYS = new Set<string>(["Enter", "Tab", "Backspace", "Delete", "Escape", "
 const CHUNK = 200;
 const round = (n: number) => Math.round(n * 10_000) / 10_000;
 
-/**
- * Sends the person's inputs one at a time, in order. Typed characters wait about 60 ms to go out together and are then
- * dropped: nothing typed stays in the page (it may be a password). A 409 means Nori isn't waiting any more.
- */
-function liveSender(id: string, gone: () => void) {
-  let queue: Promise<unknown> = Promise.resolve();
-  let typed = "";
-  let timer = 0;
-  const post = (input: LiveInput) =>
-    (queue = queue.then(async () => {
-      const r = await api.liveInput(id, input);
-      if (!r.ok && r.status === 409) gone();
-    }));
-  const flush = () => {
-    clearTimeout(timer);
-    timer = 0;
-    for (let i = 0; i < typed.length; i += CHUNK) void post({ kind: "type", text: typed.slice(i, i + CHUNK) });
-    typed = "";
-  };
-  return {
-    type(text: string) {
-      typed += text;
-      if (!timer) timer = window.setTimeout(flush, 60);
-    },
-    send(input: LiveInput) {
-      flush();
-      return post(input);
-    },
-  };
+export function Address({ url }: { url: string }) {
+  return <input aria-label="Current employer URL" readOnly value={url} placeholder="Connecting to employer…" dir="ltr"
+    className="h-9 w-full min-w-0 rounded-lg border border-line bg-bg px-3 font-mono text-[12px] text-ink-2" />;
 }
 
-/**
- * The person's turn in a Finish session (`receipt.handoff`): the frame takes their clicks, keys, pasted text and
- * scrolling and passes them to the employer's page, so they solve the captcha or sign in themselves. On a phone, taps
- * work on the frame and a small box types.
- */
-function HandOff({ id, handoff, company, url, onGone }: { id: string; handoff: Handoff; company: string; url: string | null; onGone: () => void }) {
+export function HandOff({ id, handoff, onGone }: { id: string; handoff: Handoff; onGone: () => void }) {
   const frame = useRef<HTMLDivElement>(null);
   const img = useRef<HTMLImageElement>(null);
   const doneButton = useRef<HTMLButtonElement>(null);
+  const lastMove = useRef(-Infinity);
   const lastEscape = useRef(-Infinity);
-  const [busy, setBusy] = useState<"done" | "cancel" | null>(null);
-  const [io] = useState(() => liveSender(id, onGone));
+  const socket = useRef<WebSocket | null>(null);
+  const [picture, setPicture] = useState<{ jpeg: string; url: string } | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
+  const [io] = useState(() => {
+    const send = (input: LiveInput) => {
+      if (socket.current?.readyState === WebSocket.OPEN) socket.current.send(JSON.stringify(input));
+    };
+    return {
+      send,
+      type(text: string) {
+        for (let i = 0; i < text.length; i += CHUNK) send({ kind: "type", text: text.slice(i, i + CHUNK) });
+      },
+    };
+  });
+  useEffect(() => {
+    let stopped = false;
+    let timer = 0;
+    function connect() {
+      const ws = new WebSocket(API_URL.replace(/^http/, "ws") + "/api/applications/" + encodeURIComponent(id) + "/live/stream");
+      socket.current = ws;
+      ws.onmessage = ({ data }) => {
+        if (stopped) return;
+        setReconnecting(false);
+        setPicture(JSON.parse(data));
+      };
+      ws.onclose = () => {
+        if (stopped) return;
+        setPicture(null);
+        setReconnecting(true);
+        onGone();
+        timer = window.setTimeout(connect, 1500);
+      };
+    }
+    connect();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      socket.current?.close();
+    };
+  }, [id, onGone]);
+  const url = picture ? "data:image/jpeg;base64," + picture.jpeg : null;
 
   // Wheel and paste need native listeners: React's wheel listener can't stop the page scrolling, and a focused div
   // doesn't always get the paste event.
@@ -132,7 +141,13 @@ function HandOff({ id, handoff, company, url, onGone }: { id: string; handoff: H
   }, [io]);
 
   /** Where on the frame, as fractions of the picture itself (it's letterboxed inside the box). */
-  function click(e: MouseEvent<HTMLDivElement>) {
+  function pointer(e: PointerEvent<HTMLDivElement>, kind: "mousedown" | "mousemove" | "mouseup") {
+    if (!e.isPrimary || !picture) return;
+    if (kind === "mousemove") {
+      if (e.timeStamp - lastMove.current < 16) return;
+      lastMove.current = e.timeStamp;
+    }
+    if (kind !== "mousedown" && !e.currentTarget.hasPointerCapture(e.pointerId)) return;
     const el = img.current;
     if (!el?.naturalWidth) return;
     const r = el.getBoundingClientRect();
@@ -141,8 +156,14 @@ function HandOff({ id, handoff, company, url, onGone }: { id: string; handoff: H
     const h = el.naturalHeight * s;
     const x = (e.clientX - r.left - (r.width - w) / 2) / w;
     const y = (e.clientY - r.top - (r.height - h) / 2) / h;
-    if (x < 0 || x > 1 || y < 0 || y > 1) return;
-    void io.send({ kind: "click", x: round(x), y: round(y) });
+    if (kind === "mousedown") {
+      if (e.button !== 0 || x < 0 || x > 1 || y < 0 || y > 1) return;
+      e.currentTarget.focus();
+      e.currentTarget.setPointerCapture(e.pointerId);
+    }
+    const clamp = (v: number) => round(Math.min(1, Math.max(0, v)));
+    io.send({ kind, x: clamp(x), y: clamp(y) });
+    if (kind === "mouseup") e.currentTarget.releasePointerCapture(e.pointerId);
   }
 
   function key(e: KeyboardEvent<HTMLDivElement>) {
@@ -162,14 +183,6 @@ function HandOff({ id, handoff, company, url, onGone }: { id: string; handoff: H
     void io.send({ kind: "key", key: e.key as LiveKey, ...(e.shiftKey ? { shift: true } : {}) });
   }
 
-  async function end(kind: "done" | "cancel") {
-    if (busy) return;
-    setBusy(kind);
-    await io.send({ kind });
-    setBusy(null);
-    onGone();
-  }
-
   /** The phone's box: what was typed goes out and the box empties again. */
   function typeFrom(el: HTMLInputElement) {
     if (!el.value) return;
@@ -179,10 +192,18 @@ function HandOff({ id, handoff, company, url, onGone }: { id: string; handoff: H
 
   return (
     <section aria-label="Your turn on the employer’s page" className="flex flex-col gap-2.5">
-      <div role="status">
-        <h3 className="text-body leading-[1.4] font-semibold text-ink">
-          {handoff.kind === "captcha" ? "Your turn: solve the captcha in the picture. Click and type right on it." : `Your turn: sign in to ${company} in the picture. Nori never stores your password.`}
-        </h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <button disabled={!picture} ref={doneButton} type="button" onClick={() => io.send({ kind: "done" })}
+          className="rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-on-accent disabled:opacity-50">Hand Back to Nori</button>
+        <button type="button" className="rounded-lg border border-line px-3 py-2 text-sm" onClick={() => {
+          if (picture) io.send({ kind: "cancel" });
+          else void api.liveInput(id, { kind: "cancel" }).then(onGone);
+        }}>Skip</button>
+      </div>
+      <Address url={picture?.url ?? ""} />
+      <div role="status" className="rounded-lg bg-peach-tint px-3 py-2 text-sm font-semibold text-needs">
+        {reconnecting ? "Reconnecting…" : handoff.kind === "captcha" ? "Your turn — solve CAPTCHA to continue"
+          : handoff.kind === "account" ? "Your turn — sign in to continue" : "Your turn — edit the form, then hand back to Nori"}
       </div>
       <div
         ref={frame}
@@ -190,9 +211,12 @@ function HandOff({ id, handoff, company, url, onGone }: { id: string; handoff: H
         role="application"
         aria-label="The employer’s page. Click it, then type: your clicks and keys go to the page."
         aria-describedby={`handoff-${id}-hint`}
-        onClick={click}
+        onPointerDown={(e) => pointer(e, "mousedown")}
+        onPointerMove={(e) => pointer(e, "mousemove")}
+        onPointerUp={(e) => pointer(e, "mouseup")}
+        onPointerCancel={(e) => pointer(e, "mouseup")}
         onKeyDown={key}
-        className="relative aspect-[16/10] cursor-pointer overflow-hidden rounded-[12px] border-[1.5px] border-accent bg-surface-2 focus:outline-2 focus:outline-offset-[3px] focus:outline-ink focus:shadow-[0_0_0_3px_var(--color-surface)]"
+        className="relative aspect-[16/10] touch-none cursor-pointer overflow-hidden rounded-[12px] border-[1.5px] border-accent bg-surface-2 focus:outline-2 focus:outline-offset-[3px] focus:outline-ink focus:shadow-[0_0_0_3px_var(--color-surface)]"
       >
         {url ? (
           // eslint-disable-next-line @next/next/no-img-element -- an object URL of a fetched frame; next/image has nothing to optimise
@@ -223,14 +247,6 @@ function HandOff({ id, handoff, company, url, onGone }: { id: string; handoff: H
           className="h-9 w-full rounded-[7px] border border-line bg-bg px-3 text-[13px] text-ink focus:border-ink focus:outline-none"
         />
       </label>
-      <div className="flex flex-wrap gap-2">
-        <button ref={doneButton} type="button" onClick={() => void end("done")} aria-disabled={busy !== null || undefined} className="inline-flex h-8 items-center justify-center rounded-[7px] bg-accent px-3 text-[13px] font-medium text-on-accent transition-opacity hover:opacity-90">
-          {busy === "done" ? "Checking…" : "I’m done"}
-        </button>
-        <button type="button" onClick={() => void end("cancel")} aria-disabled={busy !== null || undefined} className="inline-flex h-8 items-center justify-center rounded-[7px] border border-line bg-surface px-3 text-[13px] font-medium text-ink transition-colors hover:bg-tint">
-          {busy === "cancel" ? "Stopping…" : "Stop"}
-        </button>
-      </div>
     </section>
   );
 }
@@ -272,11 +288,10 @@ const TONE: Record<Stage["state"], string> = {
 const SUFFIX: Partial<Record<Stage["state"], string>> = { needs: " · needs you", failed: " · stopped" };
 
 /** The stage bar, then the live frame with `children` (the run log) beside it on the application's page, below it in the panel. */
-export function WatchNori({ application: a, events, company, refresh, wide = false, children }: { application: Application; events: RunEvent[]; company: string; refresh: () => void; wide?: boolean; children: ReactNode }) {
+export function WatchNori({ application: a, events, openBrowser, wide = false, children }: { application: Application; events: RunEvent[]; openBrowser: () => void; wide?: boolean; children: ReactNode }) {
   const active = ACTIVE.includes(a.status);
-  // Finish: the person's turn. Frames come about every half second so their clicks and keys show quickly.
   const handoff = a.status === "applying" ? (a.receipt?.handoff ?? null) : null;
-  const url = useLiveFrame(a.id, active, active || !!a.approvedAt, handoff ? 500 : 1000);
+  const url = useLiveFrame(a.id, active, !handoff && (active || !!a.approvedAt), 1000);
   const stages = stagesOf(a, events);
   return (
     <>
@@ -300,7 +315,7 @@ export function WatchNori({ application: a, events, company, refresh, wide = fal
       {active || url ? (
         <div className={wide ? "grid gap-4 laptop:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)] laptop:items-start" : "flex flex-col gap-4"}>
           {handoff ? (
-            <HandOff key={handoff.since} id={a.id} handoff={handoff} company={company} url={url} onGone={refresh} />
+            <button type="button" onClick={openBrowser} className="rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-on-accent">Your turn — open Side Browser</button>
           ) : (
           <figure className="m-0 flex flex-col gap-1.5">
             <figcaption className="flex items-center gap-2 text-small font-semibold text-ink">

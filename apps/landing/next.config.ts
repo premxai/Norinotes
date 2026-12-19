@@ -7,7 +7,7 @@ const API = new URL(process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:4000").
 /**
  * The site is static and loads from its own origin (fonts, scenes and Nori's sprites are all self-hosted), except the
  * dashboard's company logos (Brandfetch's CDN); the auth pages and the dashboard also call the API. Next's bootstrap scripts are inline, hence 'unsafe-inline'; 'unsafe-eval' and
- * websockets only in dev (hot reload).
+ * unrestricted websockets only in dev (hot reload).
  */
 const CSP = [
   "default-src 'self'",
@@ -21,7 +21,7 @@ const CSP = [
   "font-src 'self'",
   "style-src 'self' 'unsafe-inline'",
   `script-src 'self' 'unsafe-inline'${dev ? " 'unsafe-eval'" : ""}`,
-  `connect-src 'self' ${API}${dev ? " ws: wss:" : ""}`,
+  `connect-src 'self' ${API} ${API.replace(/^http/, "ws")}${dev ? " ws: wss:" : ""}`,
   // Only on an https site: on http://localhost, Safari would upgrade every asset to https and load nothing.
   ...(!dev && (process.env.NEXT_PUBLIC_SITE_URL ?? "").startsWith("https://") ? ["upgrade-insecure-requests"] : []),
 ].join("; ");

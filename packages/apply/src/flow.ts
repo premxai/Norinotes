@@ -297,6 +297,13 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
     }
     const next = await nextButton(page);
     if (!next) break;
+    const control = await ctx.checkpoint?.();
+    if (control === "cancel") return needsUser("other", "You stopped the live view.");
+    if (control === "resume") {
+      fields = await discoverFields(page, preferred);
+      if (opts.enrich) fields = await opts.enrich(page, fields);
+      continue;
+    }
     pageNo++;
     if (pageNo > PAGE_CAP) {
       return needsUser("other", `The form has more than ${PAGE_CAP} pages; finish it yourself.`, { fields: all.filled, files: all.files });

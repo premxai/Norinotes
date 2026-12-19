@@ -23,7 +23,7 @@ export function inputRequest(a: Pick<Application, "status" | "sendsOnItsOwn" | "
     case "awaiting_code":
       return "Enter code";
     case "applying":
-      return a.receipt?.handoff ? (a.receipt.handoff.kind === "account" ? "Sign in" : "Solve captcha") : null;
+      return a.receipt?.handoff ? (a.receipt.handoff.kind === "manual" ? "Your turn" : a.receipt.handoff.kind === "account" ? "Sign in" : "Solve captcha") : null;
     default:
       return null;
   }

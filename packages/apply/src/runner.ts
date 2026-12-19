@@ -12,13 +12,16 @@ import { tenantAccount } from "./vault.js";
 import { PoolRunError, type BrowserPool, type PoolArtifacts } from "./pool.js";
 import { buildReceipt, type DraftedAnswer } from "./receipt.js";
 import { companyGateFor, type CompanyGate } from "./gate.js";
-import { recordStrategies } from "./recipes.js";
+import { recordStrategies, type WidgetStrategy } from "./recipes.js";
 import { isTerminal, MAX_ATTEMPTS, submitMayHaveHappened } from "./state.js";
 import { approveAndSubmit, loadApplication, logEvent, transitionApplication, type ApplicationRow } from "./store.js";
 import { JOB_CLOSED_REASON, OPEN_CHECK_FRESH_MS, type StillOpen } from "./still-open.js";
 import { startLiveFrames, type LiveFrameSink } from "./live.js";
+import { ControlStopped, learnChanges, trackEdits, snapshot } from "./corrections.js";
+import { fillFields } from "./fill.js";
+import { displayUrl, openScreencast } from "./screencast.js";
 import { applyLiveInput, type LiveInput, type LiveInputBus } from "./control.js";
-import { detectCaptcha } from "./form.js";
+import { detectCaptcha, discoverFields } from "./form.js";
 import { PASSWORD_SCRIPT, runScript } from "./dom.js";
 import type { Page } from "playwright";
 import type { RunHandle } from "./pool.js";
@@ -27,6 +30,7 @@ import type {
 } from "./types.js";
 
 export type ApplyDeps = {
+  inputs?: LiveInputBus;
   pool: BrowserPool;
   /** Tailors the resume and drafts answers (tailor + answers packages, wired by the worker). */
   preparer: Preparer;
@@ -359,7 +363,34 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     tenantAccount: tenantAccount(db, row.userId, portal, inputs.companyName),
     waitForVerification: deps.verification,
   } : {};
+  const preserved = new Set<string>();
+  const strategies: Record<string, WidgetStrategy> = {};
+  let controlling = false;
+  const control = async (kind: LiveHandoff["kind"]) => {
+    controlling = true;
+    await flush();
+    try {
+      const root = ctx.formRoot ?? activePage;
+      const before = kind === "account" || ctx.tenantAccount ? null : await snapshot(root).catch(() => null);
+      const edits = kind === "manual" || before ? await trackEdits(root) : null;
+      const original = activePage.url?.();
+      const passed = kind === "manual"
+        ? await handOffToPerson(db, activePage, id, kind, { ...deps, inputs: deps.inputs! })
+        : await session!.handoff(id, kind);
+      if (!passed) return false;
+      if (kind === "manual" && new URL(original).origin !== new URL(activePage.url()).origin) return false;
+      const choices = await edits?.(await discoverFields(root), preserved).catch(() => undefined);
+      if (before) {
+        const after = await snapshot(root).catch(() => null);
+        if (after) await learnChanges(db, row.userId, before, after, preserved, strategies, choices);
+      }
+      return true;
+    } finally {
+      controlling = false;
+    }
+  };
   const ctx: DriverContext = {
+    preserved,
     ...(driverName === "workday" ? account : {}),
     applicationId: id,
     applyUrl: inputs.applyUrl,
@@ -372,7 +403,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     onEvent,
     recordSubmitClick,
     ...(inputs.strategyHints ? { strategyHints: inputs.strategyHints } : {}),
-    ...(session ? { handoff: async (kind: "captcha" | "account") => { await flush(); return session.handoff(id, kind); } } : {}),
+    ...(session ? { handoff: control } : {}),
     ...(deps.codes || deps.verification ? {
       waitForCode: async (hint: string) => {
         await flush();
@@ -411,18 +442,50 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     const watched = async (page: Page, handle: RunHandle): Promise<BrowserOutcome> => {
       activePage = page;
       const sink = ctx.tenantAccount || fallback ? undefined : deps.liveFrames;
-      const stopLive = sink ? startLiveFrames(page, (jpeg) => sink({ applicationId: id, userId: row.userId, jpeg }), deps.liveFrameMs ?? (session ? 500 : 1000)) : null;
+      let requested = false;
+      let skip = false;
+      const bus = sink && driver && !managed ? deps.inputs : undefined;
+      const off = await bus?.subscribe(id, (input) => {
+        if (controlling) return;
+        if (input.kind === "take") requested = true;
+        if (input.kind === "cancel") skip = true;
+      });
+      if (bus) ctx.checkpoint = async () => {
+        if (skip) return "cancel";
+        if (!requested) return;
+        requested = false;
+        return await control("manual") ? "resume" : "cancel";
+      };
+      let lastUrl: string | undefined;
+      const updateView = async (canControl: boolean) => {
+        const url = canControl ? displayUrl(page.url()) : "";
+        if (lastUrl === url && canControl) return;
+        lastUrl = url;
+        await db.update(applications).set({
+          receipt: sql`coalesce(${applications.receipt}, '{}'::jsonb) || ${JSON.stringify({ canControl, currentUrl: url })}::jsonb`,
+        }).where(and(eq(applications.id, id), eq(applications.status, "applying")));
+      };
+      const stopLive = sink ? startLiveFrames(page, async (jpeg) => {
+        if (controlling || await page.locator?.('input[type=password],input[autocomplete=one-time-code]').count()) return;
+        if (bus) await updateView(true);
+        await sink({ applicationId: id, userId: row.userId, jpeg });
+      }, deps.liveFrameMs ?? 1000, !!bus || !!session) : null;
       try {
         return await onPage(page, handle);
+      } catch (err) {
+        if (!(err instanceof ControlStopped)) throw err;
+        return { driverName, fill: { status: "needs_user", fields: [], files: [], pending: [], formUrl: null, durationMs: 0,
+          needsUser: { kind: "other", reason: "You stopped the live view. Review the application before trying again." } } };
       } finally {
-        await stopLive?.();
+        await Promise.all([off?.(), stopLive?.()]);
+        if (bus) await updateView(false).catch(() => {});
       }
     };
     const run = session
       ? { value: await watched(session.page, session.handle), artifacts: {} }
       : await runBrowser(deps.pool, useStagehand ? "stagehand" : inputs.atsType ?? driverName, id, watched, {
         timeoutMs: (deps.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS) + (deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS) + (account.tenantAccount ? 180_000 : 0),
-        owner: row.userId, personal: !!account.tenantAccount || useStagehand,
+        owner: row.userId, personal: !!account.tenantAccount || useStagehand || !!(deps.inputs && deps.liveFrames && driver && !managed),
       });
     outcome = run.value;
     artifacts = run.artifacts;
@@ -452,8 +515,18 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
       if (fill.status !== "filled") return { fill, driverName } satisfies BrowserOutcome;
 
       const screenshotPath = await handle.screenshot("filled");
+      while (ctx.checkpoint) {
+        const state = await ctx.checkpoint();
+        if (!state) break;
+        if (state === "cancel") throw new ControlStopped();
+        const root = ctx.formRoot ?? activePage;
+        const fields = await discoverFields(root);
+        if (!fields.length) throw new ControlStopped();
+        const rest = await fillFields(root, ctx, fields, ctx.strategyHints);
+        if (rest.pending.length) return { driverName, fill: { ...fill, status: "needs_user", pending: rest.pending,
+          needsUser: { kind: "questions", reason: "A required answer is still missing." } } };
+      }
       if (!driver || !submitAllowed(ctx)) return { fill, screenshotPath, driverName } satisfies BrowserOutcome;
-
       const submit = await driver.submit(page, ctx);
       if (submit.status === "failed") handle.keepArtifacts();
       const after = await handle.screenshot(submit.status === "submitted" ? "submitted" : "after-submit");
@@ -483,8 +556,8 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   await flush();
 
   const { fill, submit } = outcome;
-  if (inputs.fingerprint && fill.strategies && Object.keys(fill.strategies).length) {
-    await recordStrategies(db, inputs.fingerprint, fill.strategies, fill.healed === true).catch(() => {});
+  if (inputs.fingerprint && (Object.keys(strategies).length || Object.keys(fill.strategies ?? {}).length)) {
+    await recordStrategies(db, inputs.fingerprint, { ...fill.strategies, ...strategies }, fill.healed === true || Object.keys(strategies).length > 0).catch(() => {});
   }
   const latest = (await loadApplication(db, id)) ?? row;
   // The stored mark wins over what the driver reported: a click that threw half way may still have gone through.
@@ -595,17 +668,28 @@ const wallCleared = async (page: Page, kind: "captcha" | "account"): Promise<boo
  * on the page, and Nori looks every `handoffPollMs` whether the wall is gone (twice in a row, or once after the person
  * says done). Resolves false when they stop, the wait runs out, or the page is gone. Inputs are never logged or stored.
  */
-async function handOffToPerson(db: Db, page: Page, applicationId: string, kind: "captcha" | "account", deps: FinishDeps): Promise<boolean> {
+async function handOffToPerson(db: Db, page: Page, applicationId: string, kind: LiveHandoff["kind"], deps: FinishDeps): Promise<boolean> {
   const timeoutMs = deps.handoffTimeoutMs ?? DEFAULT_HANDOFF_MS;
   const pollMs = deps.handoffPollMs ?? 1000;
   const inbox: LiveInput[] = [];
   let wake: (() => void) | null = null;
-  const off = await deps.inputs.subscribe(applicationId, (input) => { inbox.push(input); wake?.(); });
+  const since = (deps.now ?? (() => new Date()))().toISOString();
+  const receive = (input: LiveInput) => {
+    if (input.kind === "mousemove" && inbox.at(-1)?.kind === "mousemove") inbox.pop();
+    inbox.push(input);
+    wake?.();
+  };
+  const cast = openScreencast(page, receive);
+  const off = await deps.inputs.subscribe(applicationId, (input) => {
+    if (input.kind === "take") return;
+    if (input.kind !== "stream") receive(input);
+    else if (input.since === since) cast.connect(input.token, input.instance);
+  });
   let outcome: "done" | "cancelled" | "timeout" = "timeout";
   try {
     await prepareManagedView(page);
-    await setHandoff(db, applicationId, { kind, since: (deps.now ?? (() => new Date()))().toISOString() });
-    await logEvent(db, applicationId, "handoff", kind === "captcha"
+    await setHandoff(db, applicationId, { kind, since });
+    await logEvent(db, applicationId, "handoff", kind === "manual" ? "You have control. Hand back to Nori when ready." : kind === "captcha"
       ? "Your turn: solve the captcha in the live view. Nori carries on once it's gone."
       : "Your turn: sign in in the live view. Nori fills the form once you're in. Nori never stores your password.", { data: { kind } });
     const deadline = Date.now() + timeoutMs;
@@ -622,14 +706,19 @@ async function handOffToPerson(db: Db, page: Page, applicationId: string, kind: 
       if (outcome === "cancelled") break;
       if (checkNow || Date.now() - lastLook >= pollMs) {
         lastLook = Date.now();
-        clearLooks = (await wallCleared(page, kind).catch(() => false)) ? clearLooks + 1 : 0;
+        if (kind === "manual") {
+          if (checkNow) { outcome = "done"; break; }
+        } else clearLooks = (await wallCleared(page, kind).catch(() => false)) ? clearLooks + 1 : 0;
         if (clearLooks >= 2 || (checkNow && clearLooks >= 1)) { outcome = "done"; break; }
       }
-      await new Promise<void>((resolve) => { wake = resolve; setTimeout(resolve, Math.max(50, pollMs - (Date.now() - lastLook))); });
+      if (!inbox.length) await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, Math.max(50, pollMs - (Date.now() - lastLook)));
+        wake = () => { clearTimeout(timer); resolve(); };
+      });
       wake = null;
     }
   } finally {
-    await Promise.all([setHandoff(db, applicationId, null), off()]);
+    await Promise.all([setHandoff(db, applicationId, null), off(), cast.stop()]);
   }
   await logEvent(db, applicationId, "handoff_done", outcome === "done" ? "Thanks, Nori takes it from here"
     : outcome === "cancelled" ? "You stopped the live view" : `Nobody took the step in ${Math.round(timeoutMs / 60_000)} minutes`, { data: { kind, outcome } });

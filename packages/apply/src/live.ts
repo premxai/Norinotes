@@ -21,7 +21,7 @@ export type LiveFrameSink = (frame: LiveFrame) => Promise<void>;
  * Takes a viewport JPEG every `everyMs` until the returned stop is called, which also takes one last frame. One capture
  * at a time: a slow page skips ticks instead of piling them up. Capture errors are ignored.
  */
-export function startLiveFrames(page: Page, onFrame: (jpeg: Uint8Array) => Promise<void>, everyMs = 1000): () => Promise<void> {
+export function startLiveFrames(page: Page, onFrame: (jpeg: Uint8Array) => Promise<void>, everyMs = 1000, interactive = false): () => Promise<void> {
   let busy = false;
   let stopped = false;
   // Never throws: a frame is a nice-to-have and must not be able to break the run it watches.
@@ -30,7 +30,7 @@ export function startLiveFrames(page: Page, onFrame: (jpeg: Uint8Array) => Promi
     busy = true;
     try {
       if (page.isClosed()) return;
-      const jpeg = await page.screenshot({ type: "jpeg", quality: 55, animations: "disabled", caret: "initial", timeout: 3000 });
+      const jpeg = await page.screenshot({ type: "jpeg", quality: 55, animations: interactive ? "allow" : "disabled", caret: "initial", timeout: 3000 });
       await onFrame(jpeg);
     } catch {
       // A navigation, a closed page, or no page to capture: the next tick tries again.
