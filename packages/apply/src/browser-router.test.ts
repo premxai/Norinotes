@@ -1,6 +1,6 @@
 import { chromium, type Browser, type Page } from "playwright";
 import { afterEach, expect, it, vi } from "vitest";
-import { beginManagedHandoff, browserTier, endManagedHandoff, managedEndpoint, runBrowser, stagehandEnabled } from "./browser-router.js";
+import { beginManagedHandoff, browserTier, endManagedHandoff, managedEndpoint, runBrowser, stagehandEnabled, verificationBudget } from "./browser-router.js";
 import { blockHeavy, createBrowserPool } from "./pool.js";
 
 afterEach(() => {
@@ -73,6 +73,18 @@ it.each(["bad endpoint", "connection", "driver", "timeout"])("stops and redacts 
   else expect(connect).toHaveBeenCalledOnce();
   if (failure !== "timeout") expect(JSON.parse(String(request.mock.calls[0]![1]!.body)).timeout).toBe(4);
   expect(request).toHaveBeenLastCalledWith(base + "/abc", expect.objectContaining({ method: "PATCH", body: '{"action":"stop"}' }));
+});
+
+it("shortens or skips verification when the four-minute session is about to expire", async () => {
+  fixture();
+  const now = vi.spyOn(Date, "now").mockReturnValue(0);
+  await runBrowser(createBrowserPool(), "workday", "test", async (page) => {
+    expect(verificationBudget(page, 90_000)).toBe(90_000);
+    now.mockReturnValue(180_000);
+    expect(verificationBudget(page, 90_000)).toBe(30_000);
+    now.mockReturnValue(220_000);
+    expect(verificationBudget(page, 90_000)).toBe(0);
+  }, { timeoutMs: 900_000 });
 });
 
 it("ignores an invalid live link and does not retry completed work if release fails", async () => {

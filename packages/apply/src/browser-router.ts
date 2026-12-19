@@ -15,10 +15,17 @@ export function browserTier(ats: string, env = process.env) {
 
 // The signed endpoint belongs only to this run. Never put it in a driver context, event or receipt.
 const endpoints = new WeakMap<Browser, string>();
-const views = new WeakMap<Page, () => Promise<string | undefined>>();
+const views = new WeakMap<Page, { expiresAt: number; view: () => Promise<string | undefined> }>();
+
+/** Leave time to enter the code and observe the response before the provider closes the browser. */
+export function verificationBudget(page: Page, requestedMs: number) {
+  const managed = views.get(page);
+  if (!managed) return requestedMs;
+  return page.isClosed() ? 0 : Math.max(0, Math.min(requestedMs, managed.expiresAt - Date.now() - 30_000));
+}
 
 export async function beginManagedHandoff(page: Page, kind: "captcha" | "account") {
-  const view = views.get(page);
+  const view = views.get(page)?.view;
   if (!view) return;
   if (kind === "captcha") await page.context().unroute("**/*", blockHeavy);
   return view().catch(() => undefined);
@@ -63,11 +70,13 @@ export async function runBrowser<T>(local: BrowserPool, ats: string, id: string,
     return response;
   };
   const seconds = Math.ceil((options.timeoutMs ?? 180_000) / 1000) + 60;
+  const minutes = Math.min(4, Math.ceil(seconds / 60));
+  const expiresAt = Date.now() + (bu ? minutes * 60_000 : seconds * 1000);
   let path: string | undefined;
   let browser: Browser | undefined;
   try {
     const response = await request("", "POST", bu ? {
-      timeout: Math.min(4, Math.ceil(seconds / 60)), solveCaptchas: false, enableRecording: false, proxyCountryCode: null,
+      timeout: minutes, solveCaptchas: false, enableRecording: false, proxyCountryCode: null,
     } : {
       projectId: process.env.BROWSERBASE_PROJECT_ID, timeout: seconds,
       browserSettings: { recordSession: false, logSession: false, solveCaptchas: false },
@@ -85,14 +94,15 @@ export async function runBrowser<T>(local: BrowserPool, ats: string, id: string,
     return await cloud.run(id, async (page, handle) => {
       // Personal contexts suppress traces but normally skip the bandwidth filter too.
       await handle.context.route("**/*", blockHeavy);
-      views.set(page, async () => {
+      const view = async () => {
         await page.bringToFront();
         if (bu) return checkedUrl(liveUrl, "https:", domain);
         if (!path) return;
         const debug = await request(path + "/debug", "GET");
         const { debuggerFullscreenUrl } = await debug.json() as Record<string, unknown>;
         return checkedUrl(debuggerFullscreenUrl, "https:", domain);
-      });
+      };
+      views.set(page, { expiresAt, view });
       try {
         return await run(page, handle);
       } finally {

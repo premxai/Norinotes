@@ -6,7 +6,7 @@ import { defaultUnknownFormHandler, driverForPosting, DRIVERS } from "./drivers/
 import { FINISH_ACCOUNT_REASON, FINISH_CAPTCHA_REASON, submitAllowed } from "./flow.js";
 import { loadApplyInputs, type ApplyInputs } from "./inputs.js";
 import { stagehandFallback, type StagehandSecrets } from "./stagehand-fallback.js";
-import { beginManagedHandoff, browserTier, endManagedHandoff, runBrowser, stagehandEnabled } from "./browser-router.js";
+import { beginManagedHandoff, browserTier, endManagedHandoff, runBrowser, stagehandEnabled, verificationBudget } from "./browser-router.js";
 import { tenantAccount } from "./vault.js";
 import { PoolRunError, type BrowserPool, type PoolArtifacts } from "./pool.js";
 import { buildReceipt, type DraftedAnswer } from "./receipt.js";
@@ -350,6 +350,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     if (!marked) throw new Error("Could not record the submit click, so submit was not clicked");
   };
 
+  let activePage: Page;
   const ctx: DriverContext = {
     ...(!session && !dryRun && driverName === "workday" && deps.verification && process.env.VAULT_MASTER_KEY ? {
       tenantAccount: tenantAccount(db, row.userId, inputs.companyName),
@@ -370,9 +371,10 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     ...(deps.codes || deps.verification ? {
       waitForCode: async (hint: string) => {
         await flush();
+        const timeoutMs = verificationBudget(activePage, deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS);
+        if (!timeoutMs) return null;
         const since = now();
         await transitionApplication(db, id, "awaiting_code", { from: "applying", receipt: await receiptWith(db, id, { submitClicked: true, awaitingCode: true }), message: "Waiting for the emailed verification code" });
-        const timeoutMs = deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS;
         let code: string | null = null;
         let found = "Code received";
         if (deps.verification) {
@@ -384,7 +386,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
         }
         // The message says where the code came from, never the code itself.
         await transitionApplication(db, id, "applying", { from: "awaiting_code", receipt: await receiptWith(db, id, { submitClicked: true, awaitingCode: false }), message: code ? found : "No code arrived" });
-        return code;
+        return activePage.isClosed?.() ? null : code;
       },
     } : {}),
   };
@@ -402,6 +404,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   let artifacts: PoolArtifacts = {};
   try {
     const watched = async (page: Page, handle: RunHandle): Promise<BrowserOutcome> => {
+      activePage = page;
       const sink = ctx.tenantAccount || fallback ? undefined : deps.liveFrames;
       const stopLive = sink ? startLiveFrames(page, (jpeg) => sink({ applicationId: id, userId: row.userId, jpeg }), deps.liveFrameMs ?? (session ? 500 : 1000)) : null;
       try {
