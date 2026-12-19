@@ -401,7 +401,8 @@ const OFFICE_MODE = /\b(?:hybrid|on[- ]?site|in[- ]office)\b/i;
 function requiresAttendance(job: JobLike, description: string): boolean {
   if (OFFICE_MODE.test(job.location ?? "") || /(?:^|[-–(|,] *)(?:hybrid|on[- ]?site|in[- ]office)\s*(?:$|[)|,])/i.test(job.title)) return true;
   // Require workplace context: "hybrid cloud" and "Microsoft Office required" are skills.
-  const normalized = description.replace(/\b([A-Z])\.(?=[A-Z]\.\s|\s+[A-Z])/g, "$1").replace(/([A-Z])\. (?=office\b)/g, "$1 ");
+  // Preserve sentence boundaries; only join initials within a named office.
+  const normalized = description.replace(/\b(?:[A-Z]\.){2,}(?= office\b)/g, (place) => place.replaceAll(".", ""));
   return normalized.split(/[.!?;\n]|\b(?:but|however)\b/i).some((part) => {
     const clause = part.replace(/[,\s]+/g, " ").replace(/\b(?:(?:Microsoft|MS|Libre|Open) ?Office|Office (?:365|suite|software))\b/gi, "software").trim();
     if (!/\b(?:office|hybrid|on[- ]?site|in[- ]person)\b/i.test(clause)) return false;

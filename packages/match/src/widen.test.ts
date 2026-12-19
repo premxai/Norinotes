@@ -95,12 +95,12 @@ describe("explicit work mode exclusions", () => {
       explicit,
       await posting("Remote Sensing Platform", true, "This role is fully remote."),
       await posting("Cloud", true, "Must have experience with hybrid cloud. Proficiency in Microsoft Office is required. No office attendance is required.", "Remote - US"),
-      await posting("Analytics", true, "Optional office visits. Work from home. Remote work is not permitted outside the US.", "Remote - US"),
+      await posting("Analytics", true, "Must reside in the U.S. Office visits are welcome. Work from home. Remote work is not permitted outside the US.", "Remote - US"),
     ];
     await posting("Research", true, "Remote work is not available for this position.");
     await posting("Search", true, "This is a hybrid role with mandatory office attendance.");
     await posting("Payments", true, "Employees must work from our New York, NY office twice a week.");
-    await posting("Mobile", true, "In-office attendance is required twice a week.");
+    await posting("Mobile", true, "No travel outside the U.S. Office attendance is required twice a week.");
     await posting("Design", true, "Join our team.", "San Francisco, CA (Hybrid)");
     const baseline = await buildShortlist(t.db, userId, options);
     expect(baseline.items).toHaveLength(12);
