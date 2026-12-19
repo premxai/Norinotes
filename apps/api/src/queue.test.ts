@@ -46,3 +46,16 @@ it("projects persisted matches without rescoring, isolating users and counting a
     laneA: [{ jobId: strong }, { application: { status: "submitted" } }], laneB: [{ jobId: review }],
   });
 });
+
+it("groups locations and suppresses alternate postings after applying", async () => {
+  const { cookie, user } = await api.signup("locations@example.com");
+  const get = async () => (await api.call("GET", "/api/queue", { cookie })).json;
+  const company = "Many Places";
+  const first = (await seedJob(api.db, { company, location: "Boston, MA" })).job.id;
+  const second = (await seedJob(api.db, { company, location: "Austin, TX" })).job.id;
+  await seedShortlist(api.db, user.id, first, 0.92);
+  await seedShortlist(api.db, user.id, second, 0.84);
+  expect(await get()).toMatchObject({ laneB: [{ jobId: first, locationNames: ["Boston, MA", "Austin, TX"] }] });
+  expect((await api.call("POST", "/api/applications", { cookie, body: { jobId: first } })).status).toBe(201);
+  expect(await get()).toMatchObject({ laneB: [] });
+});

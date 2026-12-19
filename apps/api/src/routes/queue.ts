@@ -1,11 +1,14 @@
 import { Hono } from "hono";
-import { autopilotOn, capDayStart, readNoriPaused, readNoriSettings, readSchedule } from "@norinote/apply";
-import { and, applications, careerPoints, companies, desc, eq, freshJobSql, gte, inArray, isNull, jobs, or, profiles, shortlist, sql } from "@norinote/db";
+import { DUPLICATE_WINDOW_DAYS, normalizeCompany, normalizeTitle, submitMayHaveHappened, autopilotOn, capDayStart, readNoriPaused, readNoriSettings, readSchedule } from "@norinote/apply";
+import { and, applications, careerPoints, companies, eq, freshJobSql, gte, inArray, isNull, jobs, or, profiles, shortlist, sql } from "@norinote/db";
 import { calibrationReason, companyKey, isSkippedCompany, readCalibration, readSkipCompanies } from "@norinote/shared";
 import { requireUser } from "../auth/session.js";
 import { brandfetchLogo, companyLogoDomain, toMatch } from "../serialize.js";
 import { JOBS } from "@norinote/queue";
 import { enqueueSoft, type AppEnv, type Ctx } from "../types.js";
+
+type Role = { company: string; title: string };
+const roleKey = (role: Role) => JSON.stringify([normalizeCompany(role.company), normalizeTitle(role.title)]);
 
 export function queueRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
@@ -25,7 +28,17 @@ export function queueRoutes(ctx: Ctx): Hono<AppEnv> {
       approvals: sql<string[] | null>`json_agg(${applications.approvedAt}) filter (where ${applications.approvedAt} >= ${recent.toISOString()}::timestamptz)`.as("approvals"),
     }).from(applications).where(eq(applications.userId, userId)).as("counts");
 
+    const cutoff = new Date(now.getTime() - DUPLICATE_WINDOW_DAYS * 86_400_000);
+    const history = db.select({
+      roles: sql<(Role & { status: string; receipt: typeof applications.$inferSelect.receipt })[] | null>`json_agg(json_build_object(
+        'company', ${companies.name}, 'title', ${jobs.title}, 'status', ${applications.status},
+        'receipt', case when ${applications.status} = 'failed' then ${applications.receipt} end
+      ))`.as("roles"),
+    }).from(applications).innerJoin(jobs, eq(jobs.id, applications.jobId)).innerJoin(companies, eq(companies.id, jobs.companyId))
+      .where(and(eq(applications.userId, userId), gte(applications.createdAt, cutoff))).as("history");
+
     const candidates = db.select({
+      position: sql<number>`row_number() over (order by ${shortlist.fit} desc, ${shortlist.createdAt} desc, ${shortlist.id})`.as("position"),
       id: shortlist.id, jobId: shortlist.jobId, status: shortlist.status, createdAt: shortlist.createdAt,
       fit: shortlist.fit, fitMap: shortlist.fitMap, reasons: shortlist.reasons,
       lane: shortlist.lane, laneReason: shortlist.laneReason, flags: shortlist.flags,
@@ -50,7 +63,8 @@ export function queueRoutes(ctx: Ctx): Hono<AppEnv> {
     const settings = db.select({ preferences: profiles.preferences, cap: profiles.dailyCap }).from(profiles)
       .where(eq(profiles.userId, userId)).as("settings");
     const rows = await db.select().from(counts).leftJoin(settings, sql`true`).leftJoin(candidates, sql`true`)
-      .orderBy(desc(candidates.fit), desc(candidates.createdAt));
+      // Return duplicate history only once, not once per match.
+      .leftJoin(history, eq(candidates.position, 1)).orderBy(candidates.position);
     const { counts: { submitted, approvals, firstRun }, settings: profile } = rows[0]!;
     if (firstRun) await enqueueSoft(ctx, JOBS.matchUser, { userId, reason: "manual" }, { dedupeKey: `first-shortlist:${userId}`, dedupeSeconds: 300 });
     const preferences = profile?.preferences;
@@ -63,11 +77,25 @@ export function queueRoutes(ctx: Ctx): Hono<AppEnv> {
       limit: readNoriSettings(preferences, profile?.cap).dailyLimit,
     };
     const skip = new Set(readSkipCompanies(preferences).map(companyKey));
+    const applied = new Set((rows[0]?.history?.roles ?? [])
+      .filter((r) => r.status !== "failed" || submitMayHaveHappened(r)).map(roleKey));
+    const places = new Map<string, string[]>();
     const entries = [];
     for (const { candidate: s } of rows) {
       if (!s || !s.id || (s.appStatus === "submitted" && (!s.submittedAt || s.submittedAt < start))) continue;
       const active = s.status === "applied";
       if (!active && isSkippedCompany(skip, s.company)) continue;
+      const key = roleKey(s);
+      const locations = s.location ? [s.location] : [];
+      if (!active) {
+        if (!s.applicationId && applied.has(key)) continue;
+        const existing = places.get(key);
+        if (existing) {
+          if (s.location && !existing.includes(s.location)) existing.push(s.location);
+          continue;
+        }
+        places.set(key, locations);
+      }
       const auto = s.lane === "auto" && s.status !== "maybe" && s.fit >= 0.8;
       const locked = auto && !active && !calibration.unlocked;
       const match = toMatch(s.jobId, s);
@@ -75,7 +103,7 @@ export function queueRoutes(ctx: Ctx): Hono<AppEnv> {
         lane: auto && !locked ? "auto" : "review",
         id: s.id, jobId: s.jobId, status: s.status, fit: s.fit, createdAt: s.createdAt.toISOString(),
         laneReason: locked ? calibrationReason(calibration) : s.laneReason, flags: s.flags,
-        reasons: match.explanation.reasons, widenedBy: match.widenedBy, locationNames: s.location ? [s.location] : [],
+        reasons: match.explanation.reasons, widenedBy: match.widenedBy, locationNames: locations,
         matched: match.explanation.matched.map((m) => m.requirement), missing: match.explanation.missing.map((m) => m.requirement),
         application: s.applicationId ? { id: s.applicationId, status: s.appStatus } : null,
         job: { id: s.jobId, title: s.title, companyName: s.company, companyLogoUrl: logo(s.domain), location: s.location,

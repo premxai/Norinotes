@@ -120,7 +120,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   since local midnight. Calibration counts all applications in status `submitted`, not attempts or approvals.
   PUT `/api/profile` accepts `preferences.calibrationTarget` (positive integer, default 5) and
   `preferences.calibrationOverride` (boolean, default false); neither enables the schedule.
-  - Both lists are best fit first. Each item has shortlist fields `id, jobId, status, createdAt, fit, job, reasons,
+  - Both lists are best fit first. Alternate locations share one action; recent applications suppress duplicate roles. Each item has shortlist fields `id, jobId, status, createdAt, fit, job, reasons,
     locationNames, widenedBy`, effective `lane`, `laneReason`, stored `flags`, `matched` and `missing` requirement
     strings, and `application: { id, status } | null`. No answers or artifacts are in the feed.
   - Lane A: eligible 80%+ auto matches, active auto applications and today's submissions. Eligibility is not approval.

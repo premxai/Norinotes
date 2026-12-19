@@ -93,7 +93,7 @@ function MatchCard({ entry, refresh, capped, paused }: { paused: boolean; entry:
           <h3 className="text-[15px] leading-5 font-semibold">
             <Link href={`/jobs?job=${jobId}`} className="text-ink no-underline hover:underline">{job.title}</Link>
           </h3>
-          <p className="mt-1 text-[13px] text-ink-2">{[job.companyName, job.location, job.atsType].filter(Boolean).join(" · ")}</p>
+          <p className="mt-1 text-[13px] text-ink-2">{[job.companyName, entry.locationNames?.join(" / ") || job.location, job.atsType].filter(Boolean).join(" · ")}</p>
         </div>
         <span className="rounded-md bg-success-tint px-2 py-1 font-mono text-xs font-semibold text-success">{Math.round(entry.fit * 100)}% fit</span>
       </div>
