@@ -124,6 +124,16 @@ describe.skipIf(!chromiumInstalled())("Stagehand fallback on isolated applicatio
     expect(await page.locator("input").last().inputValue()).toBe("");
   });
 
+  it("rechecks previously required answers cleared by a follow-up", async () => {
+    html = form.replace("</form>", '<label hidden>Phone<input required oninput="this.form.elements[1].value=String()"></label></form>')
+      .replace('type="email"', 'type="email" oninput="this.form.lastElementChild.hidden=false"');
+    const handler = stagehandFallback(t.db, "cleared", "unknown", { connect, allow, settleMs: 0 });
+    const next = { ...ctx, profile: { ...ctx.profile, phone: "4155550134" } };
+    expect(await handler.handle(page, next)).toMatchObject({
+      status: "needs_user", pending: [{ text: "Last name" }],
+    });
+  });
+
   it.each(["password", "code"] as const)("substitutes %s only on a bound origin, without observation or error disclosure", async key => {
     html = form + (key === "password" ? "<input type=password>" : "<input autocomplete=one-time-code>");
     const secrets = { origin, [key]: "private details" };

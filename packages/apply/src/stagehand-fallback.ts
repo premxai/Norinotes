@@ -184,6 +184,17 @@ export function stagehandFallback(db: Db, company: string, ats = "unknown", opts
         result.filled.push(...more.filled);
         result.files.push(...more.files);
       }
+      if (!pending.length) {
+        const required = (await discoverFields(page, undefined, { comboOptions: false })).filter(f => f.required);
+        const invalid = await runScript<string[]>(page, `function (selectors) {
+          return selectors.filter(selector => {
+            const el = document.querySelector(selector);
+            return !el || el.matches(":invalid, [aria-invalid=true]") ||
+              (el.matches("select, textarea, input:not([type=radio],[type=checkbox],[role=combobox])") && !el.value.trim());
+          });
+        }`, required.map(f => f.selector));
+        pending.push(...required.filter(f => invalid.includes(f.selector)).map(pendingFromField));
+      }
       const ready = verified.length > 0 && ctx.dryRun && !pending.length && result.files.length > 0 && result.filled.length >= 3;
       return {
         ...park(pending.length ? "questions" : "other"), pending, fields: result.filled, files: result.files,
