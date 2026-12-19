@@ -14,6 +14,8 @@ type Case = {
 };
 const sensing = "Remote Sensing Engineer";
 const cases: Case[] = [
+  { text: "You must report to our Austin, Texas office.", accepts: "neither" },
+  { text: "You must report to our Raleigh, North Carolina office.", accepts: "neither" },
   { text: "Requirements:\n- Must work onsite", accepts: "neither" },
   { text: "• Must work from our office.", accepts: "neither" },
   { text: "1) Must collaborate with onsite colleagues.", accepts: "only" },

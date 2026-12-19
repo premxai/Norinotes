@@ -48,7 +48,7 @@ function clauses(text: string): string[] {
   return text.replace(/^\s*(?:[-*•–—]+|\d+[.)])\s*/gm, "")
     .replace(/\b(?:[A-Z]\.){2,}(?= office\b)/g, (place) => place.replaceAll(".", ""))
     .replace(/\b(?:(?:Microsoft|MS|Libre|Open) ?Office|Office (?:365|suite|software))\b/gi, "software")
-    .replace(/,\s*([A-Z]{2})\s+(?=office\b)/g, " $1 ")
+    .replace(/,\s*(?=(?:[\w’'-]+ ){1,3}office\b)/gi, " ")
     .split(/[.!?;,\n]|\b(?:but|however|whereas|although|and|while)\b/i).map((part) => part.replace(/[:\s]+/g, " ").trim());
 }
 
