@@ -34,7 +34,7 @@ const ACTOR = /\b(?:you|employees?|candidates?|applicants?|hires?|staff|team mem
 const ACTION = /\b(be based|be|work|report|come|go|attend|visit)$/i;
 const DIRECT = /(?:^|\bactor (?:(?:is|are|will be) )?)(?:must|shall|will|need to|expected to|required to)$/i;
 const INDIRECT = /\b(?:requires?|expects?) (?:all |its |our |the )?actor to$/i;
-const NEGATED = /\b(?:not|never|no longer|\w+n['’]t)(?: (?:currently|explicitly|generally|normally))?$/i;
+const NEGATED = /\b(?:not|never|no longer|\w+n['’]t)(?: (?!only\b)\w+ly)*$/i;
 const PERMISSION = /\b(?:may|can|welcome to|optional|voluntary|no|not|(?:remotely|from home) or)$/i;
 const SCHEDULE_CONTEXT = /\b(?:schedule|arrangement|working|with|requires?|required|expected|must|actor (?:is|are|will be)|remote|remotely)\s*\/?$/i;
 const CONTINUATION = /^(?:#|\/\s*(?:#|remote (?:the|for|on|remaining|rest))|(?:mon|tues|wednes|thurs|fri|satur|sun)days?\b|(?:in|at|from|on|every|each|for|per|to|or|with|is|are|work)\b)/i;
@@ -53,8 +53,8 @@ function attendanceConflict(before: string, place: string, after: string): boole
 
   // Applicant interview attendance says nothing about regular work. Working
   // onsite to conduct interviews is a job duty, not an applicant interview.
-  if (action !== "work" && /^(?:for|during|to attend) (?:the |your |an? )?(?:final |first |initial |job )?(?:interviews?|hiring process|selection process)\b/.test(right)) return false;
-  if (/^(?:support|users|customers|interviews?|training|events?|software|equipment)\b/.test(right)) return false;
+  if (action !== "work" && /^(?:for|during|to attend) (?:(?:the|your|an?) (?:[\w-]+ ){0,4})?(?:interviews?|hiring process|selection process)\b/.test(right)) return false;
+  if (!after.startsWith("#") && /^(?:support|users|customers|interviews?|training|events?|software|equipment)\b/.test(right)) return false;
   if (action && (DIRECT.test(subject) || obligation)) return true;
   if (place === "attendance" && /\b(?:mandatory|required)$/.test(left)) return true;
   if ((place === "attendance" || left.endsWith("working") || right.startsWith("work "))
