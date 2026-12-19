@@ -33,9 +33,10 @@ function requiredAttendance(clause: string): boolean {
   if (assignment(clause) === "office") return true;
   // Bind obligation and frequency to the attendance action, not to the entire sentence.
   const action = clause
+    .replace(/\b(?:not|never) (?:be |have to |going to be )?(?:required to|expected to|need to|have to)\b/gi, "optional")
     .replace(/\b(?:in|at|to|from|attend)[- ](?:(?:the|our|an?|your|their) (?:[\w’'-]+ ){0,5})?office\b(?! (?:equipment|supplies|software|suite|365|tools))/gi, (place) => /^attend/i.test(place) ? "attend onsite" : "onsite")
     .replace(/\b(?:on[- ]?site|in[- ]person|office) (?:attendance|presence|visits?|days?)\b/gi, "attendance");
-  if (/\b(?:no|not|optional|voluntary) (?:onsite |office )?attendance\b|\b(?:not required|not mandatory|is optional|are optional)\b/i.test(action)) return false;
+  if (/\b(?:no|not|optional|voluntary) (?:onsite |office )?attendance\b|\battendance (?:is |are |will be )?(?:not required|not mandatory|optional)\b/i.test(action)) return false;
   return /\b(?:must|shall|will|need to|expected to|required to) (?:be |work |report |come |go |attend |be based )(?:on[- ]?site|in[- ]person|hybrid)\b(?! (?:support|users|customers|interviews?|training|events?|software|equipment))/i.test(action)
     || /\b(?:mandatory|required) attendance\b|\b(?:attendance|on[- ]?site work|working on[- ]?site) (?:is |are |will be )?(?:mandatory|required|expected)\b/i.test(action)
     || /\b(?:attendance|on[- ]?site|in[- ]person) (?:at least |for )?(?:(?:\d+|one|two|three|four|five) days?|weekly|twice a week)\b/i.test(action)
@@ -45,7 +46,7 @@ function requiredAttendance(clause: string): boolean {
 function clauses(text: string): string[] {
   return text.replace(/\b(?:[A-Z]\.){2,}(?= office\b)/g, (place) => place.replaceAll(".", ""))
     .replace(/\b(?:(?:Microsoft|MS|Libre|Open) ?Office|Office (?:365|suite|software))\b/gi, "software")
-    .split(/[.!?;\n]|\b(?:but|however)\b/i).map((part) => part.replace(/[:,\s]+/g, " ").trim());
+    .split(/[.!?;\n]|\b(?:but|however|whereas|although|and|while)\b/i).map((part) => part.replace(/[:,\s]+/g, " ").trim());
 }
 
 /** A veto for saves only. An explicit contradiction disqualifies; silence doesn't override a feed flag. */
