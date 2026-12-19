@@ -27,7 +27,13 @@ function csvPoint(kind: DraftPoint["kind"], row: Record<string, string>): DraftP
 export async function linkedinExport(bytes: Uint8Array): Promise<ImportedFact[]> {
   if (Buffer.from(bytes.subarray(0, 5)).toString() === "%PDF-") {
     const { text } = await extractResumeText({ bytes, name: "Profile.pdf", mime: "application/pdf" });
-    return heuristicPoints(text.slice(0, 100_000)).map((draft) => ({ draft, ref: "Profile.pdf" }));
+    return heuristicPoints(text.slice(0, 100_000)).map((draft) => ({
+      ref: "Profile.pdf",
+      // The header alone omits the bullet evidence used to infer role skills.
+      draft: draft.kind === "role"
+        ? { ...draft, sourceQuote: draft.text, skills: findSkills(draft.title + " " + draft.text) }
+        : draft,
+    }));
   }
   const archive = await JSZip.loadAsync(bytes);
   const facts: ImportedFact[] = [];

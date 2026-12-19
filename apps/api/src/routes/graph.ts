@@ -128,7 +128,8 @@ export function graphRoutes(ctx: Ctx): Hono<AppEnv> {
         let patch;
         try {
           const refresh = target !== point;
-          const originalSkills = refresh ? findSkills(target.sourceQuote ?? "") : [];
+          const prefix = point.sourceRef === "Profile.pdf" ? point.title + " " : "";
+          const originalSkills = refresh ? findSkills(prefix + (target.sourceQuote ?? "")) : [];
           const unchangedSkills = refresh && originalSkills.length === target.skills.length
             && originalSkills.every((skill) => target.skills.includes(skill));
           patch = decision.action === "reject" ? {} : patchValues(target, {
