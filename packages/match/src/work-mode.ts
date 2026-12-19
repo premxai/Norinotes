@@ -75,7 +75,7 @@ function requiredAttendance(clause: string): boolean {
     .replace(/\b(?:on[- ]?site|in[- ]person|office) (?:attendance|presence|visits?|days?)\b/gi, "attendance")
     .replace(frequency, "#")
     .replace(/[^\w\s#]+(?=\s*#)/g, " ")
-    .replace(/[()\[\]–—+]/g, " ")
+    .replace(/[()[\]–—+]/g, " ")
     .replace(/\s+/g, " ").trim();
   for (const match of schedule.matchAll(/\b(?:attendance|on[- ]?site|in[- ]person|hybrid)\b/g)) {
     const before = schedule.slice(0, match.index).trim();
