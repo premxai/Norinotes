@@ -29,3 +29,11 @@ UPDATE shortlist SET fit = 0, fit_map = '[]', reasons = '{}', lane = 'hidden',
   lane_reason = 'Awaiting a fresh match with verified facts'
 WHERE status IN ('new','maybe')
   AND user_id IN (SELECT user_id FROM career_points WHERE review_status = 'pending_review');
+--> statement-breakpoint
+-- Do not let a prepared PDF or cached form answers bypass review on approval or retry.
+UPDATE applications SET status = 'failed', resume_id = NULL, answers = '{}', pending_questions = '[]',
+  prepared_at = NULL, approved_at = NULL, updated_at = now(),
+  error = 'Career Graph verification changed. Review imported facts and retry to prepare a fresh application.'
+WHERE submitted_at IS NULL AND status <> 'submitted'
+  AND (resume_id IS NOT NULL OR answers <> '{}' OR status IN ('preparing','prepared'))
+  AND user_id IN (SELECT user_id FROM career_points WHERE review_status = 'pending_review');
