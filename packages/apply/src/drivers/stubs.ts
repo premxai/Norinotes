@@ -12,6 +12,7 @@ function stub(name: DriverName, display: string, host: RegExp, reason: string): 
   return {
     name,
     detect,
+    readable: false,
     formUrl: () => null,
     async fill(_page, ctx): Promise<FillResult> {
       ctx.onEvent("unsupported_form", reason, { url: ctx.applyUrl, system: display }, "warn");

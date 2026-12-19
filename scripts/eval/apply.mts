@@ -1,5 +1,5 @@
 /**
- * Auto-apply eval. For every saved application page in packages/apply/src/fixtures/forms (Greenhouse, Lever, Ashby; see
+ * Auto-apply eval. For every saved application page in packages/apply/src/fixtures/forms (Greenhouse, Lever, Ashby, Workable, Rippling; see
  * apply-fixtures.mts), with a fictional applicant ("Test Applicant", an @norinote.test address):
  *   1. read the form schema (Greenhouse: the saved public questions JSON; Lever and Ashby: the page, read without filling),
  *   2. build the answer plan (profile slots, answer bank, at most one small and one large model call per form),
@@ -22,7 +22,7 @@ import { getProvider, setProvider } from "@norinote/ai";
 import { planForm, type FormPlan, type Slot } from "@norinote/answers";
 import { companies, connect, jobs, loadDotEnv, migrate, type Db } from "@norinote/db";
 import {
-  ashbyDriver, createBrowserPool, discoverFields, greenhouseDriver, greenhouseSchemaFromJson, leverDriver, schemaFieldsFromDom, formFingerprint,
+  ashbyDriver, workableDriver, ripplingDriver, createBrowserPool, discoverFields, greenhouseDriver, greenhouseSchemaFromJson, leverDriver, schemaFieldsFromDom, formFingerprint,
   loadRecipe, saveRecipe, labelKey, type Driver, type DriverContext, type FillResult, type SchemaField, type GreenhouseJobJson,
 } from "@norinote/apply";
 import { Ledger, instrumentProvider } from "./lib/spend.js";
@@ -57,7 +57,7 @@ type Expected = Record<string, Record<string, { slot: Slot; required?: boolean; 
 const expectedPath = path.join(FORMS_DIR, "expected.json");
 const expected: Expected = existsSync(expectedPath) ? JSON.parse(readFileSync(expectedPath, "utf8")) as Expected : {};
 
-const DRIVER: Record<FormFixture["ats"], Driver> = { greenhouse: greenhouseDriver, lever: leverDriver, ashby: ashbyDriver };
+const DRIVER: Record<FormFixture["ats"], Driver> = { greenhouse: greenhouseDriver, lever: leverDriver, ashby: ashbyDriver, workable: workableDriver, rippling: ripplingDriver };
 const PREFERRED = [".ashby-application-form-container", "form#application-form", "#application_form", "#application-form", "form.application--form"];
 
 type Row = {
@@ -188,7 +188,7 @@ function summarise(rows: Row[]) {
   const by = (ats: string) => rows.filter((r) => r.ats === ats);
   const lines = ["system      forms  slot acc   discovery  req-flag   unknown(req)  fill read-back  ready p50  cost/form"];
   const numbers: Record<string, unknown> = {};
-  for (const ats of ["greenhouse", "lever", "ashby", "all"]) {
+  for (const ats of ["greenhouse", "lever", "ashby", "workable", "rippling", "all"]) {
     const rs = ats === "all" ? rows : by(ats);
     if (!rs.length) continue;
     const ready = rs.map((r) => r.readyMs).sort((a, b) => a - b);
