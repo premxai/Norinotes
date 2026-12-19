@@ -92,7 +92,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     pollConcurrency: int(env.POLL_CONCURRENCY, 16, 1),
     understandConcurrency: int(env.UNDERSTAND_CONCURRENCY, 4, 1),
     codeWaitMs: int(env.CODE_WAIT_MINUTES, 8, 1) * 60_000,
-    shortlistSize: int(env.SHORTLIST_SIZE, 50, 1),
+    shortlistSize: int(env.SHORTLIST_SIZE, 30, 1),
     batchDrainMs: int(env.BATCH_DRAIN_SECONDS, 30, 0) * 1000,
     batchAts: (env.BATCH_ATS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),
     engineAts: (env.ENGINE_ATS ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),

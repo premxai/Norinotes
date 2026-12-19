@@ -1,7 +1,7 @@
 import { sql } from "drizzle-orm";
 import {
   bigint, bigserial, boolean, date, index, integer, jsonb, numeric, pgTable, primaryKey, real, text,
-  timestamp, uniqueIndex, uuid, vector,
+  type AnyPgColumn, timestamp, uniqueIndex, uuid, vector,
 } from "drizzle-orm/pg-core";
 import type { ApplicationStatus, AtsType, CareerPointKind, InboxKind, JobSpec, ShortlistStatus, SkipReason } from "@norinote/shared";
 
@@ -28,6 +28,10 @@ export type CompanyStatus = (typeof COMPANY_STATUSES)[number];
  * `status`, `next_poll_at`, `priority` and `host` pick what to poll next; the rest record how the board behaves.
  */
 export const companies = pgTable("companies", {
+  h1bSponsored: boolean("h1b_sponsored"),
+  h1bApprovals3y: integer("h1b_approvals_3y"),
+  headcountBand: text("headcount_band").$type<"seed" | "startup" | "mid" | "enterprise">(),
+  industry: text("industry"),
   id: id(),
   atsType: text("ats_type").$type<AtsType>().notNull(),
   atsToken: text("ats_token").notNull(),
@@ -159,6 +163,11 @@ export const hintCompanies = pgTable("hint_companies", {
 ]);
 
 export const jobs = pgTable("jobs", {
+  payMinUsd: integer("pay_min_usd"),
+  payMaxUsd: integer("pay_max_usd"),
+  payDisclosed: boolean("pay_disclosed").notNull().default(false),
+  originalPostedAt: ts("original_posted_at"),
+  repostOfJobId: uuid("repost_of_job_id").references((): AnyPgColumn => jobs.id, { onDelete: "set null" }),
   id: id(),
   companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
   atsType: text("ats_type").$type<AtsType>().notNull(),
@@ -183,6 +192,7 @@ export const jobs = pgTable("jobs", {
   us: boolean("us").notNull().default(true),
 }, (t) => [
   uniqueIndex("jobs_ats_external_uq").on(t.atsType, t.externalId),
+  index("jobs_fresh_pay_idx").on(t.closedAt, t.us, t.originalPostedAt, t.payMaxUsd),
   index("jobs_closed_posted_idx").on(t.closedAt, t.postedAt),
   // Open jobs by their age (posted, else first seen): what freshJobSql's range and the newest-first lists use. No index on
   // dedupe_key: duplicates are folded in code, nothing looks a job up by it, and on text it was the largest index.
@@ -201,7 +211,10 @@ export const jobSpecs = pgTable("job_specs", {
   spec: jsonb("spec").$type<JobSpec>().notNull(),
   model: text("model").notNull(),
   createdAt: createdAt(),
-}, (t) => [uniqueIndex("job_specs_job_version_uq").on(t.jobId, t.version)]);
+}, (t) => [
+  uniqueIndex("job_specs_job_version_uq").on(t.jobId, t.version),
+  index("job_specs_terms_idx").using("gin", sql`to_tsvector('simple', ${t.spec})`),
+]);
 
 export const jobEmbeddings = pgTable("job_embeddings", {
   jobId: uuid("job_id").primaryKey().references(() => jobs.id, { onDelete: "cascade" }),
@@ -323,6 +336,9 @@ export const shortlist = pgTable("shortlist", {
   fit: numeric("fit", { precision: 4, scale: 3, mode: "number" }).notNull(),
   fitMap: jsonb("fit_map").$type<unknown[]>().notNull().default([]),
   reasons: textArray("reasons").notNull().default(sql`'{}'::text[]`),
+  lane: text("lane").$type<"auto" | "review" | "hidden">().notNull().default("review"),
+  laneReason: text("lane_reason"),
+  flags: jsonb("flags").$type<{ salaryState?: "pass" | "unknown" | "fail"; ghostRepost?: boolean; atsTier?: 1 | 2 }>().notNull().default({}),
   status: text("status").$type<ShortlistStatus>().notNull().default("new"),
   /** Why the person skipped it (SKIP_REASONS), when they said. Only the row they skipped carries it, not its other cities. */
   skipReason: text("skip_reason").$type<SkipReason>(),
@@ -331,6 +347,7 @@ export const shortlist = pgTable("shortlist", {
   createdAt: createdAt(),
 }, (t) => [
   uniqueIndex("shortlist_user_job_uq").on(t.userId, t.jobId),
+  index("shortlist_user_lane_fit_idx").on(t.userId, t.status, t.lane, t.fit.desc()),
   index("shortlist_user_status_fit_idx").on(t.userId, t.status, t.fit.desc()),
   index("shortlist_job_idx").on(t.jobId),
 ]);

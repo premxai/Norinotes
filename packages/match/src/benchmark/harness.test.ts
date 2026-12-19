@@ -5,6 +5,15 @@ import { scoreFixturePair, specRequirements, fitEmbedTexts, fitReport, type FitP
 
 /** Fixture integrity and scorer sanity. Pure: no embeddings, no model. */
 
+it("credits dated infrastructure, production operations and shipping evidence without vectors", () => {
+  for (const id of ["fb-002", "fb-007", "fb-013"]) {
+    const posting = FIT_FIXTURES.find((p) => p.id === id)!;
+    const strong = scoreFixturePair(posting, posting.candidates.find((c) => c.label === "strong")!);
+    expect(strong.capped, id).toBe(false);
+    expect(strong.calibrated, id).toBeGreaterThan(DEFAULT_MIN_FIT);
+  }
+});
+
 const knit = (p: FitPostingFixture) => {
   const musts = new Set(p.spec.mustHaves);
   for (const c of p.candidates) {

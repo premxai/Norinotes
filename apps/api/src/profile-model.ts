@@ -2,7 +2,7 @@ import { HttpError } from "./http.js";
 import { z } from "zod";
 import { ATTESTATIONS, type Attestation } from "@norinote/answers";
 import type { profiles } from "@norinote/db";
-import { parseProfileContact, parseProfilePreferences, parseSalaryExpectation, normalizeCountry } from "@norinote/shared";
+import { MatchingPreferences, parseProfileContact, parseProfilePreferences, parseSalaryExpectation, normalizeCountry } from "@norinote/shared";
 
 /**
  * The profile as the dashboard sees it (`Profile` in apps/landing/lib/api.ts) versus how it is stored (packages/db):
@@ -71,6 +71,7 @@ export const ProfilePatch = z.object({
   autoApplyDailyCap: z.number().int().min(0).max(100).optional(),
   preferences: z.object({
     titles: list.optional(), locations: list.optional(), remote: z.enum(["only", "ok", "no"]).optional(),
+    ...MatchingPreferences.shape,
     salaryMin: z.number().nonnegative().optional(), stages: list.optional(), excludeCompanies: z.array(z.string().trim().min(1).max(200)).max(1000).optional(),
   }).optional(),
 });

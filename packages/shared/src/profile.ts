@@ -2,6 +2,16 @@ import { z } from "zod";
 
 /** Pinned shapes of the free-form jsonb columns on `profiles`. Parsers never throw: unreadable values become null. */
 
+export const MatchingPreferences = z.object({
+  salaryFloorUsd: z.number().positive().nullish(),
+  rejectionCooldownDays: z.int().nonnegative().max(3650).optional(),
+});
+
+export const readMatchingPreferences = (prefs: Record<string, unknown> = {}) => ({
+  salaryFloorUsd: MatchingPreferences.shape.salaryFloorUsd.safeParse(prefs.salaryFloorUsd).data ?? null,
+  rejectionCooldownDays: MatchingPreferences.shape.rejectionCooldownDays.safeParse(prefs.rejectionCooldownDays).data ?? 150,
+});
+
 const text = z.string().nullable().default(null);
 
 /** `profiles.contact`: how the user is reached and where they live. Stored as strings; a missing key means not given. */

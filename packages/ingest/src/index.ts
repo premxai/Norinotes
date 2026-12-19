@@ -107,3 +107,4 @@ export type { CandidateBoard, CandidateSource, Download, SourceContext, SourceLo
 export { CompanyInputError, DISCOVERY_SYSTEMS, MAX_VERIFY_REQUESTS, boardsInPage, companyNameKey, discoverCompany, probeName, systemName, tokensForName, verifyBoard } from "./discover.js";
 export type { DiscoverOptions, DiscoverResult, DiscoveredCompany, NameProbe, ProbeNameOptions, ProbeCandidate } from "./discover.js";
 export type { HostLookup } from "./ssrf.js";
+export { linkRepost } from "./repost.js";
