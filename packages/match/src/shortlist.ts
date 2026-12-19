@@ -17,7 +17,7 @@ import { APPLY_POLICIES, assessJob, companyCooldown } from "./decision.js";
 import { checkGates, salaryState } from "./gates.js";
 import { heuristicSpec } from "./heuristic-spec.js";
 import { engineJobSql } from "./engine.js";
-import { inlineLanesFitSql, laneFitsSql, locationFits, locationFitsSql, matchingLanes, type JobLike, type LaneLike } from "./lanes.js";
+import { inlineLanesFitSql, laneFitsSql, locationFits, locationFitsSql, matchingLanes, previewTitleFilter, type JobLike, type LaneLike } from "./lanes.js";
 import { corpus, queryText, scoreBm25, specDocument } from "./bm25.js";
 import { lexicalOverlap, lexicalProfile, lexicalSimilarity } from "./lexical.js";
 import { warnSwallowed } from "./log.js";
@@ -365,7 +365,7 @@ export async function previewMatches(db: Db, userId: string, now: Date, filter?:
   const recent = await db.select({
     jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, ...safetyColumns, recency: recencySql(),
   }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
-    .where(and(openAndFreshSql(now), inlineLanesFitSql(profile.lanes), filter, notActedOnSql(userId, true)))
+    .where(and(openAndFreshSql(now), previewTitleFilter(profile.lanes), inlineLanesFitSql(profile.lanes), filter, notActedOnSql(userId, true)))
     .orderBy(desc(sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`), jobs.id).limit(2400);
   const eligible = recent.filter((r) => matchingLanes(profile.lanes, r).length &&
     !(profile.skipCompanies && isSkippedCompany(profile.skipCompanies, r.companyName))).slice(0, FIT_PAGE);
