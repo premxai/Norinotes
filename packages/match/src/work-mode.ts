@@ -41,8 +41,11 @@ function requiredAttendance(clause: string): boolean {
   // the action without that modifier; a choice of two offices still requires travel.
   const frequency = /\b(?:(?:at least |for |up to )?(?:\d+|one|two|three|four|five) days?(?: (?:a|per|each) week)?|weekly|twice a week)\b/gi;
   // An adjective modifying another activity ("weekly onsite interviews") is not a work location.
-  const schedule = action.replace(frequency, "#");
-  const scheduledAttendance = /\b(?:attendance|on[- ]?site|in[- ]person) #|# (?:on[- ]?site|in[- ]person)(?=$|\s*[^\w\s]| (?:in|at|from|on|every|each|for|per|to|or|with|is|are|work)\b)/i;
+  // A separator starts another schedule only when followed by another frequency.
+  const schedule = action.replace(frequency, "#")
+    .replace(/\s*[^\w\s#]+\s*(?=#|$)/g, " ")
+    .trim();
+  const scheduledAttendance = /\b(?:attendance|on[- ]?site|in[- ]person) #|# (?:on[- ]?site|in[- ]person)(?=$| #| (?:in|at|from|on|every|each|for|per|to|or|with|is|are|work)\b)/i;
   const directive = schedule.replace(/# */g, "").trim();
   const optionalSchedule = /\b(?:optional|voluntary|not required|not mandatory)\b/i.test(directive)
     || /\b(?:may|can|welcome to) (?:work|be|come|go|attend|visit) (?:on[- ]?site|in[- ]person|attendance)\b/i.test(directive)
