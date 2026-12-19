@@ -14,7 +14,7 @@ import { loadBank } from "@norinote/answers";
 import { createFakeProvider, setProvider } from "@norinote/ai";
 import { discoverFields } from "./form.js";
 import { fillFields } from "./fill.js";
-import { learnable, snapshot } from "./corrections.js";
+import { learnable, snapshot, trackEdits } from "./corrections.js";
 import { CompanyGate } from "./gate.js";
 
 const FORM = `<form id="application_form">
@@ -98,7 +98,11 @@ describe.skipIf(!run)("Finish on local pages", () => {
         <label>Do you hold a nursing license?</label><input type="checkbox" hidden>
         <button type="button" onclick="this.parentNode.querySelector('input').checked=true">Yes</button>
         <button type="button">No</button></div></form>`);
-      expect([...await snapshot(page)].map(([, v]) => v.value)).toEqual(["No"]);
+      expect([...await snapshot(page)].map(([, v]) => v.value)).toEqual([""]);
+      const edits = await trackEdits(page);
+      await page.getByText("No", { exact: true }).click();
+      const choices = await edits(await discoverFields(page), new Set());
+      expect([...choices.values()]).toEqual(["No"]);
       await page.getByText("Yes").click();
       expect([...await snapshot(page)].map(([, v]) => v.value)).toEqual(["Yes"]);
     });

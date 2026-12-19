@@ -39,7 +39,7 @@ const READ = String.raw`({ fields, sensitive, trap }) => {
       const choice = selected?.textContent.trim().toLowerCase();
       if (choice === 'yes' || choice === 'no') return choice === 'yes' ? 'Yes' : 'No';
       const box = n.querySelector('input[type=checkbox]');
-      return box ? (box.checked ? 'Yes' : 'No') : '';
+      return box?.checked ? 'Yes' : '';
     }
     if (n.type === 'checkbox' && nodes.length === 1) return n.checked ? 'Yes' : 'No';
     if (n.type === 'radio' || n.type === 'checkbox') return nodes.map((x,i) => x.checked && f.options?.[i]).filter(Boolean).join('; ');
@@ -65,8 +65,10 @@ export async function snapshot(page: Page) {
 }
 
 export async function learnChanges(db: Db, userId: string, before: Awaited<ReturnType<typeof snapshot>>, after: Awaited<ReturnType<typeof snapshot>>,
-  preserved: Set<string>, strategies: Record<string, WidgetStrategy>) {
-  for (const [key, { field, value }] of after) {
+  preserved: Set<string>, strategies: Record<string, WidgetStrategy>, choices?: Map<string, string>) {
+  for (const [key, entry] of after) {
+    const { field } = entry;
+    const value = field.widget === "yesno" && choices?.get(key) === "No" && !entry.value ? "No" : entry.value;
     const old = before.get(key);
     if (!old || old.value === value) continue;
     preserved.add(key);
@@ -78,24 +80,33 @@ export async function learnChanges(db: Db, userId: string, before: Awaited<Retur
 
 // Track trusted edits without inspecting contact values or confusing untouched defaults with edits.
 export async function trackEdits(page: Page) {
-  const edits = await page.evaluateHandle<(selectors: string[]) => boolean[]>(`(() => {
-    const changed = new WeakSet();
+  const edits = await page.evaluateHandle<(selectors: string[]) => (boolean | string)[]>(`(() => {
+    const changed = new WeakMap();
     const mark = e => {
       if (!e.isTrusted) return;
-      if (e.type !== 'click') changed.add(e.target);
+      if (e.type !== 'click') changed.set(e.target, true);
       const wrapper = e.target.closest('button')?.closest('[data-field-path]');
-      if (wrapper) changed.add(wrapper);
+      if (wrapper) {
+        const text = e.target.closest('button').textContent.trim().toLowerCase();
+        if (text === 'yes' || text === 'no') changed.set(wrapper, text === 'yes' ? 'Yes' : 'No');
+      }
     };
     for (const event of ['input', 'change', 'click']) document.addEventListener(event, mark, true);
     return selectors => {
       for (const event of ['input', 'change', 'click']) document.removeEventListener(event, mark, true);
-      return selectors.map(s => [...document.querySelectorAll(s)].some(n => changed.has(n)));
+      return selectors.map(s => [...document.querySelectorAll(s)].map(n => changed.get(n)).find(Boolean) || false);
     };
   })()`);
   return async (fields: DiscoveredField[], preserved: Set<string>) => {
     try {
       const flags = await edits.evaluate((read, selectors) => read(selectors), fields.map(f => f.selector));
-      fields.forEach((field, i) => { if (flags[i]) preserved.add(fieldIdentity(field)); });
+      const choices = new Map<string, string>();
+      fields.forEach((field, i) => {
+        const flag = flags[i];
+        if (flag) preserved.add(fieldIdentity(field));
+        if (typeof flag === "string") choices.set(fieldIdentity(field), flag);
+      });
+      return choices;
     } finally {
       await edits.dispose();
     }

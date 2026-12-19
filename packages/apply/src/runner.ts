@@ -379,11 +379,11 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
         : await session!.handoff(id, kind);
       if (!passed) return false;
       if (kind === "manual" && new URL(original).origin !== new URL(activePage.url()).origin) return false;
+      const choices = await edits?.(await discoverFields(root), preserved).catch(() => undefined);
       if (before) {
         const after = await snapshot(root).catch(() => null);
-        if (after) await learnChanges(db, row.userId, before, after, preserved, strategies);
+        if (after) await learnChanges(db, row.userId, before, after, preserved, strategies, choices);
       }
-      if (edits) await edits(await discoverFields(root), preserved).catch(() => {});
       return true;
     } finally {
       controlling = false;
