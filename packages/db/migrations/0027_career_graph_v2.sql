@@ -23,3 +23,9 @@ CREATE TABLE career_edges (
 );
 --> statement-breakpoint
 CREATE UNIQUE INDEX career_edges_relation_uq ON career_edges(user_id, from_point_id, to_point_id, relation);
+--> statement-breakpoint
+-- Scores can reflect imported evidence even when no individual point ID was retained.
+UPDATE shortlist SET fit = 0, fit_map = '[]', reasons = '{}', lane = 'hidden',
+  lane_reason = 'Awaiting a fresh match with verified facts'
+WHERE status IN ('new','maybe')
+  AND user_id IN (SELECT user_id FROM career_points WHERE review_status = 'pending_review');
