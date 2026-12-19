@@ -5,7 +5,7 @@ import { runScript } from "./dom.js";
 import { classifyField, discoverFields, type DiscoveredField } from "./form.js";
 import { labelKey, type WidgetStrategy } from "./recipes.js";
 
-const privateField = /password|passcode|passwd|pwd|one.?time|otp|2fa|mfa|verif|authenticat|security.?code|access.?code|confirmation.?code|auth.?code|enter.{0,12}code|sms|postal.?code|captcha|turnstile|challenge.?response|ssn|s[._ -]s[._ -]n|social.?security|social.?insurance|passport|national.?id|tax.?id|birth|payment|billing|card|cc[-_ ]|cvv|cvc|expiry|expiration|ccnum|ccname|bank|routing|account.?number|iban|pin\b|secret|token|login|sign.?in|e.?mail|phone|gender|ethnic|race\b|disabilit|veteran|orientat|pronoun|demographic|self.identif/i;
+const privateField = /password|passcode|passwd|pwd|one.?time|otp|2fa|mfa|verif|authenticat|security.?code|access.?code|confirmation.?code|auth.?code|enter.{0,12}code|sms|postal.?code|captcha|turnstile|challenge.?response|ssn|s[._ -]s[._ -]n|social.?security|social.?insurance|passport|licen[cs]e|\bdl[ #_-]|national.?id|tax.?id|birth|payment|billing|card|cc[-_ ]|cvv|cvc|expiry|expiration|ccnum|ccname|bank|routing|account.?number|iban|pin\b|secret|token|login|sign.?in|e.?mail|phone|gender|ethnic|race\b|disabilit|veteran|orientat|pronoun|demographic|self.identif/i;
 const privateValue = /\b\d{3}[- ]?\d{2}[- ]?\d{4}\b|(?:\d[ -]?){13,19}|^\d{4,8}$|\S+@\S+/;
 
 export function learnable(field: DiscoveredField) {
