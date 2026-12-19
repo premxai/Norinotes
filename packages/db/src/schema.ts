@@ -379,6 +379,7 @@ export const jobBookmarks = pgTable("job_bookmarks", {
  */
 export const applyBatches = pgTable("apply_batches", {
   id: id(),
+  explicitlySelected: boolean("explicitly_selected").notNull().default(false),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   status: text("status").$type<"running" | "stopped" | "done">().notNull().default("running"),
   total: integer("total").notNull().default(0),

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { and, applications, applyBatches, companies, eq, jobs, outcomes, shortlist, users } from "@norinote/db";
+import { and, applications, applyBatches, companies, eq, jobs, outcomes, profiles, shortlist, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { placeInGroup } from "@norinote/match/testing";
 import { countBatch, drainBatches, readNoriSettings, saveNoriSettings, startBatch, stopBatch, batchView } from "./batch.js";
@@ -39,6 +39,20 @@ describe("Nori settings", () => {
 });
 
 describe("starting a batch", () => {
+  it.each([true, false])("allows unknown pay only for explicit picks (selected: %s)", async (explicitlySelected) => {
+    const u = await user();
+    const id = await job("Unlisted pay");
+    await t.db.insert(profiles).values({ userId: u, preferences: { salaryFloorUsd: 90000 } });
+    await t.db.insert(shortlist).values({ userId: u, jobId: id, fit: 0.9, lane: explicitlySelected ? "auto" : "review" });
+    const batch = await startBatch(t.db, u, [id], explicitlySelected ? { explicitlySelected } : {});
+    const applicationId = batch.added[0]!.applicationId;
+    await setStatus(applicationId, "prepared");
+    await drainBatches(t.db);
+    expect(await statusOf(applicationId)).toMatchObject(explicitlySelected
+      ? { approvedAt: expect.any(Date) }
+      : { status: "failed", approvedAt: null, error: "Unlisted salary" });
+  });
+
   it("stops a prepared job if the company rejects an older application while waiting", async () => {
     const u = await user();
     const id = await job("Late rejection");
@@ -316,4 +330,3 @@ describe("sending a batch", () => {
     expect(row!.status).toBe("applied");
   });
 });
-
