@@ -163,7 +163,8 @@ export function stagehandFallback(db: Db, company: string, ats = "unknown", opts
         const value = await page.locator(field.selector).inputValue({ timeout: 1000 }).catch(() => "");
         if (value && result.filled.some(f => f.label === field.label && f.value === value)) verified.push({ ...field, strategy });
       }
-      if (verified.length && !hit) {
+      // A missing profile value must not make a partial mapping authoritative for the next applicant.
+      if (verified.length === matches.size && !hit) {
         await saveRecipe(db, { fingerprint, companyToken, ats, fields: verified }, { healed: !!recipe, replace: true });
       } else if (hit && verified.length) await touchRecipe(db, fingerprint);
       ctx.onEvent("stagehand", hit ? "Replayed contact selectors" : "Discovered contact selectors", { count: verified.length });

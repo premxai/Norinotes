@@ -90,6 +90,21 @@ describe.skipIf(!chromiumInstalled())("Stagehand fallback on isolated applicatio
     expect(await t.db.select().from(formRecipes)).toMatchObject([{ heals: 1 }]);
   });
 
+  it("rediscovers a contact when the previous applicant lacked its value", async () => {
+    html = form.replace("</form>", "<label>Portable<input required></label></form>");
+    const actions = [
+      { method: "fill", description: "first_name", selector },
+      { method: "fill", description: "phone", selector: selector.replace("label[1]", "label[5]") },
+    ];
+    observe.mockResolvedValueOnce(actions).mockResolvedValueOnce(actions);
+    const handler = stagehandFallback(t.db, "partial", "unknown", { connect, allow, settleMs: 0 });
+    expect(await handler.handle(page, ctx)).toMatchObject({ status: "needs_user" });
+    const next = { ...ctx, profile: { ...ctx.profile, phone: "4155550134" } };
+    expect(await handler.handle(page, next)).toMatchObject({ status: "filled" });
+    expect(observe).toHaveBeenCalledTimes(2);
+    expect(await page.locator("input").last().inputValue()).toBe(next.profile.phone);
+  });
+
   it.each(["password", "code"] as const)("substitutes %s only on a bound origin, without observation or error disclosure", async key => {
     html = form + (key === "password" ? "<input type=password>" : "<input autocomplete=one-time-code>");
     const secrets = { origin, [key]: "private details" };
