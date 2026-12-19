@@ -5,11 +5,13 @@ import { runScript } from "./dom.js";
 import { classifyField, discoverFields, type DiscoveredField } from "./form.js";
 import { labelKey, type WidgetStrategy } from "./recipes.js";
 
-const privateField = /password|passcode|passwd|pwd|one.?time|otp|2fa|mfa|verif|authenticat|security.?code|access.?code|confirmation.?code|auth.?code|enter.{0,12}code|sms|postal.?code|captcha|turnstile|challenge.?response|ssn|s[._ -]s[._ -]n|social.?security|social.?insurance|passport|licen[cs]e|\bdl[ #_-]|national.?id|tax.?id|birth|payment|billing|card|cc[-_ ]|cvv|cvc|expiry|expiration|ccnum|ccname|bank|routing|account.?number|iban|pin\b|secret|token|login|sign.?in|e.?mail|phone|gender|ethnic|race\b|disabilit|veteran|orientat|pronoun|demographic|self.identif/i;
+const privateField = /password|passcode|passwd|pwd|one.?time|otp|2fa|mfa|verif|authenticat|security.?code|access.?code|confirmation.?code|auth.?code|enter.{0,12}code|sms|postal.?code|captcha|turnstile|challenge.?response|ssn|s[._ -]s[._ -]n|social.?security|social.?insurance|passport|\bdl[ #_-]|national.?id|tax.?id|birth|payment|billing|card|cc[-_ ]|cvv|cvc|expiry|expiration|ccnum|ccname|bank|routing|account.?number|iban|pin\b|secret|token|login|sign.?in|e.?mail|phone|gender|ethnic|race\b|disabilit|veteran|orientat|pronoun|demographic|self.identif/i;
 const privateValue = /\b\d{3}[- ]?\d{2}[- ]?\d{4}\b|(?:\d[ -]?){13,19}|^\d{4,8}$|\S+@\S+/;
 
 export function learnable(field: DiscoveredField) {
   const metadata = [field.label, field.key, field.id, field.name, field.placeholder, field.autocomplete, field.selector, ...field.options ?? []].join(" ");
+  if (/licen[cs]e/i.test(metadata) && (!["radio", "checkbox", "select"].includes(field.kind)
+    || !field.options?.length || !field.options.every(o => /^(yes|no)$/i.test(o.trim())))) return false;
   return !!field.label && !privateField.test(metadata) && !isAiTrap(metadata)
     && ["custom", "work_auth", "sponsorship"].includes(classifyField(field))
     && ["text", "textarea", "select", "radio", "checkbox"].includes(field.kind);
@@ -25,6 +27,8 @@ const READ = String.raw`({ fields, sensitive, trap }) => {
       const help = (n.getAttribute('aria-describedby') || '').split(' ').map(id => document.getElementById(id)?.textContent).join(' ');
       const meta = [n.name,n.id,n.type,n.autocomplete,n.placeholder,n.getAttribute('aria-label'),help,
         ...[...n.labels || []].map(l => l.textContent)].join(' ');
+      if (/licen[cs]e/i.test(meta + ' ' + f.label) && f.widget !== 'yesno'
+        && !/^(checkbox|radio|select-one)$/.test(n.type)) return true;
       if (f.widget === 'yesno') return blocked.test(meta + ' ' + n.textContent) || n.closest('[hidden],[aria-hidden=true]');
       return !/^(text|textarea|number|select-one|select-multiple|checkbox|radio)$/.test(n.type)
         || n.hasAttribute('data-norinote-code') || n.closest('[hidden],[aria-hidden=true]') || blocked.test(meta);
@@ -39,6 +43,8 @@ const READ = String.raw`({ fields, sensitive, trap }) => {
     }
     if (n.type === 'checkbox' && nodes.length === 1) return n.checked ? 'Yes' : 'No';
     if (n.type === 'radio' || n.type === 'checkbox') return nodes.map((x,i) => x.checked && f.options?.[i]).filter(Boolean).join('; ');
+    if (n.selectedOptions && /licen[cs]e/i.test(f.label) &&
+      [...n.selectedOptions].some(o => o.value && !/^(yes|no)$/i.test(o.textContent.trim()))) return null;
     if (n.selectedOptions) return [...n.selectedOptions].map(o => o.value ? o.textContent.trim() : '').join('; ');
     const value = n.value.trim();
     return /^(?:\d[ -]?){4,9}$|(?:\d[ -]?){13,19}/.test(value) ? null : value;

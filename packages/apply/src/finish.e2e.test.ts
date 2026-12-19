@@ -95,7 +95,7 @@ describe.skipIf(!run)("Finish on local pages", () => {
   it("reads Ashby screening button changes from the wrapper", async () => {
     await pool.run("ashby-choice", async page => {
       await page.setContent(`<form id="application_form"><div data-field-path="travel">
-        <label>Can you travel?</label><input type="checkbox" hidden>
+        <label>Do you hold a nursing license?</label><input type="checkbox" hidden>
         <button type="button" onclick="this.parentNode.querySelector('input').checked=true">Yes</button>
         <button type="button">No</button></div></form>`);
       expect([...await snapshot(page)].map(([, v]) => v.value)).toEqual(["No"]);
