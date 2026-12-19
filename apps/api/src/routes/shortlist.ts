@@ -210,4 +210,6 @@ async function addSkipCompany(ctx: Ctx, userId: string, jobId: string): Promise<
 }
 
 const WIDENED_LIKE = "widened:%";
-export const roleKey = (company: string, title: string) => JSON.stringify([normalizeCompany(company), normalizeTitle(title)]);
+// Preserve parenthetical team names on Skip; the send-time duplicate guard is intentionally broader.
+export const roleKey = (company: string, title: string) =>
+  JSON.stringify([normalizeCompany(company), normalizeTitle(title.replace(/[()[\]]/g, " "))]);
