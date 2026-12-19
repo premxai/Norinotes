@@ -12,6 +12,7 @@ import { calibrateFit } from "./calibration.js";
 import { buildRequirements, relevantYears, requirementTexts, requirementWords, scoreFit, type FitMapItem, type FitResult, type QualityLevel } from "./fit.js";
 import { MAYBE_LIMIT, MAYBE_MIN_FIT, scoreMaybeFit } from "./maybe.js";
 import { withReason } from "./reasons.js";
+import { workModeExclusion, needsWorkplaceText } from "./work-mode.js";
 import { checkGates } from "./gates.js";
 import { heuristicSpec } from "./heuristic-spec.js";
 import { engineJobSql } from "./engine.js";
@@ -393,6 +394,15 @@ type ScoreResult = {
   maybes: ScoredItem[];
 };
 
+type WorkplaceJob = JobLike & { jobId: string };
+
+async function workplaceEvidence(db: Db, profile: MatchProfile, candidates: readonly WorkplaceJob[]) {
+  const ids = candidates.filter((c) => needsWorkplaceText(profile.remotePreference, c)).map((c) => c.jobId);
+  if (!ids.length) return new Map<string, { ats: string; text: string }>();
+  const rows = await db.select({ id: jobs.id, ats: jobs.atsType, text: jobs.descriptionText }).from(jobs).where(inArray(jobs.id, ids));
+  return new Map(rows.map((r) => [r.id, r]));
+}
+
 /** Gates, then the detailed fit, for each candidate. Nothing is saved. Sorted well-specified first, then by `rankScore`. */
 async function scoreCandidates(db: Db, profile: MatchProfile, candidates: CandidateJob[], opts: MatchOptions, so: ScoreOptions = {}): Promise<ScoreResult> {
   const skills = opts.skills ?? DEFAULT_SKILL_MAP;
@@ -411,10 +421,14 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
   const withSpec = candidates.filter((c) => specs.has(c.jobId));
   out.withoutSpec = candidates.length - withSpec.length;
   // Gates first: requirement texts are embedded only for jobs that can reach the shortlist.
+  const workplaces = so.preview ? undefined : await workplaceEvidence(db, profile, withSpec);
   const passed: CandidateJob[] = [];
   for (const c of withSpec) {
     if (profile.skipCompanies && isSkippedCompany(profile.skipCompanies, c.companyName)) { out.gated.push({ jobId: c.jobId, reasons: ["A company you skip"] }); continue; }
-    const gate = checkGates(specs.get(c.jobId)!.spec, gateProfile, { title: c.title, location: c.location, remote: c.remote }, { now: opts.now });
+    const spec = specs.get(c.jobId)!.spec;
+    const excluded = !so.preview && workModeExclusion(gateProfile, c, spec.location.remote, workplaces?.get(c.jobId));
+    if (excluded) { out.gated.push({ jobId: c.jobId, reasons: [excluded] }); continue; }
+    const gate = checkGates(spec, gateProfile, { title: c.title, location: c.location, remote: c.remote }, { now: opts.now });
     if (gate.ok) passed.push(c);
     else out.gated.push({ jobId: c.jobId, reasons: gate.reasons });
   }
@@ -869,6 +883,7 @@ async function removeStaleRows(db: Db, profile: MatchProfile, laneFilter: SQL, e
     ));
   if (rows.length === 0) return;
   const specs = await loadSpecs(db, rows.map((r) => r.jobId));
+  const workplaces = await workplaceEvidence(db, profile, rows);
   const stale: string[] = [];
   for (const r of rows) {
     const job = { title: r.title, location: r.location, remote: r.remote };
@@ -879,7 +894,7 @@ async function removeStaleRows(db: Db, profile: MatchProfile, laneFilter: SQL, e
     const minFit = Math.min(...(fitLanes.length > 0 ? fitLanes : profile.lanes).map((l) => l.minFit), 1);
     const skipped = profile.skipCompanies ? isSkippedCompany(profile.skipCompanies, r.companyName) : false;
     const floor = r.status === "maybe" ? Math.min(minFit, MAYBE_MIN_FIT) : minFit;
-    if (!r.fitsLanes || !fitsLanesExactly(profile.lanes, job, !!engine) || skipped || r.fit < floor || (spec && !checkGates(spec, profile, job, { now }).ok)) stale.push(r.jobId);
+    if (!r.fitsLanes || !fitsLanesExactly(profile.lanes, job, !!engine) || skipped || workModeExclusion(profile, r, spec?.location.remote, workplaces.get(r.jobId)) || r.fit < floor || (spec && !checkGates(spec, profile, job, { now }).ok)) stale.push(r.jobId);
   }
   if (stale.length === 0) return;
   await db.delete(shortlist).where(and(eq(shortlist.userId, profile.userId), inArray(shortlist.status, ["new", "maybe"]), inArray(shortlist.jobId, stale)));

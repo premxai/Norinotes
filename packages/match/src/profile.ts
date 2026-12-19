@@ -96,6 +96,8 @@ export type MatchProfile = {
   points: EvidencePoint[];
   /** The resume text, searched by words for licences and certifications the career points missed. Null when none. */
   resumeText?: string | null;
+  /** Explicit profile restriction, independent of what the lanes allow. */
+  remotePreference?: "only" | "no";
   /** Companies the person never wants (keys from `companyKey`); they never reach the shortlist. */
   skipCompanies?: ReadonlySet<string>;
 };
@@ -154,8 +156,10 @@ export async function loadMatchProfile(db: Db, userId: string, now: Date, skills
     id: p.id, kind: p.kind, title: p.title, org: p.org, startDate: p.startDate, endDate: p.endDate, text: p.text,
     skills: canonicalSkills(p.skills, skills), scope: p.scope, metrics: p.metrics, embedding: embedding ?? null,
   }));
+  const remote = profile?.preferences.remote;
   return {
     userId,
+    remotePreference: remote === "only" || remote === "no" ? remote : undefined,
     location: profile?.location ?? null,
     workAuth: parseWorkAuth(profile?.workAuth, profile?.location),
     lanes: laneRows.map((l) => ({ id: l.id, name: l.name, titles: l.titles, locations: l.locations, remote: l.remote, minFit: l.minFit, enabled: true })),
