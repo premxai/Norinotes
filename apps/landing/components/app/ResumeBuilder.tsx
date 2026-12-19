@@ -620,12 +620,14 @@ export function ResumeBuilder({ profile, userEmail, onSynced }: Props) {
     setTimeout(() => win.print(), 250);
   }
 
+  const syncText = active ? resumeToPlainText(active) : "";
+  const tooShortToSync = syncText.trim().length < 20;
+
   async function syncToGraph() {
-    if (!active) return;
+    if (!active || tooShortToSync) return;
     setSyncing(true);
     setSyncMsg(null);
-    const text = resumeToPlainText(active);
-    const r = await api.resumeText(text);
+    const r = await api.resumeText(syncText);
     setSyncing(false);
     if (!r.ok) {
       setSyncMsg(r.error);
@@ -764,7 +766,8 @@ export function ResumeBuilder({ profile, userEmail, onSynced }: Props) {
             </button>
             <button
               type="button"
-              disabled={syncing}
+              disabled={syncing || tooShortToSync}
+              title={tooShortToSync ? "Add at least 20 characters of resume content to sync." : undefined}
               onClick={() => void syncToGraph()}
               className="inline-flex h-8 items-center gap-1.5 rounded-[7px] bg-accent px-3 text-[12px] font-medium text-on-accent hover:opacity-90 disabled:opacity-50"
             >
