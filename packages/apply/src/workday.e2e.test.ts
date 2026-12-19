@@ -163,7 +163,7 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
 
   afterEach(() => { vi.unstubAllEnvs(); });
 
-  it.each(["link", "code", "existing", "declined"])("respects consent in the %s flow without exposing credentials", async (mode) => {
+  it.each(["link", "code", "existing", "declined", "stale"])("respects consent in the %s flow without exposing credentials", async (mode) => {
     vi.stubEnv("ALLOW_REAL_SUBMIT", "true");
     const create = mode !== "existing";
     let verified = false;
@@ -174,19 +174,20 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
     const fill = await pool.run("wd-vault", async (page) => {
       await page.route("**/*", (route) => {
         const path = new URL(route.request().url()).pathname;
+        const signup = create && !verified;
         const form = `<input type="email"><input type="password">
-          ${create ? '<input type="password"><label><input type="checkbox">Accept terms</label>' : ""}
-          <button onclick="location.href='/${create ? "confirm" : "review"}'">${create ? "Create Account" : "Sign In"}</button>`;
+          ${signup ? '<input type="password"><label><input type="checkbox">Accept terms</label>' : ""}
+          <button onclick="location.href='/${signup ? "confirm" : "review"}'">${signup ? "Create Account" : "Sign In"}</button>`;
         const prompt = `<p>Verify your email</p><input name="verificationCode">
           <button onclick="location.href='/review'">Verify</button>`;
         const wizard = myInformationPage(true).replace("Save and Continue", "Submit");
-        const body = verified || path === "/review" ? wizard : path === "/confirm" ? prompt : form;
+        const body = (verified && mode !== "stale") || path === "/review" ? wizard : path === "/confirm" ? prompt : form;
         return route.fulfill({ contentType: "text/html", body });
       });
       const result = await workdayDriver.fill(page, {
         ...ctx, applyUrl, dryRun: false,
         tenantAccount: async () => ({
-          create, email: "test@in.norinote.xyz", password, terms: mode !== "declined", privacy: false,
+          create: create && !verified, email: "test@in.norinote.xyz", password, terms: mode !== "declined", privacy: false,
           reserve: async () => {
             reserved = (await page.locator('input[type="password"]').first().inputValue()) === password;
             return reserved;
@@ -194,7 +195,7 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
           rejected: async () => { throw new Error("Unexpected rejection"); },
           verified: async () => { verified = true; },
         }),
-        waitForVerification: async () => mode === "link" ? { type: "link", link: server.origin + "/verify" } : { type: "code", code: "123456" },
+        waitForVerification: async () => mode === "code" ? { type: "code", code: "123456" } : { type: "link", link: server.origin + "/verify" },
         onEvent: (...args) => { events.push(JSON.stringify(args)); },
       });
       expect(page.context().pages()).toHaveLength(1);

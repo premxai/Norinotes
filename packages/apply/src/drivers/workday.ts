@@ -404,6 +404,10 @@ async function enterAccount(page: Page, ctx: DriverContext, afterActivation = fa
       await page.reload({ waitUntil: "domcontentloaded", timeout: 15_000 });
       await settle(page);
       if (!sameTenant()) return false;
+      if (await prompt.isVisible() || (!await onWizard(page) && !await onSignIn(page))) {
+        const entry = await openApplication(page, ctx);
+        if (entry !== "wall") return entry === "wizard";
+      }
       return await onSignIn(page) ? enterAccount(page, ctx, true) : true;
     }
   }
