@@ -142,7 +142,7 @@ it("isolates imports until atomic owner review; preserves decisions and provenan
   expect((await profile()).points).toEqual([]);
 });
 
-it("retires an open LinkedIn role only after approving its end date", async () => {
+it("preserves corrected LinkedIn roles through approved closure and reopening", async () => {
   const { cookie, user } = await api.signup("term@example.test");
   async function upload(end: string) {
     const zip = new JSZip();
@@ -154,9 +154,15 @@ it("retires an open LinkedIn role only after approving its end date", async () =
   }
   const approve = (id: string) => api.call("POST", "/api/graph/review", { cookie, body: { decisions: [{ id, action: "approve" }] } });
   const ends = async () => (await loadMatchProfile(api.db, user.id, new Date())).points.map((p) => p.endDate);
-  await approve(await upload(""));
+  const id = await upload("");
+  await approve(id);
+  await api.call("PATCH", "/api/graph/nodes/" + id, { cookie, body: { title: "Senior Engineer", skills: ["Go", "SQL"] } });
   const ended = await upload("Dec 2023");
   expect(await ends()).toEqual([null]);
   await approve(ended);
   expect(await ends()).toEqual(["2023-12"]);
+  await approve(await upload(""));
+  expect(await ends()).toEqual([null]);
+  const [role] = await api.db.select().from(careerPoints).where(eq(careerPoints.id, id));
+  expect(role).toMatchObject({ title: "Senior Engineer", skills: ["Go", "SQL"], reviewStatus: "verified" });
 });

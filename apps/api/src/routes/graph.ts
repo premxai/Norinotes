@@ -112,31 +112,34 @@ export function graphRoutes(ctx: Ctx): Hono<AppEnv> {
       const approved = [];
       for (const decision of decisions) {
         const point = rows.find((row) => row.id === decision.id)!;
+        let target = point;
+        if (decision.action !== "reject" && point.kind === "role" && point.graphSourceId && point.startDate
+          && (point.source === "linkedin_export" || point.source === "linkedin_api")) {
+          // A change between current and ended updates the verified term, not its user-corrected fields.
+          const roles = await tx.select().from(careerPoints).where(and(
+            verifiedFact, eq(careerPoints.userId, userId), eq(careerPoints.graphSourceId, point.graphSourceId),
+            eq(careerPoints.kind, "role"),
+          )).orderBy(asc(careerPoints.id)).for("update");
+          const matches = roles.filter((role) => Boolean(role.endDate) !== Boolean(point.endDate)
+            && role.externalId === importIdentity(point.source, point.sourceRef ?? "", { ...point, endDate: role.endDate }));
+          if (matches.length === 1) target = matches[0]!;
+        }
         const { statement, ...rest } = decision.action === "edit" ? decision.patch : {};
         let patch;
         try {
-          patch = decision.action === "edit" ? patchValues(point, { ...rest, text: statement }) : {};
+          patch = patchValues(target, { ...(target !== point ? { endDate: point.endDate } : {}), ...rest, text: statement });
         } catch (err) {
           if (err instanceof CareerPointPatchError) throw new HttpError(400, err.message);
           throw err;
         }
+        if (target !== point) await tx.delete(careerPoints).where(eq(careerPoints.id, point.id));
         const [saved] = await tx.update(careerPoints).set({
           ...patch,
           externalId: point.externalId ?? importIdentity(point.source, point.sourceRef ?? "", point),
           reviewStatus: decision.action === "reject" ? "rejected" : "verified",
-        }).where(and(pending(userId), eq(careerPoints.id, point.id))).returning();
+        }).where(and(eq(careerPoints.userId, userId), eq(careerPoints.id, target.id))).returning();
         if (saved?.reviewStatus !== "verified") continue;
         approved.push(saved);
-        if (saved.kind === "role" && saved.endDate && point.graphSourceId && point.startDate
-          && (point.source === "linkedin_export" || point.source === "linkedin_api")) {
-          const openId = importIdentity(point.source, point.sourceRef ?? "", { ...point, endDate: null });
-          // Retire the previous open term only on approval, using its original identity even after edits.
-          const retired = await tx.update(careerPoints).set({ reviewStatus: "rejected" }).where(and(
-            verifiedFact, eq(careerPoints.userId, userId), eq(careerPoints.graphSourceId, point.graphSourceId),
-            eq(careerPoints.externalId, openId), sql`${careerPoints.endDate} is null`,
-          )).returning({ id: careerPoints.id });
-          if (retired.length) await tx.delete(careerPoints).where(inArray(careerPoints.derivedFrom, retired.map((r) => r.id)));
-        }
       }
       await refreshEdges(tx, approved, ctx.now());
       return approved.length;
