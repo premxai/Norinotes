@@ -18,8 +18,9 @@ import type { Page } from "playwright";
 import { runScript, ERRORS_SCRIPT, PASSWORD_SCRIPT } from "../dom.js";
 import { fillFields, type FillOutcome } from "../fill.js";
 import { detectCaptcha, discoverFields, findSubmitButton, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "../form.js";
-import { BLOCKED_RE, BOT_CHECK_RE, CAPTCHA_REASON, BLOCKED_REASON, declineCookies, submitAllowed, submitFlow } from "../flow.js";
+import { BLOCKED_RE, BOT_CHECK_RE, CAPTCHA_REASON, BLOCKED_REASON, declineCookies, submitFlow } from "../flow.js";
 import type { Driver, DriverContext, FillResult, SubmitResult } from "../types.js";
+import { accountWall } from "../account-wall.js";
 import { parseHttpUrl } from "./util.js";
 
 /**
@@ -313,115 +314,29 @@ async function openApplication(page: Page, ctx: DriverContext): Promise<Entry> {
   return "missing";
 }
 
-const verificationPrompt = /verify your (?:email|account)|check your (?:email|inbox)|verification code|activation link/i;
-const confirmed = /(?:email(?: address)?|account) (?:has been |is |was )?(?:successfully )?(?:verified|activated)|verification (?:successful|complete)/i;
-const short = { timeout: 6000 };
-
-async function verifyAccount(page: Page, ctx: DriverContext, since: Date) {
-  const result = await ctx.waitForVerification?.({ applicationId: ctx.applicationId, since, accept: "any", timeoutMs: 180_000 });
-  if (!result) return false;
-  if (result.type === "code") {
-    if (new URL(page.url()).origin !== new URL(ctx.applyUrl).origin) return false;
-    await page.locator('input[autocomplete="one-time-code"], input[data-automation-id="verificationCode"], input[name="verificationCode"]').fill(result.code, short);
-    await page.getByRole("button", { name: /^verify(?: code| email)?$/i }).click(short);
-    return "code";
-  }
-
-  // Only the inbox waiter supplies links. Don't follow a trusted site's redirects to another destination.
-  const tab = await page.context().newPage();
-  try {
-    await tab.route("**/*", async (route) => {
-      if (!route.request().isNavigationRequest()) return route.continue();
-      if (route.request().url() !== result.link) return route.abort();
-      const response = await route.fetch({ maxRedirects: 0, timeout: 12_000 }).catch(() => null);
-      if (!response?.ok()) return route.abort();
-      await route.fulfill({ response });
-    });
-    await tab.goto(result.link, { waitUntil: "domcontentloaded", timeout: 15_000 });
-    await tab.getByText(confirmed).first().waitFor(short);
-    return "link";
-  } finally {
-    await tab.close();
-  }
-}
-
-async function enterAccount(page: Page, ctx: DriverContext, afterActivation = false): Promise<boolean> {
-  if (!submitAllowed(ctx) || !ctx.tenantAccount || await detectCaptcha(page)) return false;
+async function enterAccount(page: Page, ctx: DriverContext): Promise<boolean> {
   const site = workdaySite(ctx.applyUrl);
-  const posting = new URL(ctx.applyUrl);
-  if (!site || posting.protocol !== "https:" || posting.port || !/^[a-z0-9-]+$/i.test(site.tenant)) return false;
+  if (!site || !/^[a-z0-9-]+$/i.test(site.tenant)) return false;
   const shared = site.host.endsWith(".myworkdaysite.com");
   if (shared ? !/^wd\d+\.myworkdaysite\.com$/.test(site.host) : !/^[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com$/.test(site.host)) return false;
-  const sameTenant = () => {
-    const url = new URL(page.url());
-    return url.origin === posting.origin && (!shared || workdaySite(page.url())?.tenant === site.tenant);
-  };
-  if (!sameTenant()) return false;
-  const account = await ctx.tenantAccount(shared ? site.tenant + "." + site.host : site.host);
-  if (!account || (afterActivation && account.create)) return false;
-
-  const passwords = page.locator('input[type="password"]:visible');
-  if (account.create && await passwords.count() < 2) {
-    await page.locator('[data-automation-id="createAccountLink"]').or(page.getByRole("link", { name: /^create account$/i })).first().click(short);
-    await passwords.nth(1).waitFor(short);
-  } else if (!account.create && !await passwords.count()) {
-    await page.locator('[data-automation-id="SignInWithEmailButton"]').click(short);
-    await passwords.first().waitFor(short);
-  }
-  if (!sameTenant() || await passwords.count() !== (account.create ? 2 : 1) || await detectCaptcha(page)) return false;
-  await page.locator('input[type="email"]:visible, input[data-automation-id="email"]:visible').fill(account.email, short);
-  await passwords.first().fill(account.password, short);
-  if (account.create) {
-    await passwords.nth(1).fill(account.password, short);
-    const terms = page.getByRole("checkbox", { name: /terms|conditions/i });
-    const privacy = page.getByRole("checkbox", { name: /privacy (?:notice|policy)/i });
-    if ((!account.terms && await terms.count()) || (!account.privacy && await privacy.count())) return false;
-    for (const box of await terms.or(privacy).all()) await box.check(short);
-  }
-  const submit = page.getByRole("button", { name: account.create ? /^create account$/i : /^sign in(?: with email)?$/i });
-  await submit.waitFor(short);
-  // Reserve first: no remote creation if encryption or the unique insert failed.
-  if (!sameTenant() || !submitAllowed(ctx) || await detectCaptcha(page) || !await account.reserve()) return false;
-  const failureMessage = /password (?:does not meet|is too short)|account (?:could not be|was not) created/i;
-  const failed = async () => failureMessage.test(await page.locator("body").innerText(short));
-  const invalid = page.locator('input[type=password]:invalid, input[type=password][aria-invalid="true"]').filter({ visible: true });
-  const existingError = account.create && await failed();
-  const since = new Date();
-  await submit.click(short);
-  const wizard = page.locator('[data-automation-id="pageFooterNextButton"], [data-automation-id^="formField-"]').filter({ visible: true }).first();
-  const prompt = page.getByText(verificationPrompt).filter({ visible: true }).first();
-  const success = page.getByText(confirmed).filter({ visible: true });
-  const next = wizard.or(prompt).or(success);
-  const deadline = Date.now() + 15_000;
-  while (Date.now() < deadline && !await next.first().isVisible()) {
-    if (account.create && sameTenant() && await passwords.count() === 2 &&
-      (await invalid.count() || (!existingError && await failed()))) {
-      await account.rejected();
-      return false;
-    }
-    await page.waitForTimeout(250);
-  }
-  if (!sameTenant()) return false;
-  if (await prompt.isVisible()) {
-    if (afterActivation) return false;
-    const verified = await verifyAccount(page, ctx, since);
-    if (!verified) return false;
-    if (verified === "link") {
-      await account.verified();
+  return accountWall(page, ctx, {
+    host: shared ? site.tenant + "." + site.host : site.host,
+    matches: (url, activation) => !shared || /^\/(?:[a-z]{2}-[a-z]{2}\/)?recruiting\/([^/]+)\//i.exec(url.pathname)?.[1] === site.tenant ||
+      (activation && /^\/(?:[a-z]{2}-[a-z]{2}\/)?([^/]+)\/verify\/?$/i.exec(url.pathname)?.[1] === site.tenant),
+    wizard: '[data-automation-id="pageFooterNextButton"], [data-automation-id^="formField-"]',
+    create: '[data-automation-id="createAccountLink"]',
+    signIn: '[data-automation-id="SignInWithEmailButton"]',
+    email: 'input[type="email"]:visible, input[data-automation-id="email"]:visible',
+    code: 'input[autocomplete="one-time-code"], input[data-automation-id="verificationCode"], input[name="verificationCode"]',
+    onSignIn,
+    resume: async () => {
       await page.reload({ waitUntil: "domcontentloaded", timeout: 15_000 });
       await settle(page);
-      if (!sameTenant()) return false;
-      if (await prompt.isVisible() || (!await onWizard(page) && !await onSignIn(page))) {
-        const entry = await openApplication(page, ctx);
-        if (entry !== "wall") return entry === "wizard";
-      }
-      return await onSignIn(page) ? enterAccount(page, ctx, true) : true;
-    }
-  }
-  await wizard.or(success).first().waitFor(short);
-  if (!sameTenant() || await onSignIn(page)) return false;
-  await account.verified();
-  return true;
+      if (await onSignIn(page)) return "wall";
+      if (await onWizard(page)) return "wizard";
+      return openApplication(page, ctx);
+    },
+  });
 }
 
 /** Save and Continue, or the footer's Continue: the button that moves the wizard on (never the one that sends it). */
@@ -463,22 +378,29 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
   const needs = (kind: NonNullable<FillResult["needsUser"]>["kind"], reason: string): FillResult =>
     done({ status: "needs_user", needsUser: { kind, reason }, strategies: all.strategies });
 
+  async function accessBlock() {
+    const blockedBySite = await page.evaluate("document.body ? document.body.innerText : ''").then(String).catch(() => "");
+    const title = await page.title().catch(() => "");
+    if (BOT_CHECK_RE.test(title) || (blockedBySite.length < 2000 && BOT_CHECK_RE.test(blockedBySite))) {
+      ctx.onEvent("captcha", "A bot check showed instead of the Workday form", undefined, "warn");
+      return needs("captcha", CAPTCHA_REASON);
+    }
+    if (BLOCKED_RE.test(title) || (blockedBySite.length < 2000 && BLOCKED_RE.test(blockedBySite))) {
+      ctx.onEvent("needs_user", "The site turned automated access away", undefined, "warn");
+      return needs("blocked", BLOCKED_REASON);
+    }
+  }
+
   ctx.onEvent("navigate", `Opening ${ctx.applyUrl}`, { url: ctx.applyUrl });
   await page.goto(ctx.applyUrl, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
   await settle(page);
   await declineCookies(page);
-  const blockedBySite = await page.evaluate("document.body ? document.body.innerText : ''").then(String).catch(() => "");
-  const title = await page.title().catch(() => "");
-  if (BOT_CHECK_RE.test(title) || (blockedBySite.length < 2000 && BOT_CHECK_RE.test(blockedBySite))) {
-    ctx.onEvent("captcha", "A bot check showed instead of the posting", undefined, "warn");
-    return needs("captcha", CAPTCHA_REASON);
-  }
-  if (BLOCKED_RE.test(title) || (blockedBySite.length < 2000 && BLOCKED_RE.test(blockedBySite))) {
-    ctx.onEvent("needs_user", "The site turned automated access away", undefined, "warn");
-    return needs("blocked", BLOCKED_REASON);
-  }
+  const blocked = await accessBlock();
+  if (blocked) return blocked;
 
   let entry = await openApplication(page, ctx);
+  const applyBlock = await accessBlock();
+  if (applyBlock) return applyBlock;
   if (entry === "wall") {
     ctx.onEvent("sign_in", "Workday asks for an account or a sign-in before the application");
     const signedIn = await enterAccount(page, ctx).catch(() => false);
@@ -503,14 +425,14 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
     if (await onSignIn(page)) return needs("account", WORKDAY_SIGN_IN_REASON);
     const step = await readWorkdayStep(page);
     if (step.name) sections.push(step.name);
-    ctx.onEvent("workday_step", `Workday step ${step.index || pageNo}${step.total ? ` of ${step.total}` : ""}${step.name ? `: ${step.name}` : ""}`, { step, sections });
-
     let fields = await workdayFields(page);
     if (!fields.length) {
       // A page still drawing its fields is not a page without a form.
       await waitForFields(page);
       fields = await workdayFields(page);
     }
+    if (!fields.length && !step.index && !step.name) break;
+    ctx.onEvent("workday_step", `Workday step ${step.index || pageNo}${step.total ? ` of ${step.total}` : ""}${step.name ? `: ${step.name}` : ""}`, { step, sections });
     if (!fields.length) break;
     ctx.onEvent("discovered", `Found ${fields.length} fields on ${step.name || `step ${pageNo}`}`, {
       fields: fields.map((f) => ({ label: f.label, kind: f.kind, required: f.required, widget: f.widget, key: f.key })),

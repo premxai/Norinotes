@@ -353,7 +353,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   let activePage: Page;
   const ctx: DriverContext = {
     ...(!session && !dryRun && driverName === "workday" && deps.verification && process.env.VAULT_MASTER_KEY ? {
-      tenantAccount: tenantAccount(db, row.userId, inputs.companyName),
+      tenantAccount: tenantAccount(db, row.userId, driverName, inputs.companyName),
       waitForVerification: deps.verification,
     } : {}),
     applicationId: id,

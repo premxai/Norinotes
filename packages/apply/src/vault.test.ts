@@ -27,7 +27,7 @@ it("reserves one credential per tenant only with consent and an owned inbox", as
   try {
     const [user] = await t.db.insert(users).values({ email: "ada@example.com", passwordHash: "unused" }).returning();
     const userId = user!.id;
-    const lookup = tenantAccount(t.db, userId);
+    const lookup = tenantAccount(t.db, userId, "workday");
     const host = "acme.wd5.myworkdayjobs.com";
     await t.db.insert(inboxAddresses).values({ userId, address: "ada@in.norinote.xyz" });
     expect(await lookup(host)).toBeNull();
@@ -43,6 +43,20 @@ it("reserves one credential per tenant only with consent and an owned inbox", as
     expect(await lookup(host)).toMatchObject({ create: false, password: retry.password });
     await retry.verified();
     await retry.rejected();
+    const other = tenantAccount(t.db, userId, "icims");
+    expect(await other(host)).toBeNull();
+    const portal = "jobs.example.com";
+    const credential = (await other(portal))!;
+    expect(await credential.reserve()).toBe(true);
+    expect(await credential.rotate("unused")).toBe(false);
+    expect((await getTenantAccount(t.db, userId, portal))?.atsType).toBe("icims");
+    await credential.verified();
+    const saved = (await other(portal))!;
+    const rotated = generatePortalPassword();
+    expect(await saved.rotate(rotated)).toBe(true);
+    expect(await saved.rotate("stale")).toBe(false);
+    expect((await other(portal))?.password).toBe(rotated);
+    expect(await lookup(portal)).toBeNull();
     expect((await getTenantAccount(t.db, userId, host))?.status).toBe("verified");
   } finally { await t.close(); }
 });
