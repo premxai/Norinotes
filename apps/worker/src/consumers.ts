@@ -485,10 +485,9 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
     : createStubForwarder((line) => log.info("inbox.forward", { line }));
   await queue.work(JOBS.inboxReceive, instrument(log, JOBS.inboxReceive, async ({ messageId }) => handleInboxReceive(db, messageId, { model: smallModel, forwarder })));
 
-  // graph.read-source: a source the person named for their career graph (their GitHub, their site); new facts re-run matching.
+  // graph.read-source: a source the person named for their career graph (their GitHub, their site); matching runs after review.
   await queue.work(JOBS.graphReadSource, instrument(log, JOBS.graphReadSource, async ({ sourceId }) => {
     const res = await readGraphSource(db, sourceId);
-    if (res && res.factsAdded > 0) await queue.enqueue(JOBS.matchUser, { userId: res.userId, reason: "graph" });
     return res ? { status: res.status, factsAdded: res.factsAdded, ...(res.error ? { error: res.error } : {}) } : { status: "missing" };
   }));
 

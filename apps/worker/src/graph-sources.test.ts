@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { careerPoints, eq, graphSources, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { createFakeProvider, setProvider } from "@norinote/ai";
@@ -9,11 +9,12 @@ const publicLookup = async () => ["93.184.216.34"];
 let t: TestDb;
 beforeAll(async () => { t = await createTestDb(); });
 afterAll(() => t.close());
-afterEach(() => setProvider(null));
+beforeEach(() => { vi.stubEnv("GITHUB_GRAPH_TOKEN", ""); });
+afterEach(() => { setProvider(null); vi.unstubAllEnvs(); });
 
 let seq = 0;
-async function source(kind: "github" | "site" | "linkedin", value: string) {
-  const [u] = await t.db.insert(users).values({ email: `src${seq++}@example.test`, passwordHash: "x" }).returning();
+async function source(kind: typeof graphSources.$inferSelect["kind"], value: string) {
+  const [u] = await t.db.insert(users).values({ email: `src${seq++}@example.test`, passwordHash: "x", emailVerifiedAt: NOW }).returning();
   const [s] = await t.db.insert(graphSources).values({ userId: u!.id, kind, value }).returning();
   return s!;
 }
@@ -124,4 +125,98 @@ describe("reading a site", () => {
     expect(robotsAllows("User-agent: *\nDisallow: /tmp", "/tmp/x")).toBe(false);
     expect(robotsAllows("", "/")).toBe(true);
   });
+});
+
+it("reads owned public GraphQL repos, deduplicates pins, and stages quoted README evidence", async () => {
+  vi.stubEnv("GITHUB_GRAPH_TOKEN", "fixture");
+  const s = await source("github", "ada");
+  const item = { name: "tool", nameWithOwner: "ada/tool", url: "https://github.com/ada/tool", createdAt: "2023-01-01",
+    description: "A CLI", languages: { nodes: [{ name: "Go" }, { name: "Python" }] }, stargazerCount: 25,
+    readme: { text: "# Tool\nReduced processing time by 30% with Go." } };
+  const user = { pinnedItems: { nodes: [item] }, stars: { nodes: [item, { ...item, nameWithOwner: "ada/secret", isPrivate: true }] },
+    recent: { nodes: [{ ...item, nameWithOwner: "other/tool" }, { ...item, nameWithOwner: "ada/fork", isFork: true }] } };
+  const { f } = fakeFetch({ "https://api.github.com/graphql": () => Response.json({ data: { user } }) });
+  expect(await readGraphSource(t.db, s.id, { fetch: f, now: () => NOW })).toMatchObject({ factsAdded: 2 });
+  const rows = await t.db.select().from(careerPoints).where(eq(careerPoints.graphSourceId, s.id));
+  expect(rows.every((p) => p.reviewStatus === "pending_review" && p.sourceRef === item.url)).toBe(true);
+  expect(rows.find((p) => p.kind === "project")).toMatchObject({ externalId: "github:repo:ada/tool", skills: ["Go", "Python"], scope: { stars: 25 } });
+  expect(rows.find((p) => p.kind === "achievement")!.sourceQuote).toBe("Reduced processing time by 30% with Go.");
+});
+
+it("does not make paid requests without provider keys", async () => {
+  const { f, asked } = fakeFetch({});
+  for (const [kind, key] of [["linkedin_api", "ENRICHLAYER_API_KEY"], ["web_exa", "EXA_API_KEY"], ["portfolio_firecrawl", "FIRECRAWL_API_KEY"]] as const) {
+    vi.stubEnv(key, "");
+    const src = await source(kind, "https://ada.example.com");
+    expect(await readGraphSource(t.db, src.id, { fetch: f })).toMatchObject({ status: "failed" });
+  }
+  expect(asked).toEqual([]);
+});
+
+it("attributes works to the explicit ORCID and stores the paper citation", async () => {
+  const s = await source("orcid", "0000-0002-1825-0097");
+  const { f, asked } = fakeFetch({ "https://api.openalex.org/works": () => Response.json({
+    results: [{ id: "https://openalex.org/W123", title: "Efficient Algorithms", publication_year: 2022, doi: "https://doi.org/example" }],
+  }) });
+  await readGraphSource(t.db, s.id, { fetch: f });
+  expect(asked[0]).toContain(s.value);
+  const [row] = await t.db.select().from(careerPoints).where(eq(careerPoints.graphSourceId, s.id));
+  expect(row).toMatchObject({ externalId: "openalex:W123", sourceRef: "https://doi.org/example", reviewStatus: "pending_review" });
+});
+
+it("uses only experience fields from EnrichLayer and cites Exa hits", async () => {
+  vi.stubEnv("ENRICHLAYER_API_KEY", "fixture");
+  vi.stubEnv("EXA_API_KEY", "fixture");
+  const linkedin = await source("linkedin_api", "https://www.linkedin.com/in/ada");
+  const web = await source("web_exa", '"Ada" "Acme"');
+  const { f, asked } = fakeFetch({
+    "https://enrichlayer.com/api/v2/profile?profile_url=": () => Response.json({
+      experiences: [{ title: "Engineer", company: "Acme", starts_at: { month: 5, year: 2020 }, description: "Built the Go API" }],
+      extra: { interests: ["not part of a career import"] },
+    }),
+    "https://api.exa.ai/search": () => Response.json({ results: [{ title: "Talk on Go", url: "https://ada.test/talk" }] }),
+  });
+  for (const src of [linkedin, web]) expect(await readGraphSource(t.db, src.id, { fetch: f })).toMatchObject({ factsAdded: 1 });
+  expect(new URL(asked[0]!).searchParams.get("profile_url")).toBe(linkedin.value);
+  const [role] = await t.db.select().from(careerPoints).where(eq(careerPoints.graphSourceId, linkedin.id));
+  expect(role).toMatchObject({ kind: "role", startDate: "2020-05", org: "Acme", scope: {}, reviewStatus: "pending_review" });
+  const [talk] = await t.db.select().from(careerPoints).where(eq(careerPoints.graphSourceId, web.id));
+  expect(talk).toMatchObject({ sourceRef: "https://ada.test/talk", reviewStatus: "pending_review" });
+});
+
+it("bounds the Firecrawl request and passes only same-origin markdown to the quote checker", async () => {
+  vi.stubEnv("FIRECRAWL_API_KEY", "fixture");
+  const src = await source("portfolio_firecrawl", "https://ada.example.com/");
+  const quote = "Built the billing platform in Go for Acme.";
+  const ai = createFakeProvider({ chat: () => ({
+    projects: [{ title: "Billing", org: null, start: null, end: null, text: quote, skills: ["Go"], metrics: [],
+      scope: { team_size: null, users: null, budget: null, ownership: null }, source_quote: quote }],
+    roles: [], achievements: [], education: [], certifications: [], skills: [],
+  }) });
+  setProvider(ai);
+  const read = vi.fn<typeof fetch>(async (_, options) => options?.method === "POST" ? Response.json({ id: "crawl" })
+    : Response.json({ status: "completed", data: [
+      { markdown: quote, metadata: { sourceURL: src.value + "work" } },
+      { markdown: quote, metadata: { sourceURL: "https://other.example.com/" } },
+    ] }));
+  expect(await readGraphSource(t.db, src.id, { fetch: read })).toMatchObject({ factsAdded: 1 });
+  expect(JSON.parse(String(read.mock.calls[0]![1]!.body))).toMatchObject({ limit: 8, ignoreRobotsTxt: false, allowExternalLinks: false });
+  expect(ai.calls).toHaveLength(1);
+  const [point] = await t.db.select().from(careerPoints).where(eq(careerPoints.graphSourceId, src.id));
+  expect(point).toMatchObject({ reviewStatus: "pending_review", sourceRef: src.value + "work", sourceQuote: quote });
+});
+
+it("shares daily crawl reservations across accounts and excludes unconfirmed users", async () => {
+  vi.stubEnv("FIRECRAWL_API_KEY", "fixture");
+  vi.stubEnv("GRAPH_PROVIDER_DAILY_LIMIT", "1");
+  const a = await source("portfolio_firecrawl", "https://a.example.com/");
+  const b = await source("portfolio_firecrawl", "https://b.example.com/");
+  await t.db.update(users).set({ emailVerifiedAt: null }).where(eq(users.id, a.userId));
+  const read = vi.fn<typeof fetch>(async () => new Response(null, { status: 503 }));
+  const run = (id: string) => readGraphSource(t.db, id, { fetch: read, now: () => new Date("2025-03-01") });
+  await run(a.id);
+  expect(read).not.toHaveBeenCalled();
+  await t.db.update(users).set({ emailVerifiedAt: NOW }).where(eq(users.id, a.userId));
+  await Promise.all([run(a.id), run(b.id)]);
+  expect(read).toHaveBeenCalledTimes(1);
 });

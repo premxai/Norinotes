@@ -75,11 +75,11 @@ export type GraphNode = {
   source?: string | null;
   sourceQuote?: string | null;
   /** Where a card came from: `label` is the resume line it quotes, the repo as owner/name, or the site's host. Null for skills. */
-  origin?: { kind: "resume" | "user" | "github" | "site"; ref: string | null; label: string | null } | null;
+  origin?: { kind: "resume" | "user" | GraphSource["kind"]; ref: string | null; label: string | null } | null;
 };
 export type GraphEdge = { id: string; src: string; dst: string; type: string };
 /** A source the person named for their graph (`GET /api/graph/sources`). LinkedIn links are kept, never read. */
-export type GraphSource = { id: string; kind: "github" | "site" | "linkedin"; value: string; status: "pending" | "reading" | "done" | "failed"; error: string | null; factsAdded: number; lastReadAt: string | null; createdAt: string };
+export type GraphSource = { id: string; kind: "github" | "site" | "linkedin" | "linkedin_export" | "linkedin_api" | "portfolio_firecrawl" | "web_exa" | "orcid"; value: string; status: "pending" | "reading" | "done" | "failed"; error: string | null; factsAdded: number; lastReadAt: string | null; createdAt: string };
 /** `PATCH /api/graph/nodes/:id`: any of these; null clears `org` or a date (`endDate: null` is "still doing it"). */
 export type NodePatch = { title?: string; org?: string | null; statement?: string; skills?: string[]; startDate?: string | null; endDate?: string | null };
 

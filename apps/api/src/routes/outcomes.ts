@@ -7,7 +7,7 @@ import {
   removeOutcomesOfKind, resolveApplication, summarizeOutcomes, syncInboxOutcomes, syncMailSignals,
   type CompanySignalInput, type OutcomeLearning, type OutcomeRow, type PatternRow,
 } from "@norinote/match";
-import { careerPoints, eq, inArray, jobs, profiles, sql, type Db } from "@norinote/db";
+import { careerPoints, verifiedFact, and, eq, inArray, jobs, profiles, sql, type Db } from "@norinote/db";
 import { requireUser } from "../auth/session.js";
 import { HttpError, intParam, iso, notFound, parseBody, uuidParam } from "../http.js";
 import { PAY_SQL_PATTERN, parsePay } from "../listing-facts.js";
@@ -265,7 +265,7 @@ export function outcomeRoutes(ctx: Ctx): Hono<AppEnv> {
         metrics: careerPoints.metrics,
       })
       .from(careerPoints)
-      .where(eq(careerPoints.userId, userId));
+      .where(and(verifiedFact, eq(careerPoints.userId, userId)));
     return c.json({ stories: buildStoryBankFromGraph(pts) });
   });
 

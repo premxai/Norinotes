@@ -16,3 +16,7 @@ export { pointSource, metricsOf } from "./store.js";
 export type { PointSource } from "./store.js";
 export { sectionOf, normalizeDate, extractMetrics, extractScope } from "./text.js";
 export type { Metric, Section } from "./text.js";
+export { refreshEdges } from "./edges.js";
+export { patchValues } from "./graph.js";
+export { importIdentity, stageFacts, type ImportedFact } from "./import.js";
+export { linkedinExport } from "./linkedin.js";

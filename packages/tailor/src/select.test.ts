@@ -273,3 +273,19 @@ describe("round 4 selection rules", () => {
     expect(certificationLines(pts)).toEqual(["Registered Nurse (RN), Minnesota, Minnesota Board of Nursing, 2020 to 2027"]);
   });
 });
+
+it("prefers a new nice-to-have over repeating a must-have across roles and projects", () => {
+  const points = [
+    pt("current", { kind: "role", title: "Developer", org: "A", startDate: "2024", text: "Built services in TypeScript" }),
+    pt("prior", { kind: "role", title: "Engineer", org: "B", endDate: "2023",
+      text: "Built TypeScript apps for 50 clients\nOperated Redis clusters for analytics" }),
+    pt("oss", { kind: "project", title: "Toolkit", source: "github", reviewStatus: "verified",
+      text: "Built TypeScript developer tools\nDeployed Kubernetes clusters for testing" }),
+    pt("unapproved", { kind: "role", title: "Not mine", source: "linkedin_api", reviewStatus: "pending_review" }),
+  ];
+  const spec = { ...SPEC, mustHaves: ["TypeScript"], niceToHaves: ["Redis", "Kubernetes"], skills: [] };
+  const { content } = selectContent({ points, fitMap: [], spec, contact, now: NOW });
+  expect(content.experience.map((r) => r.title)).toEqual(["Developer", "Engineer"]);
+  expect(content.experience[1]!.bullets[0]!.id).toBe("prior#1");
+  expect(content.projects[0]!.bullets[0]!.id).toBe("oss#1");
+});

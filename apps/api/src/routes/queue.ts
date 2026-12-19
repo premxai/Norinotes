@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { DUPLICATE_WINDOW_DAYS, normalizeCompany, normalizeTitle, submitMayHaveHappened, autopilotOn, capDayStart, readNoriPaused, readNoriSettings, readSchedule } from "@norinote/apply";
-import { and, applications, careerPoints, companies, eq, freshJobSql, gte, inArray, isNull, jobs, or, profiles, shortlist, sql } from "@norinote/db";
+import { and, applications, careerPoints, verifiedFact, companies, eq, freshJobSql, gte, inArray, isNull, jobs, or, profiles, shortlist, sql } from "@norinote/db";
 import { calibrationReason, companyKey, isSkippedCompany, readCalibration, readSkipCompanies } from "@norinote/shared";
 import { requireUser } from "../auth/session.js";
 import { brandfetchLogo, companyLogoDomain, toMatch } from "../serialize.js";
@@ -23,9 +23,10 @@ export function queueRoutes(ctx: Ctx): Hono<AppEnv> {
     // A local day can be longer than 24 hours. Use the same JS midnight as approval, even for invalid saved zones.
     const recent = new Date(now.getTime() - 48 * 3_600_000);
     const counts = db.select({
-      firstRun: sql<boolean>`count(*) = 0
-        and not exists (select 1 from ${shortlist} where ${shortlist.userId} = ${userId})
-        and exists (select 1 from ${careerPoints} where ${careerPoints.userId} = ${userId})`.as("first_run"),
+      firstRun: sql<boolean>`((count(*) = 0
+        and not exists (select 1 from ${shortlist} where ${shortlist.userId} = ${userId}))
+        or exists (select 1 from ${shortlist} where ${shortlist.userId} = ${userId} and ${shortlist.laneReason} = 'Awaiting a fresh match with verified facts'))
+        and exists (select 1 from ${careerPoints} where ${verifiedFact} and ${careerPoints.userId} = ${userId})`.as("first_run"),
       submitted: sql<number>`count(*) filter (where ${applications.status} = 'submitted')::int`.as("submitted"),
       approvals: sql<string[] | null>`json_agg(${applications.approvedAt}) filter (where ${applications.approvedAt} >= ${recent.toISOString()}::timestamptz)`.as("approvals"),
     }).from(applications).where(eq(applications.userId, userId)).as("counts");

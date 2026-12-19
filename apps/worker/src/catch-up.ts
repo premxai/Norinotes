@@ -6,7 +6,7 @@
  * The first run per database in a process also repairs what the old no-key fake wrote (see repair-ai-stub.ts) first.
  */
 import { AiUnavailableError, BudgetExceededError, aiAvailability } from "@norinote/ai";
-import { and, careerPointEmbeddings, careerPoints, eq, graphSources, gt, isNotNull, isNull, lt, ne, profiles, sql, type Db } from "@norinote/db";
+import { and, careerPointEmbeddings, careerPoints, verifiedFact, eq, graphSources, gt, isNotNull, isNull, lt, ne, profiles, sql, type Db } from "@norinote/db";
 import { RESUME_READ_BASIC, buildCareerPoints, embedCareerPoints } from "@norinote/graph";
 import { reclassifyFallbackMessages, smallModel } from "@norinote/inbox";
 import { heuristicOnlyJobs } from "@norinote/match";
@@ -100,7 +100,7 @@ async function embedMissingPoints(deps: CatchUpDeps): Promise<{ users: number; p
     .selectDistinct({ userId: careerPoints.userId })
     .from(careerPoints)
     .leftJoin(careerPointEmbeddings, eq(careerPointEmbeddings.careerPointId, careerPoints.id))
-    .where(and(isNull(careerPointEmbeddings.careerPointId), lt(careerPoints.createdAt, cutoff)))
+    .where(and(verifiedFact, isNull(careerPointEmbeddings.careerPointId), lt(careerPoints.createdAt, cutoff)))
     .limit(EMBED_USERS_PER_RUN);
   let users = 0;
   let points = 0;

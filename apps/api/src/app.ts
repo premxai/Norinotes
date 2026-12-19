@@ -33,7 +33,7 @@ const MB = 1024 * 1024;
 
 /** Request body size by path: a resume upload and an inbound email may be large, everything else is small JSON. */
 function maxBody(path: string, resumeBytes: number): number {
-  if (path === "/api/profile/resume-file") return resumeBytes + MB;
+  if (path === "/api/profile/resume-file" || path === "/api/graph/linkedin-export") return resumeBytes + MB;
   if (path === "/api/inbound/email" || path.startsWith("/api/inbox/webhook/")) return 25 * MB;
   if (path === "/api/profile/resume") return MB;
   return MB / 2;

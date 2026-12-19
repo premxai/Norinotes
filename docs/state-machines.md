@@ -159,7 +159,14 @@ the status does not change).
 
 ## Graph sources (`graph_sources.status`)
 
-`pending → reading → done | failed`. Failed GitHub or site sources are tried again after a day, at most 3 times.
+`pending → reading → done | failed`. Failed remote reads are eligible for daily retry. A saved LinkedIn URL stays inert;
+a LinkedIn export goes straight to done. Source deletion and committing read results lock the same source row.
+
+### Career fact review (`career_points.review_status`)
+
+Resume and manual facts start verified. Imported facts start `pending_review` and move to `verified` on approval or
+edit, or to `rejected` on rejection. A refresh cannot overwrite a reviewed fact. Verification materializes skill
+edges and queues matching. Derived skills disappear with their parent and never count as separate evidence.
 
 ## Onboarding (`profiles.preferences.onboarding.step`)
 
@@ -182,7 +189,6 @@ Scored as how often (1–10) × how bad (1–10). Below 5: written down, code le
 | Score | Issue | Where |
 |---|---|---|
 | 4 | A drain pass between `startBatch` inserting the batch and linking its applications can mark it done and send a "0 sent" Telegram summary; the next pass reopens it. | `packages/apply/src/batch.ts` startBatch / drainBatches |
-| 4 | Deleting a graph source while it is being read leaves the read's facts without a source. | `apps/api/src/routes/graph.ts`, `apps/worker/src/graph-sources.ts` |
 | 4 | "Show earlier messages" double-click duplicates chat messages. | `apps/landing/components/app/NoriV2.tsx` |
 | 4 | A Telegram Apply on a job that has since closed still creates the application. | `apps/api/src/routes/applications.ts` |
 | 3 | Changing the schedule while the scheduler writes `lastRunOn` can run a second batch that day. | `packages/apply/src/schedule.ts` |

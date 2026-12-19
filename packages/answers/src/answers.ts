@@ -1,5 +1,5 @@
 import { embed } from "@norinote/ai";
-import { careerPoints, companies, desc, eq, jobSpecs, jobs, profiles, users, type Db } from "@norinote/db";
+import { careerPoints, verifiedFact, and, companies, desc, eq, jobSpecs, jobs, profiles, users, type Db } from "@norinote/db";
 import { CareerPoint, JobSpec, type PendingQuestion } from "@norinote/shared";
 import { DEFAULT_MATCH_THRESHOLD, SOURCE_RANK, findSimilar, loadBank, markUsed, saveAnswer, type BankRow } from "./bank.js";
 import { defaultAnswer, factsFrom, jobCountry } from "./defaults.js";
@@ -66,7 +66,7 @@ export async function loadContext(db: Db, userId: string, jobId: string): Promis
   return {
     facts: factsFrom(profile, user?.email ?? ""),
     job: { title: job.title, company: job.company, description: job.description, spec, country: jobCountry(spec, job.location) },
-    points: async () => (cached ??= (await db.select().from(careerPoints).where(eq(careerPoints.userId, userId))).map((r) => CareerPoint.parse({
+    points: async () => (cached ??= (await db.select().from(careerPoints).where(and(verifiedFact, eq(careerPoints.userId, userId)))).map((r) => CareerPoint.parse({
       id: r.id, kind: r.kind, title: r.title, org: r.org, startDate: r.startDate, endDate: r.endDate, text: r.text,
       skills: r.skills, scope: r.scope, metrics: r.metrics, sourceQuote: r.sourceQuote,
     }))),

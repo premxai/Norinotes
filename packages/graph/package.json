@@ -9,12 +9,14 @@
     "./job-titles": "./src/ontology/job-titles.ts"
   },
   "dependencies": {
+    "@norinote/ai": "*",
     "@norinote/db": "*",
     "@norinote/shared": "*",
-    "@norinote/ai": "*",
+    "csv-parse": "^5.6.0",
     "drizzle-orm": "^0.45.4",
-    "zod": "^4.6.7",
+    "jszip": "^3.10.2",
+    "mammoth": "^1.8.0",
     "unpdf": "^1.0.0",
-    "mammoth": "^1.8.0"
+    "zod": "^4.6.7"
   }
 }

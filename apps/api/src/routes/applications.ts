@@ -171,7 +171,10 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const [resume] = app.resumeId ? await db.select().from(resumes).where(and(eq(resumes.id, app.resumeId), eq(resumes.applicationId, app.id))).limit(1) : [];
     const events = await db.select().from(runEvents).where(eq(runEvents.applicationId, app.id)).orderBy(asc(runEvents.ts), asc(runEvents.id)).limit(500);
     return {
-      application: toApplication(app, artifacts, { batchRunning: await batchRunning(db, app) }),
+      application: {
+        ...toApplication(app, artifacts, { batchRunning: await batchRunning(db, app) }),
+        ...(app.answersBeforeGraphReview ? { answersBeforeGraphReview: app.answersBeforeGraphReview } : {}),
+      },
       job: toJob(row.job, { name: row.companyName, logoUrl: logo(row.logoDomain) }),
       resume: resume ? toResume(resume) : null,
       events: events.map(toRunEvent),
