@@ -6,7 +6,7 @@ import { defaultUnknownFormHandler, driverForPosting, DRIVERS } from "./drivers/
 import { FINISH_ACCOUNT_REASON, FINISH_CAPTCHA_REASON, submitAllowed } from "./flow.js";
 import { loadApplyInputs, type ApplyInputs } from "./inputs.js";
 import { stagehandFallback, type StagehandSecrets } from "./stagehand-fallback.js";
-import { beginManagedHandoff, browserTier, endManagedHandoff, runBrowser, stagehandEnabled, verificationBudget } from "./browser-router.js";
+import { beginManagedHandoff, browserTier, runBrowser, stagehandEnabled, verificationBudget } from "./browser-router.js";
 import { tenantAccount } from "./vault.js";
 import { PoolRunError, type BrowserPool, type PoolArtifacts } from "./pool.js";
 import { buildReceipt, type DraftedAnswer } from "./receipt.js";
@@ -587,7 +587,7 @@ async function handOffToPerson(db: Db, page: Page, applicationId: string, kind: 
   const off = await deps.inputs.subscribe(applicationId, (input) => { inbox.push(input); wake?.(); });
   let outcome: "done" | "cancelled" | "timeout" = "timeout";
   try {
-    const live_url = await beginManagedHandoff(page, kind);
+    const live_url = await beginManagedHandoff(page);
     await setHandoff(db, applicationId, { kind, since: (deps.now ?? (() => new Date()))().toISOString(), live_url });
     await logEvent(db, applicationId, "handoff", kind === "captcha"
       ? "Your turn: solve the captcha in the live view. Nori carries on once it's gone."
@@ -613,7 +613,7 @@ async function handOffToPerson(db: Db, page: Page, applicationId: string, kind: 
       wake = null;
     }
   } finally {
-    await Promise.all([setHandoff(db, applicationId, null), off(), endManagedHandoff(page, kind)]);
+    await Promise.all([setHandoff(db, applicationId, null), off()]);
   }
   await logEvent(db, applicationId, "handoff_done", outcome === "done" ? "Thanks, Nori takes it from here"
     : outcome === "cancelled" ? "You stopped the live view" : `Nobody took the step in ${Math.round(timeoutMs / 60_000)} minutes`, { data: { kind, outcome } });
@@ -669,7 +669,7 @@ async function finishGroup(db: Db, userId: string, ids: string[], ats: string, d
         // A try that broke is not retried in the background, where nobody could take the step: it waits for Finish.
         results.push(step.retry && step.status === "applying" ? await backToFinish(id, `The run broke (${step.message ?? "unknown error"}).`) : step);
       }
-    }, { personal: true, owner: userId, timeoutMs: perApp * Math.max(1, ids.length) });
+    }, { manualFinish: true, personal: true, owner: userId, timeoutMs: perApp * Math.max(1, ids.length) });
   } catch (err) {
     if (current) results.push(await backToFinish(current, `The live view stopped (${err instanceof Error ? err.message : String(err)}).`));
     else if (!results.length && browserTier(ats) === "managed-cloud") {

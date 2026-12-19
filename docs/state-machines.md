@@ -39,8 +39,9 @@ Change a machine here first, then in code.
   Workday, iCIMS, Oracle, careers-site and opt-in Stagehand can use isolated CDP sessions:
   `CLOUD_BROWSER_PROVIDER=browser-use` (default) with `BROWSER_USE_API_KEY`, or `browserbase` with
   `BROWSERBASE_API_KEY` (optional `BROWSERBASE_PROJECT_ID`). No selected key means local pool and no Stagehand.
-  No provider recording, automatic CAPTCHA solving or retry on another network. Images, fonts and media
-  are filtered except during manual CAPTCHA handoff. Each run requests release even on connection failure.
+  No provider recording, automatic CAPTCHA solving or retry on another network. Fonts and media are filtered.
+  Images load only on manual Finish, since challenges can appear before detection or during sign-in.
+  Each run requests release even on connection failure.
   Workday stays out of scheduled batches.
 - **One step left (`ready_to_finish`):** `applying → ready_to_finish` when the form is filled (every question answered) and
   a visible captcha or a sign-in page is all that is left (a bot-check page shown instead of the form, such as Cloudflare's

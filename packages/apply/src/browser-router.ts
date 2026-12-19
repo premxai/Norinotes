@@ -1,4 +1,4 @@
-import { chromium, type Browser, type Page } from "playwright";
+import { chromium, type Browser, type Page, type Route } from "playwright";
 import { blockHeavy, createBrowserPool, PoolRunError, type BrowserPool, type PoolRunOptions, type RunHandle } from "./pool.js";
 
 const managed = new Set(["workday", "icims", "oracle", "careers-site", "stagehand"]);
@@ -24,15 +24,15 @@ export function verificationBudget(page: Page, requestedMs: number) {
   return page.isClosed() ? 0 : Math.max(0, Math.min(requestedMs, managed.expiresAt - Date.now() - 30_000));
 }
 
-export async function beginManagedHandoff(page: Page, kind: "captcha" | "account") {
+export async function beginManagedHandoff(page: Page) {
   const view = views.get(page)?.view;
   if (!view) return;
-  if (kind === "captcha") await page.context().unroute("**/*", blockHeavy);
   return view().catch(() => undefined);
 }
 
-export async function endManagedHandoff(page: Page, kind: "captcha" | "account") {
-  if (kind === "captcha" && views.has(page) && !page.isClosed()) await page.context().route("**/*", blockHeavy);
+// Challenges can load before detection, including inside a sign-in wall. Failed requests won't be replayed.
+function finishResources(route: Route) {
+  return route.request().resourceType() === "image" ? route.continue().catch(() => {}) : blockHeavy(route);
 }
 
 export function managedEndpoint(page: Page) {
@@ -52,7 +52,7 @@ function checkedUrl(value: unknown, protocol: string, domain: string) {
 }
 
 export async function runBrowser<T>(local: BrowserPool, ats: string, id: string,
-  run: (page: Page, handle: RunHandle) => Promise<T>, options: PoolRunOptions) {
+  run: (page: Page, handle: RunHandle) => Promise<T>, options: PoolRunOptions & { manualFinish?: boolean }) {
   if (browserTier(ats) === "local-fly") return local.run(id, run, options);
   const bu = provider() === "browser-use";
   const domain = bu ? "browser-use.com" : "browserbase.com";
@@ -93,7 +93,7 @@ export async function runBrowser<T>(local: BrowserPool, ats: string, id: string,
     });
     return await cloud.run(id, async (page, handle) => {
       // Personal contexts suppress traces but normally skip the bandwidth filter too.
-      await handle.context.route("**/*", blockHeavy);
+      await handle.context.route("**/*", options.manualFinish ? finishResources : blockHeavy);
       const view = async () => {
         await page.bringToFront();
         if (bu) return checkedUrl(liveUrl, "https:", domain);

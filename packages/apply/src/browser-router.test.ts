@@ -1,6 +1,6 @@
 import { chromium, type Browser, type Page } from "playwright";
 import { afterEach, expect, it, vi } from "vitest";
-import { beginManagedHandoff, browserTier, endManagedHandoff, managedEndpoint, runBrowser, stagehandEnabled, verificationBudget } from "./browser-router.js";
+import { beginManagedHandoff, browserTier, managedEndpoint, runBrowser, stagehandEnabled, verificationBudget } from "./browser-router.js";
 import { blockHeavy, createBrowserPool } from "./pool.js";
 
 afterEach(() => {
@@ -35,17 +35,12 @@ it("keeps Tier 1 local and enables Stagehand for either configured provider", ()
   expect(stagehandEnabled("https://example.test", { ...env, CLOUD_BROWSER_PROVIDER: "browserbase", BROWSERBASE_API_KEY: "fixture" })).toBe(true);
 });
 
-it("scopes CDP and live access to one run, only relaxing the filter for manual CAPTCHA", async () => {
+it("scopes CDP and live access to one run and filters automated traffic", async () => {
   const { request, context, browser, page } = fixture();
   const result = await runBrowser(createBrowserPool(), "workday", "test", async (p) => {
     expect(managedEndpoint(p)).toBe(cdpUrl);
     expect(context.route).toHaveBeenCalledWith("**/*", blockHeavy);
-    expect(await beginManagedHandoff(p, "account")).toBe(liveUrl);
-    expect(context.unroute).not.toHaveBeenCalled();
-    expect(await beginManagedHandoff(p, "captcha")).toBe(liveUrl);
-    expect(context.unroute).toHaveBeenCalledWith("**/*", blockHeavy);
-    await endManagedHandoff(p, "captcha");
-    expect(context.route).toHaveBeenCalledTimes(2);
+    expect(await beginManagedHandoff(p)).toBe(liveUrl);
     return "done";
   }, { timeoutMs: 60_001 });
   expect(result).toEqual({ value: "done", artifacts: {} });
@@ -58,7 +53,19 @@ it("scopes CDP and live access to one run, only relaxing the filter for manual C
   expect(request).toHaveBeenLastCalledWith(base + "/abc", expect.objectContaining({ method: "PATCH", body: '{"action":"stop"}' }));
   expect(browser.close).toHaveBeenCalledOnce();
   expect(managedEndpoint(page)).toBeUndefined();
-  expect(await beginManagedHandoff(page, "captcha")).toBeUndefined();
+  expect(await beginManagedHandoff(page)).toBeUndefined();
+});
+
+it("lets manual Finish load challenge images before detecting a wall but still filters fonts and media", async () => {
+  const { context } = fixture();
+  await runBrowser(createBrowserPool(), "workday", "test", async () => {
+    const filter = context.route.mock.calls[0]![1];
+    for (const type of ["image", "font", "media"]) {
+      const resource = { request: () => ({ resourceType: () => type }), continue: vi.fn(async () => {}), abort: vi.fn(async () => {}) };
+      await filter(resource);
+      expect(type === "image" ? resource.continue : resource.abort).toHaveBeenCalledOnce();
+    }
+  }, { manualFinish: true });
 });
 
 it.each(["bad endpoint", "connection", "driver", "timeout"])("stops and redacts on %s failure", async (failure) => {
@@ -92,7 +99,7 @@ it("ignores an invalid live link and does not retry completed work if release fa
   request.mockResolvedValueOnce(new Response(null, { status: 503 }));
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const result = await runBrowser(createBrowserPool(), "workday", "test", async (page) => {
-    expect(await beginManagedHandoff(page, "account")).toBeUndefined();
+    expect(await beginManagedHandoff(page)).toBeUndefined();
     return "done";
   }, {});
   expect(result.value).toBe("done");
@@ -108,7 +115,7 @@ it("uses Browserbase live debug only at handoff and releases the session", async
   request.mockResolvedValueOnce(Response.json({ debuggerFullscreenUrl: view }));
   await runBrowser(createBrowserPool(), "oracle", "test", async (page) => {
     expect(request).toHaveBeenCalledOnce();
-    expect(await beginManagedHandoff(page, "account")).toBe(view);
+    expect(await beginManagedHandoff(page)).toBe(view);
   }, {});
   expect(JSON.parse(String(request.mock.calls[0]![1]!.body)).browserSettings).toEqual({
     recordSession: false, logSession: false, solveCaptchas: false,
