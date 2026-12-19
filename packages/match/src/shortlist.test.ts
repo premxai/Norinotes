@@ -4,7 +4,7 @@ import { MAX_JOB_AGE_HOURS, and, applications, eq, queryRows, shortlist, sql } f
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { profileEmbedding } from "@norinote/graph";
 import { FitMapEntry, isUsPlace } from "@norinote/shared";
-import { inlineLanesFitSql, laneFitsJob, locationMatches, titleMatches } from "./lanes.js";
+import { inlineLanesFitSql, laneFitsJob, locationMatches, previewTitleFilter, titleMatches } from "./lanes.js";
 import { OUTCOME_REASON_PREFIX } from "./outcomes.js";
 import { buildShortlist as buildWidened, clearRequirementVectorCache, matchNewJobs, saveShortlistRows } from "./shortlist.js";
 import { NOW, baseSpec, daysAgo, hoursAgo, seedCompany, seedJob, seedLane, seedPoint, seedUser } from "./test-helpers.js";
@@ -121,17 +121,18 @@ describe("buildShortlist: the SQL filter", () => {
   });
 
   it("lets through every title the in-memory title check accepts, and some it then rejects", async () => {
-    const laneTitles = ["ML Engineer", "Frontend Engineer", "Data Scientist", "Product Manager", "Account Executive", "SWE", "PM", "UX Designer", "Full-Stack Engineer", "Software Engineer"];
+    const laneTitles = ["AI Engineer", "Applied Machine Learning Engineer", "ML Engineer", "Frontend Engineer", "Data Scientist", "Product Manager", "Account Executive", "SWE", "PM", "UX Designer", "Full-Stack Engineer", "Software Engineer"];
     const jobTitles = [
       "Machine Learning Engineer", "Front-End Engineer", "Senior Frontend Engineer", "Data Science Manager", "Senior Data Scientist, Ads",
       "Product Marketing Manager", "Senior Product Manager, Payments", "Executive Assistant to the Account Director", "Account Executive, Mid-Market",
-      "Software Engineer II", "Software Engineering Manager", "User Experience Designer", "Full Stack Engineer", "Backend Engineer", "AI/ML Engineer",
+      "Software Engineer II", "Software Engineering Manager", "User Experience Designer", "Full Stack Engineer", "Backend Engineer", "AI/ML Engineer", "Artificial Intelligence Developer", "SWE",
     ];
     const made = new Map<string, string>();
     for (const title of jobTitles) made.set(await seedJob(t.db, { companyId, title: `Nu ${title}`, location: null }), `Nu ${title}`);
     let broader = 0;
     for (const lane of laneTitles) {
-      const rows = await queryRows<{ id: string }>(t.db, sql`SELECT id FROM jobs WHERE title LIKE 'Nu %' AND ${inlineLanesFitSql([{ titles: [lane], locations: [], remote: false }])}`);
+      const targets = [{ titles: [lane], locations: [], remote: false }];
+      const rows = await queryRows<{ id: string }>(t.db, sql`SELECT id FROM jobs WHERE title LIKE 'Nu %' AND ${and(previewTitleFilter(targets), inlineLanesFitSql(targets))}`);
       const fromSql = new Set(rows.map((r) => r.id));
       const exact = [...made].filter(([, title]) => titleMatches(lane, title)).map(([id]) => id);
       expect(exact.filter((id) => !fromSql.has(id)).map((id) => `${lane} -> ${made.get(id)}`)).toEqual([]);
