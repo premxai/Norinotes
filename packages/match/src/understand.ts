@@ -198,7 +198,18 @@ async function understandWithModel(db: Db, jobId: string, job: JobRow, skills: S
   const spec = finalizeSpec(res.output, job, skills);
   const parsed = JobSpec.safeParse(spec);
   if (!parsed.success) throw new Error(`Job spec for ${jobId} broke the shared contract: ${parsed.error.message}`);
-  await db.insert(jobSpecs).values({ jobId, version: SPEC_VERSION, spec, model: res.model }).onConflictDoNothing();
+  await db.transaction(async (tx) => {
+    const [inserted] = await tx.insert(jobSpecs).values({ jobId, version: SPEC_VERSION, spec, model: res.model })
+      .onConflictDoNothing().returning({ jobId: jobSpecs.jobId });
+    // Never restore a cached salary after a poll changes the description, even during extraction.
+    if (!inserted || !spec.pay) return;
+    const annual = annualizePay(spec.pay);
+    await tx.update(jobs).set({
+      payMinUsd: spec.pay.min == null ? null : annual?.min ?? null,
+      payMaxUsd: spec.pay.max == null ? null : annual?.max ?? null,
+      payDisclosed: annual != null,
+    }).where(and(eq(jobs.id, jobId), eq(jobs.descriptionText, job.descriptionText)));
+  });
   // A concurrent worker may have written first; its spec is the one every reader will see.
   return (await loadCurrentSpec(db, jobId)) ?? spec;
 }
@@ -227,15 +238,6 @@ export async function understandJob(db: Db, jobId: string, opts: { skills?: Skil
       spec = await heuristicSpecFor(db, jobId, job, skills);
       heuristic = true;
     }
-  }
-
-  if (spec.pay) {
-    const annual = annualizePay(spec.pay);
-    await db.update(jobs).set({
-      payMinUsd: spec.pay.min == null ? null : annual?.min ?? null,
-      payMaxUsd: spec.pay.max == null ? null : annual?.max ?? null,
-      payDisclosed: annual != null,
-    }).where(eq(jobs.id, jobId));
   }
 
   // A spec the model just wrote replaces any embedding made earlier (from a heuristic spec, while the model was down).
