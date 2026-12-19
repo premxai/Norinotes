@@ -158,12 +158,12 @@ it("preserves corrected LinkedIn roles through approved closure and reopening", 
   const id = await upload("");
   await approve(id);
   await api.call("PATCH", "/api/graph/nodes/" + id, { cookie, body: { title: "Senior Engineer", skills: ["Go", "SQL"] } });
-  const ended = await upload("Dec 2023", "Built Redis services");
+  const ended = await upload("Dec 2023", "Led a team of 6 building Redis services");
   expect(await ends()).toEqual([null]);
   await approve(ended);
   expect(await ends()).toEqual(["2023-12"]);
   const [closed] = await api.db.select().from(careerPoints).where(eq(careerPoints.id, id));
-  expect(closed).toMatchObject({ text: "Built Redis services", sourceQuote: "Built Redis services", skills: ["Go", "SQL"] });
+  expect(closed).toMatchObject({ scope: { teamSize: 6 }, text: "Led a team of 6 building Redis services", sourceQuote: "Led a team of 6 building Redis services", skills: ["Go", "SQL"] });
   await approve(await upload(""));
   expect(await ends()).toEqual([null]);
   const [role] = await api.db.select().from(careerPoints).where(eq(careerPoints.id, id));

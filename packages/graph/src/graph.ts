@@ -3,7 +3,7 @@ import type { CareerPoint } from "@norinote/shared";
 import { normalizeSkills, skillParents } from "./skills.js";
 import { refreshEdges } from "./edges.js";
 import { toCareerPoint } from "./store.js";
-import { currentMonthIndex, extractMetrics, monthIndex } from "./text.js";
+import { currentMonthIndex, extractMetrics, extractScope, monthIndex } from "./text.js";
 
 export type SkillSummary = {
   skill: string;
@@ -119,6 +119,9 @@ export function patchValues(row: typeof careerPoints.$inferSelect, patch: Career
   if (patch.endDate !== undefined) set.endDate = patch.endDate;
   if (patch.text !== undefined && patch.text !== row.text) {
     set.text = patch.text;
+    if (row.source === "linkedin_export" || row.source === "linkedin_api") {
+      set.scope = extractScope(patch.text);
+    }
     const seen = new Set<string>();
     const items = patch.text.split("\n").flatMap(extractMetrics).filter((m) => {
       const key = `${m.value}|${m.unit}|${m.measures}`;
