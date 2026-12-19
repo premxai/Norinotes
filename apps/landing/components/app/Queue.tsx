@@ -36,6 +36,7 @@ function Autopilot({ feed, refresh }: { feed: QueueFeed; refresh: () => Promise<
             <p className="mt-2 text-[13px] text-ink-2">Approve each application until {calibration.target} have been submitted. Auto Apply also needs an active schedule.</p>
           </>
         )}
+        {autopilot.paused && <p className="mt-2 text-[13px] text-ink-2">While paused, prepare for review and send manually from Applications.</p>}
         {error && <p role="alert" className="mt-2 text-danger">{error}</p>}
       </div>
       <span className="text-[13px] text-ink-2">Daily cap <strong className="ml-1 font-mono text-ink">{dailyCap.used}/{dailyCap.limit}</strong></span>
@@ -63,7 +64,7 @@ function Answers({ jobId }: { jobId: string }) {
   );
 }
 
-function MatchCard({ entry, refresh, capped }: { entry: QueueEntry; refresh: () => Promise<void>; capped: boolean }) {
+function MatchCard({ entry, refresh, capped, paused }: { paused: boolean; entry: QueueEntry; refresh: () => Promise<void>; capped: boolean }) {
   const { job, jobId, application } = entry;
   const { openApplication, unverified } = usePanel();
   const [busy, setBusy] = useState(false);
@@ -114,12 +115,16 @@ function MatchCard({ entry, refresh, capped }: { entry: QueueEntry; refresh: () 
               Review PDF &amp; Answers {expanded ? "−" : "+"}
             </button>
             <button className={button} disabled={busy} onClick={() => void act("skip")}>Skip</button>
-            <button className={primary} disabled={busy || unverified || capped} onClick={() => void act("send")}>{capped ? "At daily cap" : "Apply"}</button>
+            {paused ? (
+              <button className={primary} disabled={busy} onClick={() => void act("review")}>Prepare for review</button>
+            ) : (
+              <button className={primary} disabled={busy || unverified || capped} onClick={() => void act("send")}>{capped ? "At daily cap" : "Apply"}</button>
+            )}
           </div>
           {expanded && (
             <div className="mt-3 space-y-3 border-t border-line pt-3 text-[13px] text-ink-2">
               <p>Prepare a tailored PDF for review in Applications. Nothing is sent until you approve.</p>
-              <button className={button} disabled={busy} onClick={() => void act("review")}>Prepare for review</button>
+              {!paused && <button className={button} disabled={busy} onClick={() => void act("review")}>Prepare for review</button>}
               <Answers jobId={jobId} />
             </div>
           )}
@@ -156,7 +161,7 @@ export function Queue() {
               <p className="mt-1 mb-3 text-[13px] text-ink-2">{hint}</p>
               {entries.length ? (
                 <div className="grid items-start gap-3 laptop:grid-cols-2">
-                  {entries.map((entry) => <MatchCard key={entry.id} entry={entry} refresh={refresh} capped={data.dailyCap.used >= data.dailyCap.limit} />)}
+                  {entries.map((entry) => <MatchCard key={entry.id} entry={entry} refresh={refresh} paused={data.autopilot.paused} capped={data.dailyCap.used >= data.dailyCap.limit} />)}
                 </div>
               ) : (
                 <p className="rounded-xl border border-dashed border-line p-5 text-center text-sm text-ink-2">
