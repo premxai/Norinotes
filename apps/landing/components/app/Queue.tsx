@@ -150,7 +150,7 @@ export function Queue() {
           <Autopilot feed={data} refresh={refresh} />
           {([
             ["A", "Auto Apply", data.laneA, "Eligible matches (80%+), work in progress and today’s submissions."],
-            ["B", "Quick Review", data.laneB, "Apply approves sending. Review first to check your PDF and answers."],
+            ["B", "Quick Review", data.laneB, data.autopilot.paused ? "Prepare a draft without approving a send." : "Apply approves sending. Review first to check your PDF and answers."],
           ] as const).map(([key, title, entries, hint]) => (
             <section key={key} aria-label={title}>
               <div className="flex items-center gap-2">

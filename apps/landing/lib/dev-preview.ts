@@ -894,7 +894,7 @@ export const DEMO_APPLICATIONS: ApplicationRow[] = [
 ];
 
 export function demoApplicationDetail(id: string): ApplicationDetail {
-  const found = DEMO_APPLICATIONS.find((r) => r.application.id === id) ?? DEMO_APPLICATIONS[0]!;
+  const found = previewApps.find((r) => r.application.id === id) ?? DEMO_APPLICATIONS[0]!;
   return {
     application: found.application,
     job: found.job,
@@ -914,7 +914,7 @@ export function demoApplicationDetail(id: string): ApplicationDetail {
               ? "Paused for 1 custom employer question"
               : found.application.status === "ready_to_finish"
                 ? "All fields filled — paused at employer captcha for 1-click Finish"
-                : "Waiting for security code at elena.vance.qtfxrp@in.norinote.xyz",
+                : found.application.status === "prepared" ? "Waiting for your approval" : "Waiting for security code at elena.vance.qtfxrp@in.norinote.xyz",
       },
     ],
   };
