@@ -367,17 +367,26 @@ async function flows(browser) {
     check(W, "preferences: a job title is required", (await page.locator("#prefs-titles-note").textContent()) === "Add at least one job title" && (await page.evaluate(() => document.activeElement?.id)) === "prefs-titles", null);
     await page.fill("#prefs-titles", "Product designer");
     await page.keyboard.press("Enter");
-    await page.fill("#prefs-titles", "Typo title");
+    await page.fill("#prefs-titles", "JGEYX");
+    await page.keyboard.press("Enter");
+    check(W, "preferences: unknown job title rejected", (await page.locator("#prefs-titles-note").textContent()).includes("recognized"), null);
+    await page.fill("#prefs-titles", "AI Engineer");
     await page.keyboard.press("Enter");
     await page.keyboard.press("Backspace");
     const chips = await page.locator("main ul li").allTextContents();
-    check(W, "preferences: Enter adds a chip, Backspace removes the last", chips.some((c) => c.includes("Product designer")) && !chips.some((c) => c.includes("Typo")), chips);
+    check(W, "preferences: Enter adds a chip, Backspace removes the last", chips.some((c) => c.includes("Product designer")) && !chips.some((c) => /AI Engineer|JGEYX/.test(c)), chips);
+    await page.locator("summary", { hasText: "Seniority" }).click();
+    await page.check('[name="prefs-seniority"][value="mid"]');
+    await page.check('[name="prefs-seniority"][value="senior"]');
+    await page.fill("#prefs-locations", "san");
+    await page.getByRole("option", { name: "San Ramon, CA" }).click();
     const suggestions = await page.locator("main button", { hasText: /^\+ / }).allTextContents();
     check(W, "preferences: role titles from the resume are suggested", suggestions.some((s) => s.includes("UX designer")), suggestions);
     await clickText(page, "Finish");
     await landsOn(page, "/onboarding/done");
     const sent = lastBody(calls, "PUT /onboarding");
     check(W, "preferences: Finish saves and opens done", sent?.step === "preferences" && sent.data.preferences.titles.includes("Product designer") && sent.data.preferences.remote === "ok", sent);
+    check(W, "preferences: selected levels and city saved", sent.data.targetSeniorities.join() === "mid,senior" && sent.data.preferences.locations.includes("San Ramon, CA"), sent);
     await context.close();
   }
   // Done: the lane, the inbox (only when configured) and the first shortlist arriving.
