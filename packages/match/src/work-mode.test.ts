@@ -14,6 +14,10 @@ type Case = {
 };
 const sensing = "Remote Sensing Engineer";
 const cases: Case[] = [
+  ...["only", "merely", "just", "simply", "solely", "exclusively"].map((focus) => ({
+    text: `We do not ${focus} require employees to work onsite but also require travel.`,
+    accepts: "neither" as const,
+  })),
   { text: "You must work onsite three days a week training new hires.", accepts: "neither" },
   { text: "You must work onsite weekly interviewing candidates.", accepts: "neither" },
   { text: "Candidates must be onsite for a technical interview.", accepts: "only" },
