@@ -45,7 +45,8 @@ function requiredAttendance(clause: string): boolean {
 }
 
 function clauses(text: string): string[] {
-  return text.replace(/\b(?:[A-Z]\.){2,}(?= office\b)/g, (place) => place.replaceAll(".", ""))
+  return text.replace(/^\s*(?:[-*•–—]+|\d+[.)])\s*/gm, "")
+    .replace(/\b(?:[A-Z]\.){2,}(?= office\b)/g, (place) => place.replaceAll(".", ""))
     .replace(/\b(?:(?:Microsoft|MS|Libre|Open) ?Office|Office (?:365|suite|software))\b/gi, "software")
     .replace(/,\s*([A-Z]{2})\s+(?=office\b)/g, " $1 ")
     .split(/[.!?;,\n]|\b(?:but|however|whereas|although|and|while)\b/i).map((part) => part.replace(/[:\s]+/g, " ").trim());
