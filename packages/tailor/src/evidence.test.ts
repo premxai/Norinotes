@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CareerPoint, FitMapEntry, JobSpec } from "@norinote/shared";
-import { buildEvidence, buildRequirements, bulletSupports, coverageScore, requirementShown } from "./evidence.js";
+import { pointCorpus, buildEvidence, buildRequirements, bulletSupports, coverageScore, requirementShown } from "./evidence.js";
 import { SPEC } from "./test-fixtures.js";
 import { containsPhrase, keyPhraseOf } from "@norinote/shared";
 import type { ResumeContent } from "./types.js";
@@ -162,4 +162,9 @@ describe("keyPhraseOf", () => {
     expect(containsPhrase("Modelled large heterogeneous datasets", "large, heterogeneous datasets")).toBe(true);
     expect(containsPhrase("Modelled large datasets", "large, heterogeneous datasets")).toBe(false);
   });
+});
+
+it("keeps uncorrected provenance out of resume evidence", () => {
+  const role = pt("reviewed", { kind: "role", title: "Engineer", text: "Built APIs", sourceQuote: "Built Kafka APIs" });
+  expect(pointCorpus(role)).not.toMatch(/Kafka/i);
 });
