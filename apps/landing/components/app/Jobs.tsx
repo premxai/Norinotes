@@ -15,7 +15,6 @@ import {
   type Requirements,
   type SkipReason,
 } from "@/lib/api";
-import { usePolling } from "@/lib/use-polling";
 import { useJobFeed } from "@/lib/use-job-feed";
 import { safeHref } from "@/lib/safe-url";
 import { usePanel } from "./AppShell";
@@ -80,7 +79,7 @@ function ago(job: Job) {
   return `${Math.floor(h / 24)}d ago`;
 }
 
-type CardTriage = { verdict: "apply" | "stretch" | "skip"; label: "Apply" | "Stretch" | "Skip"; reason: string };
+type CardTriage = { verdict: "unscored" | "apply" | "stretch" | "skip"; label: "Unscored" | "Apply" | "Stretch" | "Skip"; reason: string };
 
 /** Cheap client-side triage verdict (Apply / Stretch / Skip) with 1-line reason before full fit eval. */
 function cardTriage(item: JobListItem): CardTriage {
@@ -101,12 +100,8 @@ function cardTriage(item: JobListItem): CardTriage {
   if (fit != null && fit >= 0.75 && !gap) {
     return { verdict: "apply", label: "Apply", reason: top ?? (freshTag ? `${Math.round(fit * 100)}% fit · ${freshTag}` : `${Math.round(fit * 100)}% fit`) };
   }
-  if (fit == null && (ageDays == null || ageDays <= 14)) {
-    return { verdict: "apply", label: "Apply", reason: freshTag ?? "Not scored yet" };
-  }
-  if (gap) return { verdict: "stretch", label: "Stretch", reason: gap };
-  if (fit != null) return { verdict: "stretch", label: "Stretch", reason: top ?? `${Math.round(fit * 100)}% fit — borderline match` };
-  return { verdict: "stretch", label: "Stretch", reason: ageDays != null ? `Posted ${ageDays}d ago — check if still active` : "Review requirements" };
+  if (fit == null) return { verdict: "unscored", label: "Unscored", reason: freshTag ?? "Review requirements" };
+  return { verdict: "stretch", label: "Stretch", reason: gap ?? top ?? `${Math.round(fit * 100)}% fit — borderline match` };
 }
 
 type FeedSalaryBench = {
@@ -207,7 +202,6 @@ export function Jobs() {
     onsite: workMode === "onsite",
     ats: atsFilter === "all" ? undefined : atsFilter,
   } : undefined);
-  const summary = usePolling("jobs-summary", api.jobsSummary, 300_000);
   const feed = tab === "applied" ? appsRes : jobsRes;
   const updating = feed.loading || (tab !== "applied" && search.trim() !== debouncedSearch);
 
@@ -369,18 +363,9 @@ export function Jobs() {
       {/* Header + Primary Mode Switcher (Nori's Picks vs All Jobs) */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-[22px] leading-[1.2] font-semibold tracking-[-0.02em] text-ink">Jobs</h1>
-            {summary.data && (
-              <span className="rounded-full bg-tint px-2.5 py-0.5 font-mono text-[12px] text-ink-2 tabular-nums">
-                {summary.data.open.toLocaleString()} open · {summary.data.newToday} new today
-              </span>
-            )}
-          </div>
+          <h1 className="text-[22px] leading-[1.2] font-semibold tracking-[-0.02em] text-ink">Jobs</h1>
           <p className="mt-1 text-[13px] text-ink-2">
-            {jobsRes.preview
-              ? "Recent openings from All Jobs, not personalized picks."
-              : tab === "picks"
+            {tab === "picks"
               ? "Nori's Picks — highest-fit US roles ranked directly against your Career Graph and target lanes."
               : tab === "all"
                 ? "All open US roles indexed across Greenhouse, Ashby, and Lever."
@@ -547,10 +532,10 @@ export function Jobs() {
       })()}
 
       {/* Side-by-Side Responsive Job Card Grid */}
-      {(updating || jobsRes.matching) && !feed.error && (
+      {updating && !feed.error && (
         <div role="status">
           <StatusChip tone="working" busy>
-            {updating ? "Loading jobs…" : "Checking for personal picks…"}
+            Loading jobs…
           </StatusChip>
         </div>
       )}
@@ -567,9 +552,11 @@ export function Jobs() {
       ) : pageRows.length === 0 ? (
         <div className="rounded-[10px] border border-line bg-surface p-10 text-center">
           <p className="text-[15px] font-semibold text-ink">
-            {jobsRes.preview ? "No recent openings for this search" : "No jobs match these filters"}
+            {tab === "picks" && !filtered ? "No personal matches yet" : "No jobs match these filters"}
           </p>
-          <p className="mt-1 text-[13px] text-ink-2">Try widening your fit floor, work mode, or switching to All Jobs.</p>
+          <p className="mt-1 text-[13px] text-ink-2">{tab === "picks" && !filtered
+            ? "Check your target roles or browse All Jobs while you wait for new matches."
+            : "Try widening your fit floor, work mode, or switching to All Jobs."}</p>
           <div className="mt-4 flex items-center justify-center gap-2">
             {hasFilters && (
               <button
