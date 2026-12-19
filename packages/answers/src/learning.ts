@@ -1,7 +1,7 @@
 import { and, answerBank, careerPoints, eq, or, type Db } from "@norinote/db";
 import { saveAnswer } from "./bank.js";
 import { isAiTrap } from "./draft.js";
-import { questionKind } from "./plan.js";
+import { STORY_QUESTION } from "./plan.js";
 
 // Conservative edits only: no generative paraphrase can introduce a claim.
 export function polish(answer: string) {
@@ -25,7 +25,7 @@ export async function suggestAchievements(db: Db, userId: string, answer: string
 
 export async function rememberCorrection(db: Db, userId: string, label: string, answer: string) {
   if (!label.trim() || !answer.trim() || isAiTrap(label, answer)) return;
-  if (questionKind(label) === "story") {
+  if (STORY_QUESTION.test(label.toLowerCase())) {
     const [existing] = await db.select({ id: answerBank.id }).from(answerBank)
       .where(and(eq(answerBank.userId, userId), eq(answerBank.kind, "story"), eq(answerBank.questionText, label))).limit(1);
     if (existing) await db.update(answerBank).set({ answer }).where(eq(answerBank.id, existing.id));

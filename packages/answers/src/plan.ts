@@ -190,7 +190,7 @@ type SmallItem = { key: string; label: string; type: string; required: boolean; 
  * never drafted, whatever box they come in. A question that is neither is left to the person.
  */
 const FACTUAL_QUESTION = /\b(years?|how (many|much|long)|have you (ever )?(used|worked|held|been|had)|do you (have|hold|know|use)|experience (with|in|using)|proficien|familiar|fluent|certif|licen[cs]|degree|gpa|visa|sponsor|citizen|authori[sz]|salary|compensation|pay|rate|start|notice|availab|relocat|commut|location|located|based|criminal|convict|background check|gender|race|ethnic|veteran|disabilit|orientation|pronoun|referr|refer|relative|worked (here|at|for) .{0,20}before|interviewed|non-?compete|agreement|clearance)\b/;
-const STORY_QUESTION = /\b(why|what (excites|interests|motivates|draws|attracts|appeals)|interested in|excited about|passionate about|proud|accomplish|achievement|a (project|time|challenge|problem)|tell us about (yourself|you|a)|about yourself|walk us through|anything else|additional information|else (we|you)|cover (note|letter)|introduce yourself)\b/;
+export const STORY_QUESTION = /\b(why|what (excites|interests|motivates|draws|attracts|appeals)|interested in|excited about|passionate about|proud|accomplish|achievement|a (project|time|challenge|problem)|tell us about (yourself|you|a)|about yourself|walk us through|anything else|additional information|else (we|you)|cover (note|letter)|introduce yourself)\b/;
 
 export type QuestionKind = "story" | "factual" | "other";
 
