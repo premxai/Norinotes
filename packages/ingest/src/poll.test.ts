@@ -115,6 +115,16 @@ describe("pollBoard", () => {
     expect((await allJobs()).find((r) => r.externalId === "4002")?.postedAt?.toISOString()).toBe("2025-03-02T15:00:00.000Z");
   });
 
+  it("invalidates pay only when the board supplies a changed description", async () => {
+    await pollBoard(t.db, board, { now: t1, fetch: ghFetch(recent(ghBoard)) });
+    await t.db.update(jobs).set({ payMinUsd: 100000, payMaxUsd: 120000, payDisclosed: true });
+    const edited = recent({ jobs: ghBoard.jobs.map((j) => ({ ...j, content: String(j.id) === "4001" ? "Updated salary" : "" })) });
+    await pollBoard(t.db, board, { now: t2, fetch: ghFetch(edited) });
+    const rows = await allJobs();
+    expect(rows.find((r) => r.externalId === "4001")).toMatchObject({ payMinUsd: null, payMaxUsd: null, payDisclosed: false });
+    expect(rows.find((r) => r.externalId === "4002")?.payDisclosed).toBe(true);
+  });
+
   it("does not wipe a stored description when a later list read has none (Workday lists carry no text)", async () => {
     await pollBoard(t.db, board, { now: t1, fetch: ghFetch(recent(ghBoard)) });
     const textless = recent({ jobs: ghBoard.jobs.map((j) => ({ ...j, content: "" })) });

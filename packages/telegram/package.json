@@ -11,6 +11,7 @@
     "@norinote/answers": "*",
     "@norinote/apply": "*",
     "@norinote/db": "*",
+    "@norinote/match": "*",
     "@norinote/shared": "*",
     "drizzle-orm": "^0.45.4",
     "zod": "^4.6.7"

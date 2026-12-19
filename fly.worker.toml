@@ -11,7 +11,7 @@ kill_timeout = "60s"
 
 [env]
   # Autopilot / chat batches: GH, Lever, Ashby, Workable, Rippling (full send) + Workday (fills to account wall → Finish).
-  BATCH_ATS = "greenhouse,lever,ashby,workable,rippling,workday"
+  BATCH_ATS = "greenhouse,lever,ashby,workable,rippling"
   # Engine: same six systems collected, read, and matched. Workday stays assisted (sign-in is the person's).
   ENGINE_ATS = "greenhouse,lever,ashby,workable,rippling,workday"
   # Read up to 120 boards (at most 60 per ATS host) every 3 minutes (~12.5k boards revisited every ~5–6 hours).

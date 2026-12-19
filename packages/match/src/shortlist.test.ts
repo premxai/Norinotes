@@ -1,10 +1,10 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AiUnavailableError, createFakeProvider, fakeEmbedding, setProvider } from "@norinote/ai";
-import { MAX_JOB_AGE_HOURS, and, applications, eq, queryRows, shortlist, sql } from "@norinote/db";
+import { MAX_JOB_AGE_HOURS, and, applications, eq, profiles, queryRows, shortlist, sql } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { profileEmbedding } from "@norinote/graph";
 import { FitMapEntry, isUsPlace } from "@norinote/shared";
-import { inlineLanesFitSql, laneFitsJob, locationMatches, titleMatches } from "./lanes.js";
+import { inlineLanesFitSql, laneFitsJob, locationMatches, previewTitleFilter, titleMatches } from "./lanes.js";
 import { OUTCOME_REASON_PREFIX } from "./outcomes.js";
 import { buildShortlist as buildWidened, clearRequirementVectorCache, matchNewJobs, saveShortlistRows } from "./shortlist.js";
 import { NOW, baseSpec, daysAgo, hoursAgo, seedCompany, seedJob, seedLane, seedPoint, seedUser } from "./test-helpers.js";
@@ -13,7 +13,7 @@ let t: TestDb;
 let companyId: string;
 beforeAll(async () => {
   t = await createTestDb();
-  companyId = await seedCompany(t.db);
+  companyId = await seedCompany(t.db, { name: "Hiring Co" });
 });
 afterAll(() => t.close());
 beforeEach(() => clearRequirementVectorCache());
@@ -121,17 +121,18 @@ describe("buildShortlist: the SQL filter", () => {
   });
 
   it("lets through every title the in-memory title check accepts, and some it then rejects", async () => {
-    const laneTitles = ["ML Engineer", "Frontend Engineer", "Data Scientist", "Product Manager", "Account Executive", "SWE", "PM", "UX Designer", "Full-Stack Engineer", "Software Engineer"];
+    const laneTitles = ["AI Engineer", "Applied Machine Learning Engineer", "ML Engineer", "Frontend Engineer", "Data Scientist", "Product Manager", "Account Executive", "SWE", "PM", "UX Designer", "Full-Stack Engineer", "Software Engineer"];
     const jobTitles = [
       "Machine Learning Engineer", "Front-End Engineer", "Senior Frontend Engineer", "Data Science Manager", "Senior Data Scientist, Ads",
       "Product Marketing Manager", "Senior Product Manager, Payments", "Executive Assistant to the Account Director", "Account Executive, Mid-Market",
-      "Software Engineer II", "Software Engineering Manager", "User Experience Designer", "Full Stack Engineer", "Backend Engineer", "AI/ML Engineer",
+      "Software Engineer II", "Software Engineering Manager", "User Experience Designer", "Full Stack Engineer", "Backend Engineer", "AI/ML Engineer", "Artificial Intelligence Developer", "SWE",
     ];
     const made = new Map<string, string>();
     for (const title of jobTitles) made.set(await seedJob(t.db, { companyId, title: `Nu ${title}`, location: null }), `Nu ${title}`);
     let broader = 0;
     for (const lane of laneTitles) {
-      const rows = await queryRows<{ id: string }>(t.db, sql`SELECT id FROM jobs WHERE title LIKE 'Nu %' AND ${inlineLanesFitSql([{ titles: [lane], locations: [], remote: false }])}`);
+      const targets = [{ titles: [lane], locations: [], remote: false }];
+      const rows = await queryRows<{ id: string }>(t.db, sql`SELECT id FROM jobs WHERE title LIKE 'Nu %' AND ${and(previewTitleFilter(targets), inlineLanesFitSql(targets))}`);
       const fromSql = new Set(rows.map((r) => r.id));
       const exact = [...made].filter(([, title]) => titleMatches(lane, title)).map(([id]) => id);
       expect(exact.filter((id) => !fromSql.has(id)).map((id) => `${lane} -> ${made.get(id)}`)).toEqual([]);
@@ -198,6 +199,32 @@ describe("buildShortlist: detailed fit, gates and saving", () => {
     return { userId, laneId, backend, job, word };
   }
 
+  it("persists review routing for an undisclosed salary, and excludes current employers", async () => {
+    const { userId, job, word } = await setup({});
+    await t.db.update(profiles).set({ preferences: { salaryFloorUsd: 120000 } }).where(eq(profiles.userId, userId));
+    const spec = baseSpec({ mustHaves: ["TypeScript"] });
+    const id = await job("Lambda Engineer", spec);
+    const current = await seedCompany(t.db, { name: "Acme, Inc." });
+    await seedJob(t.db, { companyId: current, title: `${word} Engineer`, spec, embedText: "typescript" });
+    await buildShortlist(t.db, userId, { profileEmbedding: profileVec("typescript"), now: NOW });
+    expect(await rowsOf(userId)).toMatchObject([{ jobId: id, lane: "review", laneReason: "Unlisted salary", flags: { salaryState: "unknown", atsTier: 1 } }]);
+  });
+
+  it("scores an independent keyword hit outside the vector window in the first 30", async () => {
+    const userId = await seedUser(t.db);
+    await seedLane(t.db, userId, { titles: ["Quartz Engineer"], minFit: 0.01 });
+    await seedPoint(t.db, userId, { title: "Quartz Engineer", skills: ["PostgreSQL", "Rust"], text: "Built Rust services on PostgreSQL" });
+    for (let i = 0; i < 401; i++) await seedJob(t.db, {
+      companyId, title: "Quartz Engineer", embedText: "dense", spec: baseSpec({ mustHaves: ["Rust"] }),
+    });
+    const outside = await seedJob(t.db, {
+      companyId, title: "Quartz Engineer", embedText: "unrelated", spec: baseSpec({ mustHaves: ["PostgreSQL", "Rust"] }),
+    });
+    const result = await buildShortlist(t.db, userId, { profileEmbedding: profileVec("dense"), now: NOW, candidates: 400, limit: 20 });
+    expect(result.candidateIds.slice(0, 30)).toContain(outside);
+    expect(result.scored).toBe(30);
+  });
+
   it("scores each requirement, caps on must-haves, applies gates and the lane minimum, and saves the rest", async () => {
     const { userId, backend, job, word } = await setup({ US: { authorized: true, needsSponsorship: true } });
     const strong = await job("Lambda Engineer", baseSpec({ mustHaves: ["TypeScript"], niceToHaves: ["Docker"], skills: [{ name: "PostgreSQL", level: "working", years: null, required: true }], yearsMin: 3 }));
@@ -240,6 +267,7 @@ describe("buildShortlist: detailed fit, gates and saving", () => {
     expect(stats.saved).toBe(1);
     const [row] = await rowsOf(userId);
     expect(row!.jobId).toBe(capped);
+    expect(row!.lane).toBe("hidden");
     expect(row!.fit).toBeLessThanOrEqual(0.31);
     expect(row!.reasons).toContain("Gap: Rust");
   });

@@ -94,7 +94,7 @@ describe("GET /api/shortlist/meta and widenedBy", () => {
 });
 
 describe("jobs Best match for a user with no lanes", () => {
-  it("uses a temporary lane from the latest role and location, and keeps shortlist jobs on the page", async () => {
+  it("uses a temporary lane for role browsing but only shows scored picks", async () => {
     const u = await api.signup("temp-lane@example.com");
     await api.db.update(profiles).set({ location: "Austin, TX" }).where(eq(profiles.userId, u.user.id));
     await api.db.insert(careerPoints).values([
@@ -110,8 +110,10 @@ describe("jobs Best match for a user with no lanes", () => {
 
     expect(await api.db.select().from(lanes).where(eq(lanes.userId, u.user.id))).toEqual([]);
     const best = await api.call<Array<{ job: { id: string }; match: { widenedBy: string | null } | null }>>("GET", "/api/jobs?view=best", { cookie: u.cookie });
-    const ids = best.json.map((r) => r.job.id);
-    expect(ids).toEqual(expect.arrayContaining([fits.job.id, remote.job.id, widened.job.id]));
+    expect(best.json.map((r) => r.job.id)).toEqual([widened.job.id]);
+    const roles = await api.call<Array<{ job: { id: string } }>>("GET", "/api/jobs?view=new&lanes=true", { cookie: u.cookie });
+    const ids = roles.json.map((r) => r.job.id);
+    expect(ids).toEqual(expect.arrayContaining([fits.job.id, remote.job.id]));
     expect(ids).not.toContain(wrongPlace.job.id);
     expect(ids).not.toContain(wrongRole.job.id);
     expect(best.json.find((r) => r.job.id === widened.job.id)!.match?.widenedBy).toBe("role_pool");
@@ -120,10 +122,12 @@ describe("jobs Best match for a user with no lanes", () => {
     expect(summary.json).toMatchObject({ hasLanes: false, fitsLanes: 2 });
   });
 
-  it("is unfiltered, as before, for a user with neither lanes nor roles", async () => {
+  it("keeps general listings out of Picks for a user with neither lanes nor roles", async () => {
     const u = await api.signup("temp-none@example.com");
     const { job } = await seedJob(api.db, { title: "Chef" });
     const best = await api.call<Array<{ job: { id: string } }>>("GET", "/api/jobs?view=best", { cookie: u.cookie });
-    expect(best.json.map((r) => r.job.id)).toContain(job.id);
+    expect(best.json).toEqual([]);
+    const all = await api.call<Array<{ job: { id: string } }>>("GET", "/api/jobs?view=new", { cookie: u.cookie });
+    expect(all.json.map((r) => r.job.id)).toContain(job.id);
   });
 });

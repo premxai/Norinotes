@@ -16,12 +16,12 @@
  *    are `later`.
  * 5. A ghost job (reposted 3 or more times in 60 days, see ghost.ts) is never sent on its own: at most `ask`.
  */
-import { and, applications, applyBatches, asc, companies, eq, gte, inArray, jobSpecs, jobs, or, profiles, shortlist, sql, type Db } from "@norinote/db";
-import { companyKey, isSkippedCompany, readSkipCompanies } from "@norinote/shared";
+import { and, applications, applyBatches, asc, companies, eq, gte, inArray, isNull, outcomes, jobSpecs, jobs, or, profiles, shortlist, sql, type Db } from "@norinote/db";
+import { isSkippedCompany } from "@norinote/shared";
 import { jobLevelBand, levelFromYears, matchTargetOf, titleAlignment } from "./alignment.js";
 import { coverageOf, relevantYears, type FitMapItem } from "./fit.js";
 import { ghostReason, ghostRepostCounts, isGhost } from "./ghost.js";
-import { checkGates } from "./gates.js";
+import { checkGates, salaryState, type JobPay } from "./gates.js";
 import { loadMatchProfile, type MatchProfile } from "./profile.js";
 import { roleFamilyOf } from "./roles.js";
 import type { StoredJobSpec } from "./understand.js";
@@ -68,6 +68,27 @@ export const REASONABLE_TITLE = 0.5;
 /** A company the person applied to within this many days gets no other application. */
 export const RECENT_COMPANY_DAYS = 60;
 
+/** A prepared application never blocks itself. Rejection time, not submission time, starts the longer hold. */
+export async function companyCooldown(db: Db, profile: MatchProfile, now: Date) {
+  const days = profile.rejectionCooldownDays ?? 150;
+  const since = (n: number) => new Date(now.getTime() - n * 86_400_000);
+  const recent = await db.select({ companyId: jobs.companyId, jobId: jobs.id, rejection: outcomes.at })
+    .from(applications).innerJoin(jobs, eq(jobs.id, applications.jobId))
+    .leftJoin(outcomes, and(eq(outcomes.applicationId, applications.id), eq(outcomes.kind, "rejection"),
+      isNull(outcomes.deletedAt), gte(outcomes.at, since(days))))
+    .where(and(eq(applications.userId, profile.userId),
+      or(and(gte(applications.createdAt, since(RECENT_COMPANY_DAYS)), sql`${applications.status} <> 'failed'`),
+        sql`${outcomes.id} IS NOT NULL`)));
+  const rejected = new Set(recent.filter((r) => r.rejection).map((r) => r.companyId));
+  const applied = new Map<string, Set<string>>();
+  for (const r of recent) applied.set(r.companyId, (applied.get(r.companyId) ?? new Set()).add(r.jobId));
+  return (companyId: string, jobId: string) => {
+    if (rejected.has(companyId)) return `This company rejected an application in the last ${days} days`;
+    const ids = applied.get(companyId);
+    return ids && (ids.size > 1 || !ids.has(jobId)) ? `You applied to this company in the last ${RECENT_COMPANY_DAYS} days` : null;
+  };
+}
+
 const rec = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 
 /** `preferences.nori.aggressiveness`, else balanced. */
@@ -78,7 +99,7 @@ export function readAggressiveness(preferences: unknown): Aggressiveness {
 
 // ---- one job --------------------------------------------------------------------------------------------------------
 
-export type JobForDecision = {
+export type JobForDecision = JobPay & {
   jobId: string;
   title: string;
   location: string | null;
@@ -104,7 +125,7 @@ export type JobAssessment = {
 
 /** Groups one job for one person (no counters: pace, company history and aggressiveness come in `decideApplies`). */
 export function assessJob(job: JobForDecision, profile: MatchProfile, policy: ApplyPolicy, now: Date): JobAssessment {
-  const gate = checkGates(job.spec, profile, { title: job.title, location: job.location, remote: job.remote }, { now });
+  const gate = checkGates(job.spec, profile, job, { now });
   if (!gate.ok) return { hardNo: gate.reasons[0]!, group: null, reasons: gate.reasons };
 
   const years = relevantYears(profile.points, job.title, now, profile.experienceYears);
@@ -195,7 +216,6 @@ export async function decideApplies(db: Db, userId: string, opts: DecideOptions)
   const [prefs] = await db.select({ preferences: profiles.preferences }).from(profiles).where(eq(profiles.userId, userId)).limit(1);
   const aggressiveness = readAggressiveness(prefs?.preferences);
   const policy = APPLY_POLICIES[aggressiveness];
-  const skip = new Set(readSkipCompanies(prefs?.preferences).map(companyKey));
 
   // The week's use: applications approved in it, plus jobs already queued in a running batch (a batch creates its
   // applications up front and approves them as it drains, so those are sends Nori will still make this week).
@@ -210,7 +230,8 @@ export async function decideApplies(db: Db, userId: string, opts: DecideOptions)
     .select({
       jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyId: jobs.companyId, companyName: companies.name,
       postedAt: sql<string | null>`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`.mapWith((v) => (v == null ? null : new Date(v as string))),
-      fit: shortlist.fit, fitMap: shortlist.fitMap,
+      fit: shortlist.fit, fitMap: shortlist.fitMap, lane: shortlist.lane, laneReason: shortlist.laneReason,
+      payDisclosed: jobs.payDisclosed, payMaxUsd: jobs.payMaxUsd, repostOfJobId: jobs.repostOfJobId, originalPostedAt: jobs.originalPostedAt,
     })
     .from(shortlist)
     .innerJoin(jobs, eq(jobs.id, shortlist.jobId))
@@ -222,29 +243,30 @@ export async function decideApplies(db: Db, userId: string, opts: DecideOptions)
     .where(inArray(jobSpecs.jobId, rows.map((r) => r.jobId))).orderBy(asc(jobSpecs.version));
   const specs = new Map(specRows.map((s) => [s.jobId, { spec: s.spec as StoredJobSpec, heuristic: s.model === "heuristic" }]));
 
-  const recentSince = new Date(now.getTime() - RECENT_COMPANY_DAYS * 86_400_000);
-  const recent = await db.select({ companyId: jobs.companyId, jobId: jobs.id }).from(applications).innerJoin(jobs, eq(jobs.id, applications.jobId))
-    .where(and(eq(applications.userId, userId), gte(applications.createdAt, recentSince), sql`${applications.status} <> 'failed'`));
-  // A company counts as applied to when it has an application for another job (this job's own application does not).
-  const recentJobs = new Map<string, Set<string>>();
-  for (const r of recent) recentJobs.set(r.companyId, (recentJobs.get(r.companyId) ?? new Set()).add(r.jobId));
-  const appliedRecently = (companyId: string, jobId: string) => [...(recentJobs.get(companyId) ?? [])].some((j) => j !== jobId);
+  const profile = await loadMatchProfile(db, userId, now);
+  const cooldown = await companyCooldown(db, profile, now);
 
   // Ghost jobs (ghost.ts): a company that keeps re-listing this posting is never sent on Nori's own, only offered.
   const reposts = await ghostRepostCounts(db, rows.map((r) => r.jobId));
 
-  const profile = await loadMatchProfile(db, userId, now);
   const sendable: Array<ApplyDecision & { companyId: string; family: string }> = [];
   const rest: ApplyDecision[] = [];
   for (const r of rows) {
     const s = specs.get(r.jobId);
+    const blocked = (profile.skipCompanies && isSkippedCompany(profile.skipCompanies, r.companyName) ? "A company you skip" : null)
+      ?? cooldown(r.companyId, r.jobId)
+      ?? (salaryState(r, profile) === "fail" ? "Below your salary floor" : null)
+      ?? (r.lane === "hidden" ? r.laneReason ?? "Hidden match" : null);
+    if (blocked) { rest.push({ jobId: r.jobId, group: null, action: "skip", reasons: [blocked], fit: r.fit }); continue; }
     if (!s) { rest.push({ jobId: r.jobId, group: null, action: "ask", reasons: ["Nori hasn't read this posting yet"], fit: r.fit }); continue; }
-    if (isSkippedCompany(skip, r.companyName)) { rest.push({ jobId: r.jobId, group: null, action: "skip", reasons: ["A company you skip"], fit: r.fit }); continue; }
-    if (appliedRecently(r.companyId, r.jobId)) { rest.push({ jobId: r.jobId, group: null, action: "skip", reasons: [`You applied to this company in the last ${RECENT_COMPANY_DAYS} days`], fit: r.fit }); continue; }
     const a = assessJob({ ...r, fitMap: r.fitMap as JobForDecision["fitMap"], spec: s.spec, heuristicSpec: s.heuristic }, profile, policy, now);
     if (!a.group) { rest.push({ jobId: r.jobId, group: null, action: "skip", reasons: a.reasons, fit: r.fit }); continue; }
     const ghost = reposts.get(r.jobId) ?? 0;
     if (isGhost(ghost)) { rest.push({ jobId: r.jobId, group: a.group, action: "ask", reasons: [ghostReason(ghost), ...a.reasons].slice(0, 3), fit: r.fit }); continue; }
+    const review = salaryState(r, profile) === "unknown" ? "Unlisted salary"
+      : r.repostOfJobId || r.originalPostedAt ? "Reposted job"
+      : r.lane !== "auto" ? r.laneReason ?? "Needs review" : null;
+    if (review) { rest.push({ jobId: r.jobId, group: a.group, action: "ask", reasons: [review, ...a.reasons].slice(0, 3), fit: r.fit }); continue; }
     if (policy.autoSend.includes(a.group)) sendable.push({ jobId: r.jobId, group: a.group, action: "send", reasons: a.reasons, fit: r.fit, companyId: r.companyId, family: kindOf(r.title) });
     else rest.push({ jobId: r.jobId, group: a.group, action: "ask", reasons: a.reasons, fit: r.fit });
   }

@@ -2,6 +2,8 @@ import { z } from "zod";
 import { AiUnavailableError, complete, embed, embeddingModel } from "@norinote/ai";
 import { companies, desc, eq, and, gte, jobEmbeddings, jobSpecs, jobs, type Db } from "@norinote/db";
 import { cleanForEmbedding, JobSpec, REMOTE_RULES, SENIORITIES, SKILL_LEVELS, SPONSORSHIP } from "@norinote/shared";
+import { linkRepost } from "@norinote/ingest";
+import { annualizePay } from "./salary.js";
 import { detectRestrictions } from "./clearance.js";
 import { heuristicSpec } from "./heuristic-spec.js";
 import { DEFAULT_SKILL_MAP, canonicalSkill, skillDisplayName, type SkillMap } from "./skills.js";
@@ -27,6 +29,7 @@ const Requirement = z.object({ text: z.string(), weight: z.number() });
 
 /** What the model returns. Strict-mode friendly: every field required, optional values nullable. */
 export const JobSpecModelOutput = z.object({
+  pay: JobSpec.shape.pay.removeDefault(),
   mustHaves: z.array(Requirement),
   niceToHaves: z.array(Requirement),
   skills: z.array(z.object({
@@ -52,6 +55,7 @@ export type JobSpecModelOutput = z.infer<typeof JobSpecModelOutput>;
 
 export const UNDERSTAND_SYSTEM = `You read one job posting and extract what it asks for. Reply with JSON only.
 
+- pay: explicit base salary only, in whole currency units with ISO currency and period (year, month, hour). Use null for unstated bounds, both bounds for a fixed rate, and null for pay if absent or unclear. Never estimate.
 - mustHaves: hard requirements, each a short phrase (for example "3+ years of Python"), with weight 0 to 1 for how central it is (1 = the job cannot be done without it). niceToHaves: preferred or bonus items, same shape, weights usually below 0.5. At most 8 of each.
 - skills: concrete technologies and methods named in the posting. level is basic, working, advanced or expert as the posting implies; years is the minimum years asked for that skill or null; required is true for hard requirements.
 - seniority: intern, entry, mid, senior, staff, principal, manager, director, executive or unknown.
@@ -117,6 +121,7 @@ export function finalizeSpec(model: JobSpecModelOutput, job: Pick<JobRow, "title
   const yearsMin = model.yearsMin != null && Number.isFinite(model.yearsMin) ? Math.min(30, Math.max(0, model.yearsMin)) : null;
 
   return {
+    pay: model.pay,
     mustHaves,
     niceToHaves,
     skills: [...bySkill.values()].slice(0, 30),
@@ -193,7 +198,18 @@ async function understandWithModel(db: Db, jobId: string, job: JobRow, skills: S
   const spec = finalizeSpec(res.output, job, skills);
   const parsed = JobSpec.safeParse(spec);
   if (!parsed.success) throw new Error(`Job spec for ${jobId} broke the shared contract: ${parsed.error.message}`);
-  await db.insert(jobSpecs).values({ jobId, version: SPEC_VERSION, spec, model: res.model }).onConflictDoNothing();
+  await db.transaction(async (tx) => {
+    const [inserted] = await tx.insert(jobSpecs).values({ jobId, version: SPEC_VERSION, spec, model: res.model })
+      .onConflictDoNothing().returning({ jobId: jobSpecs.jobId });
+    // Never restore a cached salary after a poll changes the description, even during extraction.
+    if (!inserted || !spec.pay) return;
+    const annual = annualizePay(spec.pay);
+    await tx.update(jobs).set({
+      payMinUsd: spec.pay.min == null ? null : annual?.min ?? null,
+      payMaxUsd: spec.pay.max == null ? null : annual?.max ?? null,
+      payDisclosed: annual != null,
+    }).where(and(eq(jobs.id, jobId), eq(jobs.descriptionText, job.descriptionText)));
+  });
   // A concurrent worker may have written first; its spec is the one every reader will see.
   return (await loadCurrentSpec(db, jobId)) ?? spec;
 }
@@ -233,8 +249,11 @@ export async function understandJob(db: Db, jobId: string, opts: { skills?: Skil
     try {
       const [vector] = await embed([jobEmbeddingText(job, spec)], { db });
       if (!vector) throw new Error(`No embedding returned for job ${jobId}`);
-      await db.insert(jobEmbeddings).values({ jobId, embedding: vector, model: embeddingModel() })
-        .onConflictDoUpdate({ target: jobEmbeddings.jobId, set: { embedding: vector, model: embeddingModel(), createdAt: new Date() } });
+      await db.transaction(async (tx) => {
+        await tx.insert(jobEmbeddings).values({ jobId, embedding: vector, model: embeddingModel() })
+          .onConflictDoUpdate({ target: jobEmbeddings.jobId, set: { embedding: vector, model: embeddingModel(), createdAt: new Date() } });
+        await linkRepost(tx, jobId);
+      });
       embedded = true;
     } catch (e) {
       if (!(e instanceof AiUnavailableError)) throw e;

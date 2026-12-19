@@ -84,6 +84,28 @@ const wordsOf = (title: string) => significant(normalizeLaneTitle(title).split("
 const sameWord = (jobWord: string, laneWord: string) => jobWord === laneWord || jobWord === `${laneWord}s` || jobWord === `${laneWord}es`;
 
 /**
+ * Cheap rejection before the SQL lane check normalizes each posting. At least one of
+ * (allowed misses + 1) words must occur, including in abbreviated form. Skip words
+ * created by stemming or joining so the filter never requires their literal spelling.
+ */
+export function previewTitleFilter(targets: readonly LaneLike[]): SQL | undefined {
+  const terms = new Set<string>();
+  for (const title of targets.flatMap((lane) => lane.titles)) {
+    const words = [...new Set(wordsOf(title))];
+    const count = words.length - neededHits(words.length) + 1;
+    const anchors = words.filter((w) => !["engineer", "science", "frontend", "backend", "fullstack"].includes(w)).slice(0, count);
+    if (anchors.length < count) return undefined;
+    for (const word of anchors) terms.add(word);
+  }
+  for (const [short, phrase] of Object.entries(TITLE_ABBREVIATIONS)) {
+    if (phrase.split(" ").some((w) => terms.has(w))) terms.add(short);
+  }
+  // wordsOf only yields alphanumeric tokens.
+  const pattern = [...terms].join("|");
+  return pattern && pattern.length <= 1000 ? sql`${jobs.title} ~* ${pattern}` : undefined;
+}
+
+/**
  * Words that name a business function. Before a job title's role noun they make it another role: "Product Marketing
  * Manager" is a marketing manager, not a product manager.
  */

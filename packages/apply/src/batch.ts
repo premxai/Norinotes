@@ -5,8 +5,8 @@
  * whatever has not started. The batch counts as the person's approval for each of its applications.
  */
 import { and, applications, applyBatches, asc, companies, desc, eq, freshJobSql, gte, inArray, isNull, jobs, lanes, profiles, shortlist, sql, type Db } from "@norinote/db";
-import { DEFAULT_MIN_FIT, RECENT_COMPANY_DAYS, decideApplies, readAggressiveness, type Aggressiveness } from "@norinote/match";
-import { readSkipCompanies } from "@norinote/shared";
+import { DEFAULT_MIN_FIT, RECENT_COMPANY_DAYS, companyCooldown, loadMatchProfile, salaryState, decideApplies, readAggressiveness, type Aggressiveness } from "@norinote/match";
+import { isSkippedCompany, readSkipCompanies } from "@norinote/shared";
 import { lockTaken, stampLock, userSendLockKey } from "./locks.js";
 import { DEFAULT_DAILY_CAP } from "./day.js";
 import { isNoriPaused } from "./pause.js";
@@ -120,7 +120,7 @@ export type StartBatchResult = { batchId: string | null; added: Array<{ jobId: s
  * The company checks and the inserts run in one transaction under the person's lock, so two batches started at the same
  * moment (the schedule and "Apply for me") cannot both take the same company: the second one sees the first one's rows.
  */
-export async function startBatch(db: Db, userId: string, jobIds: readonly string[], opts: { now?: Date; atsTypes?: readonly string[] | null } = {}): Promise<StartBatchResult> {
+export async function startBatch(db: Db, userId: string, jobIds: readonly string[], opts: { now?: Date; atsTypes?: readonly string[] | null; explicitlySelected?: boolean } = {}): Promise<StartBatchResult> {
   const now = opts.now ?? new Date();
   const ids = [...new Set(jobIds)].slice(0, MAX_BATCH);
   const settings = await getNoriSettings(db, userId);
@@ -130,12 +130,13 @@ export async function startBatch(db: Db, userId: string, jobIds: readonly string
     : [];
   const byId = new Map(rows.map((r) => [r.id, r]));
   const hardNo = new Map((await decideApplies(db, userId, { now, jobIds: ids })).decisions.filter((d) => d.action === "skip").map((d) => [d.jobId, d.reasons[0] ?? "Not a fit"]));
-  return withUserLock(db, userId, (tx) => createBatch(tx, userId, ids, { now, byId, skipSet, hardNo, atsTypes: opts.atsTypes ?? null }));
+  return withUserLock(db, userId, (tx) => createBatch(tx, userId, ids, { now, byId, skipSet, hardNo, atsTypes: opts.atsTypes ?? null, explicitlySelected: opts.explicitlySelected ?? false }));
 }
 
 type BatchCandidate = { id: string; companyId: string; companyName: string; atsType: string; applyUrl: string };
 
 async function createBatch(db: Db, userId: string, ids: readonly string[], opts: {
+  explicitlySelected: boolean;
   now: Date;
   byId: Map<string, BatchCandidate>;
   skipSet: Set<string>;
@@ -161,7 +162,7 @@ async function createBatch(db: Db, userId: string, ids: readonly string[], opts:
   }
   if (picked.length === 0) return { batchId: null, added: [], skipped };
 
-  const [batch] = await db.insert(applyBatches).values({ userId, status: "running", total: 0, createdAt: now }).returning();
+  const [batch] = await db.insert(applyBatches).values({ userId, status: "running", total: 0, createdAt: now, explicitlySelected: opts.explicitlySelected }).returning();
   const added: StartBatchResult["added"] = [];
   for (const jobId of picked) {
     const res = await createApplication(db, userId, jobId, { now });
@@ -232,7 +233,7 @@ export async function drainBatches(db: Db, opts: { now?: Date } = {}): Promise<D
     return flag;
   };
   for (const batch of running) {
-    const apps = await db.select({ id: applications.id, status: applications.status, approvedAt: applications.approvedAt, createdAt: applications.createdAt })
+    const apps = await db.select({ id: applications.id, jobId: applications.jobId, status: applications.status, approvedAt: applications.approvedAt, createdAt: applications.createdAt })
       .from(applications).where(eq(applications.batchId, batch.id)).orderBy(asc(applications.createdAt));
     const inFlight = apps.some((a) => (IN_FLIGHT as readonly string[]).includes(a.status));
     const waiting = apps.filter((a) => (NOT_STARTED as readonly string[]).includes(a.status) && !a.approvedAt);
@@ -249,6 +250,22 @@ export async function drainBatches(db: Db, opts: { now?: Date } = {}): Promise<D
     const settings = await getNoriSettings(db, batch.userId);
     const next = waiting.find((a) => a.status === "prepared");
     if (!next) continue;
+    // Recheck live vetoes: a rejection or an edited posting can arrive while this batch waits.
+    const profile = await loadMatchProfile(db, batch.userId, now);
+    const cooldown = await companyCooldown(db, profile, now);
+    const [job] = await db.select({
+      companyId: jobs.companyId, name: companies.name, payDisclosed: jobs.payDisclosed, payMaxUsd: jobs.payMaxUsd,
+    }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
+      .where(eq(jobs.id, next.jobId));
+    if (!job) continue;
+    const salary = salaryState(job, profile);
+    const veto = cooldown(job.companyId, next.jobId)
+      ?? (profile.skipCompanies && isSkippedCompany(profile.skipCompanies, job.name) ? "A company you skip" : null)
+      ?? (salary === "fail" ? "Below your salary floor" : salary === "unknown" && !batch.explicitlySelected ? "Unlisted salary" : null);
+    if (veto) {
+      await transitionApplication(db, next.id, "failed", { from: "prepared", error: veto, message: veto, by: "system", now });
+      continue;
+    }
     // Stop may have landed since this pass read the batch: approve only while it is still running, so a stopped batch
     // never sends one more.
     if (!(await stillRunning(db, batch.id))) continue;

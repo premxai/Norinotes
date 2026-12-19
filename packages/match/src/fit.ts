@@ -1,5 +1,6 @@
 import type { FitMapEntry, RequirementSource } from "@norinote/shared";
 import { softOf, keyPhraseOf, SOFT_BEHAVIOURS, containsPhrase } from "@norinote/shared";
+import { roleFamilyOf } from "./roles.js";
 import { calibrateFit } from "./calibration.js";
 import type { StoredJobSpec } from "./understand.js";
 import { familyYears, seniorityFit, titleAlignment, type MatchTarget, type SeniorityFit } from "./alignment.js";
@@ -189,6 +190,8 @@ function namedInTexts(name: string, texts: readonly string[]): boolean {
   return texts.some((t) => (lower.length >= 4 && t.includes(lower)) || (acronymRe != null && acronymRe.test(t)));
 }
 
+const TENURE = /(?<![\w.])(\d{1,2}(?:\.\d+)?|\.\d+)(?:\s*(?:[-–—]|to)\s*\d{1,2}(?:\.\d+)?)?\s*\+?\s*(?:years?|yrs?)\b/i;
+
 /** Requirements of a spec: must-haves, nice-to-haves, and listed skills that no requirement text already names. */
 export function buildRequirements(
   spec: StoredJobSpec,
@@ -213,7 +216,7 @@ export function buildRequirements(
     }
     // A certificate or degree the hire may obtain later ("ACLS within 6 months of hire") is not a must-have today.
     const postHire = POST_HIRE.test(text);
-    const parsed = postHire ? null : /(\d{1,2})\s*\+?\s*(?:years?|yrs?)\b/i.exec(text);
+    const parsed = postHire ? null : TENURE.exec(text);
     const years = parsed ? Number(parsed[1]) : (found.length === 1 && !postHire ? (specYears.get(found[0]!) ?? null) : null);
     for (const f of found) named.add(f);
     const weight = clamp(weights[text] ?? fallbackWeight);
@@ -368,6 +371,20 @@ const PHRASE_STOPLIST = new Set(("partner partners partnered partnering collabor
 function phraseMatch(req: Requirement, p: EvidencePoint, vector: number[] | undefined): PointMatch | null {
   const corpus = pointCorpusForPhrases(p);
   const lower = corpus.toLowerCase();
+  if (/\b(?:ship(?:ping|ped)?|deliver(?:ing|ed)?) reliable (?:software|services|systems)\b/i.test(req.text)
+      && /\b(?:release|deploy|ship)\w*/i.test(corpus) && /\b(?:error budgets?|uptime|slo|availability)\b/i.test(corpus)) {
+    return { point: p, relevance: 0.8, via: "behaviour", viaSkill: null };
+  }
+  if (req.years && p.kind === "role" && p.startDate && TENURE.test(req.text)) {
+    const role = roleFamilyOf(p.title);
+    const domain = /\b(backend|frontend|infrastructure|platform|mobile|security) engineering\s*$/i.exec(req.text)?.[1];
+    const operations = /\boperating production (systems|services)\s*$/i.test(req.text)
+      && /\b(on[- ]call|pager|postmortems?|production support)\b/i.test(corpus)
+      && /\b(alerts?|error budgets?|uptime|availability|incidents?|outages?|slo)\b/i.test(corpus);
+    if (operations || (domain && role.subfamily === roleFamilyOf(`${domain} Engineer`).subfamily && role.subfamily)) {
+      return { point: p, relevance: 0.85, via: "behaviour", viaSkill: null };
+    }
+  }
   if (req.soft) {
     const b = SOFT_BEHAVIOURS.find((x) => x.key === req.soft);
     if (b && b.evidence.test(corpus)) return { point: p, relevance: 0.8, via: "behaviour", viaSkill: null };
@@ -575,6 +592,11 @@ export function relevantYears(points: readonly EvidencePoint[], jobTitle: string
 }
 
 export function scoreFit(args: ScoreFitArgs): FitResult {
+  return evaluateFit(args)(args.soften);
+}
+
+/** Evaluate evidence once. A below-floor match can reuse it with the review-only weighting. */
+export function evaluateFit(args: ScoreFitArgs) {
   const skills = args.skills ?? DEFAULT_SKILL_MAP;
   const reqs = buildRequirements(args.spec, skills, { heuristic: args.quality?.heuristic === true });
   const simScore = similarityScore(args.similarity);
@@ -585,12 +607,21 @@ export function scoreFit(args: ScoreFitArgs): FitResult {
   // Years in the job's function, before the rows: the maybe pass's tenure softener reads it (the production gate never
   // softens, so this value does not change what it produces).
   const functionYears = relevantYears(args.points, args.jobTitle, args.now, args.experienceYears);
+  const scores = reqs.map((req) => ({ req, s: scoreRequirement(req, evidence, args.vectors?.get(req.text), { now: args.now, skills }) }));
+  return (soften?: SofteningOptions) => combineFit({ ...args, soften }, scores, functionYears, simScore);
+}
+
+function combineFit(args: ScoreFitArgs, scores: { req: Requirement; s: RequirementScore }[], functionYears: number | null, simScore: number): FitResult {
   const tenureGrace = args.soften?.tenureGraceYears ?? 0;
   let tenureLifted = 0;
-  const rows = reqs.map((req) => {
-    const s = scoreRequirement(req, evidence, args.vectors?.get(req.text), { now: args.now, skills });
+  const rows = scores.map(({ req, s }) => {
     let cov = coverageOf(s.score);
     let note = noteFor(req, s);
+    // A matching role proves the activity, not the stated minimum duration.
+    if (s.best?.via === "behaviour" && req.years && TENURE.test(req.text) && s.yearsOfEvidence < req.years) {
+      cov = 0;
+      note = `${note} Short of the ${req.years}-year minimum.`;
+    }
     // The softener: a must-have that states its own minimum tenure stops capping the score when the person's dated roles
     // in this function reach within the grace of that bar and the requirement already earned trace evidence. The
     // coverage lifts to an honest partial (0.5), never higher, so a pair that shows nothing still shows nothing.

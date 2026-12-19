@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { fakeEmbedding, setProvider } from "@norinote/ai";
-import { MAX_JOB_AGE_HOURS, eq, profiles, shortlist } from "@norinote/db";
+import { MAX_JOB_AGE_HOURS, eq, jobs, profiles, shortlist } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
+import { heuristicSpec } from "./heuristic-spec.js";
 import { clearRolePoolCache } from "./roles.js";
-import { buildShortlist, clearRequirementVectorCache } from "./shortlist.js";
+import { buildShortlist, clearRequirementVectorCache, matchNewJobs } from "./shortlist.js";
 import { NEUTRAL_DESCRIPTION, NOW, baseSpec, daysAgo, hoursAgo, seedCompany, seedJob, seedLane, seedPoint, seedUser } from "./test-helpers.js";
 import { deriveTemporaryLane, loadTemporaryLane, widenedByOf, withoutWidenedReasons, wideningPlan } from "./widen.js";
 
@@ -58,6 +59,86 @@ async function seed(o: { laneJobs: number; adjacent?: number; remote?: number; s
 
 const rowsOf = (userId: string) => t.db.select().from(shortlist).where(eq(shortlist.userId, userId));
 const options = { profileEmbedding: vec, now: NOW };
+
+describe("explicit work mode exclusions", () => {
+  it("keeps eligible scores and order, and drops stale rows after a preference change", async () => {
+    const { userId, ids } = await seed({ laneJobs: 3, remote: 3, lanes: false });
+    await seedLane(t.db, userId, { titles: ["Frontend Engineer"], remote: true, minFit: 0.05 });
+    const baseline = await buildShortlist(t.db, userId, options);
+    expect(baseline.items).toHaveLength(6);
+
+    for (const [remote, eligible] of [["only", ids.remote], ["no", ids.lane]] as const) {
+      await t.db.update(profiles).set({ preferences: { remote } }).where(eq(profiles.userId, userId));
+      const result = await buildShortlist(t.db, userId, options);
+      expect(result.items).toEqual(baseline.items.filter((item) => eligible.includes(item.jobId)));
+      expect(new Set((await rowsOf(userId)).map((row) => row.jobId))).toEqual(new Set(eligible));
+    }
+  });
+
+  it("distinguishes Remote Sensing from remote work and enforces required attendance despite remote feed flags", async () => {
+    const { userId, co } = await seed({ laneJobs: 0, lanes: false });
+    await seedLane(t.db, userId, { titles: ["Frontend Engineer"], remote: true, minFit: 0.05 });
+    const posting = async (team: string, remote: boolean, note: string, location = "San Francisco, CA") => {
+      const title = `Frontend Engineer, ${team}`;
+      const description = `${REACT_POSTING} ${note}`;
+      const spec = heuristicSpec({ title, descriptionText: description, remote, location });
+      return seedJob(t.db, { companyId: co, title, remote, location, description, spec, embedText: "frontend engineer react" });
+    };
+    const local = [
+      await posting("Remote Sensing", false, "Work on satellite data."),
+      await posting("Remote Sensing Imagery", true, "This position is based on-site in San Francisco."),
+      await posting("Remote Sensing Data", false, "This is not a remote position."),
+    ];
+    const explicit = await posting("Remote Sensing Tools", true, "Build tools for satellite data.");
+    await t.db.update(jobs).set({ atsType: "ashby" }).where(eq(jobs.id, explicit));
+    const eligible = [
+      explicit,
+      await posting("Remote Sensing Platform", true, "This role is fully remote."),
+      await posting("Cloud", true, "Must have experience with hybrid cloud. Proficiency in Microsoft Office is required. No office attendance is required.", "Remote - US"),
+      await posting("Analytics", true, "Must reside in the U.S. Office visits are welcome. Work from home. Remote work is not permitted outside the US.", "Remote - US"),
+    ];
+    await posting("Research", true, "Remote work is not available for this position.");
+    await posting("Search", true, "This is a hybrid role with mandatory office attendance.");
+    await posting("Payments", true, "Employees must work from our New York, NY office twice a week.");
+    await posting("Mobile", true, "No travel outside the U.S. Office attendance is required twice a week.");
+    await posting("Design", true, "Join our team.", "San Francisco, CA (Hybrid)");
+    const baseline = await buildShortlist(t.db, userId, options);
+    expect(baseline.items).toHaveLength(12);
+    for (const [remote, keep] of [["only", eligible], ["no", local], ["only", eligible]] as const) {
+      await t.db.update(profiles).set({ preferences: { remote } }).where(eq(profiles.userId, userId));
+      const result = await buildShortlist(t.db, userId, options);
+      expect(result.items).toEqual(baseline.items.filter((item) => keep.includes(item.jobId)));
+      expect(new Set((await rowsOf(userId)).map((row) => row.jobId))).toEqual(new Set(keep));
+    }
+  });
+
+  it("rejects contradictory job flags and stored modes under either explicit restriction", async () => {
+    const { userId, co } = await seed({ laneJobs: 0, lanes: false });
+    await seedLane(t.db, userId, { titles: ["Frontend Engineer"], remote: true, minFit: 0.05 });
+    for (const mode of ["hybrid", "onsite", "remote"] as const) {
+      await seedJob(t.db, {
+        companyId: co, title: `Frontend Engineer, ${mode}`, remote: mode !== "remote", embedText: "frontend engineer react",
+        spec: { ...SPEC, location: { ...SPEC.location, remote: mode } },
+      });
+    }
+    expect((await buildShortlist(t.db, userId, options)).saved).toBe(3);
+    for (const remote of ["only", "no"]) {
+      await t.db.update(profiles).set({ preferences: { remote } }).where(eq(profiles.userId, userId));
+      expect((await buildShortlist(t.db, userId, options)).saved).toBe(0);
+      expect(await rowsOf(userId)).toHaveLength(0);
+    }
+  });
+
+  it("blocks excluded jobs in incremental matching and in adjacent-title widening", async () => {
+    const { userId, ids } = await seed({ laneJobs: 2, adjacent: 3, remote: 2 });
+    await t.db.update(profiles).set({ preferences: { remote: "only" } }).where(eq(profiles.userId, userId));
+    const batch = await matchNewJobs(t.db, ids.lane, { now: NOW, minSimilarity: 0 });
+    expect(batch.perUser[userId]?.gated).toHaveLength(2);
+    expect(await rowsOf(userId)).toHaveLength(0);
+    await buildShortlist(t.db, userId, options);
+    expect(new Set((await rowsOf(userId)).map((row) => row.jobId))).toEqual(new Set(ids.remote));
+  });
+});
 
 describe("buildShortlist: the widening ladder", () => {
   it("widens from 3 lane matches to 20 in the order adjacent titles, remote, role pool, labels each step, and never widens age", async () => {
