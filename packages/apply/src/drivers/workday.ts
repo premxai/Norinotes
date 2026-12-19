@@ -425,14 +425,14 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
     if (await onSignIn(page)) return needs("account", WORKDAY_SIGN_IN_REASON);
     const step = await readWorkdayStep(page);
     if (step.name) sections.push(step.name);
-    ctx.onEvent("workday_step", `Workday step ${step.index || pageNo}${step.total ? ` of ${step.total}` : ""}${step.name ? `: ${step.name}` : ""}`, { step, sections });
-
     let fields = await workdayFields(page);
     if (!fields.length) {
       // A page still drawing its fields is not a page without a form.
       await waitForFields(page);
       fields = await workdayFields(page);
     }
+    if (!fields.length && !step.index && !step.name) break;
+    ctx.onEvent("workday_step", `Workday step ${step.index || pageNo}${step.total ? ` of ${step.total}` : ""}${step.name ? `: ${step.name}` : ""}`, { step, sections });
     if (!fields.length) break;
     ctx.onEvent("discovered", `Found ${fields.length} fields on ${step.name || `step ${pageNo}`}`, {
       fields: fields.map((f) => ({ label: f.label, kind: f.kind, required: f.required, widget: f.widget, key: f.key })),

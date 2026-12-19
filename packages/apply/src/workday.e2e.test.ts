@@ -186,6 +186,18 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
     expect(run.value.needsUser?.kind).toBe("blocked");
   });
 
+  it("does not count an empty application shell as a wizard step", async () => {
+    const applyUrl = "https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1";
+    const events: string[] = [];
+    await pool.run("wd-empty", async (page) => {
+      await page.route("**/*", (route) => route.fulfill({
+        contentType: "text/html", body: '<div data-automation-id="applyFlowPage"><input hidden></div>',
+      }));
+      return workdayDriver.fill(page, { ...ctx, applyUrl, onEvent: (step) => { events.push(step); } });
+    });
+    expect(events).not.toContain("workday_step");
+  });
+
   afterEach(() => { vi.restoreAllMocks(); });
 
   it.each(["link", "code", "existing", "declined", "stale", "rejected", "foreign", "shared", "shared-foreign", "expired", "expired-rejected"])("respects consent in the %s flow without exposing credentials", async (mode) => {
