@@ -65,7 +65,7 @@ async function resetExpired(page: Page, account: TenantAccount, allowed: () => b
   const current = page.locator('input[type=password][autocomplete="current-password"]:visible');
   const next = page.locator('input[type=password][autocomplete="new-password"]:visible');
   if (await current.count() !== 1 || await next.count() !== 2) return false;
-  const confirmation = page.getByText(/^(?:your )?password (?:has been (?:successfully )?|successfully )(?:changed|reset)[.!]?$/i).first();
+  const confirmation = page.getByText(/^(?:your )?password (?:changed|(?:has been (?:successfully )?|successfully )(?:changed|reset))[.!]?$/i).first();
   if (await confirmation.isVisible()) return false;
   const replacement = generatePortalPassword();
   if (!allowed()) return false;

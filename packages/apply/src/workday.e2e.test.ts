@@ -200,7 +200,7 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
 
   afterEach(() => { vi.restoreAllMocks(); });
 
-  it.each(["link", "code", "existing", "declined", "stale", "rejected", "foreign", "shared", "shared-foreign", "expired", "expired-rejected"])("respects consent in the %s flow without exposing credentials", async (mode) => {
+  it.each(["link", "code", "existing", "declined", "stale", "rejected", "foreign", "shared", "shared-foreign", "expired", "expired-short", "expired-rejected"])("respects consent in the %s flow without exposing credentials", async (mode) => {
     vi.spyOn(flow, "submitAllowed").mockImplementation(({ dryRun }) => !dryRun);
     const expired = mode.startsWith("expired");
     const create = mode !== "existing" && !expired;
@@ -230,9 +230,11 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
         const prompt = `<p>Verify your email</p><input name="verificationCode">
           <button onclick="location.href='/review'">Verify</button>`;
         const wizard = myInformationPage(true).replace("Save and Continue", "Submit");
+        const notice = mode === "expired-rejected" ? "<h1>Password Reset</h1>Password rejected"
+          : mode === "expired-short" ? "Password changed." : "Password successfully changed";
         const expire = `<h1>Password Reset</h1><p>Your password has expired</p><input type=password autocomplete=current-password>
           <input type=password autocomplete=new-password><input type=password autocomplete=new-password>
-          <button onclick="document.body.innerHTML='${mode === "expired" ? "Password successfully changed" : "<h1>Password Reset</h1>Password rejected"}'">Reset Password</button>`;
+          <button onclick="document.body.innerHTML='${notice}'">Reset Password</button>`;
         const body = (verified && mode !== "stale") || path === "/review" ? wizard : path === prefix + "/confirm" ? prompt : path === "/expire" ? expire : form;
         return route.fulfill({ contentType: "text/html", body });
       });
