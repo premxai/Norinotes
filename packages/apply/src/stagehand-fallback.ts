@@ -185,7 +185,7 @@ export function stagehandFallback(db: Db, company: string, ats = "unknown", opts
         result.files.push(...more.files);
       }
       if (!pending.length) {
-        const required = (await discoverFields(page, undefined, { comboOptions: false })).filter(f => f.required);
+        const required = (await discoverFields(page, undefined, { comboOptions: false })).filter(f => f.required && f.kind !== "file");
         const invalid = await runScript<string[]>(page, `function (selectors) {
           return selectors.filter(selector => {
             const el = document.querySelector(selector);

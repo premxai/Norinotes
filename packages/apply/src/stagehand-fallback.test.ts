@@ -134,6 +134,13 @@ describe.skipIf(!chromiumInstalled())("Stagehand fallback on isolated applicatio
     });
   });
 
+  it("accepts an upload verified by a filename chip after the input resets", async () => {
+    html = form.replace('type="file"', 'type="file" onchange="this.after(this.files[0].name);this.value=String()"');
+    const handler = stagehandFallback(t.db, "chip", "unknown", { connect, allow, settleMs: 0 });
+    expect(await handler.handle(page, ctx)).toMatchObject({ status: "filled" });
+    expect(await page.locator("input").last().inputValue()).toBe("");
+  });
+
   it.each(["password", "code"] as const)("substitutes %s only on a bound origin, without observation or error disclosure", async key => {
     html = form + (key === "password" ? "<input type=password>" : "<input autocomplete=one-time-code>");
     const secrets = { origin, [key]: "private details" };
