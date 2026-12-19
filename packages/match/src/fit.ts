@@ -615,6 +615,11 @@ function combineFit(args: ScoreFitArgs, scores: { req: Requirement; s: Requireme
   const rows = scores.map(({ req, s }) => {
     let cov = coverageOf(s.score);
     let note = noteFor(req, s);
+    // A matching role proves the activity, not the stated minimum duration.
+    if (s.best?.via === "behaviour" && req.years && /\d+\+?\s*years?\b/i.test(req.text) && s.yearsOfEvidence < req.years) {
+      cov = 0;
+      note = `${note} Short of the ${req.years}-year minimum.`;
+    }
     // The softener: a must-have that states its own minimum tenure stops capping the score when the person's dated roles
     // in this function reach within the grace of that bar and the requirement already earned trace evidence. The
     // coverage lifts to an honest partial (0.5), never higher, so a pair that shows nothing still shows nothing.
