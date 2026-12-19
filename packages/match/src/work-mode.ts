@@ -48,6 +48,8 @@ function requiredAttendance(clause: string): boolean {
   if (assignment(clause) === "office") return true;
   // Bind obligation and frequency to the attendance action, not to the entire sentence.
   const action = clause
+    .replace(/\b(?:not|never|no longer|\w+n['’]t) (?:\w+ly )?(?:require|expect)\b/gi, "optional")
+    .replace(/\b(?:on[- ]?site|in[- ]person|in (?:the |our )?office) (?:for|during|to attend) (?:[\w'-]+ ){0,4}(?:interviews?|interviewing|hiring process|selection process)\b/gi, "interview")
     .replace(/\b(?:requires?|expects?) (?:all |its |our |the )?(?:you|employees?|candidates?|applicants?|hires?|staff|team members?|incumbent|individual|person) to\b/gi, "you must")
     .replace(/\b(?:you|employees?|candidates?|applicants?|hires?|staff|team members?|incumbent|individual|person) (?:(?:are|is|will be) (?:expected|required) to|must|will|shall|need to) be\b/gi, "you must be")
     .replace(/\b(?:not|never) (?:be |have to |going to be )?(?:required to|expected to|need to|have to)\b/gi, "optional")
