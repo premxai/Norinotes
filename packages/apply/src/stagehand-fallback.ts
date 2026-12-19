@@ -7,7 +7,7 @@ import { managedEndpoint } from "./browser-router.js";
 import { followToForm, robotsAllowsUrl } from "./careers.js";
 import { EMAIL_CODE_SCRIPT, runScript } from "./dom.js";
 import { fillFields } from "./fill.js";
-import { classifyField, detectCaptcha, discoverFields, type DiscoveredField } from "./form.js";
+import { classifyField, detectCaptcha, discoverFields, pendingFromField, type DiscoveredField } from "./form.js";
 import { labelKey, loadRecipe, safeInputPath, saveRecipe, touchRecipe, type RecipeField } from "./recipes.js";
 import { formFingerprint, schemaFieldsFromDom } from "./schema.js";
 import type { FillResult, NeedsUserKind, UnknownFormHandler } from "./types.js";
@@ -169,6 +169,21 @@ export function stagehandFallback(db: Db, company: string, ats = "unknown", opts
       } else if (hit && verified.length) await touchRecipe(db, fingerprint);
       ctx.onEvent("stagehand", hit ? "Replayed contact selectors" : "Discovered contact selectors", { count: verified.length });
       const pending = result.pending;
+      // A newly required question must have an answer before the dry run can be called ready.
+      const seen = new Set(fields.filter(f => f.required).map(f => f.selector));
+      for (let round = 0; round <= 3 && !pending.length; round++) {
+        const revealed = (await discoverFields(page)).filter(f => f.required && !seen.has(f.selector));
+        if (!revealed.length) break;
+        if (round === 3) {
+          pending.push(...revealed.map(pendingFromField));
+          break;
+        }
+        for (const field of revealed) seen.add(field.selector);
+        const more = await fillFields(page, ctx, revealed);
+        pending.push(...more.pending);
+        result.filled.push(...more.filled);
+        result.files.push(...more.files);
+      }
       const ready = verified.length > 0 && ctx.dryRun && !pending.length && result.files.length > 0 && result.filled.length >= 3;
       return {
         ...park(pending.length ? "questions" : "other"), pending, fields: result.filled, files: result.files,
