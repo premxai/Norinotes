@@ -174,7 +174,7 @@ export function stagehandFallback(db: Db, company: string, ats = "unknown", opts
       for (let round = 0; round <= 3 && !pending.length; round++) {
         const revealed = (await discoverFields(page)).filter(f => f.required && !seen.has(f.selector));
         if (!revealed.length) break;
-        if (round === 3) {
+        if (round === 3 || revealed.some(f => f.kind === "file")) {
           pending.push(...revealed.map(pendingFromField));
           break;
         }

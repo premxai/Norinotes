@@ -114,6 +114,16 @@ describe.skipIf(!chromiumInstalled())("Stagehand fallback on isolated applicatio
     });
   });
 
+  it("does not reuse the resume for a newly required transcript", async () => {
+    html = form.replace("</form>", '<label hidden>Transcript<input type="file" required disabled></label></form>')
+      .replace('type="email"', 'type="email" oninput="this.form.lastElementChild.hidden=false;this.form.lastElementChild.firstElementChild.disabled=false"');
+    const handler = stagehandFallback(t.db, "transcript", "unknown", { connect, allow, settleMs: 0 });
+    expect(await handler.handle(page, ctx)).toMatchObject({
+      status: "needs_user", pending: [{ text: "Transcript" }],
+    });
+    expect(await page.locator("input").last().inputValue()).toBe("");
+  });
+
   it.each(["password", "code"] as const)("substitutes %s only on a bound origin, without observation or error disclosure", async key => {
     html = form + (key === "password" ? "<input type=password>" : "<input autocomplete=one-time-code>");
     const secrets = { origin, [key]: "private details" };
