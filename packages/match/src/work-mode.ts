@@ -1,0 +1,73 @@
+import type { JobSpec } from "@norinote/shared";
+import { locationFits, type JobLike } from "./lanes.js";
+import type { MatchProfile } from "./profile.js";
+
+const SENSING = /\bremote[- ]sensing\b/i;
+// A qualified restriction ("not permitted outside the US") is not a blanket denial.
+const REMOTE_DENIAL = /\b(?:(?:no|not|never) (?:an? )?(?:fully |100% )?(?:remote(?: (?:role|position|job|work|option))?|work from home)|remote (?:work )?(?:is )?(?:not (?:allowed|available|offered|permitted|possible)|unavailable))(?: (?:for|in|on) (?:this|the) (?:role|job|position|opening|team))?\s*(?=$|[.!?;,\n])/i;
+const OFFICE_MODE = /\b(?:hybrid|on[- ]?site|in[- ]office)\b/i;
+
+// These feeds set the flag from a structured field or location, never the job title.
+const TITLE_INDEPENDENT_FEEDS = new Set(["ashby", "lever", "smartrecruiters", "bamboohr", "icims", "careers-site"]);
+
+type Preference = MatchProfile["remotePreference"];
+
+export function needsWorkplaceText(preference: Preference, job: JobLike): boolean {
+  if (preference === "only") return job.remote;
+  return preference === "no" && (!job.remote || SENSING.test(job.title));
+}
+
+// Require an assignment, not a mention of a workplace, equipment, interview or skill.
+function assignment(clause: string) {
+  const label = clause.match(/^(?:workplace|work (?:mode|arrangement|location)|location|schedule) (.+)$/i);
+  const statement = clause.match(/\b(?:this|(?:the |this )?(?:position|role|job)) (?:is|will be) (?:an? )?(.+)$/i);
+  const value = label?.[1] ?? statement?.[1];
+  if (!value) return;
+  const mode = value.match(/^(?:based |fully |100% )?(remote|hybrid|on[- ]?site|in[- ]office)(?=$| (?:in|at|from|within|role|position|job|work|schedule|model|arrangement)\b)/i)?.[1];
+  if (mode) return mode.toLowerCase() === "remote" ? "remote" : "office";
+}
+
+function requiredAttendance(clause: string): boolean {
+  if (!/\b(?:office|hybrid|on[- ]?site|in[- ]person)\b/i.test(clause)) return false;
+  if (assignment(clause) === "office") return true;
+  // Bind obligation and frequency to the attendance action, not to the entire sentence.
+  const action = clause
+    .replace(/\b(?:in|at|to|from|attend)[- ](?:(?:the|our|an?|your|their) (?:[\w’'-]+ ){0,5})?office\b(?! (?:equipment|supplies|software|suite|365|tools))/gi, (place) => /^attend/i.test(place) ? "attend onsite" : "onsite")
+    .replace(/\b(?:on[- ]?site|in[- ]person|office) (?:attendance|presence|visits?|days?)\b/gi, "attendance");
+  if (/\b(?:no|not|optional|voluntary) (?:onsite |office )?attendance\b|\b(?:not required|not mandatory|is optional|are optional)\b/i.test(action)) return false;
+  return /\b(?:must|shall|will|need to|expected to|required to) (?:be |work |report |come |go |attend |be based )(?:on[- ]?site|in[- ]person|hybrid)\b(?! (?:support|users|customers|interviews?|training|events?|software|equipment))/i.test(action)
+    || /\b(?:mandatory|required) attendance\b|\b(?:attendance|on[- ]?site work|working on[- ]?site) (?:is |are |will be )?(?:mandatory|required|expected)\b/i.test(action)
+    || /\b(?:attendance|on[- ]?site|in[- ]person) (?:at least |for )?(?:(?:\d+|one|two|three|four|five) days?|weekly|twice a week)\b/i.test(action)
+    || /\b(?:\d+|one|two|three|four|five) days? (?:(?:a|per|each) week )?(?:on[- ]?site|in[- ]person)\b/i.test(action);
+}
+
+function clauses(text: string): string[] {
+  return text.replace(/\b(?:[A-Z]\.){2,}(?= office\b)/g, (place) => place.replaceAll(".", ""))
+    .replace(/\b(?:(?:Microsoft|MS|Libre|Open) ?Office|Office (?:365|suite|software))\b/gi, "software")
+    .split(/[.!?;\n]|\b(?:but|however)\b/i).map((part) => part.replace(/[:,\s]+/g, " ").trim());
+}
+
+/** A veto for saves only. An explicit contradiction disqualifies; silence doesn't override a feed flag. */
+export function workModeExclusion(
+  profile: Pick<MatchProfile, "lanes" | "remotePreference">, job: JobLike,
+  mode: JobSpec["location"]["remote"] | undefined, evidence?: { ats: string; text: string },
+): string | undefined {
+  if (!profile.remotePreference) return;
+  const text = evidence?.text ?? "";
+  const statements = clauses(text);
+  // Some feeds and the heuristic spec both derive remote from the same title.
+  const sensing = SENSING.test(job.title);
+  const titleOnly = sensing && !TITLE_INDEPENDENT_FEEDS.has(evidence?.ats ?? "");
+  const assignedRemote = statements.some((part) => assignment(part) === "remote" || /^you (?:will|can|may) work (?:remotely|from home)\b/i.test(part));
+  const remoteLabel = /\b(?:remote|work from home|wfh|anywhere)\b/i.test(job.location ?? "")
+    || /(?:^|[-–(|,] *)(?:fully |100% )?(?:remote|work from home|wfh)\s*(?:$|[)|,])/i.test(job.title);
+  const remote = (job.remote && !titleOnly) || remoteLabel || assignedRemote;
+  if (profile.remotePreference === "only") {
+    if (!job.remote || !remote || mode === "hybrid" || mode === "onsite" || OFFICE_MODE.test(job.location ?? "")
+      || /(?:^|[-–(|,] *)(?:hybrid|on[- ]?site|in[- ]office)\s*(?:$|[)|,])/i.test(job.title)
+      || REMOTE_DENIAL.test(text) || statements.some(requiredAttendance)) return "You only want remote roles.";
+  } else {
+    if (remote || (!sensing && mode === "remote")) return "You excluded remote roles.";
+    if (sensing && !profile.lanes.some((lane) => locationFits(lane, { location: job.location, remote: false }))) return "This workplace is outside your search.";
+  }
+}
