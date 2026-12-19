@@ -48,6 +48,13 @@ const YES_NO = [
   { value: "yes" as const, label: "Yes" },
   { value: "no" as const, label: "No" },
 ];
+const DECLINE = "I don't wish to answer";
+const EEO = {
+  gender: [DECLINE, "Female", "Male", "Non-binary"],
+  race: [DECLINE, "Hispanic or Latino", "White", "Black or African American", "Asian", "Native Hawaiian or Other Pacific Islander", "American Indian or Alaska Native", "Two or more races"],
+  veteran: [DECLINE, "I am a protected veteran", "I am not a protected veteran"],
+  disability: [DECLINE, "Yes, I have a disability (or had one in the past)", "No, I don't have a disability"],
+} as const;
 
 /** One disclosure with its own Save (4c spec section 5.2). */
 function Group({ title, summary, open, onToggle, onSave, busy, said, children }: {
@@ -106,6 +113,8 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
   });
   const yearsError = s.years.trim() && (!/^\d+$/.test(s.years.trim()) || Number(s.years) > 60)
     ? "Enter a whole number from 0 to 60." : null;
+  const [consent, setConsent] = useState(profile.eeoConsent === true);
+  const [answers, setAnswers] = useState(profile.eeoConsent ? profile.eeo : {});
 
   const [a, setA] = useState(() => attestationAnswers(profile.attestations));
   const answered = Object.values(a).filter(Boolean).length;
@@ -117,6 +126,7 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
     const r = await api.saveProfile(patch);
     setBusy(null);
     if (!r.ok) return setSaid((x) => ({ ...x, [group]: { text: r.error, tone: "error" } }));
+    if (group === "eeo") setAnswers(r.data.eeo);
     onSaved(r.data);
     setSaid((x) => ({ ...x, [group]: { text: "Saved.", tone: "ok" } }));
   }
@@ -259,6 +269,43 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
         </div>
         <ChoiceGroup legend="Are you 18 or older?" name="form-18" options={YES_NO} value={s.over18} onChange={(over18) => (setS((x) => ({ ...x, over18 })), edited("std"))} />
       </Group>
+
+      {profile.eeoConsent !== undefined && <Group
+        title="Voluntary self-identification"
+        summary={profile.eeoConsent ? "Enabled" : "Optional"}
+        open={!!open.eeo}
+        onToggle={toggle("eeo")}
+        busy={busy === "eeo"}
+        said={said.eeo ?? null}
+        onSave={() => void save("eeo", consent ? { eeoConsent: true, eeo: answers } : { eeoConsent: false })}
+      >
+        <label className="flex items-start gap-2 text-small text-ink">
+          <input type="checkbox" className="mt-1 accent-accent" checked={consent} disabled={busy === "eeo"}
+            onChange={(e) => { setConsent(e.target.checked); edited("eeo"); }} />
+          I agree that Nori may store my optional demographic answers and use them on job applications that ask for them.
+        </label>
+        <p className={HINT}>Leave any question blank. To withdraw consent and clear these profile answers, uncheck the box and save.</p>
+        {consent && (
+          <div className="grid grid-cols-1 gap-3.5 tablet:grid-cols-2 tablet:gap-4">
+            {(Object.keys(EEO) as (keyof typeof EEO)[]).map((k) => (
+              <SelectField
+                key={k}
+                id={`form-${k}`}
+                label={{ gender: "Gender", race: "Race or ethnicity", veteran: "Veteran status", disability: "Disability" }[k]}
+                value={answers[k] ?? ""}
+                onChange={(v) => {
+                  const next = { ...answers };
+                  if (v) next[k] = v;
+                  else delete next[k];
+                  setAnswers(next);
+                  edited("eeo");
+                }}
+                options={[{ value: "", label: "Leave blank" }, ...EEO[k].map((o) => ({ value: o, label: o }))]}
+              />
+            ))}
+          </div>
+        )}
+      </Group>}
 
       <Group
         title="What you agree to"

@@ -107,6 +107,13 @@ export function ResumeStep() {
           <ResumeGraph contact={{ ...s.profile, ...s.ingest?.profilePatch }} reduced={reduced}
             busy={busy} onContinue={next} onReplace={replaceResume} />
         </>
+      ) : process.env.NEXT_PUBLIC_SYNTHETIC_PREVIEW === "1" ? (
+        <div className="flex flex-col gap-4 rounded-card border border-line bg-surface p-5">
+          <p>Private demo session · Synthetic data only. No real applications, imports or messages.</p>
+          <button type="button" className={buttonClass("primary", "min-h-12")} onClick={() => void read({ text: "demo" })}>
+            Load Alex Rivera’s sample resume
+          </button>
+        </div>
       ) : paste ? (
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-2">

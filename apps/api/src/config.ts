@@ -3,6 +3,7 @@ import { DEV_SESSION_SECRET } from "@norinote/telegram";
 
 /** API settings read from the environment. Everything has a default so `npm run dev:api` works with no setup. */
 export type ApiConfig = {
+  syntheticConsentPreview?: boolean;
   port: number;
   production: boolean;
   /** The only browser origin allowed to call the API with credentials. */

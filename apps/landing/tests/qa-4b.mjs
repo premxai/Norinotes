@@ -20,10 +20,11 @@ const arg = (name, fallback) => {
 };
 const BASE = arg("base", "http://localhost:3401");
 const API = arg("api", "http://localhost:4101");
+const cors = { "access-control-allow-origin": BASE, "access-control-allow-credentials": "true", "access-control-allow-headers": "Content-Type", "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS" };
 const E2E = arg("e2e", null);
 const ENGINES = { chromium, firefox, webkit };
 const BROWSERS = arg("browsers", "chromium,firefox,webkit").split(",");
-const ONLY = arg("only", "matrix,flows,axe,keyboard,performance,e2e").split(",");
+const ONLY = arg("only", "matrix,flows,resume,axe,keyboard,performance,e2e").split(",");
 const AXE = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 // Wednesday 4 November, 9:00: the week strip runs 2 to 8 November.
 const MORNING = new Date("2026-11-04T09:00:00");
@@ -192,7 +193,6 @@ function summaryOf(rows, now, small) {
  * `o.skipReason` (why the last picked job is skipped; same_company).
  */
 async function mockApi(context, o = {}) {
-  const cors = { "access-control-allow-origin": BASE, "access-control-allow-credentials": "true", "access-control-allow-headers": "Content-Type", "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS" };
   const calls = [];
   const rows = o.apps ?? APPS();
   const messages = o.messages ?? MESSAGES();
@@ -500,12 +500,59 @@ async function matrix(name, browser) {
 
 // ---- flows ------------------------------------------------------------------------------------------------------------
 
+async function resumePreview(browser) {
+  const sheet = await browser.newPage();
+  await sheet.setContent(`<style>body{font:16px sans-serif;color:#20314b}h1{color:#176453;border-bottom:2px solid}h2{margin-top:36px}</style>
+    <h1>Alex Rivera</h1><p>Product Designer · Brooklyn, NY · alex@example.test</p>
+    <h2>Experience</h2><strong>Fernway · 2022 – Present</strong>
+    <ul><li>Led research and design for the checkout redesign</li><li>Built the design system in Figma</li></ul>
+    <h2>Tools</h2><p>Figma · Prototyping</p>`);
+  const pdf = await sheet.pdf({ format: "Letter", margin: { top: "1in", left: "1in", right: "1in" } });
+  await sheet.close();
+
+  const { context, page, errors } = await open(browser, "/applications/a3");
+  const panel = page.locator("#dtab-panel");
+  await page.evaluate(() => {
+    const create = URL.createObjectURL;
+    window.previewFiles = new Map();
+    URL.createObjectURL = (file) => {
+      const url = create(file);
+      window.previewFiles.set(url, file);
+      return url;
+    };
+  });
+  const url = `${API}/api/resumes/r-a3.pdf`;
+  await page.route(url, (route) => route.fulfill({ headers: cors, contentType: "application/pdf", body: pdf }));
+  await panel.getByRole("button", { name: /The resume that was sent/ }).click();
+  const frame = panel.getByTitle("Tailored resume PDF for Fernway");
+  const bytes = await frame.evaluate(async (el) => Array.from(new Uint8Array(await window.previewFiles.get(el.src.split("#")[0]).arrayBuffer())));
+  check("resume", "preview uses the submitted PDF bytes, not a transcript", pdf.equals(Buffer.from(bytes)) && !(await panel.innerText()).includes("Alex Rivera"), errors);
+  check("resume", "download uses the same PDF", (await panel.getByRole("link", { name: /Download PDF/ }).getAttribute("href")) === url, null);
+  await panel.getByText("What changed", { exact: true }).click();
+  check("resume", "tailoring notes are available separately", await panel.locator("mark").isVisible(), null);
+
+  await page.locator("#dtab-app").click();
+  await page.evaluate(() => Object.defineProperty(navigator, "pdfViewerEnabled", { value: false, configurable: true }));
+  await page.locator("#dtab-resume").click();
+  await panel.getByText(/browser can’t preview PDFs/).waitFor();
+  check("resume", "unsupported browsers can download instead of loading a blank frame", !(await frame.count()) && await panel.getByRole("link", { name: /Download PDF/ }).isVisible(), null);
+
+  await page.locator("#dtab-app").click();
+  await page.evaluate(() => delete navigator.pdfViewerEnabled);
+  await page.route(url, (route) => route.fulfill({ status: 404, headers: cors }));
+  await page.locator("#dtab-resume").click();
+  await panel.getByText(/PDF preview couldn’t load/).waitFor();
+  check("resume", "missing PDF clears the preview and keeps the link", !(await frame.count()) && await panel.getByRole("link", { name: /Download PDF/ }).isVisible(), null);
+  await context.close();
+}
+
 async function flows(browser) {
   const W = "chromium flows";
   // Applications v2: the list beside the open application; a chip per row; tabs All, In progress, Applied, Closed.
   {
     const { context, page } = await open(browser, "/applications");
     await page.locator("main ul[aria-label='Applications'] li").first().waitFor({ timeout: 8000 }).catch(() => {});
+    check(W, "apps: the request count links to Needs you", await page.locator('a[href="/applications?show=needs-you"][aria-label*="awaiting your input"]').count() > 0, null);
     const expected = [["Lumen", "Applying"], ["Pallet", "Needs help"], ["Fernway", "Applied"], ["Halden Labs", "Applied"], ["Mirro", "Applied"], ["Orchard", "Applied"], ["Kestrel", "Applied"], ["Tern", "Didn't go through"], ["Wren", "Applied"]];
     for (const [company, chip] of expected) {
       const t = await rowText(page, company);
@@ -569,7 +616,7 @@ async function flows(browser) {
     check(W, "applied: sent, how fast, the confirmation and a practice run", text.includes("Sent 4 Nov in 18 seconds") && text.includes("Confirmation FW-20931") && text.includes("A practice run: nothing reached the employer."), text.slice(0, 400));
     await panel.getByRole("button", { name: /The resume that was sent/ }).click();
     const resume = await panel.innerText();
-    check(W, "applied: the resume that was sent opens the Resume tab, its changed line highlighted", (await page.locator("#dtab-resume").getAttribute("aria-selected")) === "true" && resume.includes("Tailored for Fernway · 1 line changed (highlighted)") && (await panel.locator("mark").first().innerText()) === "Led research and design for the checkout redesign" && resume.includes("Alex Rivera"), resume.slice(0, 400));
+    check(W, "applied: the resume that was sent opens the Resume tab", (await page.locator("#dtab-resume").getAttribute("aria-selected")) === "true" && resume.includes("Tailored for Fernway · 1 line changed"), resume.slice(0, 400));
     check(W, "applied: Download PDF is the resume's PDF", (await panel.getByRole("link", { name: /Download PDF/ }).getAttribute("href")) === `${API}/api/resumes/r-a3.pdf`, null);
     await page.locator("#dtab-app").click();
     await panel.getByRole("button", { name: /The application screenshot/ }).click();
@@ -601,7 +648,7 @@ async function flows(browser) {
     const panel = page.locator("#dtab-panel");
     const opt = await panel.innerText().catch(() => "");
     check(W, "optimizing: Optimizing your resume, and what comes next", opt.includes("Optimizing your resume for Quill") && opt.includes("kept in the Resume tab, and Nori starts the application"), opt.slice(0, 300));
-    check(W, "optimizing: the chip, and no resume yet", (await rowText(page, "Quill")).includes("Optimizing resume") && (await panel.locator("article").count()) === 0, null);
+    check(W, "optimizing: the chip, and no resume yet", (await rowText(page, "Quill")).includes("Optimizing resume") && (await panel.locator("iframe").count()) === 0, null);
     await page.locator("#dtab-resume").click();
     check(W, "optimizing: the Resume tab says Nori is making it, with nothing to ask for", (await page.locator("#dtab-resume").getAttribute("aria-selected")) === "true" && (await panel.innerText()).includes("Nori is making it now") && (await panel.getByRole("button", { name: /Make my resume/ }).count()) === 0, (await panel.innerText()).slice(0, 300));
     await page.locator("#dtab-app").click();
@@ -609,7 +656,7 @@ async function flows(browser) {
     const live = await panel.locator("figcaption", { hasText: "Watch Nori apply" }).waitFor({ timeout: 12000 }).then(() => true, () => false);
     check(W, "optimizing: then live, without a reload", live, (await panel.innerText()).slice(0, 300));
     await page.locator("#dtab-resume").click();
-    check(W, "optimizing: and the Resume tab shows the resume once it exists", (await panel.locator("article").count()) === 1 && (await page.locator("#dtab-resume").getAttribute("aria-selected")) === "true", null);
+    check(W, "optimizing: and the Resume tab shows the resume once it exists", (await panel.locator('a[href$="/resumes/r-a13.pdf"]').count()) === 1 && (await page.locator("#dtab-resume").getAttribute("aria-selected")) === "true", null);
     check(W, "optimizing: no errors", errors.length === 0, errors);
     await context.close();
   }
@@ -1347,6 +1394,7 @@ for (const name of BROWSERS) {
   }
   if (ONLY.includes("matrix")) await matrix(name, browser);
   if (name === "chromium") {
+    if (ONLY.includes("resume")) await resumePreview(browser);
     if (ONLY.includes("flows")) await flows(browser);
     if (ONLY.includes("axe")) await axe(browser);
     if (ONLY.includes("keyboard")) await keyboard(browser);

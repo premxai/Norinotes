@@ -133,6 +133,22 @@ describe("onboarding steps", () => {
     expect(await api.db.select().from(lanes).where(eq(lanes.userId, user.id))).toHaveLength(1);
   });
 
+  it("allows opt-in and withdrawal only in the synthetic consent preview", async () => {
+    const sandbox = await makeApi({ config: { syntheticConsentPreview: true } });
+    try {
+      const { cookie } = await sandbox.signup("preview@example.test");
+      const eeo = { gender: "I don't wish to answer" };
+      const save = (body: Record<string, unknown>) => sandbox.call("PUT", "/api/profile", { cookie, body });
+      expect((await save({ eeo })).status).toBe(400);
+      expect((await save({ eeoConsent: true, eeo })).json).toMatchObject({ eeoConsent: true, eeo });
+      expect((await save({ phone: "555" })).json.eeo).toEqual(eeo);
+      expect((await save({ eeoConsent: false })).json).toMatchObject({ eeoConsent: false, eeo: {} });
+      expect((await save({ eeoConsent: true })).json.eeo).toEqual({});
+    } finally {
+      await sandbox.close();
+    }
+  });
+
   it("rejects demographic collection even with a consent flag", async () => {
     const { cookie } = await api.signup("consent@example.test");
     const eeo = { gender: "Female" };
