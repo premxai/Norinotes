@@ -321,7 +321,8 @@ async function enterAccount(page: Page, ctx: DriverContext): Promise<boolean> {
   if (shared ? !/^wd\d+\.myworkdaysite\.com$/.test(site.host) : !/^[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com$/.test(site.host)) return false;
   return accountWall(page, ctx, {
     host: shared ? site.tenant + "." + site.host : site.host,
-    matches: (url) => !shared || /^\/(?:[a-z]{2}-[a-z]{2}\/)?recruiting\/([^/]+)\//i.exec(url.pathname)?.[1] === site.tenant,
+    matches: (url, activation) => !shared || /^\/(?:[a-z]{2}-[a-z]{2}\/)?recruiting\/([^/]+)\//i.exec(url.pathname)?.[1] === site.tenant ||
+      (activation && /^\/(?:[a-z]{2}-[a-z]{2}\/)?([^/]+)\/verify\/?$/i.exec(url.pathname)?.[1] === site.tenant),
     wizard: '[data-automation-id="pageFooterNextButton"], [data-automation-id^="formField-"]',
     create: '[data-automation-id="createAccountLink"]',
     signIn: '[data-automation-id="SignInWithEmailButton"]',

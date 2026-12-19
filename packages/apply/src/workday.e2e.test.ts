@@ -177,7 +177,7 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
 
   afterEach(() => { vi.restoreAllMocks(); });
 
-  it.each(["link", "code", "existing", "declined", "stale", "rejected", "foreign", "expired", "expired-rejected"])("respects consent in the %s flow without exposing credentials", async (mode) => {
+  it.each(["link", "code", "existing", "declined", "stale", "rejected", "foreign", "shared", "shared-foreign", "expired", "expired-rejected"])("respects consent in the %s flow without exposing credentials", async (mode) => {
     vi.spyOn(flow, "submitAllowed").mockImplementation(({ dryRun }) => !dryRun);
     const expired = mode.startsWith("expired");
     const create = mode !== "existing" && !expired;
@@ -185,7 +185,12 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
     let reserved = false;
     let rejected = false;
     const events: string[] = [];
-    const applyUrl = "https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1";
+    const shared = mode.startsWith("shared");
+    const prefix = shared ? "/recruiting/acme" : "";
+    const applyUrl = shared ? "https://wd1.myworkdaysite.com/recruiting/acme/External/job/NYC/Engineer_R1"
+      : "https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1";
+    const link = shared ? new URL(`/en-US/${mode === "shared" ? "acme" : "other"}/verify?token=fixture`, applyUrl).href
+      : mode === "foreign" ? "https://other.wd1.myworkdayjobs.com/verify" : new URL("/verify", applyUrl).href;
     const password = "test-credential";
     const fill = await pool.run("wd-vault", async (page) => {
       const request = page.context().request;
@@ -198,14 +203,14 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
           ${signup ? '<input type="password"><label><input type="checkbox">Accept terms</label>' : ""}
           <p>Password must contain a digit</p>
           <p hidden>Account could not be created</p>
-          <button onclick="${mode === "rejected" ? "this.after('Account could not be created')" : `setTimeout(() => location.href='/${signup ? "confirm" : expired ? "expire" : "review"}', 150)`}">${signup ? "Create Account" : "Sign In"}</button>`;
+          <button onclick="${mode === "rejected" ? "this.after('Account could not be created')" : `setTimeout(() => location.href='${prefix}/${signup ? "confirm" : expired ? "expire" : "review"}', 150)`}">${signup ? "Create Account" : "Sign In"}</button>`;
         const prompt = `<p>Verify your email</p><input name="verificationCode">
           <button onclick="location.href='/review'">Verify</button>`;
         const wizard = myInformationPage(true).replace("Save and Continue", "Submit");
         const expire = `<h1>Password Reset</h1><p>Your password has expired</p><input type=password autocomplete=current-password>
           <input type=password autocomplete=new-password><input type=password autocomplete=new-password>
           <button onclick="document.body.innerHTML='${mode === "expired" ? "Password successfully changed" : "<h1>Password Reset</h1>Password rejected"}'">Reset Password</button>`;
-        const body = (verified && mode !== "stale") || path === "/review" ? wizard : path === "/confirm" ? prompt : path === "/expire" ? expire : form;
+        const body = (verified && mode !== "stale") || path === "/review" ? wizard : path === prefix + "/confirm" ? prompt : path === "/expire" ? expire : form;
         return route.fulfill({ contentType: "text/html", body });
       });
       const result = await workdayDriver.fill(page, {
@@ -221,15 +226,15 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
           rejected: async () => { rejected = true; },
           verified: async () => { verified = true; },
         }),
-        waitForVerification: async () => mode === "code" ? { type: "code", code: "123456" } : { type: "link", link: mode === "foreign" ? "https://other.wd1.myworkdayjobs.com/verify" : new URL("/verify", applyUrl).href },
+        waitForVerification: async () => mode === "code" ? { type: "code", code: "123456" } : { type: "link", link },
         onEvent: (...args) => { events.push(JSON.stringify(args)); },
       });
-      expect(activation).toHaveBeenCalledTimes(mode === "link" || mode === "stale" ? 1 : 0);
+      expect(activation).toHaveBeenCalledTimes(mode === "link" || mode === "stale" || mode === "shared" ? 1 : 0);
       expect(page.context().pages()).toHaveLength(1);
       return result;
     }, { personal: true });
     expect(rejected).toBe(mode === "rejected");
-    if (mode === "foreign" || mode === "expired-rejected") {
+    if (mode.endsWith("foreign") || mode === "expired-rejected") {
       expect(verified).toBe(false);
       expect(fill.value.needsUser?.kind).toBe("account");
       return;

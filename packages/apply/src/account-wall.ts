@@ -8,7 +8,7 @@ import { generatePortalPassword, type TenantAccount } from "./vault.js";
 type Portal = {
   /** Vault key; for a shared origin, include the tenant and check its path in matches. */
   host: string;
-  matches: (url: URL) => boolean;
+  matches: (url: URL, activation: boolean) => boolean;
   wizard: string;
   create: string;
   signIn: string;
@@ -18,10 +18,10 @@ type Portal = {
   resume: () => Promise<"wall" | "wizard" | "missing">;
 };
 
-export function matchesTenant(raw: string, posting: URL, portal: Pick<Portal, "matches">) {
+export function matchesTenant(raw: string, posting: URL, portal: Pick<Portal, "matches">, activation = false) {
   const url = URL.parse(raw);
   return !!url && url.protocol === "https:" && !url.port && !url.username && !url.password &&
-    url.origin === posting.origin && portal.matches(url);
+    url.origin === posting.origin && portal.matches(url, activation);
 }
 
 const verificationPrompt = /verify your (?:email|account)|check your (?:email|inbox)|verification code|activation link/i;
@@ -41,7 +41,7 @@ async function verifyAccount(page: Page, ctx: DriverContext, since: Date, portal
   }
 
   // Only the inbox waiter supplies links. Don't follow a trusted site's redirects to another destination.
-  if (!trusted(result.link)) return false;
+  if (!matchesTenant(result.link, new URL(ctx.applyUrl), portal, true)) return false;
   const tab = await page.context().newPage();
   try {
     await tab.route("**/*", async (route) => {
