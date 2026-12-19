@@ -177,9 +177,10 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
 
   afterEach(() => { vi.restoreAllMocks(); });
 
-  it.each(["link", "code", "existing", "declined", "stale", "rejected", "foreign", "expired"])("respects consent in the %s flow without exposing credentials", async (mode) => {
+  it.each(["link", "code", "existing", "declined", "stale", "rejected", "foreign", "expired", "expired-rejected"])("respects consent in the %s flow without exposing credentials", async (mode) => {
     vi.spyOn(flow, "submitAllowed").mockImplementation(({ dryRun }) => !dryRun);
-    const create = mode !== "existing" && mode !== "expired";
+    const expired = mode.startsWith("expired");
+    const create = mode !== "existing" && !expired;
     let verified = false;
     let reserved = false;
     let rejected = false;
@@ -197,13 +198,13 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
           ${signup ? '<input type="password"><label><input type="checkbox">Accept terms</label>' : ""}
           <p>Password must contain a digit</p>
           <p hidden>Account could not be created</p>
-          <button onclick="${mode === "rejected" ? "this.after('Account could not be created')" : `setTimeout(() => location.href='/${signup ? "confirm" : mode === "expired" ? "expire" : "review"}', 150)`}">${signup ? "Create Account" : "Sign In"}</button>`;
+          <button onclick="${mode === "rejected" ? "this.after('Account could not be created')" : `setTimeout(() => location.href='/${signup ? "confirm" : expired ? "expire" : "review"}', 150)`}">${signup ? "Create Account" : "Sign In"}</button>`;
         const prompt = `<p>Verify your email</p><input name="verificationCode">
           <button onclick="location.href='/review'">Verify</button>`;
         const wizard = myInformationPage(true).replace("Save and Continue", "Submit");
-        const expire = `<p>Your password has expired</p><input type=password autocomplete=current-password>
+        const expire = `<h1>Password Reset</h1><p>Your password has expired</p><input type=password autocomplete=current-password>
           <input type=password autocomplete=new-password><input type=password autocomplete=new-password>
-          <button onclick="document.body.innerHTML='Password successfully changed'">Reset Password</button>`;
+          <button onclick="document.body.innerHTML='${mode === "expired" ? "Password successfully changed" : "<h1>Password Reset</h1>Password rejected"}'">Reset Password</button>`;
         const body = (verified && mode !== "stale") || path === "/review" ? wizard : path === "/confirm" ? prompt : path === "/expire" ? expire : form;
         return route.fulfill({ contentType: "text/html", body });
       });
@@ -211,7 +212,7 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
         ...ctx, applyUrl, dryRun: false,
         tenantAccount: async () => ({
           create: create && !verified, email: "test@in.norinote.xyz", password, terms: mode !== "declined", privacy: false,
-          canReset: mode === "expired",
+          canReset: expired,
           rotate: async (next) => { verified = next !== password; return verified; },
           reserve: async () => {
             reserved = (await page.locator('input[type="password"]').first().inputValue()) === password;
@@ -228,7 +229,7 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
       return result;
     }, { personal: true });
     expect(rejected).toBe(mode === "rejected");
-    if (mode === "foreign") {
+    if (mode === "foreign" || mode === "expired-rejected") {
       expect(verified).toBe(false);
       expect(fill.value.needsUser?.kind).toBe("account");
       return;
