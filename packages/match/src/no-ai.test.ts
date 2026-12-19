@@ -364,6 +364,9 @@ describe("posting evidence", () => {
     const posting = read("Requirements:\nYou will need Python.\n• SQL\nYou will build dashboards.");
     expect(posting.skills.filter((s) => s.required).map((s) => s.name)).toEqual(["Python", "SQL"]);
     expect(posting.responsibilities.join(" ")).not.toContain("Python");
+    const qualifications = read("Qualifications:\nYou’ll need to demonstrate proficiency in Python.\n• SQL");
+    expect(qualifications.skills.filter((s) => s.required).map((s) => s.name)).toEqual(["Python", "SQL"]);
+    expect(qualifications.responsibilities).toEqual([]);
     expect(read("Responsibilities: You will need to manage a team of six engineers.").responsibilities.join(" ")).toContain("manage a team");
     expect(read("Responsibilities:\nYou will need to manage a team of six engineers.").responsibilities.join(" ")).toContain("manage a team");
   });

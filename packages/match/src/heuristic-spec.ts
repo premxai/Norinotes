@@ -113,7 +113,13 @@ function postingSections(text: string) {
     const line = part.replace(/^[\s*-]+/, "");
     if (!line) continue;
     if (OTHER.test(line)) section = "other";
-    else if (/^you(?: will|['’]ll) need\b(?! to (?!have\b|know\b|bring\b|be proficient\b))/i.test(line)) section = "required";
+    else if (/^you(?: will|['’]ll) need\b/i.test(line)) {
+      const action = /^you(?: will|['’]ll) need to\s+/i.test(line);
+      const qualification = /\b(?:proficiency|experience|knowledge|expertise|fluency|certification|qualifications?)\b|\bto (?:have|know|bring|be proficient)\b/i.test(line);
+      if (!action || qualification) section = "required";
+      else if (section !== "required") section = "duties";
+      else sections.duties.push(line);
+    }
     else if (DUTIES.test(line)) section = "duties";
     else if (/^(?:nice[- ]to[- ]have|preferred|bonus|optional|desired)/i.test(line)) section = "preferred";
     else if (REQUIRED_HEADING.test(line) || /^required\b/i.test(line)) section = "required";
