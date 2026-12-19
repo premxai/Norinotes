@@ -1,6 +1,6 @@
 import { chromium, type Browser, type Page } from "playwright";
 import { afterEach, expect, it, vi } from "vitest";
-import { beginManagedHandoff, browserTier, managedEndpoint, runBrowser, stagehandEnabled, verificationBudget } from "./browser-router.js";
+import { browserTier, managedEndpoint, prepareManagedView, runBrowser, stagehandEnabled, verificationBudget } from "./browser-router.js";
 import { blockHeavy, createBrowserPool } from "./pool.js";
 
 afterEach(() => {
@@ -40,7 +40,7 @@ it("scopes CDP and live access to one run and filters automated traffic", async 
   const result = await runBrowser(createBrowserPool(), "workday", "test", async (p) => {
     expect(managedEndpoint(p)).toBe(cdpUrl);
     expect(context.route).toHaveBeenCalledWith("**/*", blockHeavy);
-    expect(await beginManagedHandoff(p)).toBe(liveUrl);
+    expect(await prepareManagedView(p)).toBe(true);
     return "done";
   }, { timeoutMs: 60_001 });
   expect(result).toEqual({ value: "done", artifacts: {} });
@@ -53,7 +53,7 @@ it("scopes CDP and live access to one run and filters automated traffic", async 
   expect(request).toHaveBeenLastCalledWith(base + "/abc", expect.objectContaining({ method: "PATCH", body: '{"action":"stop"}' }));
   expect(browser.close).toHaveBeenCalledOnce();
   expect(managedEndpoint(page)).toBeUndefined();
-  expect(await beginManagedHandoff(page)).toBeUndefined();
+  expect(await prepareManagedView(page)).toBe(false);
 });
 
 it("lets manual Finish load challenge images before detecting a wall but still filters fonts and media", async () => {
@@ -99,7 +99,7 @@ it("ignores an invalid live link and does not retry completed work if release fa
   request.mockResolvedValueOnce(new Response(null, { status: 503 }));
   const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
   const result = await runBrowser(createBrowserPool(), "workday", "test", async (page) => {
-    expect(await beginManagedHandoff(page)).toBeUndefined();
+    expect(await prepareManagedView(page)).toBe(false);
     return "done";
   }, {});
   expect(result.value).toBe("done");
@@ -115,7 +115,7 @@ it("uses Browserbase live debug only at handoff and releases the session", async
   request.mockResolvedValueOnce(Response.json({ debuggerFullscreenUrl: view }));
   await runBrowser(createBrowserPool(), "oracle", "test", async (page) => {
     expect(request).toHaveBeenCalledOnce();
-    expect(await beginManagedHandoff(page)).toBe(view);
+    expect(await prepareManagedView(page)).toBe(true);
   }, {});
   expect(JSON.parse(String(request.mock.calls[0]![1]!.body)).browserSettings).toEqual({
     recordSession: false, logSession: false, solveCaptchas: false,

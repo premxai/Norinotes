@@ -6,7 +6,7 @@ import type { tenantAccount } from "./vault.js";
 
 export type { PendingQuestion };
 
-export type LiveHandoff = { kind: "captcha" | "account"; since: string; live_url?: string };
+export type LiveHandoff = { kind: "captcha" | "account"; since: string };
 
 /** Everything a form might ask about the person, assembled from `users`, `profiles` and the application. */
 export type ApplicantProfile = {

@@ -6,7 +6,7 @@ import { defaultUnknownFormHandler, driverForPosting, DRIVERS } from "./drivers/
 import { FINISH_ACCOUNT_REASON, FINISH_CAPTCHA_REASON, submitAllowed } from "./flow.js";
 import { loadApplyInputs, type ApplyInputs } from "./inputs.js";
 import { stagehandFallback, type StagehandSecrets } from "./stagehand-fallback.js";
-import { beginManagedHandoff, browserTier, runBrowser, stagehandEnabled, verificationBudget } from "./browser-router.js";
+import { browserTier, prepareManagedView, runBrowser, stagehandEnabled, verificationBudget } from "./browser-router.js";
 import { tenantAccount } from "./vault.js";
 import { PoolRunError, type BrowserPool, type PoolArtifacts } from "./pool.js";
 import { buildReceipt, type DraftedAnswer } from "./receipt.js";
@@ -587,8 +587,8 @@ async function handOffToPerson(db: Db, page: Page, applicationId: string, kind: 
   const off = await deps.inputs.subscribe(applicationId, (input) => { inbox.push(input); wake?.(); });
   let outcome: "done" | "cancelled" | "timeout" = "timeout";
   try {
-    const live_url = await beginManagedHandoff(page);
-    await setHandoff(db, applicationId, { kind, since: (deps.now ?? (() => new Date()))().toISOString(), live_url });
+    await prepareManagedView(page);
+    await setHandoff(db, applicationId, { kind, since: (deps.now ?? (() => new Date()))().toISOString() });
     await logEvent(db, applicationId, "handoff", kind === "captcha"
       ? "Your turn: solve the captcha in the live view. Nori carries on once it's gone."
       : "Your turn: sign in in the live view. Nori fills the form once you're in. Nori never stores your password.", { data: { kind } });

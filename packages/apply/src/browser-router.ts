@@ -15,7 +15,7 @@ export function browserTier(ats: string, env = process.env) {
 
 // The signed endpoint belongs only to this run. Never put it in a driver context, event or receipt.
 const endpoints = new WeakMap<Browser, string>();
-const views = new WeakMap<Page, { expiresAt: number; view: () => Promise<string | undefined> }>();
+const views = new WeakMap<Page, { expiresAt: number; view: () => Promise<string | undefined>; liveUrl?: string }>();
 
 /** Leave time to enter the code and observe the response before the provider closes the browser. */
 export function verificationBudget(page: Page, requestedMs: number) {
@@ -24,10 +24,12 @@ export function verificationBudget(page: Page, requestedMs: number) {
   return page.isClosed() ? 0 : Math.max(0, Math.min(requestedMs, managed.expiresAt - Date.now() - 30_000));
 }
 
-export async function beginManagedHandoff(page: Page) {
-  const view = views.get(page)?.view;
-  if (!view) return;
-  return view().catch(() => undefined);
+// Provider links grant control until session stop, even after our handoff closes. Never return them to callers.
+export async function prepareManagedView(page: Page) {
+  const managed = views.get(page);
+  if (!managed) return false;
+  managed.liveUrl ??= await managed.view().catch(() => undefined);
+  return !!managed.liveUrl;
 }
 
 // Challenges can load before detection, including inside a sign-in wall. Failed requests won't be replayed.

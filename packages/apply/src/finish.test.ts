@@ -100,7 +100,7 @@ async function handoffOpen(id: string) {
 }
 
 describe("Finish in the live view", () => {
-  it("shows the managed live link only during the person's turn, never the CDP endpoint", async () => {
+  it("keeps provider control URLs out of receipts and logs even during a managed handoff", async () => {
     const { userId, id } = await parked();
     await t.db.update(jobs).set({ atsType: "workday" }).where(eq(jobs.id, (await getApp(id)).jobId));
     const { page, state } = fakePage();
@@ -117,8 +117,8 @@ describe("Finish in the live view", () => {
       vi.spyOn(chromium, "connectOverCDP").mockResolvedValue(browser);
       vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ id: "abc", liveUrl, cdpUrl })));
       const running = finishApplications(t.db, userId, [id], finishDeps(sessionPool(page).pool, wallDriver("captcha", state), inputs));
-      expect(await handoffOpen(id)).toMatchObject({ kind: "captcha", live_url: liveUrl });
-      expect(JSON.stringify((await getApp(id)).receipt)).not.toContain(cdpUrl);
+      expect(await handoffOpen(id)).toEqual({ kind: "captcha", since: expect.any(String) });
+      expect(JSON.stringify((await getApp(id)).receipt)).not.toMatch(/browser-use\.com/);
       await inputs.publish(id, { kind: "cancel" });
       expect((await running)[0]).toMatchObject({ status: "ready_to_finish" });
       const events = await t.db.select().from(runEvents).where(eq(runEvents.applicationId, id));
