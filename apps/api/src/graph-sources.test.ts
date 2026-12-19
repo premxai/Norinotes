@@ -125,6 +125,10 @@ it("isolates imports until atomic owner review; preserves decisions and provenan
   form.set("file", new Blob([await zip.generateAsync({ type: "arraybuffer" })]), "Archive.zip");
   expect((await upload()).json.source.factsAdded).toBe(0);
   expect(await pending()).toEqual([]);
+  zip.file("Positions.csv", 'Company Name,Title,Started On,Finished On,Description\n"Acme, Inc",Engineer,Jan 2021,Dec 2023,Different term');
+  form.set("file", new Blob([await zip.generateAsync({ type: "arraybuffer" })]), "Archive.zip");
+  expect((await upload()).json.source.factsAdded).toBe(1);
+  expect((await pending())[0]?.endDate).toBe("2023-12");
   expect((await profile()).points.map((p) => p.title).sort()).toEqual(["Engineer", "Redis"]);
   const edges = () => api.db.select().from(careerEdges).where(eq(careerEdges.userId, user.id));
   expect(await edges()).toEqual(expect.arrayContaining([

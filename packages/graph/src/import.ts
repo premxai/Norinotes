@@ -5,7 +5,7 @@ import type { DraftPoint } from "./heuristic.js";
 
 export type ImportedFact = { draft: DraftPoint; ref: string; externalId?: string; confidence?: number };
 
-type Identity = Pick<typeof careerPoints.$inferSelect, "kind" | "title" | "org" | "startDate" | "sourceQuote" | "text">;
+type Identity = Pick<typeof careerPoints.$inferSelect, "kind" | "title" | "org" | "startDate" | "endDate" | "sourceQuote" | "text">;
 
 export function importIdentity(source: string, ref: string, draft: Identity) {
   if (source === "github" && draft.kind === "project") {
@@ -13,7 +13,7 @@ export function importIdentity(source: string, ref: string, draft: Identity) {
   }
   const quote = draft.kind === "role" ? null : draft.sourceQuote ?? draft.text;
   return source + ":" + createHash("sha256")
-    .update(JSON.stringify([ref, draft.kind, draft.title, draft.org, draft.startDate, quote])).digest("hex");
+    .update(JSON.stringify([ref, draft.kind, draft.title, draft.org, draft.startDate, draft.endDate, quote])).digest("hex");
 }
 
 /** Serialize against source deletion. Replace only unreviewed suggestions, never a user's decisions or edits. */
