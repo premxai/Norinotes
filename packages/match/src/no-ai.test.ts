@@ -371,6 +371,13 @@ describe("posting evidence", () => {
     expect(read("Responsibilities:\nYou will need to manage a team of six engineers.").responsibilities.join(" ")).toContain("manage a team");
   });
 
+  it("keeps action tools out of requirements even after a qualification", () => {
+    const posting = read("Requirements: Python. You’ll need to improve the customer experience with Tableau.\n• Maintain Kafka pipelines.");
+    expect(posting.skills.filter((s) => s.required).map((s) => s.name)).toEqual(["Python"]);
+    expect(posting.responsibilities.join(" ")).toContain("Tableau");
+    expect(posting.responsibilities.join(" ")).toContain("Kafka");
+  });
+
   it.each(["Python required, SQL preferred", "SQL preferred but Python required", "Requirements: Python and SQL is a plus"])(
     "retains the mandatory clause in %s", (line) => {
       const posting = read(line);

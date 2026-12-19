@@ -114,13 +114,11 @@ function postingSections(text: string) {
     if (!line) continue;
     if (OTHER.test(line)) section = "other";
     else if (/^you(?: will|['’]ll) need\b/i.test(line)) {
-      const action = /^you(?: will|['’]ll) need to\s+/i.test(line);
-      const qualification = /\b(?:proficiency|experience|knowledge|expertise|fluency|certification|qualifications?)\b|\bto (?:have|know|bring|be proficient)\b/i.test(line);
-      if (!action || qualification) section = "required";
-      else if (section !== "required") section = "duties";
-      else sections.duties.push(line);
-    }
-    else if (DUTIES.test(line)) section = "duties";
+      const action = line.match(/^you(?: will|['’]ll) need to\s+(.+)/i)?.[1];
+      // Classify the verb phrase, not nouns like “experience” in “improve the customer experience”.
+      const qualification = /^(?:have|know|bring|possess|hold|demonstrate|show|prove|be (?:proficient|experienced|fluent|certified|able|eligible|authorized))\b/i;
+      section = action && !qualification.test(action) ? "duties" : "required";
+    } else if (DUTIES.test(line)) section = "duties";
     else if (/^(?:nice[- ]to[- ]have|preferred|bonus|optional|desired)/i.test(line)) section = "preferred";
     else if (REQUIRED_HEADING.test(line) || /^required\b/i.test(line)) section = "required";
     // "Python required, SQL preferred" has two priorities, unlike "Python and SQL preferred".
