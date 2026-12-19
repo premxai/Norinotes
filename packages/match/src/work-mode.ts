@@ -40,7 +40,9 @@ function requiredAttendance(clause: string): boolean {
   // The frequency can occur on either side of the workplace. Resolve permission on
   // the action without that modifier; a choice of two offices still requires travel.
   const frequency = /\b(?:(?:at least |for |up to )?(?:\d+|one|two|three|four|five) days?(?: (?:a|per|each) week)?|weekly|twice a week)\b/gi;
+  // An adjective modifying another activity ("weekly onsite interviews") is not a work location.
   const schedule = action.replace(frequency, "#");
+  const scheduledAttendance = /\b(?:attendance|on[- ]?site|in[- ]person) #|# (?:on[- ]?site|in[- ]person)(?=$| (?:in|at|from|on|every|each|for|per|to|or|with|is|are|work)\b)/i;
   const directive = schedule.replace(/# */g, "").trim();
   const optionalSchedule = /\b(?:optional|voluntary|not required|not mandatory)\b/i.test(directive)
     || /\b(?:may|can|welcome to) (?:work|be|come|go|attend|visit) (?:on[- ]?site|in[- ]person|attendance)\b/i.test(directive)
@@ -48,7 +50,7 @@ function requiredAttendance(clause: string): boolean {
   const applicant = /(?:^|\b(?:you|employees?|candidates?|applicants?|hires?|staff|team members?|incumbent|individual|person) (?:(?:is|are|will be) )?)(?:must|shall|will|need to|expected to|required to) (?:be |work |report |come |go |attend |be based )(?:on[- ]?site|in[- ]person|hybrid)\b(?! (?:support|users|customers|interviews?|training|events?|software|equipment))/i;
   return applicant.test(directive)
     || /\b(?:mandatory|required) attendance\b|\b(?:attendance|on[- ]?site work|working on[- ]?site) (?:is |are |will be )?(?:mandatory|required|expected)\b/i.test(directive)
-    || (!optionalSchedule && /\b(?:attendance|on[- ]?site|in[- ]person) #|# (?:on[- ]?site|in[- ]person)\b/i.test(schedule));
+    || (!optionalSchedule && scheduledAttendance.test(schedule));
 }
 
 function clauses(text: string): string[] {
