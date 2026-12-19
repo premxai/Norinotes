@@ -30,11 +30,12 @@ UPDATE shortlist SET fit = 0, fit_map = '[]', reasons = '{}', lane = 'hidden',
 WHERE status IN ('new','maybe')
   AND user_id IN (SELECT user_id FROM career_points WHERE review_status = 'pending_review');
 --> statement-breakpoint
+ALTER TABLE applications ADD COLUMN answers_before_graph_review jsonb;
+--> statement-breakpoint
 -- Do not let a prepared PDF or cached form answers bypass review on approval or retry.
 UPDATE applications a SET status = 'failed', resume_id = NULL, pending_questions = '[]',
   -- Legacy answers have no reliable per-field author. Keep them recoverable, never replay them as explicit input.
-  receipt = CASE WHEN a.answers = '{}' THEN a.receipt ELSE
-    COALESCE(a.receipt, '{}'::jsonb) || jsonb_build_object('answersBeforeGraphReview', a.answers) END,
+  answers_before_graph_review = NULLIF(a.answers, '{}'::jsonb),
   answers = '{}',
   prepared_at = NULL, approved_at = NULL, updated_at = now(),
   error = 'Career Graph verification changed. Review imported facts and retry to prepare a fresh application.'

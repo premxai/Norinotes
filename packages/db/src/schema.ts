@@ -417,6 +417,7 @@ export const applications = pgTable("applications", {
   resumeId: uuid("resume_id"),
   /** The posting's canonical URL (see @norinote/apply canonicalJobUrl): one application per user and URL, whichever job row it came from. */
   canonicalUrl: text("canonical_url"),
+  answersBeforeGraphReview: jsonb("answers_before_graph_review").$type<Record<string, string>>(),
   answers: jsonb("answers").$type<Record<string, string>>().notNull().default({}),
   pendingQuestions: jsonb("pending_questions").$type<unknown[]>().notNull().default([]),
   receipt: jsonb("receipt").$type<Record<string, unknown>>(),
