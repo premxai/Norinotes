@@ -373,8 +373,10 @@ async function enterAccount(page: Page, ctx: DriverContext, afterActivation = fa
   await passwords.first().fill(account.password, short);
   if (account.create) {
     await passwords.nth(1).fill(account.password, short);
-    const terms = page.getByRole("checkbox", { name: /terms|privacy (?:notice|policy)/i });
-    if (await terms.isVisible()) await terms.check(short);
+    const terms = page.getByRole("checkbox", { name: /terms|conditions/i });
+    const privacy = page.getByRole("checkbox", { name: /privacy (?:notice|policy)/i });
+    if ((!account.terms && await terms.count()) || (!account.privacy && await privacy.count())) return false;
+    for (const box of await terms.or(privacy).all()) await box.check(short);
   }
   const submit = page.getByRole("button", { name: account.create ? /^create account$/i : /^sign in(?: with email)?$/i });
   await submit.waitFor(short);

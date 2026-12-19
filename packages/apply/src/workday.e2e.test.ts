@@ -163,7 +163,7 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
 
   afterEach(() => { vi.unstubAllEnvs(); });
 
-  it.each(["link", "code", "existing"])("continues a consented %s flow without exposing credentials", async (mode) => {
+  it.each(["link", "code", "existing", "declined"])("respects consent in the %s flow without exposing credentials", async (mode) => {
     vi.stubEnv("ALLOW_REAL_SUBMIT", "true");
     const create = mode !== "existing";
     let verified = false;
@@ -186,7 +186,7 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
       const result = await workdayDriver.fill(page, {
         ...ctx, applyUrl, dryRun: false,
         tenantAccount: async () => ({
-          create, email: "test@in.norinote.xyz", password,
+          create, email: "test@in.norinote.xyz", password, terms: mode !== "declined", privacy: false,
           reserve: async () => {
             reserved = (await page.locator('input[type="password"]').first().inputValue()) === password;
             return reserved;
@@ -200,6 +200,11 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
       expect(page.context().pages()).toHaveLength(1);
       return result;
     }, { personal: true });
+    if (mode === "declined") {
+      expect(reserved).toBe(false);
+      expect(fill.value.needsUser?.kind).toBe("account");
+      return;
+    }
     expect(reserved).toBe(true);
     expect(verified).toBe(true);
     expect(fill.value.status).toBe("filled");

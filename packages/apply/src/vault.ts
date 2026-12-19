@@ -88,8 +88,11 @@ export function tenantAccount(db: Db, userId: string, companyName?: string) {
     if (!email) return null;
     const password = row ? decryptSecret(row, binding(userId, host, email)) : generatePortalPassword();
     let id = row?.id;
+    const attestations = profile.preferences.attestations as Record<string, unknown> | undefined;
     return {
       email, password, create: !row,
+      terms: attestations?.terms === true,
+      privacy: attestations?.privacy === true,
       async reserve() {
         id ??= await saveTenantAccount(db, userId, host, email, password, companyName);
         return !!id;
