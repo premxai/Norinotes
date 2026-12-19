@@ -85,7 +85,7 @@ async function store(db: Db, page: URL, apply: URL, p: Posting, postedAt: Date |
     atsType: "careers-site", externalId, companyName: p.company, companyToken: token, title: p.title,
     location: p.location ?? null, remote: REMOTE_RE.test(p.location ?? "") || REMOTE_RE.test(p.title),
     descriptionText: p.description + (p.pay ? "\nPay: " + p.pay : ""), applyUrl: apply.href, postedAt,
-  }], opts.now ?? new Date(), { keepText: true });
+  }], opts.now ?? new Date(), { keepText: true, preserveDetails: postedAt !== null });
   return { id: ids[0]!, created: newIds.length > 0 };
 }
 

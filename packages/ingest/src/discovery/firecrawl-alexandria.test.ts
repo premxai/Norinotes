@@ -98,3 +98,18 @@ it("hands all six core boards to verification and stores only fresh long-tail jo
   const stored = await t.db.select().from(jobs);
   expect(stored.filter((j) => j.postedAt)).toMatchObject([{ applyUrl: "https://custom.test/jobs/7" }]);
 });
+
+it("keeps the extracted application link and pay when discovery sees the same posting", async () => {
+  vi.stubEnv("ALEXANDRIA_DAILY_CREDIT_CAP", "25");
+  const url = "https://employer.test/jobs/99";
+  const read: typeof fetch = async (input) => String(input) === endpoint
+    ? Response.json({ success: true, data: { json } }) : new Response("", { status: 404 });
+  const added = await addFirecrawlJob(t.db, userId, url, { now, lookup, fetch: read });
+  await discoverHirebase(t.db, userId, ["Engineer"], {
+    now, lookup, fetch: async () => Response.json({ success: true, data: { alexandria: [{ data: { jobs: [{
+      application_link: url, company_name: json.company, job_title: json.title, description: "Short", date_posted: now.toISOString(),
+    }] } }] } }),
+  });
+  const stored = (await t.db.select().from(jobs)).find((j) => j.id === added.job.id);
+  expect(stored).toMatchObject({ postedAt: now, applyUrl: "https://employer.test/apply", descriptionText: "Build things\nPay: $120k" });
+});
