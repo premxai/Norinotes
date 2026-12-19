@@ -18,6 +18,7 @@ import { approveAndSubmit, loadApplication, logEvent, transitionApplication, typ
 import { JOB_CLOSED_REASON, OPEN_CHECK_FRESH_MS, type StillOpen } from "./still-open.js";
 import { startLiveFrames, type LiveFrameSink } from "./live.js";
 import { ControlStopped, learnChanges, trackEdits, snapshot } from "./corrections.js";
+import { greenhouseIframe } from "./careers.js";
 import { fillFields } from "./fill.js";
 import { displayUrl, openScreencast } from "./screencast.js";
 import { applyLiveInput, type LiveInput, type LiveInputBus } from "./control.js";
@@ -366,12 +367,15 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   const preserved = new Set<string>();
   const strategies: Record<string, WidgetStrategy> = {};
   let controlling = false;
+  const formRoot = async () => driverName === "careers-site"
+    ? (await greenhouseIframe(activePage) as unknown as Page | null) ?? activePage : activePage;
   const control = async (kind: LiveHandoff["kind"]) => {
     controlling = true;
     await flush();
     try {
-      const before = kind === "account" || ctx.tenantAccount ? null : await snapshot(activePage).catch(() => null);
-      const edits = kind === "manual" ? await trackEdits(activePage) : null;
+      const root = await formRoot();
+      const before = kind === "account" || ctx.tenantAccount ? null : await snapshot(root).catch(() => null);
+      const edits = kind === "manual" ? await trackEdits(root) : null;
       const original = activePage.url?.();
       const passed = kind === "manual"
         ? await handOffToPerson(db, activePage, id, kind, { ...deps, inputs: deps.inputs! })
@@ -379,10 +383,10 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
       if (!passed) return false;
       if (kind === "manual" && new URL(original).origin !== new URL(activePage.url()).origin) return false;
       if (before) {
-        const after = await snapshot(activePage).catch(() => null);
+        const after = await snapshot(root).catch(() => null);
         if (after) await learnChanges(db, row.userId, before, after, preserved, strategies);
       }
-      if (edits) await edits(await discoverFields(activePage), preserved).catch(() => {});
+      if (edits) await edits(await discoverFields(root), preserved).catch(() => {});
       return true;
     } finally {
       controlling = false;
@@ -518,9 +522,10 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
         const state = await ctx.checkpoint();
         if (!state) break;
         if (state === "cancel") throw new ControlStopped();
-        const fields = await discoverFields(page);
+        const root = await formRoot();
+        const fields = await discoverFields(root);
         if (!fields.length) throw new ControlStopped();
-        const rest = await fillFields(page, ctx, fields, ctx.strategyHints);
+        const rest = await fillFields(root, ctx, fields, ctx.strategyHints);
         if (rest.pending.length) return { driverName, fill: { ...fill, status: "needs_user", pending: rest.pending,
           needsUser: { kind: "questions", reason: "A required answer is still missing." } } };
       }
