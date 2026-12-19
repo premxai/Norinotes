@@ -10,13 +10,13 @@ import {
 import { AiUnavailableError } from "@norinote/ai";
 import { embedCareerPoints, profileEmbedding } from "@norinote/graph";
 import {
-  feedHost, fillJobDescription, HINT_SOURCES, HostBackedOffError, loadCandidates, politeDownload, resolveHintNames,
+  CreditLimitError, feedHost, fillJobDescription, HINT_SOURCES, HostBackedOffError, loadCandidates, politeDownload, resolveHintNames,
   verifyCandidates, HostBackoff, maxPollsPerHost, nextBoards, pollBoard, resolveLogoDomains, sweepStaleJobs, type DueBoard,
 } from "@norinote/ingest";
 import { createResendForwarder, createStubForwarder, handleInboxReceive, smallModel } from "@norinote/inbox";
 import { buildShortlist, jobsFittingLanes, loadCurrentSpec, matchNewJobs, targetFamilyOf, understandJob, unspeccedJobsForBoard, unspeccedJobsForUser } from "@norinote/match";
 import { JOBS, QUEUE_CONFIG, type Handler, type JobContext, type JobName, type Payload, type QueueAdapter } from "@norinote/queue";
-import { boostCompaniesForUser } from "./boost.js";
+import { boostCompaniesForUser, supplementThinLanes } from "./boost.js";
 import { catchUp } from "./catch-up.js";
 import { readGraphSource } from "./graph-sources.js";
 import type { WorkerConfig } from "./config.js";
@@ -399,6 +399,13 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   // reach the user through the match batch as each one finishes. Then the shortlist is built from what is understood now.
   // Without the AI service, unembedded points stay for the next run and jobs and points are compared by skill overlap.
   await queue.work(JOBS.matchUser, instrument(log, JOBS.matchUser, async ({ userId }) => {
+    if (!config.engineAts.length || config.engineAts.includes("careers-site")) {
+      try {
+        await supplementThinLanes(db, userId, now());
+      } catch (err) {
+        if (!(err instanceof CreditLimitError)) log.warn("discovery.alexandria_failed", { userId });
+      }
+    }
     const backlog = await unspeccedJobsForUser(db, userId, { now: now(), engineAts: config.engineAts });
     const understandQueued = await enqueueUnderstand(backlog);
     let embedPending = false;

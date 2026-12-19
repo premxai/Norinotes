@@ -1,5 +1,5 @@
 import { and, companies, desc, eq, jobs, lanes, queryRows, shortlist, sql, type Db } from "@norinote/db";
-import { PRIORITY } from "@norinote/ingest";
+import { discoverHirebase, PRIORITY } from "@norinote/ingest";
 import { inlineLanesFitSql, laneFitsSql, loadTemporaryLane, openAndFreshSql } from "@norinote/match";
 
 /**
@@ -62,7 +62,7 @@ export async function boostCompanies(db: Db, companyIds: readonly string[], opts
     ].filter((s) => s !== null);
     if (sets.length === 0) return 0;
     const ids = sql.join(companyIds.map((id) => sql`${id}::uuid`), sql`, `);
-    const updated = await queryRows<{ id: string }>(db, sql`UPDATE companies SET ${sql.join(sets, sql`, `)} WHERE id IN (${ids}) AND blocked = false RETURNING id`);
+    const updated = await queryRows<{ id: string }>(db, sql`UPDATE companies SET ${sql.join(sets, sql`, `)} WHERE id IN (${ids}) AND blocked = false AND discovered_via <> 'firecrawl' RETURNING id`);
     return updated.length;
   } catch {
     return 0;
@@ -75,5 +75,17 @@ export async function boostCompaniesForUser(db: Db, userId: string, now: Date): 
     return await boostCompanies(db, await companiesFittingLanes(db, userId, now), { now });
   } catch {
     return 0;
+  }
+}
+
+/** Only explicit, enabled lanes qualify; never count widened or temporary lanes. */
+export async function supplementThinLanes(db: Db, userId: string, now: Date, read = discoverHirebase) {
+  if (!process.env.FIRECRAWL_API_KEY?.trim() || process.env.ALEXANDRIA_THIN_LANE_ENABLED !== "true") return;
+  const enabled = await db.select().from(lanes).where(and(eq(lanes.userId, userId), eq(lanes.enabled, true)));
+  for (const lane of enabled) {
+    if (!lane.titles.length) continue;
+    const local = await db.select({ id: jobs.id }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
+      .where(and(openAndFreshSql(now), inlineLanesFitSql([lane]))).limit(20);
+    if (local.length < 20) await read(db, userId, lane.titles, { now });
   }
 }
