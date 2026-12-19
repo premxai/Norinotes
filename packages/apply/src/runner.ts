@@ -3,7 +3,8 @@ import { and, applications, asc, desc, eq, inArray, jobs, lt, runEvents, sql } f
 import type { Db } from "@norinote/db";
 import type { Payload } from "@norinote/queue";
 import { defaultUnknownFormHandler, driverForPosting, DRIVERS } from "./drivers/index.js";
-import { FINISH_ACCOUNT_REASON, FINISH_CAPTCHA_REASON, submitAllowed } from "./flow.js";
+import { isManagedForm } from "./drivers/managed.js";
+import { submitFlow, FINISH_ACCOUNT_REASON, FINISH_CAPTCHA_REASON, submitAllowed } from "./flow.js";
 import { loadApplyInputs, type ApplyInputs } from "./inputs.js";
 import { stagehandFallback, type StagehandSecrets } from "./stagehand-fallback.js";
 import { browserTier, prepareManagedView, runBrowser, stagehandEnabled, verificationBudget } from "./browser-router.js";
@@ -318,11 +319,13 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   // A posting kept on the company's own careers site has no ATS in its address: the job's stored ATS picks the driver,
   // which follows the page's Apply step (an Ashby job on a company page, as a Greenhouse one is followed today).
   const driver = driverForPosting(inputs.applyUrl, inputs.atsType, drivers);
-  const parked = driver?.name === "icims" || driver?.name === "smartrecruiters";
-  const eligible = !session && (!driver || parked || driver.name === "careers-site");
+  const managed = driver && isManagedForm(driver.name);
+  const eligible = !session && (!driver || managed || driver.name === "careers-site");
   const useStagehand = eligible && !deps.unknownForm && stagehandEnabled(inputs.applyUrl);
   const fallback = useStagehand
-    ? stagehandFallback(db, inputs.companyKey ?? inputs.companyName, inputs.atsType ?? driver?.name, { secrets: deps.stagehandSecrets })
+    ? stagehandFallback(db, inputs.companyKey ?? inputs.companyName, managed ? driver.name : inputs.atsType ?? driver?.name, {
+      secrets: deps.stagehandSecrets, applicant: { userId: row.userId, jobId: row.jobId },
+    })
     : eligible ? deps.unknownForm : undefined;
   // Real submission only when ALLOW_REAL_SUBMIT is exactly "true" (checked again by the driver before the click).
   const dryRun = process.env.ALLOW_REAL_SUBMIT !== "true";
@@ -351,11 +354,13 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   };
 
   let activePage: Page;
+  const portal = driver?.name ?? (inputs.atsType === "oracle" ? "oracle" : "careers-site");
+  const account = !session && !dryRun && (driverName === "workday" || useStagehand) && deps.verification && process.env.VAULT_MASTER_KEY ? {
+    tenantAccount: tenantAccount(db, row.userId, portal, inputs.companyName),
+    waitForVerification: deps.verification,
+  } : {};
   const ctx: DriverContext = {
-    ...(!session && !dryRun && driverName === "workday" && deps.verification && process.env.VAULT_MASTER_KEY ? {
-      tenantAccount: tenantAccount(db, row.userId, driverName, inputs.companyName),
-      waitForVerification: deps.verification,
-    } : {}),
+    ...(driverName === "workday" ? account : {}),
     applicationId: id,
     applyUrl: inputs.applyUrl,
     jobTitle: inputs.jobTitle,
@@ -416,17 +421,26 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     const run = session
       ? { value: await watched(session.page, session.handle), artifacts: {} }
       : await runBrowser(deps.pool, useStagehand ? "stagehand" : inputs.atsType ?? driverName, id, watched, {
-        timeoutMs: (deps.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS) + (deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS) + (ctx.tenantAccount ? 180_000 : 0),
-        owner: row.userId, personal: !!ctx.tenantAccount || useStagehand,
+        timeoutMs: (deps.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS) + (deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS) + (account.tenantAccount ? 180_000 : 0),
+        owner: row.userId, personal: !!account.tenantAccount || useStagehand,
       });
     outcome = run.value;
     artifacts = run.artifacts;
     async function onPage(page: Parameters<Parameters<BrowserPool["run"]>[1]>[0], handle: Parameters<Parameters<BrowserPool["run"]>[1]>[1]): Promise<BrowserOutcome> {
-      // No verified submit path for a fallback, even when the careers-site driver got us here.
-      if (fallback && (!driver || parked)) return { fill: await fallback.handle(page, ctx), driverName, fallback: true };
+      const runFallback = async (handler: UnknownFormHandler): Promise<BrowserOutcome> => {
+        const fallbackCtx = { ...ctx, ...account };
+        const fill = managed && useStagehand
+          ? await driver.fill(page, { ...fallbackCtx, managedForm: handler })
+          : await handler.handle(page, fallbackCtx);
+        // Only the built-in managed handler can authorize submission, never an injected fallback.
+        const submit = useStagehand && fill.status === "filled" && !fill.pending.length && submitAllowed(ctx)
+          ? await submitFlow(page, ctx, { name: driverName }) : undefined;
+        return { fill, submit, driverName, fallback: true };
+      };
+      if (fallback && (!driver || managed)) return runFallback(fallback);
       let fill = driver ? await driver.fill(page, ctx) : await defaultUnknownFormHandler.handle(page, ctx);
-      if (fallback && driver?.name === "careers-site" && fill.needsUser?.kind === "unsupported") {
-        return { fill: await fallback.handle(page, ctx), driverName, fallback: true };
+      if (fallback && driver?.name === "careers-site" && (fill.needsUser?.kind === "unsupported" || (useStagehand && fill.needsUser?.kind === "account"))) {
+        return runFallback(fallback);
       }
       // A future AI browser agent may take over an unknown form or fields that failed read-back; unset, nothing changes.
       if (deps.aiFallback && fill.status === "needs_user" && (fill.needsUser?.kind === "unsupported" || (fill.needsUser?.kind === "questions" && fill.pending.length > 0 && !driver))) {

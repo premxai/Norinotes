@@ -1,7 +1,7 @@
 import { chromium, type Browser, type Page, type Route } from "playwright";
 import { blockHeavy, createBrowserPool, PoolRunError, type BrowserPool, type PoolRunOptions, type RunHandle } from "./pool.js";
 
-const managed = new Set(["workday", "icims", "oracle", "careers-site", "stagehand"]);
+const managed = new Set(["workday", "icims", "smartrecruiters", "bamboohr", "jazzhr", "oracle", "careers-site", "stagehand"]);
 
 function provider(env = process.env) {
   const name = env.CLOUD_BROWSER_PROVIDER || "browser-use";

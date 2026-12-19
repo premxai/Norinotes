@@ -54,9 +54,9 @@ export async function loadRecipe(db: Db, fingerprint: string): Promise<FormRecip
   return row ? toRecipe(row) : null;
 }
 
-// Only absolute, positional input paths. No attribute predicates, values, commands or page text.
+// Only absolute, positional control paths. No attribute predicates, values, commands or page text.
 export const safeInputPath = (path?: string): path is string =>
-  typeof path === "string" && path.length <= 1024 && /^xpath=\/html(?:\[1\])?\/body(?:\[1\])?(?:\/[a-z][a-z0-9-]*(?:\[\d+\])?)*\/input(?:\[\d+\])?$/.test(path);
+  typeof path === "string" && path.length <= 1024 && /^xpath=\/html(?:\[1\])?\/body(?:\[1\])?(?:\/[a-z][a-z0-9-]*(?:\[\d+\])?)*\/(?:input|select|textarea)(?:\[\d+\])?$/.test(path);
 
 /** Only the allowed keys survive, so a value can never be written into the shared cache by mistake. */
 const scrub = (f: RecipeField): RecipeField => ({

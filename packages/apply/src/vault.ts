@@ -4,7 +4,7 @@ import { and, atsAccounts, eq, inboxAddresses, profiles, type Db } from "@norino
 import type { AtsType } from "@norinote/shared";
 
 export type TenantAccount = NonNullable<Awaited<ReturnType<ReturnType<typeof tenantAccount>>>>;
-export type PortalAts = AtsType | "successfactors" | "dayforce";
+export type PortalAts = AtsType | "jazzhr" | "successfactors" | "dayforce";
 
 type Envelope = Pick<typeof atsAccounts.$inferSelect, "passwordCiphertext" | "iv" | "authTag" | "keyVersion">;
 

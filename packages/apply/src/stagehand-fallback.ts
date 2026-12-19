@@ -1,16 +1,18 @@
+import path from "node:path";
 import type { Stagehand } from "@browserbasehq/stagehand";
-import { classifySlot } from "@norinote/answers";
+import { classifySlot, isAiTrap, isServiceTransition, planForm } from "@norinote/answers";
 import type { Db } from "@norinote/db";
 import { assertPublicUrl } from "@norinote/ingest";
 import type { Page } from "playwright";
 import { managedEndpoint } from "./browser-router.js";
 import { followToForm, robotsAllowsUrl } from "./careers.js";
 import { EMAIL_CODE_SCRIPT, runScript } from "./dom.js";
+import { enterPortal } from "./drivers/managed.js";
 import { fillFields } from "./fill.js";
-import { classifyField, detectCaptcha, discoverFields, pendingFromField, type DiscoveredField } from "./form.js";
+import { classifyField, detectCaptcha, discoverFields, findSubmitButton, pendingFromField, type DiscoveredField } from "./form.js";
 import { labelKey, loadRecipe, safeInputPath, saveRecipe, touchRecipe, type RecipeField } from "./recipes.js";
 import { formFingerprint, schemaFieldsFromDom } from "./schema.js";
-import type { FillResult, NeedsUserKind, UnknownFormHandler } from "./types.js";
+import type { DriverContext, FillResult, NeedsUserKind, UnknownFormHandler } from "./types.js";
 
 const contacts = ["first_name", "last_name", "full_name", "email", "phone", "linkedin", "website", "github"] as const;
 type Contact = typeof contacts[number];
@@ -43,6 +45,7 @@ type Options = {
   connect?: (page: Page) => Promise<Client>;
   allow?: (url: string) => Promise<boolean>;
   settleMs?: number;
+  applicant?: { userId: string; jobId: string };
   // Only a trusted caller can supply a tenant-bound credential. Never use the shared answer bank or Workday vault.
   secrets?: (applicationId: string) => Promise<StagehandSecrets | null>;
 };
@@ -52,35 +55,6 @@ async function allow(url: string) {
   if (u.protocol !== "https:" || u.username || u.password) return false;
   await assertPublicUrl(url);
   return robotsAllowsUrl(url);
-}
-
-// Resolve a suggestion to an actual discovered field. Never execute a model-supplied method or argument.
-const MATCH_FIELDS = `function ({ paths, selectors }) {
-  const inputs = selectors.map(s => document.querySelector(s));
-  return paths.map(path => {
-    const nodes = document.evaluate(path.slice(6), document, null, XPathResult.ORDERED_NODE_SNAPSHOT_TYPE);
-    const el = nodes.snapshotItem(0);
-    return nodes.snapshotLength === 1 && el && ['text','email','tel','url'].includes(el.type)
-      ? inputs.indexOf(el) : -1;
-  });
-}`;
-
-async function resolvePaths(page: Page, fields: DiscoveredField[], actions: RecipeField[]) {
-  const indices = await runScript<number[]>(page, MATCH_FIELDS, {
-    paths: actions.map(a => a.selector), selectors: fields.map(f => f.selector),
-  });
-  const schema = schemaFieldsFromDom(fields);
-  const matches = new Map<number, RecipeField>();
-  for (const [i, index] of indices.entries()) {
-    const field = fields[index], action = actions[i]!;
-    if (!field || !isContact(action.slot) || !["text", "email", "tel"].includes(field.kind)) continue;
-    const cls = classifyField(field);
-    const known = classifySlot(schema[index]!);
-    if ((cls !== "custom" && cls !== action.slot) || (known !== "custom" && known !== action.slot)) continue;
-    if (action.labelKey && action.labelKey !== `contact-${index}`) continue;
-    matches.set(index, { ...action, labelKey: `contact-${index}`, type: field.kind });
-  }
-  return matches;
 }
 
 const secretInputs = {
@@ -98,11 +72,169 @@ async function fillSecret(page: Page, client: Client, key: keyof typeof secretIn
     { page, variables: { [key]: value }, timeout: 5000 });
 }
 
+const privateLabel = /password|passcode|one[-_ ]?time[-_ ]?(code|pass)|verification[-_ ]?code|security[-_ ]?code|otp/i;
+const privateField = (f: DiscoveredField) => privateLabel.test([f.label, f.name, f.id, f.autocomplete, f.placeholder].join(" "));
+const MAX_PAGES = 6;
+
+// Derive paths locally. The model can only identify blank controls in a separate, value-free projection.
+async function controlPaths(page: Page, fields: DiscoveredField[]) {
+  return runScript<string[]>(page, `function (selectors) {
+    return selectors.map(selector => {
+      let el = document.querySelector(selector), path = "";
+      while (el) {
+        let n = 1;
+        for (let prev = el.previousElementSibling; prev; prev = prev.previousElementSibling)
+          if (prev.localName === el.localName) n++;
+        path = "/" + el.localName + "[" + n + "]" + path;
+        el = el.parentElement;
+      }
+      return "xpath=" + path;
+    });
+  }`, fields.map(f => f.selector));
+}
+
+function contactCandidate(field: DiscoveredField) {
+  return field.kind === "text" && field.widget === "text" && classifyField(field) === "custom"
+    && !isAiTrap(field.label, field.placeholder) && !isServiceTransition(field.label)
+    && classifySlot(schemaFieldsFromDom([field])[0]!) === "custom"
+    && /^[\p{L} .'-]{1,40}$/u.test(field.label) && !/agree|consent|certify|attest|authoriz|sponsor|signature/i.test(field.label);
+}
+
+async function observeContacts(page: Page, open: NonNullable<Options["connect"]>, fields: DiscoveredField[]) {
+  const projection = await page.context().newPage();
+  let client: Client | undefined;
+  const contactsByIndex = new Map<number, Contact>();
+  try {
+    await runScript(projection, `function (labels) {
+      const form = document.body.appendChild(document.createElement("form"));
+      for (const [index, text] of labels.entries()) {
+        const label = form.appendChild(document.createElement("label"));
+        if (!text) continue;
+        label.textContent = text;
+        label.appendChild(document.createElement("input")).dataset.index = index;
+      }
+    }`, fields.map(f => contactCandidate(f) ? f.label : ""));
+    client = await open(page);
+    const actions = await client.observe(instruction, { page: projection, timeout: 20_000 });
+    for (const { method, selector, description } of actions) {
+      if (method !== "fill" || !safeInputPath(selector)) continue;
+      const input = projection.locator(selector);
+      if (await input.count() !== 1) continue;
+      const index = Number(await input.getAttribute("data-index") ?? -1);
+      const slot = description.trim().toLowerCase().replaceAll(" ", "_");
+      if (isContact(slot) && fields[index] && contactCandidate(fields[index])) contactsByIndex.set(index, slot);
+    }
+    return contactsByIndex;
+  } finally {
+    await client?.close().catch(() => {});
+    await projection.close();
+  }
+}
+
+function resumeSlot(f: DiscoveredField) {
+  return classifyField(f) === "resume" && classifySlot(schemaFieldsFromDom([f])[0]!) === "resume"
+    && !/portfolio|transcript|cover[-_ ]?letter|other|additional|sample|certificate/i.test([f.label, f.name, f.id].join(" "));
+}
+
+async function fillPlanned(db: Db, page: Page, ctx: DriverContext, fields: DiscoveredField[], applicant: Options["applicant"], hints: DriverContext["strategyHints"]) {
+  // Exclude every other file before fillFields can infer a lone unknown upload as a resume.
+  const allowed = fields.filter(f => f.kind !== "file" || resumeSlot(f))
+    .map(f => ({ ...f, key: f.key ?? f.name ?? f.id ?? f.label }));
+  const blocked = fields.filter(f => f.required && f.kind === "file" && !resumeSlot(f)).map(pendingFromField);
+  let answers = { ...ctx.answers };
+  let ready = allowed;
+  if (applicant && allowed.length) {
+    const schema = schemaFieldsFromDom(allowed);
+    if (new Set(schema.map(f => f.key)).size !== schema.length) throw new Error("Ambiguous field keys");
+    const plan = await planForm(db, { ...applicant, fields: schema, explicit: ctx.answers, ownDataOnly: true });
+    answers = plan.answers;
+    blocked.push(...plan.pending);
+    ready = allowed.filter((_, i) => plan.entries[i]?.status === "ready");
+  }
+  for (const field of ready) {
+    if (field.kind === "file") answers[`field:${field.key}`] = "@resume";
+  }
+  const result = await fillFields(page, { ...ctx, answers }, ready, hints);
+  result.pending.push(...blocked);
+  return result;
+}
+
+async function unanswered(page: Page, required: DiscoveredField[], resumeName: string) {
+  const missing = await runScript<boolean[]>(page, `function ({ selectors, resumeName }) {
+    return selectors.map(selector => {
+      const group = Array.from(document.querySelectorAll(selector)), el = group[0];
+      if (el?.type === "file") {
+        return !el.files.length && !el.closest("[data-norinote-form]")?.innerText.includes(resumeName);
+      }
+      if (!el || group.some(e => e.matches(":invalid,[aria-invalid=true]"))) return true;
+      if (el.matches("input[type=checkbox],input[type=radio]")) return !group.some(e => e.checked);
+      return el.matches("select,textarea,input:not([role=combobox])") && !el.value.trim();
+    });
+  }`, { selectors: required.map(f => f.selector), resumeName });
+  return required.filter((_, i) => missing[i]).map(pendingFromField);
+}
+
+async function fillPage(
+  db: Db, page: Page, ctx: DriverContext, initial: DiscoveredField[],
+  { fingerprint, companyToken, ats }: { fingerprint: string; companyToken: string; ats: string },
+  opts: Options, observeUrl?: string,
+) {
+  const paths = await controlPaths(page, initial);
+  const recipe = await loadRecipe(db, fingerprint);
+  const cached = recipe?.fields ?? [];
+  const hit = cached.length > 0 && cached.every(f => {
+    const i = Number(f.labelKey.split("-")[1]);
+    return safeInputPath(f.selector) && paths[i] === f.selector && initial[i]?.kind === f.type;
+  });
+  let matches = new Map<number, Contact>();
+  if (hit) {
+    for (const entry of cached) {
+      const i = Number(entry.labelKey.split("-")[1]);
+      if (entry.labelKey === `contact-${i}` && isContact(entry.slot) && contactCandidate(initial[i]!)) matches.set(i, entry.slot);
+    }
+  } else if (observeUrl && initial.some(contactCandidate)) {
+    if (page.url() !== observeUrl || await runScript(page, `function () {
+      return Array.from(document.querySelectorAll("input,textarea,select")).some(el =>
+        el.type === "password" || (["checkbox","radio"].includes(el.type) ? el.checked :
+          !["hidden","submit","reset","button"].includes(el.type) && el.value));
+    }`)) throw new Error("Unsafe observation");
+    matches = await observeContacts(page, opts.connect ?? connect, initial);
+    if (page.url() !== observeUrl || (await controlPaths(page, initial)).some((p, i) => p !== paths[i])) throw new Error("Unsafe observation");
+  }
+  const mapped = initial.map((f, i) => ({ ...f, label: matches.get(i)?.replaceAll("_", " ") ?? f.label }));
+  const hints = Object.fromEntries((hit ? cached : []).flatMap(f => {
+    const field = mapped[Number(f.labelKey.split("-")[1])];
+    return field && f.strategy ? [[labelKey(field.label), f.strategy]] : [];
+  }));
+  const result = await fillPlanned(db, page, ctx, mapped, opts.applicant, hints);
+  const verified: RecipeField[] = [];
+  let verifiedContacts = 0;
+  for (const [i, field] of mapped.entries()) {
+    const strategy = result.strategies[labelKey(field.label)];
+    const selector = paths[i], contact = matches.get(i);
+    if (!strategy || !safeInputPath(selector) || result.pending.some(p => p.text === field.label)) continue;
+    if (contact) {
+      const value = await page.locator(selector).inputValue({ timeout: 1000 }).catch(() => "");
+      if (!value || !result.filled.some(f => f.label === field.label && f.value === value)) continue;
+      verifiedContacts++;
+    }
+    const slot = contact ?? classifySlot(schemaFieldsFromDom([field])[0]!);
+    verified.push({ labelKey: `${contact ? "contact" : "field"}-${i}`, label: slot, slot, strategy, selector, type: field.kind });
+  }
+  if (verified.length && verifiedContacts === matches.size && !result.pending.length) {
+    if (hit && !result.healed) await touchRecipe(db, fingerprint);
+    else await saveRecipe(db, { fingerprint, companyToken, ats, fields: verified }, { healed: !!recipe, replace: true });
+  }
+  ctx.onEvent("stagehand", hit ? "Replayed form selectors" : "Validated form selectors", { count: verified.length });
+  return result;
+}
+
 export function stagehandFallback(db: Db, company: string, ats = "unknown", opts: Options = {}): UnknownFormHandler {
   const handle: UnknownFormHandler["handle"] = async (page, ctx) => {
     const start = Date.now();
+    const fields: FillResult["fields"] = [], files: FillResult["files"] = [], pending: FillResult["pending"] = [];
     const park = (kind: NeedsUserKind = "unsupported", reason = "Open this application to finish it yourself."): FillResult => ({
-      status: "needs_user", formUrl: null, fields: [], files: [], pending: [], needsUser: { kind, reason }, durationMs: Date.now() - start,
+      status: "needs_user", formUrl: null, fields, files, pending, needsUser: { kind, reason }, durationMs: Date.now() - start,
     });
     let client: Client | undefined;
     try {
@@ -111,95 +243,83 @@ export function stagehandFallback(db: Db, company: string, ats = "unknown", opts
       });
       if (site.kind === "captcha" || site.kind === "blocked") return park(site.kind);
       if (site.kind !== "custom_form" && site.kind !== "no_form") return park();
-      if (await detectCaptcha(page)) return park("captcha");
       const origin = new URL(page.url()).origin;
-      for (const key of ["password", "code"] as const) {
-        if (!await page.locator(secretInputs[key]).count()) continue;
-        const secrets = ctx.dryRun ? null : await opts.secrets?.(ctx.applicationId);
-        const value = secrets?.[key];
-        if (value && origin === secrets?.origin && origin.startsWith("https://")) {
-          client = await (opts.connect ?? connect)(page);
-          if (new URL(page.url()).origin === origin) await fillSecret(page, client, key, value);
-        }
-        return park(key === "password" ? "account" : "verification_code");
-      }
-      if (await runScript(page, EMAIL_CODE_SCRIPT)) return park("verification_code");
-      const fields = await discoverFields(page);
-      if (fields.some(f => /password|one[- ]time (code|pass)|verification code|security code|\botp\b/i.test(f.label))) return park("account");
-      if (fields.length < 3 || !fields.some(f => f.kind === "file" || f.kind === "email" || classifyField(f) === "email")) return park();
       const companyToken = `${origin}:${company}`;
-      const schema = schemaFieldsFromDom(fields).map((f, i) => ({ ...f, label: `${i} ${f.label}` }));
-      const fingerprint = formFingerprint(`stagehand:${ats}`, companyToken, schema);
-      const recipe = await loadRecipe(db, fingerprint);
-      const cached = recipe?.fields.filter(f => safeInputPath(f.selector)) ?? [];
-      let matches = await resolvePaths(page, fields, cached);
-      const hit = matches.size > 0 && matches.size === cached.length;
-      if (!hit) {
-        client = await (opts.connect ?? connect)(page);
-        // Refuse to send a pre-filled page (including a previous driver's input) to the model.
-        if (page.url() !== site.url || await runScript(page, `function () {
-          return Array.from(document.querySelectorAll("input, textarea")).some(el =>
-            el.type === "password" || (!["hidden","checkbox","radio","submit","reset","button"].includes(el.type) && el.value));
-        }`)) return park();
-        const actions = await client.observe(instruction, { page, timeout: 20_000 });
-        const candidates: RecipeField[] = [];
-        for (const { selector, description, method } of actions) {
-          if (!safeInputPath(selector) || method !== "fill") continue;
-          const name = description.trim().toLowerCase().replaceAll(" ", "_");
-          const slot = isContact(name) ? name : classifyField({ label: description, kind: "text" });
-          if (isContact(slot)) candidates.push({ selector, slot, label: slot.replaceAll("_", " "), labelKey: "", type: "text" });
+      const sameOrigin = () => new URL(page.url()).origin === origin;
+      let signedIn = false;
+      const visited = new Set<string>();
+      for (let step = 1; step <= MAX_PAGES; step++) {
+        if (!sameOrigin() || (step > 1 && !(await (opts.allow ?? allow)(page.url())))) return park();
+        if (await detectCaptcha(page)) return park("captcha");
+        if (!signedIn && ctx.tenantAccount && !ctx.dryRun && await page.locator(secretInputs.password).count()) {
+          if (!await enterPortal(page, ctx)) return park("account");
+          signedIn = true;
+          if (!sameOrigin() || await detectCaptcha(page)) return park("account");
         }
-        matches = await resolvePaths(page, fields, candidates);
-      }
-      if (!matches.size || page.url() !== site.url) return park();
-      const mapped = fields.map((field, i) => ({ ...field, label: matches.get(i)?.label ?? field.label }));
-      const result = await fillFields(page, ctx, mapped, Object.fromEntries(
-        [...matches.values()].flatMap(f => f.strategy ? [[labelKey(f.label), f.strategy]] : []),
-      ));
-      const verified: RecipeField[] = [];
-      for (const field of matches.values()) {
-        const strategy = result.strategies[labelKey(field.label)];
-        if (!strategy || !field.selector) continue;
-        const value = await page.locator(field.selector).inputValue({ timeout: 1000 }).catch(() => "");
-        if (value && result.filled.some(f => f.label === field.label && f.value === value)) verified.push({ ...field, strategy });
-      }
-      // A missing profile value must not make a partial mapping authoritative for the next applicant.
-      if (verified.length === matches.size && !hit) {
-        await saveRecipe(db, { fingerprint, companyToken, ats, fields: verified }, { healed: !!recipe, replace: true });
-      } else if (hit && verified.length) await touchRecipe(db, fingerprint);
-      ctx.onEvent("stagehand", hit ? "Replayed contact selectors" : "Discovered contact selectors", { count: verified.length });
-      const pending = result.pending;
-      // A newly required question must have an answer before the dry run can be called ready.
-      const seen = new Set(fields.filter(f => f.required).map(f => f.selector));
-      for (let round = 0; round <= 3 && !pending.length; round++) {
-        const revealed = (await discoverFields(page)).filter(f => f.required && !seen.has(f.selector));
-        if (!revealed.length) break;
-        if (round === 3 || revealed.some(f => f.kind === "file")) {
-          pending.push(...revealed.map(pendingFromField));
-          break;
+        for (const key of ["password", "code"] as const) {
+          if (!await page.locator(secretInputs[key]).count()) continue;
+          const secrets = ctx.dryRun ? null : await opts.secrets?.(ctx.applicationId);
+          const value = secrets?.[key];
+          if (value && origin === secrets?.origin && origin.startsWith("https://")) {
+            client = await (opts.connect ?? connect)(page);
+            if (sameOrigin()) await fillSecret(page, client, key, value);
+          }
+          return park(key === "password" ? "account" : "verification_code");
         }
-        for (const field of revealed) seen.add(field.selector);
-        const more = await fillFields(page, ctx, revealed);
-        pending.push(...more.pending);
-        result.filled.push(...more.filled);
-        result.files.push(...more.files);
+        if (await runScript(page, EMAIL_CODE_SCRIPT)) return park("verification_code");
+        const initial = await discoverFields(page);
+        if (initial.some(privateField)) return park("account");
+        if (step === 1 && !initial.some(f => f.kind === "file" || classifyField(f) === "email" || f.kind === "email")) return park();
+        const schema = schemaFieldsFromDom(initial).map((f, i) => ({ ...f, label: `${i} ${f.label}` }));
+        const fingerprint = formFingerprint(`stagehand:${ats}`, companyToken, schema);
+        if (visited.has(fingerprint)) return park();
+        visited.add(fingerprint);
+        const observeUrl = step === 1 && !signedIn ? site.url : undefined;
+        const result = await fillPage(db, page, ctx, initial, { fingerprint, companyToken, ats }, opts, observeUrl);
+        fields.push(...result.filled);
+        files.push(...result.files);
+        pending.push(...result.pending);
+        const resumeName = path.basename(ctx.resumePdfPath);
+        const identity = (f: DiscoveredField) => JSON.stringify([f.selector, f.kind,
+          f.kind === "file" ? f.label.replace(resumeName, "").trim() : f.label]);
+        const seen = new Set(initial.filter(f => f.required).map(identity));
+        for (let round = 0; round <= 3 && !pending.length; round++) {
+          if (!sameOrigin() || await page.locator(secretInputs.password).count()) return park("account");
+          if (await page.locator(secretInputs.code).count() || await runScript(page, EMAIL_CODE_SCRIPT)) return park("verification_code");
+          const required = (await discoverFields(page)).filter(f => f.required);
+          if (required.some(privateField)) return park("account");
+          const revealed = required.filter(f => !seen.has(identity(f)));
+          if (!revealed.length) {
+            pending.push(...await unanswered(page, required, resumeName));
+            break;
+          }
+          if (round === 3) {
+            pending.push(...revealed.map(pendingFromField));
+            break;
+          }
+          for (const f of revealed) seen.add(identity(f));
+          const more = await fillPlanned(db, page, ctx, revealed, opts.applicant, {});
+          pending.push(...more.pending);
+          fields.push(...more.filled);
+          files.push(...more.files);
+        }
+        if (pending.length) return park("questions", "Answer the required questions to continue.");
+        if (await detectCaptcha(page)) return park("captcha");
+        const submit = await findSubmitButton(page);
+        const next = page.locator("[data-norinote-form]").getByRole("button", { name: /^(next|continue|next step|save and continue)$/i });
+        if (!await next.count()) {
+          if (!submit || !await page.locator("[data-norinote-form] [data-norinote-submit]").count()
+            || !/^(submit( (my |your )?application)?|apply( now)?|send application)$/i.test(submit.label)
+            || !files.length || fields.length < 3 || !sameOrigin() || (!ctx.dryRun && !opts.applicant)) return park();
+          return { status: "filled", formUrl: null, fields, files, pending, durationMs: Date.now() - start };
+        }
+        if (submit || step === MAX_PAGES || await next.count() !== 1 || !await next.isEnabled()
+          || await next.getAttribute("type") !== "button") return park();
+        if (!sameOrigin()) return park();
+        await next.and(page.locator('button[type="button"],input[type="button"]')).click({ timeout: 4000 });
+        await page.waitForTimeout(opts.settleMs ?? 500);
       }
-      if (!pending.length) {
-        const required = (await discoverFields(page, undefined, { comboOptions: false })).filter(f => f.required && f.kind !== "file");
-        const invalid = await runScript<string[]>(page, `function (selectors) {
-          return selectors.filter(selector => {
-            const el = document.querySelector(selector);
-            return !el || el.matches(":invalid, [aria-invalid=true]") ||
-              (el.matches("select, textarea, input:not([type=radio],[type=checkbox],[role=combobox])") && !el.value.trim());
-          });
-        }`, required.map(f => f.selector));
-        pending.push(...required.filter(f => invalid.includes(f.selector)).map(pendingFromField));
-      }
-      const ready = verified.length > 0 && ctx.dryRun && !pending.length && result.files.length > 0 && result.filled.length >= 3;
-      return {
-        ...park(pending.length ? "questions" : "other"), pending, fields: result.filled, files: result.files,
-        ...(ready ? { status: "filled" as const, needsUser: undefined } : {}),
-      };
+      return park();
     } catch {
       // SDK exceptions may include a signed CDP URL or a resolved action argument.
       return park();
