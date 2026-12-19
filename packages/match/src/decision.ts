@@ -17,7 +17,7 @@
  * 5. A ghost job (reposted 3 or more times in 60 days, see ghost.ts) is never sent on its own: at most `ask`.
  */
 import { and, applications, applyBatches, asc, companies, eq, gte, inArray, isNull, outcomes, jobSpecs, jobs, or, profiles, shortlist, sql, type Db } from "@norinote/db";
-import { isSkippedCompany } from "@norinote/shared";
+import { readCalibration, calibrationReason, isSkippedCompany } from "@norinote/shared";
 import { jobLevelBand, levelFromYears, matchTargetOf, titleAlignment } from "./alignment.js";
 import { coverageOf, relevantYears, type FitMapItem } from "./fit.js";
 import { ghostReason, ghostRepostCounts, isGhost } from "./ghost.js";
@@ -204,6 +204,14 @@ export type DecideOptions = {
   maxSends?: number;
 };
 
+export async function loadCalibration(db: Db, userId: string) {
+  const [row] = await db.select({
+    preferences: profiles.preferences,
+    submitted: sql<number>`(select count(*)::int from ${applications} where ${applications.userId} = ${userId} and ${applications.status} = 'submitted')`,
+  }).from(profiles).where(eq(profiles.userId, userId)).limit(1);
+  return { preferences: row?.preferences, calibration: readCalibration(row?.preferences, row?.submitted ?? 0) };
+}
+
 /**
  * The single decision autopilot and batches call: for each job on the person's shortlist (or `jobIds`), whether Nori
  * sends it now, holds it for later, asks the person, or skips it. Sends respect the weekly pace (counted from applications
@@ -213,8 +221,8 @@ export type DecideOptions = {
  */
 export async function decideApplies(db: Db, userId: string, opts: DecideOptions): Promise<ApplyDecisions> {
   const { now } = opts;
-  const [prefs] = await db.select({ preferences: profiles.preferences }).from(profiles).where(eq(profiles.userId, userId)).limit(1);
-  const aggressiveness = readAggressiveness(prefs?.preferences);
+  const { preferences, calibration } = await loadCalibration(db, userId);
+  const aggressiveness = readAggressiveness(preferences);
   const policy = APPLY_POLICIES[aggressiveness];
 
   // The week's use: applications approved in it, plus jobs already queued in a running batch (a batch creates its
@@ -265,7 +273,8 @@ export async function decideApplies(db: Db, userId: string, opts: DecideOptions)
     if (isGhost(ghost)) { rest.push({ jobId: r.jobId, group: a.group, action: "ask", reasons: [ghostReason(ghost), ...a.reasons].slice(0, 3), fit: r.fit }); continue; }
     const review = salaryState(r, profile) === "unknown" ? "Unlisted salary"
       : r.repostOfJobId || r.originalPostedAt ? "Reposted job"
-      : r.lane !== "auto" ? r.laneReason ?? "Needs review" : null;
+      : r.lane !== "auto" ? r.laneReason ?? "Needs review"
+      : !calibration.unlocked ? calibrationReason(calibration) : null;
     if (review) { rest.push({ jobId: r.jobId, group: a.group, action: "ask", reasons: [review, ...a.reasons].slice(0, 3), fit: r.fit }); continue; }
     if (policy.autoSend.includes(a.group)) sendable.push({ jobId: r.jobId, group: a.group, action: "send", reasons: a.reasons, fit: r.fit, companyId: r.companyId, family: kindOf(r.title) });
     else rest.push({ jobId: r.jobId, group: a.group, action: "ask", reasons: a.reasons, fit: r.fit });

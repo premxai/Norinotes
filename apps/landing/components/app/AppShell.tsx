@@ -9,9 +9,6 @@ import { isDevPreview, setDevPreview } from "@/lib/dev-preview";
 import { setTheme, useTheme } from "@/lib/theme";
 import { usePolling } from "@/lib/use-polling";
 import {
-  BriefcaseIcon,
-  ChartIcon,
-  FileTextIcon,
   HomeIcon,
   InboxIcon,
   LayersIcon,
@@ -21,7 +18,6 @@ import {
   NetworkIcon,
   PanelLeftIcon,
   SettingsIcon,
-  SparklesIcon,
   SunIcon,
   XIcon,
 } from "./Icons";
@@ -54,18 +50,10 @@ type NavItem = {
 };
 
 const WORKSPACE_NAV: NavItem[] = [
-  { href: "/overview", label: "Home", Icon: HomeIcon },
-  { href: "/jobs", label: "Jobs", Icon: BriefcaseIcon },
-  { href: "/nori", label: "Auto-Apply", Icon: SparklesIcon },
+  { href: "/queue", label: "Queue", Icon: HomeIcon },
   { href: "/applications", label: "Applications", Icon: LayersIcon },
-  { href: "/tracker", label: "Analytics", Icon: ChartIcon },
-  { href: "/inbox", label: "Private Inbox", Icon: InboxIcon },
-];
-
-const IDENTITY_NAV: NavItem[] = [
-  { href: "/graph", label: "Career Graph", Icon: NetworkIcon },
-  { href: "/resume", label: "Resume & Answers", Icon: FileTextIcon },
-  { href: "/settings", label: "Settings", Icon: SettingsIcon },
+  { href: "/inbox", label: "Inbox", Icon: InboxIcon },
+  { href: "/profile", label: "Profile", Icon: NetworkIcon },
 ];
 
 function ThemeToggle({ compact }: { compact: boolean }) {
@@ -290,9 +278,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, []);
 
   const me = usePolling(gate === "in" ? "me" : null, api.me, 300_000);
-  const shortlist = usePolling(gate === "in" ? "shortlist-count" : null, api.shortlist, 30_000);
-  const status = usePolling(gate === "in" ? "agent-status" : null, api.agentStatus, 30_000);
-  const noriSettings = usePolling(gate === "in" ? "nori-settings-shell" : null, api.noriSettings, 60_000);
   const showList = path === "/overview" || path === "/jobs" || path.startsWith("/applications");
   const applications = usePolling(gate === "in" && showList ? "applications" : null, api.applications,
     (rows) => rows?.some((r) => isMoving(r.application)) ? 4000 : 30_000);
@@ -303,14 +288,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const name = me.data?.profile.fullName ?? me.data?.user.name ?? "";
   const email = me.data?.user.email ?? "";
   const unverified = !!me.data && !me.data.user.emailVerifiedAt;
-  const matchCount = shortlist.data?.filter((e) => e.status === "new").length ?? null;
   const needsCount = (applications.data?.map((r) => r.application) ?? activity.data ?? []).filter(inputRequest).length;
   const replyCount =
     inbox.data?.filter((m) => m.kind === "interview" || m.kind === "recruiter_reply" || m.kind === "offer").length ?? 0;
-  const usedToday = status.data?.usedToday ?? 0;
-  const dailyCap = status.data?.dailyCap ?? 20;
-  const paused = noriSettings.data?.settings.paused ?? false;
-
   async function signOut() {
     if (previewMode) {
       setDevPreview(false);
@@ -348,7 +328,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   });
 
   const badgeFor = (href: string): { value: number; alert?: boolean } | null => {
-    if (href === "/jobs" && matchCount !== null && matchCount > 0) return { value: matchCount };
     if (href === "/applications" && needsCount > 0) return { value: needsCount, alert: true };
     if (href === "/inbox" && replyCount > 0) return { value: replyCount };
     return null;
@@ -364,7 +343,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="mx-2 my-1.5 border-t border-line" />
       )}
       {items.map(({ href, label, Icon }) => {
-        const active = path === href || path.startsWith(`${href}/`);
+        const section = path.split("/")[1] ?? "";
+        const active = path.startsWith(`${href}/`) || path === href
+          || (href === "/queue" && ["overview", "jobs", "nori"].includes(section))
+          || (href === "/profile" && ["settings", "resume", "graph"].includes(section))
+          || (href === "/applications" && section === "tracker");
         const badge = badgeFor(href);
         const destination = badge?.alert ? "/applications?show=needs-you" : href;
         return (
@@ -419,7 +402,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Brand header + collapse button */}
       <div className={`flex h-11 items-center ${isCompact ? "justify-center" : "justify-between px-1.5"}`}>
         {!isCompact && (
-          <Link href="/overview" className="flex items-center gap-2 no-underline" aria-label="Nori Home">
+          <Link href="/queue" className="flex items-center gap-2 no-underline" aria-label="Nori Home">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/icon-32.png" alt="" width={22} height={22} className="size-[22px] rounded-[6px]" />
             <span className="text-[14px] font-semibold tracking-[-0.02em] text-ink">Nori</span>
@@ -452,50 +435,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       </div>
 
       {/* Primary grouped navigation */}
-      <div className="flex flex-1 flex-col gap-2 overflow-y-auto pr-0.5">
+      <nav aria-label="Dashboard" className="flex flex-1 flex-col gap-2 overflow-y-auto pr-0.5">
         {renderNavSection("Workspace", WORKSPACE_NAV, isCompact)}
-        {renderNavSection("Identity", IDENTITY_NAV, isCompact)}
-      </div>
+      </nav>
 
-      {/* Bottom Autopilot Status + Theme + Account */}
+      {/* Theme + Account */}
       <div className="mt-auto flex flex-col gap-2 border-t border-line pt-2.5">
-        {/* Autopilot daily cap widget */}
-        <Link
-          href="/nori"
-          title={`Autopilot ${paused ? "paused" : "live"} · ${usedToday}/${dailyCap} sent today`}
-          className={`flex flex-col gap-1.5 rounded-[8px] border border-line bg-surface no-underline transition-colors hover:border-line-strong ${
-            isCompact ? "items-center p-2" : "px-2.5 py-2"
-          }`}
-        >
-          <div className="flex w-full items-center justify-between gap-2">
-            <span className="flex items-center gap-1.5">
-              <span
-                className={`size-2 rounded-full ${
-                  paused ? "bg-warning" : "bg-info"
-                }`}
-              />
-              {!isCompact && (
-                <span className="text-[12px] font-medium text-ink">
-                  {paused ? "Autopilot paused" : "Autopilot live"}
-                </span>
-              )}
-            </span>
-            {!isCompact && (
-              <span className="font-mono text-[12px] text-ink-2 tabular-nums">
-                {usedToday}/{dailyCap}
-              </span>
-            )}
-          </div>
-          {!isCompact && (
-            <div className="h-1 w-full overflow-hidden rounded-full bg-tint">
-              <div
-                className="h-full rounded-full bg-info transition-all"
-                style={{ width: `${Math.min(100, Math.round((usedToday / Math.max(1, dailyCap)) * 100))}%` }}
-              />
-            </div>
-          )}
-        </Link>
-
         <ThemeToggle compact={isCompact} />
 
         <AccountCard name={name} email={email} onSignOut={signOut} compact={isCompact} />
@@ -557,7 +502,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 <MenuIcon size={18} />
               </button>
-              <Link href="/overview" className="flex items-center gap-2 no-underline">
+              <Link href="/queue" className="flex items-center gap-2 no-underline">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img src="/icon-32.png" alt="" width={20} height={20} className="size-5 rounded-[5px]" />
                 <span className="text-[14px] font-semibold tracking-[-0.02em] text-ink">Nori</span>
@@ -568,13 +513,6 @@ export function AppShell({ children }: { children: ReactNode }) {
                 Applications · {needsCount}
               </Link>
             )}
-            <Link
-              href="/nori"
-              className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-2.5 py-1 font-mono text-[12px] font-medium text-ink no-underline"
-            >
-              <span className={`size-1.5 rounded-full ${paused ? "bg-warning" : "bg-info"}`} />
-              {usedToday}/{dailyCap}
-            </Link>
           </div>
 
           {mobileOpen && (

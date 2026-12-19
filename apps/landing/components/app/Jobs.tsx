@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   api,
@@ -165,6 +166,18 @@ export function Jobs() {
   const [savedOverrides, setSavedOverrides] = useState<Record<string, boolean>>({});
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
+
+  const [adding, setAdding] = useState(false);
+  async function addUrl(url: string) {
+    setAdding(true);
+    const res = await api.addJobUrl(url.trim());
+    setAdding(false);
+    if (!res.ok) return setActionMsg(res.error);
+    setActionMsg(null);
+    setDetailTab("overview");
+    setDrawerJobId(res.data.job.id);
+    void jobsRes.refresh();
+  }
 
   // Open drawer automatically if ?job=... is in URL
   useEffect(() => {
@@ -363,7 +376,8 @@ export function Jobs() {
       {/* Header + Primary Mode Switcher (Nori's Picks vs All Jobs) */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-[22px] leading-[1.2] font-semibold tracking-[-0.02em] text-ink">Jobs</h1>
+          <Link href="/queue" className="text-[13px] text-info">← Queue</Link>
+          <h1 className="text-[22px] leading-[1.2] font-semibold tracking-[-0.02em] text-ink">Explore jobs</h1>
           <p className="mt-1 text-[13px] text-ink-2">
             {tab === "picks"
               ? "Nori's Picks — highest-fit US roles ranked directly against your Career Graph and target lanes."
@@ -400,6 +414,15 @@ export function Jobs() {
           ))}
         </div>
       </div>
+
+      <form className="flex flex-wrap gap-2" onSubmit={(event) => {
+        event.preventDefault();
+        void addUrl(String(new FormData(event.currentTarget).get("url")));
+      }}>
+        <input name="url" type="url" required aria-label="Paste job URL" placeholder="Paste job URL"
+          className="h-10 min-w-40 flex-1 rounded-lg border border-line bg-surface px-3 text-sm text-ink" />
+        <button disabled={adding} className="rounded-lg bg-ink px-4 text-sm font-medium text-bg disabled:opacity-50">{adding ? "Adding…" : "Add job"}</button>
+      </form>
 
       {/* Faceted Filter Bar */}
       <div className="flex flex-wrap items-center gap-2 rounded-[10px] border border-line bg-surface p-3">

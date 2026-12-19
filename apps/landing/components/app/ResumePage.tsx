@@ -189,10 +189,10 @@ function TailoredResumeSheet({
   );
 }
 
-export function ResumePage() {
+export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab }) {
   const me = usePolling("me", api.me, 300_000);
   const apps = usePolling("applications", api.applications, 60_000);
-  const [tab, setTab] = useState<ResumeTab>("builder");
+  const [tab, setTab] = useState<ResumeTab>(initialTab);
   const [tailoredView, setTailoredView] = useState<TailoredViewMode>("pdf");
   const [answers, setAnswers] = useState<BankAnswer[]>([]);
   const [loadingAnswers, setLoadingAnswers] = useState(true);

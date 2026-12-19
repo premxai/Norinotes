@@ -143,6 +143,22 @@ export type ShortlistEntry = {
   job: Job;
 };
 
+export type QueueEntry = ShortlistEntry & {
+  lane: "auto" | "review";
+  laneReason: string | null;
+  flags: { salaryState?: string; ghostRepost?: boolean; atsTier?: number };
+  matched: string[];
+  missing: string[];
+  application: { id: string; status: AppStatus } | null;
+};
+export type QueueFeed = {
+  calibration: { used: number; target: number; unlocked: boolean };
+  dailyCap: { used: number; limit: number };
+  autopilot: { enabled: boolean; paused: boolean };
+  laneA: QueueEntry[];
+  laneB: QueueEntry[];
+};
+
 export type AppStatus = "queued" | "preparing" | "prepared" | "applying" | "awaiting_code" | "submitted" | "needs_user" | "ready_to_finish" | "failed";
 export type Question = { id: string; text: string; type: string; options: string[]; required: boolean };
 
@@ -641,6 +657,9 @@ export const api = {
   graph: () => call<{ nodes: GraphNode[]; edges: GraphEdge[] }>("/graph"),
   lanes: () => call<Lane[]>("/lanes"),
   inboxAddress: () => call<{ address: string | null; configured: boolean; settings: InboxSettings; replyDomains: string[] }>("/inbox/address"),
+  queue: () => call<QueueFeed>("/queue"),
+  addJobUrl: (url: string) => call<{ job: Job }>("/jobs/url", { json: { url } }),
+  applyAndSend: (jobId: string) => call<Application>("/applications", { json: { jobId, send: true } }),
   shortlist: () => call<ShortlistEntry[]>("/shortlist"),
   shortlistMaybe: () => call<ShortlistEntry[]>("/shortlist/maybe"),
   // The dashboard (4a spec sections 7 and 8).

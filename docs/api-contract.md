@@ -113,6 +113,19 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
     site could not be read right now.
 
 ## Shortlist
+- GET `/api/queue` (signed in) returns `{ calibration: { used, target, unlocked }, dailyCap: { used, limit },
+  autopilot: { enabled, paused }, laneA, laneB }`. One indexed read of stored matches; no rescoring or tailoring.
+  A first visit with career points but no matches or applications requests the same deduplicated first match as Shortlist.
+  `enabled` means the schedule is on and not schedule-paused; `paused` is the global pause. The cap counts approvals
+  since local midnight. Calibration counts all applications in status `submitted`, not attempts or approvals.
+  PUT `/api/profile` accepts `preferences.calibrationTarget` (positive integer, default 5) and
+  `preferences.calibrationOverride` (boolean, default false); neither enables the schedule.
+  - Both lists are best fit first. Alternate locations share one action; recent applications suppress duplicate roles. Each item has shortlist fields `id, jobId, status, createdAt, fit, job, reasons,
+    locationNames, widenedBy`, effective `lane`, `laneReason`, stored `flags`, `matched` and `missing` requirement
+    strings, and `application: { id, status } | null`. No answers or artifacts are in the feed.
+  - Lane A: eligible 80%+ auto matches, active auto applications and today's submissions. Eligibility is not approval.
+    Lane B: review and maybe matches, including otherwise automatic picks during calibration. Hidden and dismissed
+    matches are omitted. Apply uses POST `/api/applications` with `send: true`; preparing for review omits it.
 - GET `/api/shortlist` (optional `limit`, 1 to 200, default 50) returning
   `[{ id, jobId, fit, reasons, status, createdAt, job: { id, companyName, companyLogoUrl, title, location, remote, applyUrl, postedAt } }]`.
   `fit` is the calibrated probability (0-1) that a candidate with this history is a strong fit for the role

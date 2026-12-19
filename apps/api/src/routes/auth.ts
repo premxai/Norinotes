@@ -218,7 +218,7 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
       if (isNew) return c.redirect(`${webBase()}/onboarding`, 302);
       const [prof] = await db.select().from(profiles).where(eq(profiles.userId, user.id)).limit(1);
       const onboarded = prof ? readOnboarding(prof).step === "done" : false;
-      const target = onboarded ? (safeRedirectPath(saved.next ?? undefined) ?? "/overview") : "/onboarding";
+      const target = onboarded ? (safeRedirectPath(saved.next ?? undefined) ?? "/queue") : "/onboarding";
       return c.redirect(`${webBase()}${target}`, 302);
     } catch (err) {
       ctx.log(`[api] google oauth failed: ${err instanceof Error ? err.message : String(err)}`);

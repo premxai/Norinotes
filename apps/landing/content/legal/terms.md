@@ -1,9 +1,9 @@
 # Terms of service
 
-Last updated: 2026-11-07
+Last updated: 2026-12-18
 
 > **In short.** Nori finds jobs for you, tailors your resume and answers from your own facts, and applies only when
-> you say so: one application at a time, or a set of jobs you pick and start together with Apply for me. What you give
+> you say so: individually, in a batch you pick, or through Auto Apply if you enable it. What you give
 > it must be true and yours, and you're responsible for what's sent in your name. It can't promise interviews or jobs.
 > Nothing is charged today. You can delete your account any time.
 
@@ -25,10 +25,12 @@ out your other devices on the Account page, and tell us.
 - **Finds jobs** that fit your career graph and your job search, and explains each match.
 - **Tailors your resume and answers** for each job, using only facts from your own resume and what you've told Nori.
   It doesn't invent experience.
-- **Applies only with your OK,** in one of two ways. You can approve each application before it's sent. Or you can
-  pick a set of jobs and start them together with **Apply for me**: Nori then sends those applications in your name
-  without asking about each one, one at a time and within your daily limit. It never applies to a job you didn't pick,
-  it stops and asks you whenever it can't answer something truthfully, and you can stop the rest at any time.
+- **Applies only with your OK.** Approve a job individually or pick a batch with **Apply for me**.
+  If you enable an Auto Apply schedule, once calibration unlocks, Nori may send eligible matches in your name
+  without asking about each one, within your daily limit. By default, calibration requires five submitted applications.
+  You can pause automatic sending at any time.
+- **Separate consent for accounts.** Neither applying nor enabling Auto Apply authorizes account creation on
+  employer sites. That would require a separate opt-in.
 - **Applies through the application systems it supports** (such as Greenhouse, Lever and Ashby). Where it can't, it
   tells you and leaves the application to you.
 - **Never gets around an employer's checks.** It doesn't create accounts on employers' sites, and it doesn't solve or
@@ -41,8 +43,8 @@ lose applications. A match or a score is Nori's estimate, not a prediction you c
 ## 4. What you agree to
 
 - What you give Nori is true, and yours to give. Your resume and answers describe you.
-- You check what you approve: an application before you send it, or the jobs you pick before you start Apply for me.
-  What Nori sends after your OK, one by one or as part of Apply for me, is sent in your name, and you're responsible
+- You check what you approve: an application before you send it, the jobs in a batch, or your Auto Apply settings.
+  What Nori sends after your OK, individually, in a batch or through Auto Apply, is sent in your name, and you're responsible
   for it as if you'd sent it yourself.
 - You follow the terms of the employers and the application systems you apply through.
 - You use Nori only to look for work for yourself.
