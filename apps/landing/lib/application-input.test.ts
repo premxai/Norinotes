@@ -26,5 +26,8 @@ it("distinguishes a held CAPTCHA from a blocked submission and a pre-submit wall
   const receipt = { submitClicked: true, needsUser: { kind: "blocked", reason: "Rejected" } };
   expect(inputRequest({ status: "needs_user", receipt })).toBe("Open in your own browser");
   expect(rejectedSubmission({ status: "needs_user", receipt: { ...receipt, submitClicked: false } })).toBe(false);
+  const cleared = { needsUser: receipt.needsUser, clickClearedAt: "now" };
+  expect(rejectedSubmission({ status: "needs_user", receipt: cleared })).toBe(true);
+  expect(rejectedSubmission({ status: "failed", receipt: cleared })).toBe(false);
   expect(rejectedSubmission({ status: "submitted", receipt })).toBe(false);
 });

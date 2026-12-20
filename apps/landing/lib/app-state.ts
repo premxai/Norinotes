@@ -15,7 +15,8 @@ export const isMoving = (a: Pick<Application, "status">) => MOVING.includes(a.st
 type ReceiptState = Pick<Application, "status" | "receipt">;
 
 export function rejectedSubmission(a: ReceiptState) {
-  return a.status === "needs_user" && a.receipt?.submitClicked === true && a.receipt.needsUser?.kind === "blocked";
+  return a.status === "needs_user" && a.receipt?.needsUser?.kind === "blocked"
+    && (a.receipt.submitClicked === true || typeof a.receipt.clickClearedAt === "string");
 }
 
 export function captchaPrompt(a: ReceiptState) {

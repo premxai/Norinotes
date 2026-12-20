@@ -384,7 +384,7 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
         </>
       )}
 
-      {clickMarked && (
+      {(clickMarked || rejectedSubmission(a)) && (
         <div className={`${box} flex flex-col items-start gap-2 border border-warning bg-warning-tint/30 text-ink`}>
           <p>
             {rejectedSubmission(a) ? "If you sent it yourself, mark it as sent here." :
@@ -394,7 +394,7 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
             <button type="button" onClick={() => void act(() => api.markedSent(a.id))} aria-disabled={busy || undefined} className={BTN_PRIMARY}>
               Marked as sent
             </button>
-            {!rejectedSubmission(a) && (
+            {clickMarked && (
               <button type="button" onClick={() => void act(() => api.notSent(a.id))} aria-disabled={busy || undefined} className={BTN_OUTLINE}>
                 Confirm not submitted
               </button>
