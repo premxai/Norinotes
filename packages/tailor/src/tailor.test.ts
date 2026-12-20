@@ -236,3 +236,15 @@ describe("tailorResume", () => {
     await expect(run(empty)).rejects.toThrow(/no career points/);
   });
 });
+
+it("never offers pending or rejected claims to the resume writer", async () => {
+  const w = await seedWorld(t.db, "review-boundary");
+  await t.db.insert(careerPoints).values((["pending_review", "rejected", "verified"] as const).map((reviewStatus) => ({
+    userId: w.userId, source: "linkedin_export" as const, reviewStatus, kind: "role" as const,
+    title: "Developer", org: "Imported " + reviewStatus, startDate: "2026-01", text: "Built Kubernetes tools for " + reviewStatus,
+  })));
+  const model = scriptModel({ rewrite: (offered) => keep(offered, {}) });
+  const result = await run(w);
+  expect(result.content.experience.map((r) => r.company)).toContain("Imported verified");
+  expect(JSON.stringify([model.calls.map((r) => r.messages), result.content])).not.toMatch(/Imported (pending_review|rejected)|tools for (pending_review|rejected)/);
+});

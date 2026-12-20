@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, applications, careerPoints, companies, desc, eq, freshJobSql, inArray, isNull, jobs, profiles, shortlist, sql } from "@norinote/db";
+import { and, applications, careerPoints, verifiedFact, companies, desc, eq, freshJobSql, inArray, isNull, jobs, profiles, shortlist, sql } from "@norinote/db";
 import { z } from "zod";
 import { SkipReason, companyKey, isSkippedCompany, readSkipCompanies } from "@norinote/shared";
 import {
@@ -91,10 +91,15 @@ export function shortlistRoutes(ctx: Ctx): Hono<AppEnv> {
   /** A user with career points but no shortlist rows at all has never been matched: queue one run (deduplicated). */
   async function queueFirstRun(userId: string): Promise<void> {
     const [any] = await db.select({ id: shortlist.id }).from(shortlist).where(eq(shortlist.userId, userId)).limit(1);
-    if (any) return;
+    if (any) {
+      const [stale] = await db.select({ id: shortlist.id }).from(shortlist)
+        .where(and(eq(shortlist.userId, userId), eq(shortlist.laneReason, "Awaiting a fresh match with verified facts"))).limit(1);
+      if (stale) await enqueueSoft(ctx, JOBS.matchUser, { userId, reason: "graph" }, { dedupeKey: `first-shortlist:${userId}`, dedupeSeconds: 300 });
+      return;
+    }
     const [apps] = await db.select({ id: applications.id }).from(applications).where(eq(applications.userId, userId)).limit(1);
     if (apps) return;
-    const [points] = await db.select({ n: sql<number>`count(*)::int` }).from(careerPoints).where(eq(careerPoints.userId, userId));
+    const [points] = await db.select({ n: sql<number>`count(*)::int` }).from(careerPoints).where(and(verifiedFact, eq(careerPoints.userId, userId)));
     if ((points?.n ?? 0) === 0) return;
     await enqueueSoft(ctx, JOBS.matchUser, { userId, reason: "manual" }, { dedupeKey: `first-shortlist:${userId}`, dedupeSeconds: 300 });
   }

@@ -1,5 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { careerPoints, eq } from "@norinote/db";
+import { careerEdges, careerPoints, eq } from "@norinote/db";
+import JSZip from "jszip";
+import { loadMatchProfile } from "@norinote/match";
 import { makeApi, type Api } from "./testkit.js";
 
 let api: Api;
@@ -79,4 +81,91 @@ describe("career graph sources", () => {
     expect(role).toMatchObject({ source: "your resume", origin: { kind: "resume", ref: null, label: "Engineer, Acme, 2021-2024" } });
     expect(graph.nodes.filter((n: { type: string }) => n.type === "skill").every((n: { origin: unknown }) => n.origin === null)).toBe(true);
   });
+});
+
+it("requires explicit provider consent and a disambiguating company or domain", async () => {
+  expect((await add("linkedin_api", "linkedin.com/in/ada")).status).toBe(400);
+  expect((await add("portfolio_firecrawl", "ada.example.com")).status).toBe(400);
+  const body = { kind: "web_exa", value: "Ada Example", consent: true };
+  expect((await api.call("POST", "/api/graph/sources", { cookie, body })).status).toBe(400);
+  const result = await api.call("POST", "/api/graph/sources", { cookie, body: { ...body, affiliation: "Acme" } });
+  expect(result.json.source.value).toBe('"Ada Example" "Acme"');
+  expect((await add("orcid", "not-an-id")).status).toBe(400);
+  expect((await add("linkedin_export", "not-an-upload")).status).toBe(400);
+});
+
+it("isolates imports until atomic owner review; preserves decisions and provenance across uploads", async () => {
+  const { user, cookie } = await api.signup("review@example.test");
+  const zip = new JSZip();
+  zip.file("Positions.csv", 'Company Name,Title,Started On,Finished On,Description\n"Acme, Inc",Engineer,Jan 2021,Dec 2022,Built infrastructure\nBeta,Intern,2019,2020,Wrote tests');
+  zip.file("Skills.csv", "Name\nRedis");
+  zip.file("Connections.csv", "Name\nUnrelated Person");
+  const form = new FormData();
+  form.set("file", new Blob([await zip.generateAsync({ type: "arraybuffer" })]), "Archive.zip");
+  const upload = () => api.call("POST", "/api/graph/linkedin-export", { cookie, form });
+  const initial = await upload();
+  expect(initial.json.source).toMatchObject({ factsAdded: 3, kind: "linkedin_export" });
+  const profile = () => loadMatchProfile(api.db, user.id, new Date());
+  expect((await profile()).points).toEqual([]);
+  const pending = async () => (await api.call("GET", "/api/graph/review", { cookie })).json.points as (typeof careerPoints.$inferSelect)[];
+  const rows = await pending();
+  const role = rows.find((p) => p.title === "Engineer")!;
+  const reject = { action: "reject", id: rows.find((p) => p.title === "Intern")!.id };
+  const approve = { action: "approve", id: rows.find((p) => p.title === "Redis")!.id };
+  expect(role).toMatchObject({ sourceRef: "Positions.csv", reviewStatus: "pending_review", org: "Acme, Inc" });
+  expect((await api.call("PATCH", "/api/graph/nodes/" + role.id, { cookie, body: { title: "Bypass" } })).status).toBe(404);
+  const review = (decisions: unknown[], session = cookie) => api.call("POST", "/api/graph/review", { cookie: session, body: { decisions } });
+  const edit = { action: "edit", id: role.id, patch: { skills: ["Go", "SQL"], statement: "Built 5 Go tools" } };
+  expect((await review([edit], (await api.signup("review-other@example.test")).cookie)).status).toBe(409);
+  expect((await review([reject, { ...edit, patch: { endDate: "2001" } }])).status).toBe(400);
+  expect(await pending()).toHaveLength(3);
+  await api.db.update(careerPoints).set({ endDate: "2000" }).where(eq(careerPoints.id, reject.id));
+  expect((await review([edit, approve, reject])).json).toEqual({ verified: 2, rejected: 1 });
+  expect((await review([approve])).status).toBe(409);
+  zip.file("Positions.csv", 'Company Name,Title,Started On,Finished On,Description\n"Acme, Inc",Engineer,Jan 2021,Dec 2022,Updated description\nBeta,Intern,2019,2020,Changed text');
+  form.set("file", new Blob([await zip.generateAsync({ type: "arraybuffer" })]), "Archive.zip");
+  expect((await upload()).json.source.factsAdded).toBe(0);
+  expect(await pending()).toEqual([]);
+  zip.file("Positions.csv", 'Company Name,Title,Started On,Finished On,Description\n"Acme, Inc",Engineer,Jan 2021,Dec 2023,Different term');
+  form.set("file", new Blob([await zip.generateAsync({ type: "arraybuffer" })]), "Archive.zip");
+  expect((await upload()).json.source.factsAdded).toBe(1);
+  expect((await pending())[0]?.endDate).toBe("2023-12");
+  expect((await profile()).points.map((p) => p.title).sort()).toEqual(["Engineer", "Redis"]);
+  const edges = () => api.db.select().from(careerEdges).where(eq(careerEdges.userId, user.id));
+  expect(await edges()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ toPointId: role.id, provenance: "linkedin", depth: "primary", months: 24 }),
+    expect.objectContaining({ toPointId: role.id, depth: "mention", months: null }),
+  ]));
+  const [saved] = await api.db.select().from(careerPoints).where(eq(careerPoints.id, role.id));
+  expect(saved).toMatchObject({ text: "Built 5 Go tools", sourceQuote: "Built infrastructure", reviewStatus: "verified" });
+  await api.call("DELETE", "/api/graph/sources/" + initial.json.source.id, { cookie });
+  expect(await edges()).toEqual([]);
+  expect((await profile()).points).toEqual([]);
+});
+
+it("preserves corrected LinkedIn roles through approved closure and reopening", async () => {
+  const { cookie, user } = await api.signup("term@example.test");
+  async function upload(end: string, description = "Built Go tools") {
+    const zip = new JSZip();
+    zip.file("Positions.csv", "Company Name,Title,Started On,Finished On,Description\nAcme,Engineer,Jan 2021," + end + "," + description);
+    const form = new FormData();
+    form.set("file", new Blob([await zip.generateAsync({ type: "arraybuffer" })]), "Archive.zip");
+    await api.call("POST", "/api/graph/linkedin-export", { cookie, form });
+    return (await api.call("GET", "/api/graph/review", { cookie })).json.points[0].id;
+  }
+  const approve = (id: string) => api.call("POST", "/api/graph/review", { cookie, body: { decisions: [{ id, action: "approve" }] } });
+  const ends = async () => (await loadMatchProfile(api.db, user.id, new Date())).points.map((p) => p.endDate);
+  const id = await upload("");
+  await approve(id);
+  await api.call("PATCH", "/api/graph/nodes/" + id, { cookie, body: { title: "Senior Engineer", skills: ["Go", "SQL"] } });
+  const ended = await upload("Dec 2023", "Led a team of 6 building Redis services");
+  expect(await ends()).toEqual([null]);
+  await approve(ended);
+  expect(await ends()).toEqual(["2023-12"]);
+  const [closed] = await api.db.select().from(careerPoints).where(eq(careerPoints.id, id));
+  expect(closed).toMatchObject({ scope: { teamSize: 6 }, text: "Led a team of 6 building Redis services", sourceQuote: "Led a team of 6 building Redis services", skills: ["Go", "SQL"] });
+  await approve(await upload(""));
+  expect(await ends()).toEqual([null]);
+  const [role] = await api.db.select().from(careerPoints).where(eq(careerPoints.id, id));
+  expect(role).toMatchObject({ title: "Senior Engineer", skills: ["Go", "SQL"], reviewStatus: "verified" });
 });

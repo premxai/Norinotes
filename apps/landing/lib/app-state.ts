@@ -12,18 +12,32 @@ const DAY_MS = 86_400_000;
 const MOVING: Application["status"][] = ["queued", "preparing", "applying", "awaiting_code"];
 export const isMoving = (a: Pick<Application, "status">) => MOVING.includes(a.status);
 
+type ReceiptState = Pick<Application, "status" | "receipt">;
+
+export function rejectedSubmission(a: ReceiptState) {
+  return a.status === "needs_user" && a.receipt?.needsUser?.kind === "blocked"
+    && (a.receipt.submitClicked === true || typeof a.receipt.clickClearedAt === "string");
+}
+
+export function captchaPrompt(a: ReceiptState) {
+  return (a.status === "applying" && a.receipt?.handoff?.kind === "captcha") ||
+    (a.status === "ready_to_finish" && a.receipt?.captchaHeld === true)
+    ? "Your turn: verify CAPTCHA to continue" : null;
+}
+
 export function inputRequest(a: Pick<Application, "status" | "sendsOnItsOwn" | "receipt"> & Partial<Pick<Application, "approvedAt" | "pendingQuestions">>) {
   switch (a.status) {
     case "prepared":
       return (a.sendsOnItsOwn ?? !!a.approvedAt) ? null : "Ready for your OK";
     case "needs_user":
+      if (rejectedSubmission(a)) return "Open in your own browser";
       return a.pendingQuestions?.length ? "Answer questions" : "Needs help";
     case "ready_to_finish":
       return "One step left";
     case "awaiting_code":
       return "Enter code";
     case "applying":
-      return a.receipt?.handoff ? (a.receipt.handoff.kind === "account" ? "Sign in" : "Solve captcha") : null;
+      return a.receipt?.handoff ? (a.receipt.handoff.kind === "manual" ? "Your turn" : a.receipt.handoff.kind === "account" ? "Sign in" : "Solve captcha") : null;
     default:
       return null;
   }

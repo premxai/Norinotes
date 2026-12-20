@@ -27,8 +27,8 @@ logged as an `apply_decision` run event. Otherwise it stays prepared for the per
 "Your call" with the decision's reason; a hard no gets no alert. `scripts/measure-fast-path.mts` times first_seen_at to the
 shortlist and to prepared.
 
-A job Nori never fills is settled before any of that: `applyYourselfReason` reads the apply URL (SmartRecruiters, iCIMS,
-a form with no driver) and the preparer parks the application with the plain reason, so no resume is tailored and no
+A job Nori never fills is settled before any of that: `applyYourselfReason` checks the URL and whether the managed
+fallback is enabled and the preparer parks the application with the plain reason, so no resume is tailored and no
 model call is made for a job the person sends themselves. A job whose hiring runs on the company's own site (atsType
 "careers-site") is never parked this way: its own driver fills it (below). Their resume for it is made only if they ask
 (`POST /api/applications/:id/resume`, queue `prepare.resume`, `tailorForApplication`), which is also how they get a fresh
@@ -42,8 +42,7 @@ copy later.
    `phone`, `resume`, `question_<id>` with text, textarea, file, single and multi select; location, compliance,
    demographic questions, GDPR consent). Lever, Ashby, Workable and Rippling are read from the page in a warm browser
    context without filling (`readFormFromPage`, or the driver's own `readForm` when the form sits behind an Apply button).
-   Workday is parked at once (it needs an account per employer, which Norinote never creates); SmartRecruiters and iCIMS
-   are typed stubs that park with "not supported yet".
+   Managed forms have no advance schema. The browser reads and plans each page at apply time.
 2. **Recipe cache** (`form_recipes`, migration 0005). Fingerprint = sha256(ats, company token, sorted normalised
    `label|type|options`). It stores, per question, the profile slot and the widget strategy that worked; never an
    applicant's value (`saveRecipe` keeps only `labelKey, label, type, slot, strategy`). A hit skips classification; a
@@ -113,8 +112,8 @@ copy later.
 `runApplication` → driver `fill` on a warm pool page → `submit` only when allowed.
 
 - **Pool** (pool.ts): one Chromium, fresh context per application (one spare context kept ready, never reused),
-  images, fonts, media and analytics blocked (captcha scripts never), the browser's own user agent plus the project's
-  polite `NorinoteJobAgent/1.0 (+https://norinote.xyz)`. No stealth plugins, no fingerprint tricks. A Playwright trace
+  images, fonts, media and analytics blocked (captcha scripts never), the browser's own user agent unchanged.
+  Only ingestion and robots.txt checks use `NorinoteJobAgent/1.0 (+https://norinote.xyz)`. No stealth plugins, no fingerprint tricks. A Playwright trace
   (DOM snapshots) is recorded per run.
 - **Open**: straight to the form URL (`job-boards.greenhouse.io/{token}/jobs/{id}` for both Greenhouse hosts, never
   `/embed/`; Lever `/apply`; Ashby `/application`; Workday the posting's own `/apply/applyManually`), wait for the first
@@ -152,7 +151,7 @@ copy later.
   stable id (`data-fkit-id`), so an answer saved on one page matches the same question on the next, and the current
   step's name (from the progress bar) is logged as `workday_step`. It fills the page, follows fields an answer revealed
   (the address after the country), reads back, and presses Save and Continue until Review, where it stops for the submit.
-  The wizard's first page is the tenant's sign-in: Norinote never types a password and never creates an account, so it
+  The wizard's first page is the tenant's sign-in: without an opted-in tenant account it
   parks as one step left with kind `account` (docs/state-machines.md). A tenant whose flow shows no form at all parks as
   `needs_user` with the clear message to apply there (`WORKDAY_REASON`), so nothing regresses for it.
 - **Workable** (drivers/workable.ts): the form is one client-rendered page at `apply.workable.com/{account}/j/{code}/apply`
@@ -191,7 +190,7 @@ copy later.
   Greenhouse and Ashby and Lever's invisible hCaptcha are not challenges) or a password or account wall, with every
   question answered, parks as `ready_to_finish` ("one step left"): the person solves it or signs in themselves in Nori's
   live view and Nori finishes. Workday's own sign-in step counts as an account wall, whether it shows a password box or
-  only the tenant's Google, LinkedIn and email sign-in buttons. Nori never solves captchas, never creates accounts and never stores passwords.
+  only the tenant's Google, LinkedIn and email sign-in buttons. Nori never solves captchas. Tenant account consent and vault rules are in docs/state-machines.md.
 - **Questions raised at the click**: after the run, the worker answers them only from the person's own data (`planForm`
   with `ownDataOnly`: their answers, profile slots, and bank answers they typed or saved; no model call and no model draft
   from the bank). Nobody reviews these before they are sent, so when every required one is answered the run starts again;
@@ -214,8 +213,18 @@ copy later.
   reaches it when the person types it in Norinote (`POST /api/applications/:id/code`, stored as a code linked to the
   application; Telegram asks for it) or when their mail filter forwards code emails to their Norinote address
   (docs/inbox.md). A link, or no code in time, parks the application as needs_user.
-- **AI browser fallback**: `ApplyDeps.aiFallback` (`AiBrowserFallback`) is a typed hook only; unset (today) unknown forms
-  and read-back failures go to needs_user. No browser-use or Stagehand dependency.
+- **Managed fallback**: `STAGEHAND_FALLBACK=true`, HTTPS, a configured managed browser and an OpenAI key enable
+  SmartRecruiters, iCIMS, BambooHR, JazzHR (including applytojob.com) and otherwise unsupported forms. This does not
+  expand `ENGINE_ATS` or `BATCH_ATS`. With the fallback off, these forms still park before tailoring.
+  On an unfamiliar blank first page, Stagehand sees a separate tab with blank inputs and short candidate contact
+  labels only. Suggestions identify slots, never commands. No observation after sign-in or on later pages.
+  Each page uses `planForm` in own-data-only mode and `fillFields` for profile, saved answers and choices. Only an
+  explicitly labelled resume/CV upload receives the tailored PDF. A shared recipe stores positional selectors,
+  slot names and successful strategies, not answers. A matching layout reuses them without model calls.
+  Follow only explicit non-submit Next/Continue buttons, up to six pages. Stop for ambiguous navigation, blocked
+  sites, challenges, unsupported uploads or unanswered required questions. The built-in fallback can submit only
+  after required-field checks, a resume upload and a recognized final control, through the same recorded click
+  as other drivers. Injected unknown-form handlers cannot submit through the runner.
 
 ## Safety
 

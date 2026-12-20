@@ -20,7 +20,7 @@ export type { ApplicationReceipt, DraftedAnswer, ReceiptField, ReceiptSection, R
 export { loadApplyInputs, profileFromRows, MissingInputError } from "./inputs.js";
 export type { ApplyInputs } from "./inputs.js";
 export { questionId, classifyField, cleanLabel, foreignWorkCountry, phoneCountryValue } from "./form.js";
-export { workdayDriver, workdaySite, workdayApplyUrl, readWorkdayStep, workdayFields, readWorkdayForm, smartRecruitersDriver, workableDriver, workableFormUrl, ripplingDriver, ripplingFormUrl, icimsDriver, careersSiteDriver, WORKDAY_REASON, WORKDAY_SIGN_IN_REASON, NOT_YET_REASON } from "./drivers/index.js";
+export { workdayDriver, workdaySite, workdayApplyUrl, readWorkdayStep, workdayFields, readWorkdayForm, smartRecruitersDriver, workableDriver, workableFormUrl, ripplingDriver, ripplingFormUrl, icimsDriver, bamboohrDriver, jazzhrDriver, careersSiteDriver, WORKDAY_REASON, WORKDAY_SIGN_IN_REASON, NOT_YET_REASON } from "./drivers/index.js";
 export { fillFields, pickOption } from "./fill.js";
 export type { FillOutcome, FillTimings } from "./fill.js";
 export { discoverFields, detectCaptcha, findSubmitButton } from "./form.js";
@@ -37,7 +37,7 @@ export { CompanyGate, companyGateFor, defaultCooldownMs, COMPANY_LEASE_MS } from
 export { acquireLock, lockTaken, stampLock, companyLockKey, userSendLockKey } from "./locks.js";
 export { DEFAULT_DAILY_CAP, DEFAULT_TIME_ZONE, effectiveDailyCap, readTimeZone } from "./day.js";
 export { readNoriPaused, isNoriPaused, setNoriPaused } from "./pause.js";
-export { blockHeavy, POLITE_UA_SUFFIX } from "./pool.js";
+export { blockHeavy } from "./pool.js";
 export { createLiveFrameSink, liveFrameKey, startLiveFrames, type LiveFrame, type LiveFrameSink } from "./live.js";
 export {
   BATCH_CANCELLED, DEFAULT_BATCH_DAILY_LIMIT, DEFAULT_NORI_SETTINGS, MAX_BATCH, batchView, countBatch, drainBatches, getNoriSettings,

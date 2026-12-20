@@ -17,6 +17,7 @@ import {
 
 export type FlowOptions = {
   name: string;
+  submitRejection?: RegExp;
   preferredForms?: string[];
   /** The form's own address when it can be derived from the posting URL (skips the job page). */
   formUrl: (url: string) => string | null;
@@ -297,6 +298,13 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
     }
     const next = await nextButton(page);
     if (!next) break;
+    const control = await ctx.checkpoint?.();
+    if (control === "cancel") return needsUser("other", "You stopped the live view.");
+    if (control === "resume") {
+      fields = await discoverFields(page, preferred);
+      if (opts.enrich) fields = await opts.enrich(page, fields);
+      continue;
+    }
     pageNo++;
     if (pageNo > PAGE_CAP) {
       return needsUser("other", `The form has more than ${PAGE_CAP} pages; finish it yourself.`, { fields: all.filled, files: all.files });
@@ -349,14 +357,14 @@ function dedupePending(list: PendingQuestion[]): PendingQuestion[] {
   return list.filter((p) => (seen.has(p.id) ? false : (seen.add(p.id), true)));
 }
 
-type Outcome = "confirmed" | "verify" | "errors" | "captcha" | "timeout";
+type Outcome = "blocked" | "confirmed" | "verify" | "errors" | "captcha" | "timeout";
 
 /**
  * Race what can happen after the click: success (a 2xx answer to the submit request, confirmation text, the form
  * detached, the URL changed) against failure (error text, a captcha challenge, an email-code prompt). Event-driven waits;
  * a short poll only reads the page state when something happened.
  */
-async function raceAfterSubmit(page: Page, startUrl: string, ms: number, confirmedBefore: boolean, submitResponse: Promise<Response | null>): Promise<Outcome> {
+export async function raceAfterSubmit(page: Page, startUrl: string, ms: number, confirmedBefore: boolean, submitResponse: Promise<Response | null>, rejection?: RegExp): Promise<Outcome> {
   const deadline = Date.now() + ms;
   let ok2xx = false;
   void submitResponse.then((r) => { if (r && r.status() >= 200 && r.status() < 300) ok2xx = true; });
@@ -369,8 +377,9 @@ async function raceAfterSubmit(page: Page, startUrl: string, ms: number, confirm
   while (Date.now() < deadline) {
     await signal().catch(() => "tick");
     try {
-      if (await detectCaptcha(page)) return "captcha";
       const text = await bodyText(page);
+      if (rejection?.test(text)) return "blocked";
+      if (await detectCaptcha(page)) return "captcha";
       const formGone = (await page.locator("[data-norinote-form]").count()) === 0 || page.url() !== startUrl;
       if (CONFIRM_RE.test(text) && (!confirmedBefore || formGone)) return "confirmed";
       if (await runScript<string | null>(page, EMAIL_CODE_SCRIPT)) return "verify";
@@ -415,7 +424,7 @@ function waitForSubmitResponse(page: Page, ms: number): Promise<Response | null>
 }
 
 /** Send the filled form that `fillFlow` left on this page. */
-export async function submitFlow(page: Page, ctx: DriverContext, _opts: Pick<FlowOptions, "name">): Promise<SubmitResult> {
+export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<FlowOptions, "name" | "submitRejection">): Promise<SubmitResult> {
   const started = Date.now();
   if (!submitAllowed(ctx)) {
     ctx.onEvent("submit_refused", "Not submitting: dry run, or ALLOW_REAL_SUBMIT is not \"true\"", undefined, "warn");
@@ -423,18 +432,24 @@ export async function submitFlow(page: Page, ctx: DriverContext, _opts: Pick<Flo
   }
   let clicked = false;
   let usedCode = false;
+  const rejected = async () => opts.submitRejection?.test(await bodyText(page));
+  const blocked = (): SubmitResult => {
+    const reason = "The site rejected this submission. Finish on the employer’s site in your own browser.";
+    ctx.onEvent("blocked", reason, undefined, "warn");
+    return { status: "needs_user", submitClicked: true, usedCode, ...base(started), needsUser: { kind: "blocked", reason } };
+  };
   try {
     const startUrl = page.url();
     const confirmedBefore = CONFIRM_RE.test(await bodyText(page));
     const response = waitForSubmitResponse(page, 25_000);
     await clickSubmit(page, ctx);
     clicked = true;
-    let state = await raceAfterSubmit(page, startUrl, 25_000, confirmedBefore, response);
+    let state = await raceAfterSubmit(page, startUrl, 25_000, confirmedBefore, response, opts.submitRejection);
 
     if (state === "verify") {
       usedCode = true;
       ctx.onEvent("verification", "Site asked for an emailed verification code");
-      const code = ctx.waitForCode ? await ctx.waitForCode(_opts.name) : null;
+      const code = ctx.waitForCode ? await ctx.waitForCode(opts.name) : null;
       if (!code) {
         return { status: "needs_user", submitClicked: true, usedCode, ...base(started), needsUser: { kind: "verification_code", reason: EMAIL_CODE_REASON } };
       }
@@ -443,23 +458,27 @@ export async function submitFlow(page: Page, ctx: DriverContext, _opts: Pick<Flo
       const verifyUrl = page.url();
       const again = waitForSubmitResponse(page, 25_000);
       await clickSubmit(page, ctx);
-      state = await raceAfterSubmit(page, verifyUrl, 25_000, confirmedBefore, again);
+      state = await raceAfterSubmit(page, verifyUrl, 25_000, confirmedBefore, again, opts.submitRejection);
     }
 
+    if (state === "blocked") return blocked();
     if (state === "captcha" || (await detectCaptcha(page))) {
       ctx.onEvent("captcha", "Captcha challenge after submit; leaving it for the user", undefined, "warn");
       const held = { status: "needs_user", submitClicked: true, usedCode, needsUser: { kind: "captcha", reason: CAPTCHA_REASON }, ...base(started) } satisfies SubmitResult;
-      if (!(await handOff(ctx, "captcha"))) return held;
+      if (!(await handOff(ctx, "captcha"))) return await rejected() ? blocked() : held;
       // Solved: most sites send the form from the captcha's own callback. When the form is still there, send it once more.
-      state = await raceAfterSubmit(page, startUrl, 10_000, confirmedBefore, waitForSubmitResponse(page, 10_000));
+      state = await raceAfterSubmit(page, startUrl, 10_000, confirmedBefore, waitForSubmitResponse(page, 10_000), opts.submitRejection);
       if (state === "timeout" && (await page.locator("[data-norinote-form]").count().catch(() => 0)) > 0) {
+        if (await rejected()) return blocked();
         const again = waitForSubmitResponse(page, 25_000);
         await clickSubmit(page, ctx);
-        state = await raceAfterSubmit(page, startUrl, 25_000, confirmedBefore, again);
+        state = await raceAfterSubmit(page, startUrl, 25_000, confirmedBefore, again, opts.submitRejection);
       }
+      if (state === "blocked") return blocked();
       if (state === "captcha" || (await detectCaptcha(page))) return { ...held, ...base(started) };
     }
 
+    if (await rejected()) return blocked();
     const confirmationText = (await runScript<string | null>(page, CONFIRMATION_SCRIPT).catch(() => null)) ?? undefined;
     if (!confirmationText && state === "errors") {
       return { status: "failed", submitClicked: true, usedCode, error: "Form reported validation errors after submit", finalUrl: page.url(), ...base(started) };

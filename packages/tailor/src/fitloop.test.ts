@@ -19,12 +19,12 @@ const A = role("a", "Platform Engineer", "Fjord Data", "2024-01", null,
   ["typescript"]);
 const B = role("b", "DevOps Engineer", "Marlinspike Hosting", "2019-08", "2022-05",
   [
-    // Five heavy lines (each with a number) fill the recent-role cap of 5; the Kubernetes line ranks last and hides.
+    // Five distinct high-scoring requirements fill the recent-role cap of 5; the Kubernetes line ranks last and hides.
     "Shipped 40 GitHub Actions pipelines through 2020.",
-    "Shipped 46 GitHub Actions pipelines through 2021.",
-    "Shipped 52 GitHub Actions pipelines through 2022.",
-    "Automated 12 deploy gates in GitHub Actions.",
-    "Retired 7 hand-run scripts for GitHub Actions jobs.",
+    "Shipped 46 Terraform modules through 2021.",
+    "Shipped 52 Ansible scripts through 2022.",
+    "Automated 12 deploy gates in Jenkins.",
+    "Retired 7 hand-run scripts for Docker jobs.",
     "Migrated the fleet to Kubernetes.",
   ].join("\n"),
   ["terraform"]);
@@ -32,6 +32,7 @@ const B = role("b", "DevOps Engineer", "Marlinspike Hosting", "2019-08", "2022-0
 const FIT_MAP: FitMapEntry[] = [
   { requirement: "GitHub Actions pipelines", mustHave: true, score: 0.9, careerPointIds: ["b"] },
   { requirement: "Kubernetes operations", mustHave: true, score: 0.4, careerPointIds: ["b"] },
+  ...["Terraform", "Ansible", "Jenkins", "Docker"].map((requirement) => ({ requirement, mustHave: true, score: 0.9, careerPointIds: ["b"] })),
 ];
 
 const points = [A, B];

@@ -2,9 +2,8 @@
  * Workday's candidate sites (`{tenant}.wd{n}.myworkdayjobs.com`, `wd{n}.myworkdaysite.com`).
  *
  * Workday needs an account per employer, so the application is a wizard behind a sign-in page: Create Account/Sign In,
- * My Information, My Experience, Application Questions, Voluntary Disclosures, Review. Nori never creates an account
- * and never types a password: the sign-in page parks as one step left (`ready_to_finish`, kind `account`), the person
- * signs in or creates the account in Nori's live view, and Nori goes on filling the wizard from the answer plan.
+ * My Information, My Experience, Application Questions, Voluntary Disclosures, Review. Without an authorized
+ * vault the sign-in page parks as one step left (`ready_to_finish`, kind `account`).
  *
  * At prepare time the public questionnaire API is read (no account needed) so the answer bank and profile can cover
  * tenant questions before Finish. Contact pages stay behind the wall and are filled after the person signs in.
@@ -21,6 +20,7 @@ import { fillFields, type FillOutcome } from "../fill.js";
 import { detectCaptcha, discoverFields, findSubmitButton, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "../form.js";
 import { BLOCKED_RE, BOT_CHECK_RE, CAPTCHA_REASON, BLOCKED_REASON, declineCookies, submitFlow } from "../flow.js";
 import type { Driver, DriverContext, FillResult, SubmitResult } from "../types.js";
+import { accountWall } from "../account-wall.js";
 import { parseHttpUrl } from "./util.js";
 
 /**
@@ -30,7 +30,7 @@ import { parseHttpUrl } from "./util.js";
 export const WORKDAY_REASON = "This Workday site did not show an application form Nori can fill. Open the posting and apply yourself.";
 /** The sign-in wall of a Workday application, as one step left rather than a dead end. */
 export const WORKDAY_SIGN_IN_REASON =
-  "One step left: Workday asks you to sign in or create an account with this employer. Press Finish and sign in yourself in Nori's live view; Nori fills the form and sends it. Nori never creates accounts and never stores your password.";
+  "One step left: Workday asks you to sign in or create an account with this employer. Press Finish and sign in yourself in Nori's live view. Without your permission Nori never creates accounts and never stores your password.";
 
 const WORKDAY_HOST = /(^|\.)(myworkdayjobs|myworkdaysite)\.com$/i;
 const LOCALE = /^[a-z]{2}-[a-z]{2}$/i;
@@ -63,7 +63,10 @@ export function workdaySite(url: string): WorkdaySite | null {
   return { tenant: rest[1]!, host: u.hostname, site: rest[2]!, jobPath };
 }
 
-const postingUrl = (s: WorkdaySite): string => `https://${s.host}/${s.site}/${s.jobPath}`;
+function postingUrl(s: WorkdaySite): string {
+  const tenantPath = s.host.endsWith(".myworkdaysite.com") ? `recruiting/${s.tenant}/` : "";
+  return `https://${s.host}/${tenantPath}${s.site}/${s.jobPath}`;
+}
 
 /**
  * The wizard's own address for a posting: Workday serves `/apply/applyManually` under the posting, and loads the flow
@@ -311,6 +314,31 @@ async function openApplication(page: Page, ctx: DriverContext): Promise<Entry> {
   return "missing";
 }
 
+async function enterAccount(page: Page, ctx: DriverContext): Promise<boolean> {
+  const site = workdaySite(ctx.applyUrl);
+  if (!site || !/^[a-z0-9-]+$/i.test(site.tenant)) return false;
+  const shared = site.host.endsWith(".myworkdaysite.com");
+  if (shared ? !/^wd\d+\.myworkdaysite\.com$/.test(site.host) : !/^[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com$/.test(site.host)) return false;
+  return accountWall(page, ctx, {
+    host: shared ? site.tenant + "." + site.host : site.host,
+    matches: (url, activation) => !shared || /^\/(?:[a-z]{2}-[a-z]{2}\/)?recruiting\/([^/]+)\//i.exec(url.pathname)?.[1] === site.tenant ||
+      (activation && /^\/(?:[a-z]{2}-[a-z]{2}\/)?([^/]+)\/verify\/?$/i.exec(url.pathname)?.[1] === site.tenant),
+    wizard: '[data-automation-id="pageFooterNextButton"], [data-automation-id^="formField-"]',
+    create: '[data-automation-id="createAccountLink"]',
+    signIn: '[data-automation-id="SignInWithEmailButton"]',
+    email: 'input[type="email"]:visible, input[data-automation-id="email"]:visible',
+    code: 'input[autocomplete="one-time-code"], input[data-automation-id="verificationCode"], input[name="verificationCode"]',
+    onSignIn,
+    resume: async () => {
+      await page.reload({ waitUntil: "domcontentloaded", timeout: 15_000 });
+      await settle(page);
+      if (await onSignIn(page)) return "wall";
+      if (await onWizard(page)) return "wizard";
+      return openApplication(page, ctx);
+    },
+  });
+}
+
 /** Save and Continue, or the footer's Continue: the button that moves the wizard on (never the one that sends it). */
 async function nextControl(page: Page) {
   if (await findSubmitButton(page)) return null;
@@ -350,29 +378,37 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
   const needs = (kind: NonNullable<FillResult["needsUser"]>["kind"], reason: string): FillResult =>
     done({ status: "needs_user", needsUser: { kind, reason }, strategies: all.strategies });
 
+  async function accessBlock() {
+    const blockedBySite = await page.evaluate("document.body ? document.body.innerText : ''").then(String).catch(() => "");
+    const title = await page.title().catch(() => "");
+    if (BOT_CHECK_RE.test(title) || (blockedBySite.length < 2000 && BOT_CHECK_RE.test(blockedBySite))) {
+      ctx.onEvent("captcha", "A bot check showed instead of the Workday form", undefined, "warn");
+      return needs("captcha", CAPTCHA_REASON);
+    }
+    if (BLOCKED_RE.test(title) || (blockedBySite.length < 2000 && BLOCKED_RE.test(blockedBySite))) {
+      ctx.onEvent("needs_user", "The site turned automated access away", undefined, "warn");
+      return needs("blocked", BLOCKED_REASON);
+    }
+  }
+
   ctx.onEvent("navigate", `Opening ${ctx.applyUrl}`, { url: ctx.applyUrl });
   await page.goto(ctx.applyUrl, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
   await settle(page);
   await declineCookies(page);
-  const blockedBySite = await page.evaluate("document.body ? document.body.innerText : ''").then(String).catch(() => "");
-  const title = await page.title().catch(() => "");
-  if (BOT_CHECK_RE.test(title) || (blockedBySite.length < 2000 && BOT_CHECK_RE.test(blockedBySite))) {
-    ctx.onEvent("captcha", "A bot check showed instead of the posting", undefined, "warn");
-    return needs("captcha", CAPTCHA_REASON);
-  }
-  if (BLOCKED_RE.test(title) || (blockedBySite.length < 2000 && BLOCKED_RE.test(blockedBySite))) {
-    ctx.onEvent("needs_user", "The site turned automated access away", undefined, "warn");
-    return needs("blocked", BLOCKED_REASON);
-  }
+  const blocked = await accessBlock();
+  if (blocked) return blocked;
 
   let entry = await openApplication(page, ctx);
-  // The sign-in step: the person does this one thing in Nori's live view, then Nori carries on.
+  const applyBlock = await accessBlock();
+  if (applyBlock) return applyBlock;
   if (entry === "wall") {
-    ctx.onEvent("sign_in", "Workday asks for an account or a sign-in before the application", { url: page.url() });
-    const passed = ctx.handoff ? await ctx.handoff("account") : false;
+    ctx.onEvent("sign_in", "Workday asks for an account or a sign-in before the application");
+    const signedIn = await enterAccount(page, ctx).catch(() => false);
+    if (!signedIn && !ctx.handoff && await detectCaptcha(page)) return needs("captcha", CAPTCHA_REASON);
+    const passed = signedIn || (ctx.handoff ? await ctx.handoff("account") : false);
     if (!passed) return needs("account", WORKDAY_SIGN_IN_REASON);
     ctx.onEvent("sign_in_done", "Signed in; opening the application again");
-    entry = await openApplication(page, ctx);
+    entry = signedIn && await onWizard(page) ? "wizard" : await openApplication(page, ctx);
     if (entry === "wall") return needs("account", WORKDAY_SIGN_IN_REASON);
   }
   if (entry === "missing") {
@@ -384,19 +420,19 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
   for (let pageNo = 1; pageNo <= PAGE_CAP; pageNo++) {
     if (await detectCaptcha(page)) {
       ctx.onEvent("captcha", "A captcha challenge is showing; leaving it for the person", undefined, "warn");
-      return needs("captcha", CAPTCHA_REASON);
+      if (!(await ctx.handoff?.("captcha"))) return needs("captcha", CAPTCHA_REASON);
     }
-    if (await onSignIn(page)) return needs("account", WORKDAY_SIGN_IN_REASON);
+    if (await onSignIn(page) && !(await ctx.handoff?.("account"))) return needs("account", WORKDAY_SIGN_IN_REASON);
     const step = await readWorkdayStep(page);
     if (step.name) sections.push(step.name);
-    ctx.onEvent("workday_step", `Workday step ${step.index || pageNo}${step.total ? ` of ${step.total}` : ""}${step.name ? `: ${step.name}` : ""}`, { step, sections });
-
     let fields = await workdayFields(page);
     if (!fields.length) {
       // A page still drawing its fields is not a page without a form.
       await waitForFields(page);
       fields = await workdayFields(page);
     }
+    if (!fields.length && !step.index && !step.name) break;
+    ctx.onEvent("workday_step", `Workday step ${step.index || pageNo}${step.total ? ` of ${step.total}` : ""}${step.name ? `: ${step.name}` : ""}`, { step, sections });
     if (!fields.length) break;
     ctx.onEvent("discovered", `Found ${fields.length} fields on ${step.name || `step ${pageNo}`}`, {
       fields: fields.map((f) => ({ label: f.label, kind: f.kind, required: f.required, widget: f.widget, key: f.key })),
@@ -434,6 +470,9 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
     if (await findSubmitButton(page)) break;
     const next = await nextControl(page);
     if (!next) break;
+    const control = await ctx.checkpoint?.();
+    if (control === "cancel") return needs("other", "You stopped the live view.");
+    if (control === "resume") { pageNo--; continue; }
     const before = { step: step.index, signature: `${step.name}|${(await page.locator('[data-automation-id^="formField-"]').count().catch(() => 0))}` };
     ctx.onEvent("next_page", `Workday: going on from ${step.name || `step ${pageNo}`}`);
     await next.click({ timeout: 8000 }).catch(() => {});
@@ -519,10 +558,9 @@ export const workdayDriver: Driver = {
   detect: (url) => workdaySite(url) !== null,
   // Posting URL is enough for prepare: the public questionnaire API does not need the /apply path.
   formUrl: (url) => (workdaySite(url) ? postingUrl(workdaySite(url)!) : null),
-  // Tenant questions are readable from the public API; the sign-in wall still parks the click until the person Finishes.
+  // Tenant questions are readable from the public API without a portal credential.
   readable: true,
   readForm: readWorkdayForm,
   fill: (page, ctx) => fillWorkday(page, ctx),
   submit: (page, ctx): Promise<SubmitResult> => submitFlow(page, ctx, { name: "workday" }),
 };
-

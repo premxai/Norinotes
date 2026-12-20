@@ -1,3 +1,4 @@
+export { rememberCorrection, polish, suggestAchievements } from "./learning.js";
 export { answerQuestions, fitAnswer, pickBankAnswer } from "./answers.js";
 export type { AnswerQuestionsInput, AnswerQuestionsResult, AnswerSourceKind } from "./answers.js";
 export { saveAnswer, loadBank, findSimilar, listAnswers, updateAnswer, deleteAnswer, DEFAULT_MATCH_THRESHOLD } from "./bank.js";

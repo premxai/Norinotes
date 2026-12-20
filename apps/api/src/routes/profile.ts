@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { deleteAnswer, listAnswers, updateAnswer } from "@norinote/answers";
+import { polish, suggestAchievements, deleteAnswer, listAnswers, updateAnswer } from "@norinote/answers";
 import { eq, profiles } from "@norinote/db";
 import { extractResumeText } from "@norinote/graph";
 import { parseContact } from "@norinote/graph";
@@ -41,6 +41,14 @@ export function profileRoutes(ctx: Ctx): Hono<AppEnv> {
     if (patch.workAuth || patch.securityClearance !== undefined || update.location !== undefined || patch.preferences?.excludeCompanies !== undefined
         || patch.preferences?.salaryMin !== undefined || patch.preferences?.salaryFloorUsd !== undefined || patch.preferences?.rejectionCooldownDays !== undefined) await enqueueSoft(ctx, JOBS.matchUser, { userId: user.id, reason: "profile" });
     return c.json(toProfile(row ?? current, user.email, preview));
+  });
+
+  r.post("/answers/polish", auth, async (c) => {
+    const userId = c.get("user").id;
+    limitUser(ctx, "polish", userId, 60, HOUR, "Too many edits. Try again later.");
+    const { answer } = await parseBody(c, AnswerEdit);
+    await suggestAchievements(db, userId, answer);
+    return c.json({ answer: polish(answer) });
   });
 
   // The answer bank: answers Nori remembered from applications (and the user's own), reused on later forms.

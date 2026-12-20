@@ -13,13 +13,14 @@ export type GraphNode = {
   source: string | null;
   sourceQuote: string | null;
   /** Where the fact came from, structured: the resume line, the repo, the page. Null for skills. */
-  origin: { kind: "resume" | "user" | "github" | "site"; ref: string | null; label: string | null } | null;
+  origin: { kind: NonNullable<CareerPoint["source"]>; ref: string | null; label: string | null } | null;
 };
 export type GraphEdge = { id: string; src: string; dst: string; type: string };
 
 const NODE_TYPE: Record<string, string | null> = { role: "role", project: "project", achievement: "metric", education: "education", certification: "certification", skill: null };
 
-const SOURCE_TEXT: Record<string, string> = { resume: "your resume", user: "a fact you added", github: "GitHub", site: "your website" };
+const SOURCE_TEXT: Record<string, string> = { resume: "your resume", user: "a fact you added", github: "GitHub", site: "your website",
+  linkedin_api: "LinkedIn", linkedin_export: "LinkedIn export", portfolio_firecrawl: "Portfolio", web_exa: "Exa", orcid: "ORCID" };
 
 const hostOf = (url: string | null | undefined) => {
   try { return url ? new URL(url).hostname.replace(/^www\./, "") : null; } catch { return null; }
@@ -30,7 +31,7 @@ export function originOf(p: Pick<CareerPoint, "source" | "sourceRef" | "sourceQu
   const kind = p.source ?? "resume";
   const ref = p.sourceRef ?? null;
   if (kind === "github") return { kind, ref, label: ref ? ref.replace(/^https?:\/\/github\.com\//, "") : p.title };
-  if (kind === "site") return { kind, ref, label: hostOf(ref) };
+  if (kind !== "resume" && kind !== "user") return { kind, ref, label: hostOf(ref) };
   if (kind === "user") return { kind, ref: null, label: null };
   const quote = p.sourceQuote?.trim() ?? "";
   return { kind: "resume", ref: null, label: quote ? (quote.length > 120 ? `${quote.slice(0, 117).trimEnd()}...` : quote) : null };

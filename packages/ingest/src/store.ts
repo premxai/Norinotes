@@ -43,6 +43,8 @@ export type UpsertOptions = {
    * and a known one keeps the text it has. A pasted link sets this, so an older job gets (or gets back) its text.
    */
   keepText?: boolean;
+  /** A discovery hint must not replace the richer details of an existing import. */
+  preserveDetails?: boolean;
 };
 
 /**
@@ -101,7 +103,10 @@ export async function upsertJobs(db: Db, companyId: string, atsType: AtsType, in
       };
     })).onConflictDoUpdate({
       target: [jobs.atsType, jobs.externalId],
-      set: {
+      set: opts.preserveDetails ? {
+        lastSeenAt: sql`excluded.last_seen_at`,
+        postedAt: sql`coalesce(${jobs.postedAt}, excluded.posted_at)`,
+      } : {
         companyId: sql`excluded.company_id`,
         title: sql`excluded.title`,
         location: sql`excluded.location`,

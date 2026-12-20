@@ -31,6 +31,10 @@ export function isPrivateAddress(ip: string): boolean {
     if (v === "::" || v === "::1") return true;
     const mapped = v.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/);
     if (mapped?.[1]) return isPrivateAddress(mapped[1]);
+    // URL normalizes IPv4-mapped addresses to two hexadecimal groups.
+    const hex = v.match(/^::ffff:([a-f0-9]{1,4}):([a-f0-9]{1,4})$/);
+    if (hex) return isPrivateAddress(hex.slice(1).map((part) => parseInt(part, 16))
+      .flatMap((n) => [n >> 8, n & 255]).join("."));
     return /^f[cd]/.test(v) || /^fe[89ab]/.test(v) || v.startsWith("ff");
   }
   return false;

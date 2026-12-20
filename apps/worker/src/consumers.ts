@@ -10,13 +10,13 @@ import {
 import { AiUnavailableError } from "@norinote/ai";
 import { embedCareerPoints, profileEmbedding } from "@norinote/graph";
 import {
-  feedHost, fillJobDescription, HINT_SOURCES, HostBackedOffError, loadCandidates, politeDownload, resolveHintNames,
+  CreditLimitError, feedHost, fillJobDescription, HINT_SOURCES, HostBackedOffError, loadCandidates, politeDownload, resolveHintNames,
   verifyCandidates, HostBackoff, maxPollsPerHost, nextBoards, pollBoard, resolveLogoDomains, sweepStaleJobs, type DueBoard,
 } from "@norinote/ingest";
 import { createResendForwarder, createStubForwarder, handleInboxReceive, smallModel } from "@norinote/inbox";
 import { buildShortlist, jobsFittingLanes, loadCurrentSpec, matchNewJobs, targetFamilyOf, understandJob, unspeccedJobsForBoard, unspeccedJobsForUser } from "@norinote/match";
 import { JOBS, QUEUE_CONFIG, type Handler, type JobContext, type JobName, type Payload, type QueueAdapter } from "@norinote/queue";
-import { boostCompaniesForUser } from "./boost.js";
+import { boostCompaniesForUser, supplementThinLanes } from "./boost.js";
 import { catchUp } from "./catch-up.js";
 import { readGraphSource } from "./graph-sources.js";
 import type { WorkerConfig } from "./config.js";
@@ -399,6 +399,11 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   // reach the user through the match batch as each one finishes. Then the shortlist is built from what is understood now.
   // Without the AI service, unembedded points stay for the next run and jobs and points are compared by skill overlap.
   await queue.work(JOBS.matchUser, instrument(log, JOBS.matchUser, async ({ userId }) => {
+    try {
+      await supplementThinLanes(db, userId, now(), { engineAts: config.engineAts, fetch: deps.fetch });
+    } catch (err) {
+      if (!(err instanceof CreditLimitError)) log.warn("discovery.alexandria_failed", { userId });
+    }
     const backlog = await unspeccedJobsForUser(db, userId, { now: now(), engineAts: config.engineAts });
     const understandQueued = await enqueueUnderstand(backlog);
     let embedPending = false;
@@ -453,7 +458,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   }), { concurrency: 2 });
 
   // apply.run: the browser step; afterwards, questions the form asked get answered from the person's own data when they can be.
-  const applyHandler = createApplyHandler(db, apply);
+  const applyHandler = createApplyHandler(db, { ...apply, inputs: deps.liveInputs ?? sharedMemoryInputBus() });
   // The queue's own retries for this run (attempt 1 is the first), after which nobody moves the row.
   const applyAttempts = QUEUE_CONFIG[JOBS.applyRun].retryLimit + 1;
   await queue.work(JOBS.applyRun, instrument(log, JOBS.applyRun, async (payload, ctx) => {
@@ -485,10 +490,9 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
     : createStubForwarder((line) => log.info("inbox.forward", { line }));
   await queue.work(JOBS.inboxReceive, instrument(log, JOBS.inboxReceive, async ({ messageId }) => handleInboxReceive(db, messageId, { model: smallModel, forwarder })));
 
-  // graph.read-source: a source the person named for their career graph (their GitHub, their site); new facts re-run matching.
+  // graph.read-source: a source the person named for their career graph (their GitHub, their site); matching runs after review.
   await queue.work(JOBS.graphReadSource, instrument(log, JOBS.graphReadSource, async ({ sourceId }) => {
     const res = await readGraphSource(db, sourceId);
-    if (res && res.factsAdded > 0) await queue.enqueue(JOBS.matchUser, { userId: res.userId, reason: "graph" });
     return res ? { status: res.status, factsAdded: res.factsAdded, ...(res.error ? { error: res.error } : {}) } : { status: "missing" };
   }));
 

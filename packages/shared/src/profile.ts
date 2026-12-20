@@ -3,6 +3,7 @@ import { z } from "zod";
 /** Pinned shapes of the free-form jsonb columns on `profiles`. Parsers never throw: unreadable values become null. */
 
 export const MatchingPreferences = z.object({
+  allowAccountCreation: z.boolean().optional(),
   calibrationTarget: z.int().positive().optional(),
   calibrationOverride: z.boolean().optional(),
   salaryFloorUsd: z.number().positive().nullish(),

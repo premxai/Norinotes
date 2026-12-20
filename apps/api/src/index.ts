@@ -1,3 +1,4 @@
+import { attachLiveStream } from "./live-stream.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { serve, type ServerType } from "@hono/node-server";
@@ -31,11 +32,13 @@ export async function startApi(env: Record<string, string | undefined> = process
   const liveInputs = liveInputBusFor(url);
   const app = createApp({ db: handle.db, enqueue: (name, payload, opts) => queue.enqueue(name, payload, opts), config, liveInputs });
   const server: ServerType = serve({ fetch: app.fetch, port: config.port });
+  const stopStreams = attachLiveStream(server, app, config, liveInputs);
   console.log(`[api] listening on :${config.port}`);
 
   return {
     port: config.port,
     async stop() {
+      stopStreams();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await queue.stop();
       await liveInputs.close();

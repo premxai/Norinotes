@@ -95,7 +95,8 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
   else if (applied) conds.push(isNotNull(applications.id));
   else conds.push(or(freshJobSql(now, today ? Math.min(24, p.maxAgeHours) : p.maxAgeHours), saved));
   if (p.status === "open" && !ownList) conds.push(isNull(jobs.closedAt));
-  if (!ownList) conds.push(engineJobSql(p.engineAts));
+  const scope = engineJobSql(p.engineAts);
+  if (!ownList && scope) conds.push(p.view === "best" ? scope : or(scope, saved));
   if (p.location) conds.push(sql`${jobs.location} ilike ${likePattern(p.location)}`);
   if (p.remote) conds.push(eq(jobs.remote, true));
   if (p.onsite) conds.push(eq(jobs.remote, false));

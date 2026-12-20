@@ -531,8 +531,8 @@ function pathId(path: string): string | null {
 }
 
 export function Applications() {
-  const { applications: list } = usePanel();
-  const wide = useWide();
+  const { applications: list, browser } = usePanel();
+  const wide = useWide() && !browser.open;
   const show = useSearchParams().get("show") ?? "";
   const tab = TABS.find(([, , u]) => u && u === show)?.[0] ?? OLD_SHOW[show] ?? "all";
   const [query, setQuery] = useState("");
@@ -572,19 +572,6 @@ export function Applications() {
   const rows = list.data ?? [];
   // One Finish session takes up to 5; it opens the first one, where the live view asks for the person's step.
   const oneStep = Math.min(rows.filter((r) => r.application.status === "ready_to_finish").length, 5);
-  const [finishing, setFinishing] = useState(false);
-  const [finishError, setFinishError] = useState<string | null>(null);
-  async function finishAll() {
-    if (finishing) return;
-    setFinishing(true);
-    setFinishError(null);
-    const r = await api.finish();
-    setFinishing(false);
-    if (!r.ok) return setFinishError(r.error);
-    void list.refresh();
-    const first = r.data.applicationIds[0];
-    if (first) pick(first);
-  }
   const matches = (r: ApplicationRow, t: Tab) => t === "all" || (t === "needs" ? !!inputRequest(r.application) : stageOf(r.application).tab === t);
   const count = (t: Tab) => rows.filter((r) => matches(r, t)).length;
   const q = query.trim().toLowerCase();
@@ -618,6 +605,7 @@ export function Applications() {
   } else {
     body = (
       <ListDetail
+        compact={browser.open}
         open={!!picked}
         listWidth="clamp(300px, 36%, 420px)"
         listLabel="Your applications"
@@ -650,13 +638,12 @@ export function Applications() {
               />
               {oneStep >= 2 && (tab === "all" || tab === "needs" || tab === "in_progress") && (
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <button type="button" onClick={() => void finishAll()} aria-disabled={finishing || undefined} className="inline-flex h-8 items-center rounded-[7px] bg-accent px-3 text-[12px] font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50">
-                    {finishing ? "Opening…" : `Finish all (${oneStep})`}
+                  <button type="button" onClick={() => void browser.finish()} disabled={browser.busy} className="inline-flex h-8 items-center rounded-[7px] bg-accent px-3 text-[12px] font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50">
+                    {browser.busy ? "Opening…" : `Finish all (${oneStep})`}
                   </button>
                   <span className="text-[12px] text-ink-2">One step left on each. You do it in Nori&rsquo;s live view.</span>
                 </div>
               )}
-              {finishError && <FormError>{finishError}</FormError>}
             </div>
             {!list.data ? (
               <ul aria-label="Loading your applications" className="flex flex-col gap-1.5 p-2">

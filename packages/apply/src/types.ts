@@ -2,8 +2,11 @@ import type { Page } from "playwright";
 import type { PendingQuestion } from "@norinote/shared";
 import type { DiscoveredField } from "./form.js";
 import type { WidgetStrategy } from "./recipes.js";
+import type { tenantAccount } from "./vault.js";
 
 export type { PendingQuestion };
+
+export type LiveHandoff = { kind: "captcha" | "account" | "manual"; since: string };
 
 /** Everything a form might ask about the person, assembled from `users`, `profiles` and the application. */
 export type ApplicantProfile = {
@@ -39,6 +42,12 @@ export type OnEvent = (step: string, message: string, data?: Record<string, unkn
 
 /** What a driver needs to fill and submit one application. */
 export type DriverContext = {
+  checkpoint?: () => Promise<"resume" | "cancel" | undefined>;
+  preserved?: Set<string>;
+  formRoot?: Page;
+  managedForm?: UnknownFormHandler;
+  tenantAccount?: ReturnType<typeof tenantAccount>;
+  waitForVerification?: AwaitVerification;
   applicationId: string;
   applyUrl: string;
   jobTitle?: string;
@@ -72,7 +81,7 @@ export type DriverContext = {
   recordSubmitClick: () => Promise<void>;
 };
 
-export type FilledField = { label: string; value: string; kind: FormField["kind"] };
+export type FilledField = { identity?: string; label: string; value: string; kind: FormField["kind"] };
 
 /** Why an application needs the person rather than the agent. */
 export type NeedsUserKind = "questions" | "captcha" | "blocked" | "account" | "unsupported" | "verification_code" | "other";
@@ -144,15 +153,15 @@ export interface Driver {
   followsCompanySite?: (url: string) => boolean | Promise<boolean>;
 }
 
-export type DriverName = "greenhouse" | "lever" | "ashby" | "workday" | "careers-site" | "smartrecruiters" | "workable" | "icims" | "rippling";
+export type DriverName = "greenhouse" | "lever" | "ashby" | "workday" | "careers-site" | "smartrecruiters" | "workable" | "icims" | "bamboohr" | "jazzhr" | "rippling";
 
-/** Fallback for a form no driver recognises: a future AI browser agent plugs in here. */
+/** Fallback for a form no driver recognises: fill only, never submit. */
 export interface UnknownFormHandler {
   handle(page: Page, ctx: DriverContext): Promise<FillResult>;
 }
 
 /**
- * Hook for a future AI browser agent (no browser-use or Stagehand dependency today). Called for an unknown job system or
+ * Optional read-back assistance hook. Called for an unknown job system or
  * when a field failed read-back after one heal. Resolve false (or leave the hook unset) and the application goes to
  * needs_user as it does now.
  */
