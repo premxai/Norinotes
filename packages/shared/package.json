@@ -5,6 +5,7 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
+    "./autofill": "./src/autofill.ts",
     "./files": "./src/files.ts"
   },
   "dependencies": {

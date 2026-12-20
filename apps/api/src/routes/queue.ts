@@ -56,6 +56,10 @@ export function queueRoutes(ctx: Ctx): Hono<AppEnv> {
       .leftJoin(applications, and(eq(applications.userId, userId), eq(applications.jobId, shortlist.jobId)))
       .where(and(eq(shortlist.userId, userId), inArray(shortlist.lane, ["auto", "review"]), or(
         and(inArray(shortlist.status, ["new", "maybe"]), isNull(jobs.closedAt), eq(companies.blocked, false), freshJobSql(now)),
+        and(eq(shortlist.status, "applied"), or(
+          eq(applications.status, "ready_to_finish"),
+          and(inArray(applications.status, ["needs_user", "failed"]), inArray(jobs.atsType, ["workday", "ashby"])),
+        )),
         and(eq(shortlist.status, "applied"), eq(shortlist.lane, "auto"), or(
           inArray(applications.status, ["queued", "preparing", "prepared", "applying", "awaiting_code"]),
           and(eq(applications.status, "submitted"), gte(applications.submittedAt, recent)),

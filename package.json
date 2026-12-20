@@ -13,7 +13,7 @@
     "packages/*"
   ],
   "scripts": {
-    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p apps/extension",
     "test": "vitest run",
     "lint": "eslint .",
     "gate": "node scripts/gate.mjs",

@@ -79,6 +79,21 @@ export function profileFromRows(user: { email: string }, profile: {
 
 export class MissingInputError extends Error {}
 
+export async function loadApplicant(db: Db, userId: string) {
+  const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
+  if (!user) throw new MissingInputError("user not found");
+  const [profile] = await db.select().from(profiles).where(eq(profiles.userId, userId)).limit(1);
+  const [inbox] = await db.select({ address: inboxAddresses.address }).from(inboxAddresses)
+    .where(eq(inboxAddresses.userId, userId)).orderBy(inboxAddresses.createdAt).limit(1);
+  // By default (useInboxEmail !== false), applications use the person's dedicated private Nori inbox address so
+  // verification codes and employer replies arrive directly without needing Gmail OAuth (replies forward to their
+  // personal email). Users who explicitly opt out use their own email on applications instead.
+  const useInboxEmail = rec(rec(profile?.preferences).inbox).useInboxEmail !== false;
+  const applicant = profileFromRows(user, profile ?? null);
+  if (useInboxEmail && inbox?.address) applicant.email = inbox.address;
+  return applicant;
+}
+
 export async function loadApplyInputs(db: Db, applicationId: string): Promise<ApplyInputs> {
   const [row] = await db.select({
     app: applications, applyUrl: jobs.applyUrl, atsType: jobs.atsType, title: jobs.title, companyName: companies.name, companyId: companies.id,
@@ -88,17 +103,7 @@ export async function loadApplyInputs(db: Db, applicationId: string): Promise<Ap
     .where(eq(applications.id, applicationId)).limit(1);
   if (!row) throw new MissingInputError("application, job or company not found");
 
-  const [user] = await db.select().from(users).where(eq(users.id, row.app.userId)).limit(1);
-  if (!user) throw new MissingInputError("user not found");
-  const [profile] = await db.select().from(profiles).where(eq(profiles.userId, row.app.userId)).limit(1);
-  const [inbox] = await db.select({ address: inboxAddresses.address }).from(inboxAddresses)
-    .where(eq(inboxAddresses.userId, row.app.userId)).orderBy(inboxAddresses.createdAt).limit(1);
-  // By default (useInboxEmail !== false), applications use the person's dedicated private Nori inbox address so
-  // verification codes and employer replies arrive directly without needing Gmail OAuth (replies forward to their
-  // personal email). Users who explicitly opt out use their own email on applications instead.
-  const useInboxEmail = rec(rec(profile?.preferences).inbox).useInboxEmail !== false;
-  const applicant = profileFromRows(user, profile ?? null);
-  if (useInboxEmail && inbox?.address) applicant.email = inbox.address;
+  const applicant = await loadApplicant(db, row.app.userId);
 
   if (!row.app.resumeId) throw new MissingInputError("no tailored resume is attached to this application");
   const [resume] = await db.select().from(resumes).where(eq(resumes.id, row.app.resumeId)).limit(1);

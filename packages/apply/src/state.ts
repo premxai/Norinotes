@@ -8,7 +8,7 @@
  * Also legal: awaiting_code -> applying (the code arrived, or the waiting page was lost), needs_user -> applying (the
  * person answered), applying -> prepared (a dry run filled the form and stopped before submit), failed -> queued (the
  * person asked to retry), ready_to_finish -> applying (the person pressed Finish: Nori fills the form again and hands
- * the captcha or sign-in to them in the live view), and needs_user | failed -> submitted: the person says it reached
+ * the captcha or sign-in to them in the live view), and ready_to_finish | needs_user | failed -> submitted: the person says it reached
  * the employer after all ("Marked as sent by you").
  *
  * An application whose submit click may have gone through is the one case the worker cannot resolve: someone has to say
@@ -28,7 +28,7 @@ export const TRANSITIONS: Readonly<Record<ApplicationStatus, readonly Applicatio
   applying: ["awaiting_code", "submitted", "needs_user", "ready_to_finish", "failed", "prepared"],
   awaiting_code: ["applying", "submitted", "needs_user", "failed"],
   needs_user: ["preparing", "applying", "failed", "submitted"],
-  ready_to_finish: ["applying", "failed"],
+  ready_to_finish: ["applying", "failed", "submitted"],
   submitted: [],
   failed: ["queued", "submitted"],
 };
@@ -113,7 +113,7 @@ export function checkTransition(app: AppSnapshot, to: ApplicationStatus, opts: T
       return { ok: true };
     case "submitted":
       // A parked application moves here on the person's own word only: Nori never decides the employer has it.
-      if ((from === "needs_user" || from === "failed") && opts.by !== "user") return no("only the user can mark an application as sent");
+      if ((from === "needs_user" || from === "failed" || from === "ready_to_finish") && opts.by !== "user") return no("only the user can mark an application as sent");
       return { ok: true };
     case "queued":
       if (opts.by !== "user") return no("only the user can retry a failed application");

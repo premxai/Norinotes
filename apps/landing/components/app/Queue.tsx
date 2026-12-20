@@ -1,5 +1,6 @@
 "use client";
 
+import { ChromeFill } from "./ChromeFill";
 import Link from "next/link";
 import { useState } from "react";
 import { api, type QueueEntry, type QueueFeed } from "@/lib/api";
@@ -98,9 +99,12 @@ function MatchCard({ entry, refresh, capped, paused }: { paused: boolean; entry:
         <span className="rounded-md bg-success-tint px-2 py-1 font-mono text-xs font-semibold text-success">{Math.round(entry.fit * 100)}% fit</span>
       </div>
       {inProgress ? (
-        <Link className="mt-3 inline-block text-[13px] font-medium text-info" href={`/applications/${inProgress.id}`}>
-          {inProgress.status === "submitted" ? "Submitted today" : inProgress.status.replaceAll("_", " ")} · View application →
-        </Link>
+        <>
+          <Link className="mt-3 inline-block text-[13px] font-medium text-info" href={`/applications/${inProgress.id}`}>
+            {inProgress.status === "submitted" ? "Submitted today" : inProgress.status.replaceAll("_", " ")} · View application →
+          </Link>
+          <ChromeFill application={inProgress} job={job} />
+        </>
       ) : (
         <>
           <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">

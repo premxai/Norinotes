@@ -1,5 +1,6 @@
 "use client";
 
+import { ChromeFill } from "./ChromeFill";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from "react";
@@ -136,6 +137,7 @@ function Row({ row, open, onPick }: { row: ApplicationRow; open: boolean; onPick
           {s.label}
         </StatusChip>
       </Link>
+      <ChromeFill application={a} job={row.job} />
     </li>
   );
 }
@@ -295,8 +297,9 @@ function Applied({ detail, onResume }: { detail: ApplicationDetail; onResume: ()
   const a = detail.application;
   const [shot, setShot] = useState(false);
   const receipt = a.receipt;
-  const confirmation = typeof receipt?.confirmation === "string" ? receipt.confirmation : null;
-  const path = typeof receipt?.screenshotPath === "string" && receipt.screenshotPath.startsWith("artifacts/") ? `${API_URL}/api/${receipt.screenshotPath}` : null;
+  const message = receipt?.extensionConfirmed ? receipt.confirmationText : receipt?.confirmation;
+  const confirmation = typeof message === "string" ? message : null;
+  const path = !receipt?.extensionConfirmed && typeof receipt?.screenshotPath === "string" && receipt.screenshotPath.startsWith("artifacts/") ? `${API_URL}/api/${receipt.screenshotPath}` : null;
   const took = a.approvedAt && a.submittedAt ? Math.max(0, Math.round((Date.parse(a.submittedAt) - Date.parse(a.approvedAt)) / 1000)) : null;
   const changes = detail.resume?.changes.length ?? 0;
   if (shot && path) return <Shot url={path} onBack={() => setShot(false)} />;
@@ -478,6 +481,7 @@ function Detail({ id, row, heading, onAction }: { id: string; row: ApplicationRo
           {s.label}
         </StatusChip>
       </div>
+      <ChromeFill key={a.id} application={a} job={job} />
       <div role="tablist" aria-label="About this application" className="mt-3 flex gap-1 overflow-x-auto border-b border-line px-3 [scrollbar-width:none] tablet:px-5">
         {tabs.map(([t, label, enabled]) => (
           <button
