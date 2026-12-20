@@ -88,7 +88,7 @@ it("allows local completion after an explicit Ashby rejection without clearing t
   const { job } = await seedJob(api.db);
   await api.db.update(jobs).set({ atsType: "ashby", applyUrl: "https://jobs.ashbyhq.com/acme/demo" }).where(eq(jobs.id, job.id));
   const app = await seedApplication(api.db, userId, job.id, {
-    status: "needs_user", receipt: { needsUser: { kind: "blocked" }, submitClicked: true },
+    status: "needs_user", receipt: { screenshotPath: "artifacts/rejected.png", needsUser: { kind: "blocked" }, submitClicked: true },
   });
   const base = "/api/applications/" + app.id;
   expect((await api.call("GET", base + "/autofill-bundle", { cookie })).json.applyUrl).toBe("https://jobs.ashbyhq.com/acme/demo/application");
@@ -96,5 +96,6 @@ it("allows local completion after an explicit Ashby rejection without clearing t
   expect((await api.call("POST", base + "/extension-complete", { cookie, body })).status).toBe(200);
   const [row] = await api.db.select().from(applications).where(eq(applications.id, app.id));
   expect(row?.receipt).toMatchObject({ submitted: true, submitClicked: true, extensionConfirmed: true });
+  expect(row?.receipt?.screenshotPath).toBeUndefined();
   expect(row?.receipt?.needsUser).toBeUndefined();
 });

@@ -65,6 +65,7 @@ export async function complete(ctx: Ctx, app: ApplicationRow, body: z.output<typ
   if (url.origin !== new URL(job.applyUrl).origin || url.username || url.password) throw new HttpError(400, "Wrong confirmation site");
   const now = ctx.now();
   const receipt = { ...app.receipt };
+  delete receipt.screenshotPath;
   delete receipt.needsUser;
   delete receipt.handoff;
   delete receipt.captchaHeld;
