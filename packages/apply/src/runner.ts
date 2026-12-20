@@ -17,7 +17,7 @@ import { isTerminal, MAX_ATTEMPTS, submitMayHaveHappened } from "./state.js";
 import { approveAndSubmit, loadApplication, logEvent, transitionApplication, type ApplicationRow } from "./store.js";
 import { JOB_CLOSED_REASON, OPEN_CHECK_FRESH_MS, type StillOpen } from "./still-open.js";
 import { startLiveFrames, type LiveFrameSink } from "./live.js";
-import { ControlStopped, learnChanges, trackEdits, snapshot } from "./corrections.js";
+import { ControlStopped, handoffFields, learnChanges, trackEdits, snapshot } from "./corrections.js";
 import { fillFields } from "./fill.js";
 import { displayUrl, openScreencast } from "./screencast.js";
 import { applyLiveInput, type LiveInput, type LiveInputBus } from "./control.js";
@@ -364,6 +364,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     waitForVerification: deps.verification,
   } : {};
   const preserved = new Set<string>();
+  const corrections = new Map<string, FillResult["fields"][number]>();
   const strategies: Record<string, WidgetStrategy> = {};
   let controlling = false;
   const control = async (kind: LiveHandoff["kind"]) => {
@@ -379,10 +380,13 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
         : await session!.handoff(id, kind);
       if (!passed) return false;
       if (kind === "manual" && new URL(original).origin !== new URL(activePage.url()).origin) return false;
-      const choices = await edits?.(await discoverFields(root), preserved).catch(() => undefined);
+      const touched = new Set<string>();
+      const choices = await edits?.(await discoverFields(root), touched).catch(() => undefined);
+      for (const key of touched) preserved.add(key);
       if (before) {
         const after = await snapshot(root).catch(() => null);
-        if (after) await learnChanges(db, row.userId, before, after, preserved, strategies, choices);
+        for (const key of touched) if (!after?.has(key)) corrections.delete(key);
+        if (after) await learnChanges(db, row.userId, before, after, preserved, strategies, corrections, choices);
       }
       return true;
     } finally {
@@ -528,6 +532,9 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
       }
       if (!driver || !submitAllowed(ctx)) return { fill, screenshotPath, driverName } satisfies BrowserOutcome;
       const submit = await driver.submit(page, ctx);
+      if (submit.needsUser?.kind === "blocked") {
+        fill = { ...fill, fields: handoffFields(fill.fields, preserved, corrections) };
+      }
       if (submit.status === "failed") handle.keepArtifacts();
       const after = await handle.screenshot(submit.status === "submitted" ? "submitted" : "after-submit");
       return { fill, submit, screenshotPath: after ?? screenshotPath, driverName } satisfies BrowserOutcome;

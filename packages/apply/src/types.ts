@@ -81,7 +81,7 @@ export type DriverContext = {
   recordSubmitClick: () => Promise<void>;
 };
 
-export type FilledField = { label: string; value: string; kind: FormField["kind"] };
+export type FilledField = { identity?: string; label: string; value: string; kind: FormField["kind"] };
 
 /** Why an application needs the person rather than the agent. */
 export type NeedsUserKind = "questions" | "captcha" | "blocked" | "account" | "unsupported" | "verification_code" | "other";

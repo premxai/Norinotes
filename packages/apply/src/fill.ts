@@ -636,7 +636,7 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
   let healed = false;
 
   const record = (r: Resolved, value: string, strategy: WidgetStrategy, ms?: number) => {
-    filled.push({ label: r.field.label, value, kind: r.field.kind });
+    filled.push({ identity: fieldIdentity(r.field), label: r.field.label, value, kind: r.field.kind });
     strategies[labelKey(r.field.label)] = strategy;
     ctx.onEvent("field_filled", `Filled "${r.field.label}"`, { label: r.field.label, kind: r.field.kind, strategy, source: r.source, value: r.field.kind === "file" ? value : value.slice(0, 120), ...(ms !== undefined ? { ms } : {}) });
   };
