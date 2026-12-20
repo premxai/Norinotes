@@ -90,11 +90,12 @@ function read(el: Control) {
   return el.value.trim();
 }
 
-// Only explicitly non-submitting controls qualify. Never activate a default-type button in a form.
+// Ashby also uses untyped buttons outside forms. Never activate a default submit button.
 function fillWidgets(data: Bundle, changed: (change: Change) => void, signal: AbortSignal) {
   let filled = 0, missing = 0;
   for (const entry of document.querySelectorAll<HTMLElement>("[data-field-path]")) {
-    const buttons = Array.from(entry.querySelectorAll<HTMLButtonElement>('button[type="button"]:enabled'));
+    const buttons = Array.from(entry.querySelectorAll<HTMLButtonElement>('button:enabled'))
+      .filter(b => b.type === "button" || (!b.hasAttribute("type") && !b.form));
     const title = entry.querySelector(".ashby-application-form-question-title, label");
     const label = normalize(title?.textContent ?? "");
     const key = entry.dataset.fieldPath;
