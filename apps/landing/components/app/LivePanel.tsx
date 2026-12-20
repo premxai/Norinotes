@@ -394,9 +394,11 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
             <button type="button" onClick={() => void act(() => api.markedSent(a.id))} aria-disabled={busy || undefined} className={BTN_PRIMARY}>
               Marked as sent
             </button>
-            <button type="button" onClick={() => void act(() => api.notSent(a.id))} aria-disabled={busy || undefined} className={BTN_OUTLINE}>
-              Confirm not submitted
-            </button>
+            {!rejectedSubmission(a) && (
+              <button type="button" onClick={() => void act(() => api.notSent(a.id))} aria-disabled={busy || undefined} className={BTN_OUTLINE}>
+                Confirm not submitted
+              </button>
+            )}
           </div>
         </div>
       )}
