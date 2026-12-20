@@ -147,6 +147,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   - Both lists are best fit first. Alternate locations share one action; recent applications suppress duplicate roles. Each item has shortlist fields `id, jobId, status, createdAt, fit, job, reasons,
     locationNames, widenedBy`, effective `lane`, `laneReason`, stored `flags`, `matched` and `missing` requirement
     strings, and `application: { id, status } | null`. No answers or artifacts are in the feed.
+  - Both lanes retain applied cards parked at `ready_to_finish` and Ashby/Workday cards in `needs_user` or `failed` for local filling.
   - Lane A: eligible 80%+ auto matches, active auto applications and today's submissions. Eligibility is not approval.
     Lane B: review and maybe matches, including otherwise automatic picks during calibration. Hidden and dismissed
     matches are omitted. Apply uses POST `/api/applications` with `send: true`; preparing for review omits it.
@@ -225,6 +226,19 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
 - An application whose job closed before it was sent becomes `failed` with error `"This job is no longer open: the
   company took the posting down."` (checked before preparing and before sending). Retry checks again. An approval for a
   job the board already closed stops at once with `"This job has closed"` instead.
+- Chrome local autofill: both endpoints require the dashboard session (401), return 404 for another owner,
+  and only accept `ready_to_finish`, `needs_user` or `failed` without an unresolved submission (409).
+  An explicit blocked rejection is resolved as not accepted for this manual flow; the worker click marker stays.
+  - GET `/api/applications/:id/autofill-bundle`: private, no-store `{ title, applyUrl, answers, slots, hints, resume }`.
+    Answers are prepared `field:<key>` values. Slots use the same inbox preference as cloud filling.
+    Hints are the prepared fingerprint's label/slot/strategy triples. Resume is null without an attached PDF,
+    otherwise `{ url, filename }`: a five-minute signed API-relative URL, still requiring the owner's session.
+  - POST `/api/applications/:id/extension-complete`: `{ submitted: true, confirmationText, confirmationUrl, changes? }`
+    after explicit user confirmation only. Text is at most 500 characters. URL must be HTTPS on the employer origin;
+    query and fragment are dropped. Up to 50 changes: `{ label, value, kind }` (500/2000 chars;
+    text, textarea, select, checkbox or radio). The server rechecks exclusions before learning eligible corrections;
+    story answers remain examples only. Returns `{ ok: true, status: "submitted" }`, including on replay.
+    Does not submit a form or enqueue a worker.
 - POST `/api/applications/:id/resume`: tailors (or re-tailors) this application's resume in the background (queue
   `prepare.resume`). 202 `{ ok: true, tailored: <whether one already exists> }`; 409 while the application is `queued`,
   `preparing`, `applying` or `awaiting_code`, and once it was `submitted` (the resume is not changed under Nori). For jobs
@@ -236,7 +250,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   itself, so it never blocks the person. Cancelling a failed one is a no-op 200.
 - A submit click Nori could not confirm (`receipt.submitClicked: true` on a `needs_user` or `failed` application) is the
   one case the worker will not resolve: only the person knows whether the employer has it, and both answers are final.
-  - POST `/api/applications/:id/marked-sent`: `needs_user` or `failed` → `submitted`, as if Nori had seen the
+  - POST `/api/applications/:id/marked-sent`: `ready_to_finish`, `needs_user` or `failed` → `submitted`, as if Nori had seen the
     confirmation (`submittedAt` now, receipt `markedSent: true`). 409 when it cannot move.
   - POST `/api/applications/:id/not-sent`: clears the submit mark of a parked application (`clickClearedAt` in the
     receipt), so Retry may send it again and Cancel is allowed. 409 when there is no marked click.

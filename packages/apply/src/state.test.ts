@@ -108,7 +108,8 @@ describe("guards", () => {
     expect(checkTransition({ ...parked, approvedAt: null }, "applying", { by: "user" })).toMatchObject({ ok: false, reason: expect.stringMatching(/not approved/) });
     expect(transitionPatch(parked, "applying", { by: "user" })).toMatchObject({ status: "applying", attempts: 1 });
     expect(canTransition("ready_to_finish", "failed")).toBe(true);
-    expect(canTransition("ready_to_finish", "submitted")).toBe(false);
+    expect(checkTransition(parked, "submitted")).toMatchObject({ ok: false });
+    expect(checkTransition(parked, "submitted", { by: "user" })).toEqual({ ok: true });
     expect(canTransition("ready_to_finish", "prepared")).toBe(false);
     expect(isTerminal("ready_to_finish")).toBe(false);
   });

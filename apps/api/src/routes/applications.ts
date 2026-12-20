@@ -1,3 +1,4 @@
+import { bundle, complete, Completion } from "./autofill.js";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Hono } from "hono";
@@ -261,6 +262,18 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const app = await ownedApplication(db, user.id, uuidParam(c));
     const { answers } = await parseBody(c, Answer);
     return c.json(await answerApplication(ctx, user.id, app, answers));
+  });
+
+  r.get("/:id/autofill-bundle", auth, async (c) => {
+    const app = await ownedApplication(db, c.get("user").id, uuidParam(c));
+    c.header("Cache-Control", "private, no-store");
+    return c.json(await bundle(ctx, app));
+  });
+
+  r.post("/:id/extension-complete", auth, async (c) => {
+    const app = await ownedApplication(db, c.get("user").id, uuidParam(c));
+    await complete(ctx, app, await parseBody(c, Completion));
+    return c.json({ ok: true, status: "submitted" });
   });
 
   // Tailor the resume for this application on request: for a job the person applies to themselves (Workday and the other

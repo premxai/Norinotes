@@ -1,0 +1,178 @@
+import { classifySlot, labelKey, type FieldType } from "../../../packages/answers/src/slots.js";
+import { isAiTrap, privateField, safeCorrection, unsafeControl } from "@norinote/shared/autofill";
+import type { Bundle, Change } from "./types.js";
+
+type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
+const normalize = (s: string) => s.replace(/\s+/g, " ").replace(/[*✱＊]+$/, "").trim();
+const matches = (a: string, b: string) => normalize(a).toLowerCase() === normalize(b).toLowerCase();
+const option = (el: Control) => el.labels?.[0]?.textContent?.trim() || el.getAttribute("aria-label") || "";
+const workdayField = (el: Element) => el.closest('[data-automation-id^="formField-"]');
+function workdayKey(el: Element) {
+  const field = workdayField(el);
+  return field?.getAttribute("data-fkit-id")
+    || (field?.getAttribute("data-automation-id") || el.getAttribute("data-automation-id"))?.replace(/^formField-/, "");
+}
+const blocked = (meta: string) => unsafeControl.test(meta) || isAiTrap(meta);
+const login = () => document.querySelector('input[type=password],input[autocomplete="one-time-code"]');
+
+function describe(el: Control) {
+  if (!/^(text|textarea|email|tel|url|number|date|select-one|select-multiple|radio|checkbox|file)$/.test(el.type)
+    || el.matches(":disabled,[readonly],[data-norinote-code]") || el.closest('[hidden],[inert],[aria-hidden=true]')) return;
+  if (el.type !== "file" && !el.getClientRects().length) return;
+  const text = (attr: string) => el.getAttribute(attr)?.split(/\s+/).map(id => document.getElementById(id)?.textContent).join(" ");
+  const wrapper = el.closest("[data-field-path]");
+  const path = wrapper?.getAttribute("data-field-path");
+  const legend = el.closest("fieldset")?.querySelector("legend")?.textContent;
+  const placeholder = el.getAttribute("placeholder");
+  const title = wrapper?.querySelector(".ashby-application-form-question-title, label") ?? workdayField(el)?.querySelector("label");
+  const group = el.closest('[role="group"][aria-labelledby]');
+  const groupLabel = group?.getAttribute("aria-labelledby")?.split(/\s+/).map(id => document.getElementById(id)?.textContent).join(" ");
+  const label = normalize((el.type === "file" && groupLabel) || (el.type === "radio" && legend) || text("aria-labelledby") || option(el)
+    || title?.textContent || placeholder || "");
+  const meta = [wrapper?.querySelector(".ashby-application-form-question-description")?.textContent, label, legend, path, groupLabel, title?.textContent, workdayKey(el), el.name, el.id, el.autocomplete, placeholder, el.getAttribute("aria-label"),
+    el.getAttribute("data-automation-id"), text("aria-describedby"), text("aria-labelledby"),
+    ...Array.from(el.labels ?? [], l => l.textContent), el instanceof HTMLSelectElement ? el.textContent : ""].join(" ");
+  if (blocked(meta)) return;
+  const keys = [workdayKey(el), el.name, el.id, path, label].filter((s): s is string => !!s);
+  const type = el instanceof HTMLSelectElement ? "select" : el.type as FieldType;
+  const required = el.required || el.getAttribute("aria-required") === "true" || group?.getAttribute("aria-required") === "true"
+    || !!title?.className.includes("_required") || /[*✱＊]/.test(option(el) + title?.textContent);
+  const slot = classifySlot({ key: keys[0] ?? "", label, type, required, options: [], name: el.name, id: el.id, autocomplete: el.autocomplete, placeholder });
+  return { keys, label, meta, slot, required, type };
+}
+
+function assign(el: Control, property: string, value: string | boolean | FileList) {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), property)?.set?.call(el, value);
+  for (const name of ["input", "change"]) el.dispatchEvent(new Event(name, { bubbles: true }));
+}
+
+function fill(el: Control, field: NonNullable<ReturnType<typeof describe>>, data: Bundle) {
+  const hint = data.hints.find(h => field.label && labelKey(h.label) === labelKey(field.label));
+  const slot = field.slot === "custom" ? hint?.slot : field.slot;
+  if (el instanceof HTMLInputElement && el.type === "file") {
+    if (slot !== "resume" || !data.pdf || !data.resume || el.files?.length) return false;
+    const files = new DataTransfer();
+    files.items.add(new File([Uint8Array.from(atob(data.pdf), c => c.charCodeAt(0))], data.resume.filename, { type: "application/pdf" }));
+    assign(el, "files", files.files);
+    return !!el.files?.length;
+  }
+  const answer = field.keys.map(key => data.answers["field:" + key]).find(Boolean) ?? (slot && data.slots[slot]);
+  if (!answer || typeof answer !== "string") return false;
+  if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
+    if (el.checked || (el.type === "radio" && el.name && el.form?.querySelector(`input[name="${CSS.escape(el.name)}"]:checked`))) return false;
+    if (!(el.type === "checkbox" && /^(yes|true)$/i.test(answer))
+      && !answer.split(/;\s*/).some(a => matches(a, option(el)) || matches(a, el.value))) return false;
+    assign(el, "checked", true);
+    return el.checked;
+  }
+  if (el.value) return false;
+  if (el instanceof HTMLSelectElement && el.multiple) {
+    for (const o of el.options) o.selected = !o.disabled && answer.split(/;\s*/).some(a => matches(o.text, a) || matches(o.value, a));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+    return !!el.selectedOptions.length;
+  }
+  if (el instanceof HTMLSelectElement) {
+    const choice = Array.from(el.options).find(o => !o.disabled && (matches(o.text, answer) || matches(o.value, answer)));
+    if (!choice) return false;
+    assign(el, "value", choice.value);
+  } else assign(el, "value", answer);
+  return !!el.value;
+}
+
+function read(el: Control) {
+  if (el instanceof HTMLSelectElement) return Array.from(el.selectedOptions, o => o.value ? o.text.trim() : "").join("; ");
+  if (el instanceof HTMLInputElement && el.type === "checkbox") return el.checked ? "Yes" : "No";
+  if (el instanceof HTMLInputElement && el.type === "radio") return el.checked ? option(el) || el.value : "";
+  return el.value.trim();
+}
+
+// Only explicitly non-submitting controls qualify. Never activate a default-type button in a form.
+function fillWidgets(data: Bundle, changed: (change: Change) => void, signal: AbortSignal) {
+  let filled = 0, missing = 0;
+  for (const entry of document.querySelectorAll<HTMLElement>("[data-field-path]")) {
+    const buttons = Array.from(entry.querySelectorAll<HTMLButtonElement>('button[type="button"]:enabled'));
+    const title = entry.querySelector(".ashby-application-form-question-title, label");
+    const label = normalize(title?.textContent ?? "");
+    const key = entry.dataset.fieldPath;
+    const choices = buttons.map(b => normalize(b.innerText).toLowerCase());
+    if (!key || !label || choices.length !== 2 || !choices.includes("yes") || !choices.includes("no")) continue;
+    const meta = () => key + " " + entry.textContent + " " + buttons.map(b => b.getAttribute("aria-label")).join(" ");
+    if (blocked(meta()) || !entry.getClientRects().length) continue;
+    const selected = buttons.find(b => b.matches('[aria-pressed="true"],[aria-checked="true"]'));
+    const answer = data.answers["field:" + key];
+    const target = answer ? buttons.find(b => matches(b.innerText, answer)) : undefined;
+    if (!selected && target) {
+      target.click();
+      filled++;
+    } else if (!selected && (title?.className.includes("_required") || /[*✱]/.test(title?.textContent ?? ""))) {
+      entry.style.outline = "2px solid #d97706";
+      missing++;
+    }
+    const before = (selected || target)?.innerText.trim();
+    for (const b of buttons) b.addEventListener("click", event => {
+      if (!event.isTrusted || login() || privateField.test(meta()) || blocked(meta()) || !/^(yes|no)$/i.test(b.innerText.trim())) return;
+      entry.style.outline = "";
+      changed({ label, kind: "radio", value: b.innerText.trim() === before ? "" : b.innerText.trim() });
+    }, { signal });
+  }
+
+  for (const button of document.querySelectorAll<HTMLButtonElement>('button[type="button"][aria-haspopup="listbox"]:enabled')) {
+    const label = workdayField(button)?.querySelector("label")?.textContent ?? "";
+    const key = workdayKey(button);
+    if (!key || !label || blocked(label + " " + key) || !button.getClientRects().length
+      || !/^(select( one)?|choose( one)?|)$/i.test(button.innerText.trim())) continue;
+    const answer = data.answers["field:" + key];
+    if (answer && button.hasAttribute("aria-controls")) {
+      button.click();
+      const list = document.getElementById(button.getAttribute("aria-controls")!);
+      const option = Array.from(list?.querySelectorAll<HTMLElement>('[role="option"]') ?? [])
+        .find(o => matches(o.innerText, answer) && !o.closest('a, input, button:not([type="button"]), [aria-disabled=true]'));
+      if (option) {
+        option.click();
+        filled++;
+        continue;
+      }
+      if (button.getAttribute("aria-expanded") === "true" && button.type === "button") button.click();
+    }
+    if (/[*✱]/.test(label) || button.getAttribute("aria-required") === "true") {
+      button.style.outline = "2px solid #d97706";
+      missing++;
+    }
+  }
+  return { filled, missing };
+}
+
+export function fillForm(data: Bundle, changed: (change: Change) => void, signal: AbortSignal) {
+  let filled = 0, missing = 0;
+  if (login()) return { filled, missing, login: true };
+  ({ filled, missing } = fillWidgets(data, changed, signal));
+  const controls = document.querySelectorAll<Control>("input,textarea,select");
+  for (const el of controls) {
+    const field = describe(el);
+    if (field && fill(el, field, data)) filled++;
+  }
+  for (const el of controls) {
+    const field = describe(el);
+    if (!field) continue;
+    const { label, meta, type, slot } = field;
+    if (field.required && (el.validity.valueMissing || (!el.value && !["checkbox", "radio"].includes(type)))) {
+      missing++;
+      const outline = el.style.outline;
+      el.style.outline = "2px solid #d97706";
+      el.addEventListener("input", () => { el.style.outline = outline; }, { once: true });
+    }
+    if (!label || label.length > 500 || privateField.test(meta) || /licen[cs]e/i.test(meta)
+      || !["custom", "work_auth", "sponsorship"].includes(slot)
+      || !["text", "textarea", "number", "select", "checkbox", "radio"].includes(type)) continue;
+    const originalType = el.type;
+    const before = read(el);
+    if (!safeCorrection(label, before)) continue;
+    el.addEventListener("change", event => {
+      if (!event.isTrusted || login() || describe(el)?.meta !== meta || el.type !== originalType) return;
+      const value = read(el);
+      const kind = type === "number" ? "text" : type as Change["kind"];
+      changed({ label, kind, value: value !== before && value.length <= 2000 && safeCorrection(label, value) ? value : "" });
+    }, { signal });
+  }
+  return { filled, missing };
+}

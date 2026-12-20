@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<title>Norinote</title>
+<style>
+body{width:290px;margin:18px;color:#192c33;font:14px/1.45 system-ui}
+h1{font-size:17px;margin:0}p{overflow-wrap:anywhere}
+button,input{box-sizing:border-box;width:100%;padding:10px;border:1px solid #bdcad0;border-radius:8px;margin:5px 0}
+button{cursor:pointer;font-weight:600;color:inherit;background:#f3f7f7}
+#fill{color:white;background:#165848;border-color:#165848}button:disabled{opacity:.6}
+#status{color:#435861}
+</style>
+<h1>Norinote</h1>
+<p id="job"></p>
+<div hidden id="actions">
+<button id="fill">Fill this page</button>
+<p>Review the highlighted fields and submit yourself. Reopen here after the employer confirms.</p>
+<label>Confirmation (optional)<input id="note" maxlength="500" placeholder="Application received"></label>
+<button id="done">I submitted — save my edits</button>
+</div>
+<p id="status" role="status">Start from “Fill in Chrome Extension” on your Norinote dashboard.</p>
+<script src="popup.js"></script></html>

@@ -18,7 +18,7 @@ Change a machine here first, then in code.
 | `applying` | `awaiting_code`, `submitted`, `needs_user`, `ready_to_finish`, `failed`, `prepared` |
 | `awaiting_code` | `applying`, `submitted`, `needs_user`, `failed` |
 | `needs_user` | `preparing`, `applying`, `failed`, `submitted` |
-| `ready_to_finish` | `applying`, `failed` |
+| `ready_to_finish` | `applying`, `failed`, `submitted` (user only) |
 | `submitted` | — (final) |
 | `failed` | `queued`, `submitted` |
 
@@ -61,6 +61,10 @@ Change a machine here first, then in code.
   are fractions of all attempted tenants. `proxyMB` and mean `proxyMBPerRun` estimate completed HTTP
   request/response bytes in decimal MB, not billed proxy usage. Missing samples are null and excluded
   from the mean. No account access or submission.
+- **Chrome handoff:** opening or filling in Chrome does not change state. Only a person's explicit confirmation
+  moves `ready_to_finish`, `needs_user` or `failed` directly to `submitted`. The extension refuses an unresolved
+  submit click. The transition stores the confirmation text and site path, clears pending questions, and stamps
+  `submittedAt` and `replyAddresses`. Replaying confirmation does not learn answers twice.
 - **One step left (`ready_to_finish`):** `applying → ready_to_finish` when the form is filled (every question answered) and
   a visible captcha or a sign-in page is all that is left (a bot-check page shown instead of the form, such as Cloudflare's
   "Performing security verification", counts as a captcha; a job system's own account step, such as Workday's Create

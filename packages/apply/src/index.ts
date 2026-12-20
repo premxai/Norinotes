@@ -1,3 +1,4 @@
+export { learnable } from "./corrections.js";
 export * from "./types.js";
 export { TRANSITIONS, MAX_ATTEMPTS, canTransition, checkTransition, transitionPatch, isTerminal, unansweredQuestions, submitMayHaveHappened } from "./state.js";
 export type { AppSnapshot, TransitionOptions, TransitionCheck } from "./state.js";
@@ -17,7 +18,7 @@ export { DRIVERS, detectDriver, driverForPosting, defaultUnknownFormHandler, UNS
 export { submitAllowed } from "./flow.js";
 export { buildReceipt, formatReceipt, groupFields, sectionFor, RECEIPT_SECTIONS } from "./receipt.js";
 export type { ApplicationReceipt, DraftedAnswer, ReceiptField, ReceiptSection, ReceiptSectionName } from "./receipt.js";
-export { loadApplyInputs, profileFromRows, MissingInputError } from "./inputs.js";
+export { loadApplicant, loadApplyInputs, profileFromRows, MissingInputError } from "./inputs.js";
 export type { ApplyInputs } from "./inputs.js";
 export { questionId, classifyField, cleanLabel, foreignWorkCountry, phoneCountryValue } from "./form.js";
 export { workdayDriver, workdaySite, workdayApplyUrl, readWorkdayStep, workdayFields, readWorkdayForm, smartRecruitersDriver, workableDriver, workableFormUrl, ripplingDriver, ripplingFormUrl, icimsDriver, bamboohrDriver, jazzhrDriver, careersSiteDriver, WORKDAY_REASON, WORKDAY_SIGN_IN_REASON, NOT_YET_REASON } from "./drivers/index.js";

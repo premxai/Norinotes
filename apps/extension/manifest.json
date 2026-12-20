@@ -1,0 +1,14 @@
+{
+  "manifest_version": 3,
+  "minimum_chrome_version": "116",
+  "name": "Norinote — Local Autofill",
+  "version": "0.1.0",
+  "description": "Fill a job application from Norinote. You review and submit it yourself.",
+  "permissions": ["activeTab", "scripting", "storage", "alarms"],
+  "action": { "default_popup": "popup.html", "default_title": "Fill with Norinote" },
+  "background": { "service_worker": "worker.js" },
+  "content_scripts": [{
+    "matches": ["https://norinote.xyz/*", "https://www.norinote.xyz/*"],
+    "js": ["dashboard.js"]
+  }]
+}

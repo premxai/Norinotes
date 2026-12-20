@@ -1,5 +1,6 @@
 "use client";
 
+import { ChromeFill } from "./ChromeFill";
 import Link from "next/link";
 import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from "react";
@@ -136,6 +137,7 @@ function Row({ row, open, onPick }: { row: ApplicationRow; open: boolean; onPick
           {s.label}
         </StatusChip>
       </Link>
+      <ChromeFill application={a} job={row.job} />
     </li>
   );
 }
@@ -478,6 +480,7 @@ function Detail({ id, row, heading, onAction }: { id: string; row: ApplicationRo
           {s.label}
         </StatusChip>
       </div>
+      <ChromeFill key={a.id} application={a} job={job} />
       <div role="tablist" aria-label="About this application" className="mt-3 flex gap-1 overflow-x-auto border-b border-line px-3 [scrollbar-width:none] tablet:px-5">
         {tabs.map(([t, label, enabled]) => (
           <button

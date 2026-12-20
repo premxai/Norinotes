@@ -1,3 +1,4 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import { createReadStream } from "node:fs";
 import { rm, stat } from "node:fs/promises";
 import path from "node:path";
@@ -79,6 +80,16 @@ async function sendFile(file: string, inline: boolean, name: string, root: strin
   return new Response(body, { headers: headers(body.byteLength) });
 }
 
+function signature(ctx: Ctx, userId: string, id: string, expires: number) {
+  if (!ctx.config.sessionSecret) throw new Error("SESSION_SECRET required for signed downloads");
+  return createHmac("sha256", ctx.config.sessionSecret).update(`autofill-pdf:${userId}:${id}:${expires}`).digest("base64url");
+}
+
+export function signedResume(ctx: Ctx, userId: string, id: string) {
+  const expires = ctx.now().getTime() + 300_000;
+  return `/api/resumes/${id}.pdf?expires=${expires}&signature=${signature(ctx, userId, id, expires)}`;
+}
+
 export function resumeRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
   const auth = requireUser(ctx);
@@ -90,6 +101,14 @@ export function resumeRoutes(ctx: Ctx): Hono<AppEnv> {
     const pdf = file.endsWith(".pdf");
     const id = pdf ? file.slice(0, -4) : file;
     if (!/^[0-9a-f-]{36}$/i.test(id)) throw notFound("Resume not found");
+    if (pdf && (c.req.query("signature") !== undefined || c.req.query("expires") !== undefined)) {
+      const expires = Number(c.req.query("expires"));
+      const supplied = Buffer.from(c.req.query("signature") ?? "");
+      const expected = Buffer.from(signature(ctx, c.get("user").id, id, expires));
+      if (!(expires > ctx.now().getTime()) || supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+        throw notFound("Resume not found");
+      }
+    }
     const [row] = await db.select({ resume: resumes }).from(resumes)
       .innerJoin(applications, eq(applications.id, resumes.applicationId))
       .where(and(eq(resumes.id, id), eq(applications.userId, c.get("user").id))).limit(1);
