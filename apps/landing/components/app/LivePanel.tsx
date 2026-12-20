@@ -7,8 +7,8 @@ import { safeHref } from "@/lib/safe-url";
 const BTN_PRIMARY = "inline-flex h-8 items-center justify-center rounded-[7px] bg-accent px-3 text-[13px] font-medium text-on-accent no-underline transition-opacity hover:opacity-90 disabled:opacity-50";
 const BTN_OUTLINE = "inline-flex h-8 items-center justify-center rounded-[7px] border border-line bg-surface px-3 text-[13px] font-medium text-ink no-underline transition-colors hover:bg-tint disabled:opacity-50";
 import { FormError } from "@/components/auth/fields";
-import { api, type AppStatus, type Application, type ApplicationDetail, type Question } from "@/lib/api";
-import { CANCELLABLE, isCancelled } from "@/lib/app-state";
+import { API_URL, api, type ApplicationRow, type AppStatus, type Application, type ApplicationDetail, type Question } from "@/lib/api";
+import { CANCELLABLE, captchaPrompt, isCancelled, rejectedSubmission } from "@/lib/app-state";
 import { noriReact } from "@/lib/auth-flow";
 import { usePolling } from "@/lib/use-polling";
 import { usePanel } from "./AppShell";
@@ -32,7 +32,7 @@ export const STATUS_LABEL: Record<AppStatus, string> = {
 /** Ready, but part of a batch the worker sends by itself: it isn't waiting for the person. */
 export const sendsByItself = (a: Application) => a.status === "prepared" && a.sendsOnItsOwn === true;
 /** The status chip's words; a cancelled application isn't a failure. */
-export const statusLabel = (a: Application) => (isCancelled(a) ? "Cancelled" : sendsByItself(a) ? "Sending soon" : STATUS_LABEL[a.status]);
+export const statusLabel = (a: Application) => captchaPrompt(a) ?? (isCancelled(a) ? "Cancelled" : sendsByItself(a) ? "Sending soon" : STATUS_LABEL[a.status]);
 const MOVING: AppStatus[] = ["queued", "preparing", "applying", "awaiting_code"];
 /** Nori's event for each status (section 10); needs_user without questions is a wall. */
 const NORI: Record<AppStatus, string> = {
@@ -330,6 +330,7 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
           </button>
         </div>
       )}
+      {rejectedSubmission(a) && <LocalFinish row={detail} />}
       <WatchNori key={`live:${a.id}`} application={a} events={detail.events} openBrowser={() => browser.watch(a.id)} wide={onPage}>
         {lines.length > 0 && (
           <ol aria-label="What Nori has done, newest first" className="flex flex-col gap-2.5">
@@ -383,19 +384,21 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
         </>
       )}
 
-      {clickMarked && (
+      {(clickMarked || rejectedSubmission(a)) && (
         <div className={`${box} flex flex-col items-start gap-2 border border-warning bg-warning-tint/30 text-ink`}>
           <p>
-            Nori clicked submit, then lost the page before the employer answered. It may already have this application.
-            Tell Nori which it is, and it stops asking.
+            {rejectedSubmission(a) ? "If you sent it yourself, mark it as sent here." :
+              "Nori clicked submit, then lost the page before the employer answered. It may already have this application. Tell Nori which it is, and it stops asking."}
           </p>
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => void act(() => api.markedSent(a.id))} aria-disabled={busy || undefined} className={BTN_PRIMARY}>
               Marked as sent
             </button>
-            <button type="button" onClick={() => void act(() => api.notSent(a.id))} aria-disabled={busy || undefined} className={BTN_OUTLINE}>
-              Confirm not submitted
-            </button>
+            {clickMarked && (
+              <button type="button" onClick={() => void act(() => api.notSent(a.id))} aria-disabled={busy || undefined} className={BTN_OUTLINE}>
+                Confirm not submitted
+              </button>
+            )}
           </div>
         </div>
       )}
@@ -436,7 +439,7 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
         </div>
       )}
 
-      {wall && !codeLate && (
+      {wall && !codeLate && !rejectedSubmission(a) && (
         <div className={`${box} flex flex-col items-start gap-2 border border-warning bg-warning-tint/30 text-ink`}>
           <p>{a.error ?? "This site asked for something only you can do."} Nori never gets around those; finish it yourself and Nori will pick up the reply.</p>
           {safeHref(detail.job.applyUrl) && (
@@ -620,5 +623,38 @@ export function LivePanel() {
         </div>
       </div>
     </>
+  );
+}
+
+export function LocalFinish({ row }: { row: ApplicationRow }) {
+  const { application, job, resume } = row;
+  const href = safeHref(job.applyUrl);
+  const fields = application.receipt?.sections?.flatMap((section) => section.fields) ?? [];
+  return (
+    <section className={`${box} flex flex-col gap-3 border border-warning bg-warning-tint/30 text-ink`}>
+      <h3 className="font-semibold">{job.companyName} · {job.title}</h3>
+      <p>{application.error}</p>
+      <div className="flex flex-wrap gap-2">
+        {href && <a href={href} target="_blank" rel="noopener noreferrer" className={BTN_PRIMARY}>Open in your own browser</a>}
+        {resume?.id && (
+          <a href={`${API_URL}/api/resumes/${encodeURIComponent(resume.id)}.pdf`} target="_blank" rel="noreferrer" className={BTN_OUTLINE}>
+            Download tailored PDF
+          </a>
+        )}
+      </div>
+      {fields.length > 0 && (
+        <details open>
+          <summary className="cursor-pointer font-semibold">Prepared answers</summary>
+          <dl className="mt-2 max-h-64 overflow-y-auto break-words">
+            {fields.map(({ label, value }, i) => (
+              <div key={i} className="mb-2">
+                <dt className="text-ink-2">{label}</dt>
+                <dd className="select-text whitespace-pre-wrap">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      )}
+    </section>
   );
 }

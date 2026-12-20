@@ -202,7 +202,7 @@ export function HandOff({ id, handoff, onGone }: { id: string; handoff: Handoff;
       </div>
       <Address url={picture?.url ?? ""} />
       <div role="status" className="rounded-lg bg-peach-tint px-3 py-2 text-sm font-semibold text-needs">
-        {reconnecting ? "Reconnecting…" : handoff.kind === "captcha" ? "Your turn — solve CAPTCHA to continue"
+        {reconnecting ? "Reconnecting…" : handoff.kind === "captcha" ? "Your turn: verify CAPTCHA to continue"
           : handoff.kind === "account" ? "Your turn — sign in to continue" : "Your turn — edit the form, then hand back to Nori"}
       </div>
       <div

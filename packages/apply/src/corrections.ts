@@ -1,5 +1,6 @@
 import { AI_TRAP, isAiTrap, rememberCorrection } from "@norinote/answers";
 import type { Db } from "@norinote/db";
+import type { FilledField } from "./types.js";
 import type { Page } from "playwright";
 import { runScript } from "./dom.js";
 import { classifyField, discoverFields, type DiscoveredField } from "./form.js";
@@ -65,17 +66,23 @@ export async function snapshot(page: Page) {
 }
 
 export async function learnChanges(db: Db, userId: string, before: Awaited<ReturnType<typeof snapshot>>, after: Awaited<ReturnType<typeof snapshot>>,
-  preserved: Set<string>, strategies: Record<string, WidgetStrategy>, choices?: Map<string, string>) {
+  preserved: Set<string>, strategies: Record<string, WidgetStrategy>, changes: Map<string, FilledField>, choices?: Map<string, string>) {
   for (const [key, entry] of after) {
     const { field } = entry;
     const value = field.widget === "yesno" && choices?.get(key) === "No" && !entry.value ? "No" : entry.value;
     const old = before.get(key);
     if (!old || old.value === value) continue;
     preserved.add(key);
-    if (!value) continue;
+    if (!value) { changes.delete(key); continue; }
+    changes.set(key, { label: field.label, kind: field.kind, value });
     if (field.widget) strategies[labelKey(field.label)] = field.widget;
     await rememberCorrection(db, userId, field.label, value).catch(() => {});
   }
+}
+
+// Never fall back to the old value of a cleared field or an edit excluded from safe capture.
+export function handoffFields(filled: FilledField[], preserved: Set<string>, changes: Map<string, FilledField>) {
+  return [...filled.filter(f => !f.identity || !preserved.has(f.identity)), ...changes.values()];
 }
 
 // Track trusted edits without inspecting contact values or confusing untouched defaults with edits.

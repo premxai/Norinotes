@@ -3,7 +3,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type ApplicationRow } from "@/lib/api";
 import { usePolling } from "@/lib/use-polling";
-import { CodeBox } from "./LivePanel";
+import { rejectedSubmission } from "@/lib/app-state";
+import { CodeBox, LocalFinish } from "./LivePanel";
 import { Address, HandOff, useLiveFrame } from "./WatchNori";
 import { MonitorIcon, XIcon } from "./Icons";
 
@@ -130,6 +131,7 @@ function Run({ browser, batch, id }: { browser: Browser; batch: Batch; id: strin
           a?.status === "awaiting_code" ? "Your turn — enter the email code" :
           waiting ? "Starting a fresh browser…" : message || "Nori is filling…"}
       </div>
+      {data && rejectedSubmission(data.application) && <LocalFinish row={data} />}
       {a?.status === "applying" && <PassiveFrame id={id} />}
       {a?.status === "awaiting_code" && <CodeBox id={id} refresh={refresh} onGone={setMessage} />}
     </>}
@@ -138,6 +140,7 @@ function Run({ browser, batch, id }: { browser: Browser; batch: Batch; id: strin
 
 export function SideBrowser({ browser, rows }: { browser: Browser; rows: ApplicationRow[] }) {
   const { batch } = browser;
+  const rejected = rows.filter(({ application }) => rejectedSubmission(application));
   const ready = rows.filter(({ application: a }) => a.status === "ready_to_finish");
   const live = rows.filter(({ application: a }) => a.status === "applying");
   return <aside aria-label="Side Browser" className="fixed inset-y-0 right-0 z-50 flex h-svh w-full max-w-[640px] flex-col gap-4 overflow-y-auto border-l border-line bg-surface p-4 text-sm text-ink shadow-e2 min-[1200px]:sticky min-[1200px]:top-0 min-[1200px]:z-20 min-[1200px]:max-w-none min-[1200px]:shadow-none">
@@ -160,7 +163,8 @@ export function SideBrowser({ browser, rows }: { browser: Browser; rows: Applica
           {a.status === "applying" ? a.receipt?.handoff ? "Your turn" : "Watch" : "Finish"}
         </button>
       </div>)}
-      {!ready.length && !live.length && <p>No applications need a browser right now.</p>}
+      {rejected.map((row) => <LocalFinish key={row.application.id} row={row} />)}
+      {!ready.length && !live.length && !rejected.length && <p>No applications need a browser right now.</p>}
     </>}
   </aside>;
 }

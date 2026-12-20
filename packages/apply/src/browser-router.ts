@@ -71,8 +71,8 @@ export async function runBrowser<T>(local: BrowserPool, ats: string, id: string,
     if (!response.ok) throw new Error();
     return response;
   };
-  const seconds = Math.ceil((options.timeoutMs ?? 180_000) / 1000) + 60;
-  const minutes = Math.min(4, Math.ceil(seconds / 60));
+  const seconds = Math.min(240, Math.ceil((options.timeoutMs ?? 180_000) / 1000) + 60);
+  const minutes = Math.ceil(seconds / 60);
   const expiresAt = Date.now() + (bu ? minutes * 60_000 : seconds * 1000);
   let path: string | undefined;
   let browser: Browser | undefined;
@@ -85,7 +85,7 @@ export async function runBrowser<T>(local: BrowserPool, ats: string, id: string,
     });
     const { id: sessionId, cdpUrl, connectUrl, liveUrl } = await response.json() as Record<string, unknown>;
     if (typeof sessionId === "string" && /^[\w-]+$/.test(sessionId)) path = "/" + sessionId;
-    if (bu && !path) throw new Error();
+    if (!path) throw new Error();
     const endpoint = checkedUrl(bu ? cdpUrl : connectUrl, "wss:", domain);
     const connected = await chromium.connectOverCDP(endpoint, { timeout: 20_000 });
     browser = connected;
@@ -99,7 +99,6 @@ export async function runBrowser<T>(local: BrowserPool, ats: string, id: string,
       const view = async () => {
         await page.bringToFront();
         if (bu) return checkedUrl(liveUrl, "https:", domain);
-        if (!path) return;
         const debug = await request(path + "/debug", "GET");
         const { debuggerFullscreenUrl } = await debug.json() as Record<string, unknown>;
         return checkedUrl(debuggerFullscreenUrl, "https:", domain);

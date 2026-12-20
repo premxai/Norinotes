@@ -123,3 +123,23 @@ it("uses Browserbase live debug only at handoff and releases the session", async
   expect(request.mock.calls[1]![0]).toBe("https://api.browserbase.com/v1/sessions/abc/debug");
   expect(request.mock.calls[2]![1]!.body).toBe('{"status":"REQUEST_RELEASE"}');
 });
+
+it.each(["browser-use", "browserbase"])("caps %s and stops on park before opening a fresh Finish session", async (provider) => {
+  const bu = provider === "browser-use";
+  const session = { id: "abc", cdpUrl, connectUrl: "wss://connect.browserbase.com/private" };
+  const { request, browser } = fixture(session);
+  vi.stubEnv("CLOUD_BROWSER_PROVIDER", provider);
+  vi.stubEnv("BROWSERBASE_API_KEY", "fixture");
+  const pool = createBrowserPool();
+  for (const manualFinish of [false, true]) {
+    const id = manualFinish ? "def" : "abc";
+    if (manualFinish) request.mockResolvedValueOnce(Response.json({ ...session, id }));
+    await runBrowser(pool, "oracle", "test", async () => "ready_to_finish", { timeoutMs: 900_000, manualFinish });
+    const [create, stop] = request.mock.calls.slice(-2);
+    expect(JSON.parse(String(create![1]!.body)).timeout).toBe(bu ? 4 : 240);
+    expect(stop![0]).toBe(create![0] + "/" + id);
+    expect(stop![1]).toMatchObject(bu ? { method: "PATCH", body: '{"action":"stop"}' }
+      : { method: "POST", body: '{"status":"REQUEST_RELEASE"}' });
+    expect(browser.close).toHaveBeenCalledTimes(manualFinish ? 2 : 1);
+  }
+});
