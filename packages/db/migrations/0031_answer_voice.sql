@@ -1,0 +1,1 @@
+ALTER TABLE answer_bank ADD COLUMN IF NOT EXISTS kind text NOT NULL DEFAULT 'answer';

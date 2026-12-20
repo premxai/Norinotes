@@ -3,7 +3,7 @@ import {
   bigint, bigserial, boolean, date, index, integer, jsonb, numeric, pgTable, primaryKey, real, text,
   type AnyPgColumn, timestamp, uniqueIndex, uuid, vector,
 } from "drizzle-orm/pg-core";
-import type { ApplicationStatus, AtsType, CareerPointKind, InboxKind, JobSpec, ShortlistStatus, SkipReason } from "@norinote/shared";
+import type { ApplicationStatus, AtsType, CareerPointKind, GraphSourceKind, PointSource, ReviewStatus, InboxKind, JobSpec, ShortlistStatus, SkipReason } from "@norinote/shared";
 
 /** Embedding width. Must match EMBEDDING_MODEL (text-embedding-3-small is 1536). */
 export const EMBEDDING_DIMENSIONS = 1536;
@@ -303,17 +303,34 @@ export const careerPoints = pgTable("career_points", {
   scope: jsonb("scope").$type<Record<string, unknown>>().notNull().default({}),
   metrics: jsonb("metrics").$type<Record<string, unknown>>().notNull().default({}),
   sourceQuote: text("source_quote"),
-  /**
-   * `resume` points are replaced on every resume upload; `user` facts (added by the user) are never touched; `github` and
-   * `site` facts come from a source the person named (graphSources) and are replaced when that source is read again.
-   */
-  source: text("source").$type<"resume" | "user" | "github" | "site">().notNull().default("resume"),
+  source: text("source").$type<PointSource>().notNull().default("resume"),
+  reviewStatus: text("review_status").$type<ReviewStatus>().notNull().default("verified"),
+  confidence: real("confidence").notNull().default(1),
+  externalId: text("external_id"),
+  /** Materialized skill endpoint, not another independent claim. */
+  derivedFrom: uuid("derived_from").references((): AnyPgColumn => careerPoints.id, { onDelete: "cascade" }),
   /** The repo, URL or resume line a fact came from (null for resume and user facts). */
   sourceRef: text("source_ref"),
-  /** The graph source that produced it (github/site facts). */
+  /** The graph source that produced this import. */
   graphSourceId: uuid("graph_source_id"),
   createdAt: createdAt(),
-}, (t) => [index("career_points_user_kind_idx").on(t.userId, t.kind)]);
+}, (t) => [index("career_points_user_kind_idx").on(t.userId, t.kind),
+  uniqueIndex("career_points_external_uq").on(t.userId, t.graphSourceId, t.externalId),
+  index("career_points_derived_idx").on(t.derivedFrom)]);
+
+export const verifiedFact = sql`(${careerPoints.reviewStatus} = 'verified' and ${careerPoints.derivedFrom} is null)`;
+
+export const careerEdges = pgTable("career_edges", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  fromPointId: uuid("from_point_id").notNull().references(() => careerPoints.id, { onDelete: "cascade" }),
+  toPointId: uuid("to_point_id").notNull().references(() => careerPoints.id, { onDelete: "cascade" }),
+  relation: text("relation").$type<"part_of" | "exercised_in" | "evidence_for">().notNull(),
+  depth: text("depth").$type<"primary" | "secondary" | "mention">().notNull().default("primary"),
+  months: integer("months"),
+  provenance: text("provenance").notNull(),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("career_edges_relation_uq").on(t.userId, t.fromPointId, t.toPointId, t.relation)]);
 
 export const careerPointEmbeddings = pgTable("career_point_embeddings", {
   careerPointId: uuid("career_point_id").primaryKey().references(() => careerPoints.id, { onDelete: "cascade" }),
@@ -400,6 +417,7 @@ export const applications = pgTable("applications", {
   resumeId: uuid("resume_id"),
   /** The posting's canonical URL (see @norinote/apply canonicalJobUrl): one application per user and URL, whichever job row it came from. */
   canonicalUrl: text("canonical_url"),
+  answersBeforeGraphReview: jsonb("answers_before_graph_review").$type<Record<string, string>>(),
   answers: jsonb("answers").$type<Record<string, string>>().notNull().default({}),
   pendingQuestions: jsonb("pending_questions").$type<unknown[]>().notNull().default([]),
   receipt: jsonb("receipt").$type<Record<string, unknown>>(),
@@ -461,6 +479,7 @@ export const resumes = pgTable("resumes", {
 export const answerBank = pgTable("answer_bank", {
   id: id(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  kind: text("kind").$type<"answer" | "story">().notNull().default("answer"),
   questionText: text("question_text").notNull(),
   questionEmbedding: vector("question_embedding", { dimensions: EMBEDDING_DIMENSIONS }),
   answer: text("answer").notNull(),
@@ -501,6 +520,23 @@ export const runEvents = pgTable("run_events", {
   message: text("message").notNull(),
   data: jsonb("data").$type<Record<string, unknown>>(),
 }, (t) => [index("run_events_application_ts_idx").on(t.applicationId, t.ts)]);
+
+export const atsAccounts = pgTable("ats_accounts", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  atsType: text("ats_type").notNull(),
+  tenantHost: text("tenant_host").notNull(),
+  companyName: text("company_name"),
+  email: text("email").notNull(),
+  passwordCiphertext: text("password_ciphertext").notNull(),
+  iv: text("iv").notNull(),
+  authTag: text("auth_tag").notNull(),
+  keyVersion: integer("key_version").notNull().default(1),
+  status: text("status").$type<"pending" | "verified" | "reset_needed" | "failed">().notNull().default("pending"),
+  lastUsedAt: ts("last_used_at"),
+  createdAt: createdAt(),
+  updatedAt: updatedAt(),
+}, (t) => [uniqueIndex("ats_accounts_user_host_uq").on(t.userId, t.tenantHost)]);
 
 export const inboxAddresses = pgTable("inbox_addresses", {
   id: id(),
@@ -573,6 +609,12 @@ export const channelMessages = pgTable("channel_messages", {
   index("channel_messages_status_idx").on(t.status, t.notBefore),
   index("channel_messages_chat_message_idx").on(t.chatId, t.telegramMessageId),
 ]);
+
+export const firecrawlUsage = pgTable("firecrawl_usage", {
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  day: date("day", { mode: "string" }).notNull(),
+  credits: integer("credits").notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.day] })]);
 
 export const llmUsage = pgTable("llm_usage", {
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
@@ -650,20 +692,18 @@ export const outcomeEvents = pgTable("outcome_events", {
 ]);
 
 export const schema = {
-  companies, jobs, jobSpecs, jobEmbeddings, users, sessions, authTokens, profiles, lanes, careerPoints,
+  atsAccounts,
+  companies, jobs, jobSpecs, jobEmbeddings, users, sessions, authTokens, profiles, lanes, careerPoints, careerEdges,
   careerPointEmbeddings, shortlist, applications, resumes, answerBank, formRecipes, runEvents, inboxAddresses, inboxMessages,
-  channels, channelMessages, llmUsage, systemLlmUsage, outcomes, outcomeEvents, applyLocks,
+  channels, channelMessages, firecrawlUsage, llmUsage, systemLlmUsage, outcomes, outcomeEvents, applyLocks,
 };
 
-/**
- * Sources the person named for their career graph: a GitHub username, a personal site, a LinkedIn URL they pasted. A
- * worker reads only these (public repos, the site's pages); never a search for the person by name.
- */
+/** Sources explicitly named by the person, including provider-specific opt-ins. */
 export const graphSources = pgTable("graph_sources", {
   id: id(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  kind: text("kind").$type<"github" | "site" | "linkedin">().notNull(),
-  /** GitHub username, or the URL. */
+  kind: text("kind").$type<GraphSourceKind>().notNull(),
+  /** Normalized identifier, URL, export label or constrained search. */
   value: text("value").notNull(),
   status: text("status").$type<"pending" | "reading" | "done" | "failed">().notNull().default("pending"),
   error: text("error"),

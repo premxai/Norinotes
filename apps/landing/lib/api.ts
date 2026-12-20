@@ -75,11 +75,11 @@ export type GraphNode = {
   source?: string | null;
   sourceQuote?: string | null;
   /** Where a card came from: `label` is the resume line it quotes, the repo as owner/name, or the site's host. Null for skills. */
-  origin?: { kind: "resume" | "user" | "github" | "site"; ref: string | null; label: string | null } | null;
+  origin?: { kind: "resume" | "user" | GraphSource["kind"]; ref: string | null; label: string | null } | null;
 };
 export type GraphEdge = { id: string; src: string; dst: string; type: string };
 /** A source the person named for their graph (`GET /api/graph/sources`). LinkedIn links are kept, never read. */
-export type GraphSource = { id: string; kind: "github" | "site" | "linkedin"; value: string; status: "pending" | "reading" | "done" | "failed"; error: string | null; factsAdded: number; lastReadAt: string | null; createdAt: string };
+export type GraphSource = { id: string; kind: "github" | "site" | "linkedin" | "linkedin_export" | "linkedin_api" | "portfolio_firecrawl" | "web_exa" | "orcid"; value: string; status: "pending" | "reading" | "done" | "failed"; error: string | null; factsAdded: number; lastReadAt: string | null; createdAt: string };
 /** `PATCH /api/graph/nodes/:id`: any of these; null clears `org` or a date (`endDate: null` is "still doing it"). */
 export type NodePatch = { title?: string; org?: string | null; statement?: string; skills?: string[]; startDate?: string | null; endDate?: string | null };
 
@@ -163,11 +163,11 @@ export type AppStatus = "queued" | "preparing" | "prepared" | "applying" | "awai
 export type Question = { id: string; text: string; type: string; options: string[]; required: boolean };
 
 /** The person's turn in a Finish session: the live view takes their clicks and keys (POST /applications/:id/live/input). */
-export type Handoff = { kind: "captcha" | "account"; since: string };
+export type Handoff = { kind: "captcha" | "account" | "manual"; since: string };
 export type LiveKey = "Enter" | "Tab" | "Backspace" | "Delete" | "Escape" | "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Home" | "End" | "Space";
 /** One input for the employer's page; click x and y are fractions (0 to 1) of the frame. */
 export type LiveInput =
-  | { kind: "click"; x: number; y: number }
+  | { kind: "mousedown" | "mousemove" | "mouseup" | "click"; x: number; y: number }
   | { kind: "type"; text: string }
   | { kind: "key"; key: LiveKey; shift?: boolean }
   | { kind: "scroll"; dy: number }
@@ -180,7 +180,11 @@ export type Application = {
   status: AppStatus;
   pendingQuestions: Question[];
   /** `handoff`: Nori is waiting on the person in the live view (Finish), at a captcha or a sign-in. */
-  receipt: (Record<string, unknown> & { handoff?: Handoff | null }) | null;
+  receipt: (Record<string, unknown> & {
+    handoff?: Handoff | null;
+    needsUser?: { kind: string; reason: string };
+    sections?: { fields: { label: string; value: string }[] }[];
+  }) | null;
   error: string | null;
   preparedAt: string | null;
   approvedAt: string | null;
@@ -728,6 +732,7 @@ export const api = {
   /** Starts one Finish session for these (or the oldest 5 with one step left); the ids come back in the order Nori takes them. 409: none to finish. */
   finish: (ids?: string[]) => call<{ ok: true; applicationIds: string[] }>("/applications/finish", { json: ids ? { ids } : {} }),
   /** One click, key, typed text or scroll for the employer's page while Nori waits on the person. 409: it isn't waiting. */
+  takeControl: (id: string) => call<{ ok: true }>(`/applications/${encodeURIComponent(id)}/live/take`, { json: {} }),
   liveInput: (id: string, input: LiveInput) => call<{ ok: true }>(`/applications/${encodeURIComponent(id)}/live/input`, { json: input }),
   agentStatus: () => call<AgentStatus>("/agent/status"),
   // Part 4b.

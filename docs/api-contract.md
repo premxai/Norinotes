@@ -5,6 +5,16 @@ stable and document additions here.
 
 Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, secure in production, sameSite lax.
 
+## Portal accounts
+
+- PUT `/api/profile` with `preferences.allowAccountCreation` (boolean, default off) opts in to creating
+  and using encrypted employer accounts. Turning it off prevents future automatic sign-ins.
+- GET `/api/accounts` returns the signed-in user's array of
+  `{ id, tenantHost, atsType, companyName, email, status, createdAt, lastUsedAt }`. Company and last use can be null.
+  No credential material is returned. There is no password reveal endpoint.
+- DELETE `/api/accounts/:id` removes the local credential (204; missing or another user's id: 404).
+  This does not close an employer account or revoke the profile preference.
+
 ## Auth
 - GET `/api/auth/session`
 - POST `/api/auth/signup`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/forgot-password`,
@@ -44,7 +54,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   422 for a skill node (skills change through the cards that name them), 404 for another user's card. The card keeps
   its source: a newer resume still replaces cards that came from a resume. 120 edits an hour.
 - Every card node has `source` (readable: "your resume", "a fact you added", "GitHub", "your website") and `origin:
-  { kind: "resume" | "user" | "github" | "site", ref, label }` (`ref`: the repo or page URL; `label`: the resume line it
+  { kind, ref, label }` (`ref`: the repo or page URL; `label`: the resume line it
   quotes, the repo as `owner/name`, or the site's host). Skill nodes have `origin: null`.
 - Sources the person names: GET `/api/graph/sources` returning `{ sources: [{ id, kind, value, status, error,
   factsAdded, lastReadAt, createdAt }] }` (`status`: pending, reading, done, failed; `error` says what to fix).
@@ -53,9 +63,23 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   source when it is already there; 400 for a bad value, 422 for a non-public address, 409 past 10 sources. GitHub and
   site sources are read by the worker (public repos that are the person's own, not forks or archived, become project
   cards; a site is read like a resume, quotes checked, and its robots.txt is honoured); a LinkedIn link is only kept,
-  never fetched. Nothing is ever searched for by the person's name. POST `/api/graph/sources/:id/refresh` reads it again
-  (its facts are replaced). DELETE `/api/graph/sources/:id` removes the source and every fact read from it, returning
-  `{ ok, factsRemoved }`; matching runs again.
+  never fetched. Set worker `GITHUB_GRAPH_TOKEN` for public GraphQL repositories and README evidence;
+  without it, GitHub falls back to public REST metadata.
+- Further POST `/api/graph/sources` kinds: `orcid` (ORCID iD, OpenAlex with optional `OPENALEX_API_KEY`, public ORCID fallback),
+  `linkedin_api` (profile URL, EnrichLayer), `portfolio_firecrawl` (site URL, up to eight pages), `web_exa` (name as
+  value plus required `affiliation` company or domain). The last three require `consent: true` and respectively
+  `ENRICHLAYER_API_KEY`, `FIRECRAWL_API_KEY`, `EXA_API_KEY` on the worker. Missing configuration fails the source without a request.
+- POST `/api/graph/linkedin-export`: multipart `file`, LinkedIn PDF or native ZIP, resume upload size limit.
+  Returns 200 `{ source }` of kind `linkedin_export`, or 422 for unreadable data. No provider required.
+- GET `/api/graph/review` returns `{ points }` with pending facts only, including id, source, sourceRef, sourceQuote,
+  externalId, confidence, reviewStatus and editable fields (statement stored as text).
+  POST `/api/graph/review` with `{ decisions: [{ id, action: "approve" | "reject" | "edit", patch? }] }` (1–100).
+  Only edit requires and accepts a patch (same shape as PATCH node); edits approve the corrected claim.
+  Returns `{ verified, rejected }`; 409 for duplicate, stale or unowned IDs. The whole batch succeeds or none does.
+  Only verified facts appear in the graph and inform matches, answers and resumes.
+- POST `/api/graph/sources/:id/refresh` replaces pending suggestions only. Decisions and edits survive refresh.
+  Re-upload exports to refresh them; saved LinkedIn links remain inert. DELETE `/api/graph/sources/:id` removes
+  the source and its facts, returning `{ ok, factsRemoved }`; matching runs again.
 
 ## Lanes
 - GET `/api/lanes`; PUT `/api/lanes` with the whole array (new lanes have no `id`). Shape is the shared `Lane`
@@ -169,7 +193,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
 - GET `/api/applications/activity?days=182&tz=<IANA zone>` returning `{ days: [{ date: "YYYY-MM-DD", sent }], total,
   timezone }`: applications sent (submittedAt) per local day, every day listed oldest first, 0 when none. `days` 1-730
   (default 182); an unknown `tz` falls back to UTC.
-- GET `/api/applications/:id` returning `{ application, job, resume, events }`; `application` carries `createdAt`
+- GET `/api/applications/:id` returning `{ application, job, resume, events }`; `application` optionally includes `answersBeforeGraphReview` (owner-only legacy answers, not replayed on retry) and carries `createdAt`
   and `updatedAt`.
 - Every `application` (list, detail, POST) carries `batchId` (string or null) and `sendsOnItsOwn` (boolean): true when it
   has not started yet (queued, preparing or prepared) and Nori will send it without another click, because it is in a
@@ -181,6 +205,8 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   with the reason (never `ok` without a resume). Approve on a parked application with no question to answer (captcha,
   unsupported form, a code that never came) is 409 with the reason and changes nothing; Retry is the way back. Retrying a
   failed application clears its approval: it waits for the person's OK (or its batch's turn) again.
+- Ashby submission rejection: `status: "needs_user"`, `receipt.needsUser.kind: "blocked"`, `receipt.submitClicked: true`.
+  Offer the employer link, tailored PDF and prepared answers from `receipt.sections[].fields`, not another Finish.
 - `status: "ready_to_finish"` ("One step left"): Nori filled the form and stopped at a visible captcha or a sign-in page
   that only the person can do. The resume, answers and receipt stay; `error` holds the one-line reason (it names a
   captcha or a sign-in). Approve is 409; Cancel works; Retry runs it again without the person (a captcha is not always
@@ -228,16 +254,18 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   left): starts one Finish session and returns `{ ok: true, applicationIds }` in the order Nori takes them. 409 when none
   of them (or none at all) is `ready_to_finish`. Nori opens each in turn (status `applying`, the live view shows it),
   fills it again from its recipe and answers, and at the captcha or sign-in sets `receipt.handoff: { kind: "captcha" |
-  "account", since }`: the person's turn. The dashboard then makes the live view clickable and polls frames faster (a new
+  "account", since }`: the person's turn. Managed provider links grant control until the session stops, so
+  neither these links nor CDP URLs leave the worker. Only the guarded frame and input endpoints are used.
+  Browser Use and Browserbase sessions expire after at most four minutes including fill time. The dashboard makes the live view clickable and polls frames faster (a new
   one about every half second). When the wall is gone Nori clears `handoff` and submits; if the person stops or 10 minutes
-  pass it goes back to `ready_to_finish`. A sign-in carries over to the next application in the same session; the
+  pass it goes back to `ready_to_finish`. Sign-ins carry over only between consecutive local applications; the
   browser context, with every sign-in, is thrown away when the session ends. Nothing in a session is traced.
 - POST `/api/applications/:id/live/input` with one input, while `receipt.handoff` is set: `{ kind: "click", x, y }` (x and
   y are fractions 0 to 1 of the frame), `{ kind: "type", text }` (1 to 200 characters), `{ kind: "key", key, shift? }`
   (Enter, Tab, Backspace, Delete, Escape, ArrowUp/Down/Left/Right, Home, End, Space), `{ kind: "scroll", dy }`,
   `{ kind: "done" }` (check now), `{ kind: "cancel" }` (stop; back to one step left). Returns `{ ok: true }`; 409 when Nori
   is not waiting for the person on that application, 400 for anything else. Inputs go straight to the browser and are
-  never stored or logged: they may be a password. Nori never types into a sign-in page itself.
+  never stored or logged: they may be a password. Nori never types into a sign-in page during a live handoff.
 - Approve is refused with 429 when the daily limit is used up (`autoApplyDailyCap`, or the default 20 when it is 0, all
   approved today in the person's own time zone); nothing changes and the application stays prepared. An application approved earlier (from
   Telegram before it was prepared, or before its questions were answered) has already counted and is never refused.
@@ -331,8 +359,9 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   are plain sentences for the person. No model call.
 - GET `/api/nori/needs-you`: `{ items: [{ applicationId, jobId, title, company, applyUrl, status, needs: questions|code|captcha|
   account|offsite|unsupported|other, reason, questions, batchId, updatedAt }] }`, newest first. `unsupported` is a form
-  Nori cannot fill at all (SmartRecruiters, iCIMS, an unknown system, or a company site with no form): the person applies
-  there themselves. Workday parks as `account` (Finish to sign in; Nori then fills). `status` is `needs_user` or
+  Nori cannot fill with the configured drivers (including SmartRecruiters, iCIMS, BambooHR and JazzHR without
+  managed fallback). With fallback enabled, unresolved required fields instead use `questions` and the
+  existing answer endpoint. Workday parks as `account` (Finish to sign in; Nori then fills). `status` is `needs_user` or
   `ready_to_finish` (one step left: `needs` is captcha or account). Batch counts' `needsYou` include both.
 
 ## Nori chat
@@ -409,3 +438,12 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
 - GET `/api/health/ai`: `{ ok, configured, recentSpecs?, ruleBased?, time }`, for an uptime monitor. 503 at once when this
   process has no `OPENAI_API_KEY`, and when nearly all jobs read in the last hour came from the rule-based fallback
   (at least 5 of them, 80% or more); the counts are only there when the key is set.
+
+Paid graph imports (Firecrawl, Exa, EnrichLayer) require a confirmed email. Each provider has a shared UTC daily limit of 25 starts (including failed requests and retries), configurable via `GRAPH_PROVIDER_DAILY_LIMIT`; zero disables them. Each Firecrawl start covers at most eight pages.
+
+### Optional job coverage and LinkedIn enrichment
+
+- POST `/api/jobs/url` still tries the direct connector first. With `FIRECRAWL_API_KEY` on the API, unsupported public employer pages can be saved via structured Scrape. The same job response, save and understanding queue apply. Pay is retained in the description for salary extraction. Unsafe or robots-disallowed links and missing postings from extraction return 422; exhausted credit returns 429. Direct failures and closed jobs do not trigger paid retries.
+- With that key and `ALEXANDRIA_THIN_LANE_ENABLED=true` on the worker, matching checks each enabled titled lane against fresh local jobs before requesting Hirebase. Only lanes below 20 qualify; no temporary or widened lanes. The provider receives role titles and a US/7-day filter, not a profile. No change to direct ATS polling or submission permissions.
+- Consented, verified `linkedin_api` imports prefer `ENRICHLAYER_API_KEY`; when absent the worker can use Alexandria EnrichLayer with the Firecrawl key. The graph provider start limit still applies. Alexandria requires an enabled Firecrawl team.
+- Set `ALEXANDRIA_DAILY_CREDIT_CAP` consistently on API and worker (default 50 per user per UTC day, zero or invalid disables). The three new paths reserve their maximum before dispatch: 5 for JSON scrape, 10 for a profile and 2 per requested Hirebase job (up to 10 jobs). Failures and short responses retain reservations. Existing portfolio and liveness budgets are separate.

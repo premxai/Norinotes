@@ -60,7 +60,10 @@ export function withCareerSites(hosted: Driver, others: readonly Driver[], opts:
       const started = Date.now();
       let site = await followToForm(page, ctx.applyUrl, { detect, onEvent: ctx.onEvent });
       // In a Finish session the person passes a bot check in the live view; then the walk starts again, once.
-      if (site.kind === "captcha" && ctx.handoff && (await ctx.handoff("captcha"))) site = await followToForm(page, ctx.applyUrl, { detect, onEvent: ctx.onEvent });
+      if (site.kind === "captcha" && ctx.handoff && (await ctx.handoff("captcha"))) {
+        ctx.preserved?.clear();
+        site = await followToForm(page, ctx.applyUrl, { detect, onEvent: ctx.onEvent });
+      }
       ctx.onEvent("career_site", `Company careers site: ${site.kind}`, { kind: site.kind, driver: site.driver, system: site.system, hops: site.hops, fields: site.fields, url: site.url, status: site.status },
         site.kind === "known_ats" ? "info" : "warn");
       const park = (kind: NeedsUserKind, reason: string): FillResult =>
@@ -114,6 +117,7 @@ async function fillEmbedded(page: Page, ctx: DriverContext, started: number): Pr
   if (!frame) return { status: "failed", formUrl: page.url(), fields: [], files: [], pending: [], error: "The embedded form went away", durationMs: Date.now() - started };
   await frame.locator("form input:not([type=hidden])").first().waitFor({ state: "attached", timeout: 10_000 }).catch(() => {});
   const root = frame as unknown as Page;
+  ctx.formRoot = root;
   const fields = await discoverFields(root, GREENHOUSE_FORM_SELECTORS);
   ctx.onEvent("discovered", `Found ${fields.length} fields in the embedded form`, { fields: fields.map((f) => ({ label: f.label, kind: f.kind, required: f.required, widget: f.widget })) });
   if (!fields.length) return { status: "failed", formUrl: page.url(), fields: [], files: [], pending: [], error: "No application form fields found", durationMs: Date.now() - started };

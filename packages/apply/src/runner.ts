@@ -1,28 +1,36 @@
 import type { ApplicationStatus } from "@norinote/shared";
-import { and, applications, asc, desc, eq, inArray, lt, runEvents, sql } from "@norinote/db";
+import { and, applications, asc, desc, eq, inArray, jobs, lt, runEvents, sql } from "@norinote/db";
 import type { Db } from "@norinote/db";
 import type { Payload } from "@norinote/queue";
 import { defaultUnknownFormHandler, driverForPosting, DRIVERS } from "./drivers/index.js";
-import { FINISH_ACCOUNT_REASON, FINISH_CAPTCHA_REASON, submitAllowed } from "./flow.js";
+import { isManagedForm } from "./drivers/managed.js";
+import { submitFlow, FINISH_ACCOUNT_REASON, FINISH_CAPTCHA_REASON, submitAllowed } from "./flow.js";
 import { loadApplyInputs, type ApplyInputs } from "./inputs.js";
+import { stagehandFallback, type StagehandSecrets } from "./stagehand-fallback.js";
+import { browserTier, prepareManagedView, runBrowser, stagehandEnabled, verificationBudget } from "./browser-router.js";
+import { tenantAccount } from "./vault.js";
 import { PoolRunError, type BrowserPool, type PoolArtifacts } from "./pool.js";
 import { buildReceipt, type DraftedAnswer } from "./receipt.js";
 import { companyGateFor, type CompanyGate } from "./gate.js";
-import { recordStrategies } from "./recipes.js";
+import { recordStrategies, type WidgetStrategy } from "./recipes.js";
 import { isTerminal, MAX_ATTEMPTS, submitMayHaveHappened } from "./state.js";
 import { approveAndSubmit, loadApplication, logEvent, transitionApplication, type ApplicationRow } from "./store.js";
 import { JOB_CLOSED_REASON, OPEN_CHECK_FRESH_MS, type StillOpen } from "./still-open.js";
 import { startLiveFrames, type LiveFrameSink } from "./live.js";
+import { ControlStopped, handoffFields, learnChanges, trackEdits, snapshot } from "./corrections.js";
+import { fillFields } from "./fill.js";
+import { displayUrl, openScreencast } from "./screencast.js";
 import { applyLiveInput, type LiveInput, type LiveInputBus } from "./control.js";
-import { detectCaptcha } from "./form.js";
+import { detectCaptcha, discoverFields } from "./form.js";
 import { PASSWORD_SCRIPT, runScript } from "./dom.js";
 import type { Page } from "playwright";
 import type { RunHandle } from "./pool.js";
 import type {
-  AiBrowserFallback, AwaitVerification, CodeWaiter, Driver, DriverContext, EventLevel, FillResult, NeedsUserKind, Preparer, SubmitResult, UnknownFormHandler,
+  AiBrowserFallback, AwaitVerification, CodeWaiter, Driver, DriverContext, EventLevel, FillResult, LiveHandoff, NeedsUserKind, Preparer, SubmitResult, UnknownFormHandler,
 } from "./types.js";
 
 export type ApplyDeps = {
+  inputs?: LiveInputBus;
   pool: BrowserPool;
   /** Tailors the resume and drafts answers (tailor + answers packages, wired by the worker). */
   preparer: Preparer;
@@ -41,6 +49,8 @@ export type ApplyDeps = {
   companyWaitMs?: number;
   /** Fallback for forms no driver recognises. Default: park as needs_user "This form type is not supported yet". */
   unknownForm?: UnknownFormHandler;
+  /** Optional per-application credential provider; never forward answers or Workday credentials to arbitrary sites. */
+  stagehandSecrets?: (applicationId: string) => Promise<StagehandSecrets | null>;
   drivers?: readonly Driver[];
   /** Test seam: how the inputs are read. Default: from the database. */
   loadInputs?: (db: Db, applicationId: string) => Promise<ApplyInputs>;
@@ -256,7 +266,7 @@ async function prepareStep(db: Db, row: ApplicationRow, deps: ApplyDeps): Promis
 // applying
 // ---------------------------------------------------------------------------------------------------------------------
 
-type BrowserOutcome = { fill: FillResult; submit?: SubmitResult; screenshotPath?: string; driverName: string };
+type BrowserOutcome = { fill: FillResult; submit?: SubmitResult; screenshotPath?: string; driverName: string; fallback?: boolean };
 
 /** The receipt as it is now with `patch` on top, for a move that sets the receipt: what was prepared stays. */
 async function receiptWith(db: Db, applicationId: string, patch: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -313,7 +323,14 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   // A posting kept on the company's own careers site has no ATS in its address: the job's stored ATS picks the driver,
   // which follows the page's Apply step (an Ashby job on a company page, as a Greenhouse one is followed today).
   const driver = driverForPosting(inputs.applyUrl, inputs.atsType, drivers);
-  const unknownForm = deps.unknownForm ?? defaultUnknownFormHandler;
+  const managed = driver && isManagedForm(driver.name);
+  const eligible = !session && (!driver || managed || driver.name === "careers-site");
+  const useStagehand = eligible && !deps.unknownForm && stagehandEnabled(inputs.applyUrl);
+  const fallback = useStagehand
+    ? stagehandFallback(db, inputs.companyKey ?? inputs.companyName, managed ? driver.name : inputs.atsType ?? driver?.name, {
+      secrets: deps.stagehandSecrets, applicant: { userId: row.userId, jobId: row.jobId },
+    })
+    : eligible ? deps.unknownForm : undefined;
   // Real submission only when ALLOW_REAL_SUBMIT is exactly "true" (checked again by the driver before the click).
   const dryRun = process.env.ALLOW_REAL_SUBMIT !== "true";
   const driverName = driver?.name ?? "unknown";
@@ -340,7 +357,45 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     if (!marked) throw new Error("Could not record the submit click, so submit was not clicked");
   };
 
+  let activePage: Page;
+  const portal = driver?.name ?? (inputs.atsType === "oracle" ? "oracle" : "careers-site");
+  const account = !session && !dryRun && (driverName === "workday" || useStagehand) && deps.verification && process.env.VAULT_MASTER_KEY ? {
+    tenantAccount: tenantAccount(db, row.userId, portal, inputs.companyName),
+    waitForVerification: deps.verification,
+  } : {};
+  const preserved = new Set<string>();
+  const corrections = new Map<string, FillResult["fields"][number]>();
+  const strategies: Record<string, WidgetStrategy> = {};
+  let controlling = false;
+  const control = async (kind: LiveHandoff["kind"]) => {
+    controlling = true;
+    await flush();
+    try {
+      const root = ctx.formRoot ?? activePage;
+      const before = kind === "account" || ctx.tenantAccount ? null : await snapshot(root).catch(() => null);
+      const edits = kind === "manual" || before ? await trackEdits(root) : null;
+      const original = activePage.url?.();
+      const passed = kind === "manual"
+        ? await handOffToPerson(db, activePage, id, kind, { ...deps, inputs: deps.inputs! })
+        : await session!.handoff(id, kind);
+      if (!passed) return false;
+      if (kind === "manual" && new URL(original).origin !== new URL(activePage.url()).origin) return false;
+      const touched = new Set<string>();
+      const choices = await edits?.(await discoverFields(root), touched).catch(() => undefined);
+      for (const key of touched) preserved.add(key);
+      if (before) {
+        const after = await snapshot(root).catch(() => null);
+        for (const key of touched) if (!after?.has(key)) corrections.delete(key);
+        if (after) await learnChanges(db, row.userId, before, after, preserved, strategies, corrections, choices);
+      }
+      return true;
+    } finally {
+      controlling = false;
+    }
+  };
   const ctx: DriverContext = {
+    preserved,
+    ...(driverName === "workday" ? account : {}),
     applicationId: id,
     applyUrl: inputs.applyUrl,
     jobTitle: inputs.jobTitle,
@@ -352,13 +407,14 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     onEvent,
     recordSubmitClick,
     ...(inputs.strategyHints ? { strategyHints: inputs.strategyHints } : {}),
-    ...(session ? { handoff: async (kind: "captcha" | "account") => { await flush(); return session.handoff(id, kind); } } : {}),
+    ...(session ? { handoff: control } : {}),
     ...(deps.codes || deps.verification ? {
       waitForCode: async (hint: string) => {
         await flush();
+        const timeoutMs = verificationBudget(activePage, deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS);
+        if (!timeoutMs) return null;
         const since = now();
         await transitionApplication(db, id, "awaiting_code", { from: "applying", receipt: await receiptWith(db, id, { submitClicked: true, awaitingCode: true }), message: "Waiting for the emailed verification code" });
-        const timeoutMs = deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS;
         let code: string | null = null;
         let found = "Code received";
         if (deps.verification) {
@@ -370,7 +426,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
         }
         // The message says where the code came from, never the code itself.
         await transitionApplication(db, id, "applying", { from: "awaiting_code", receipt: await receiptWith(db, id, { submitClicked: true, awaitingCode: false }), message: code ? found : "No code arrived" });
-        return code;
+        return activePage.isClosed?.() ? null : code;
       },
     } : {}),
   };
@@ -388,21 +444,71 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   let artifacts: PoolArtifacts = {};
   try {
     const watched = async (page: Page, handle: RunHandle): Promise<BrowserOutcome> => {
-      const sink = deps.liveFrames;
-      const stopLive = sink ? startLiveFrames(page, (jpeg) => sink({ applicationId: id, userId: row.userId, jpeg }), deps.liveFrameMs ?? (session ? 500 : 1000)) : null;
+      activePage = page;
+      const sink = ctx.tenantAccount || fallback ? undefined : deps.liveFrames;
+      let requested = false;
+      let skip = false;
+      const bus = sink && driver && !managed ? deps.inputs : undefined;
+      const off = await bus?.subscribe(id, (input) => {
+        if (controlling) return;
+        if (input.kind === "take") requested = true;
+        if (input.kind === "cancel") skip = true;
+      });
+      if (bus) ctx.checkpoint = async () => {
+        if (skip) return "cancel";
+        if (!requested) return;
+        requested = false;
+        return await control("manual") ? "resume" : "cancel";
+      };
+      let lastUrl: string | undefined;
+      const updateView = async (canControl: boolean) => {
+        const url = canControl ? displayUrl(page.url()) : "";
+        if (lastUrl === url && canControl) return;
+        lastUrl = url;
+        await db.update(applications).set({
+          receipt: sql`coalesce(${applications.receipt}, '{}'::jsonb) || ${JSON.stringify({ canControl, currentUrl: url })}::jsonb`,
+        }).where(and(eq(applications.id, id), eq(applications.status, "applying")));
+      };
+      const stopLive = sink ? startLiveFrames(page, async (jpeg) => {
+        if (controlling || await page.locator?.('input[type=password],input[autocomplete=one-time-code]').count()) return;
+        if (bus) await updateView(true);
+        await sink({ applicationId: id, userId: row.userId, jpeg });
+      }, deps.liveFrameMs ?? 1000, !!bus || !!session) : null;
       try {
         return await onPage(page, handle);
+      } catch (err) {
+        if (!(err instanceof ControlStopped)) throw err;
+        return { driverName, fill: { status: "needs_user", fields: [], files: [], pending: [], formUrl: null, durationMs: 0,
+          needsUser: { kind: "other", reason: "You stopped the live view. Review the application before trying again." } } };
       } finally {
-        await stopLive?.();
+        await Promise.all([off?.(), stopLive?.()]);
+        if (bus) await updateView(false).catch(() => {});
       }
     };
     const run = session
       ? { value: await watched(session.page, session.handle), artifacts: {} }
-      : await deps.pool.run(id, watched, { timeoutMs: (deps.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS) + (deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS), owner: row.userId });
+      : await runBrowser(deps.pool, useStagehand ? "stagehand" : inputs.atsType ?? driverName, id, watched, {
+        timeoutMs: (deps.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS) + (deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS) + (account.tenantAccount ? 180_000 : 0),
+        owner: row.userId, personal: !!account.tenantAccount || useStagehand || !!(deps.inputs && deps.liveFrames && driver && !managed),
+      });
     outcome = run.value;
     artifacts = run.artifacts;
     async function onPage(page: Parameters<Parameters<BrowserPool["run"]>[1]>[0], handle: Parameters<Parameters<BrowserPool["run"]>[1]>[1]): Promise<BrowserOutcome> {
-      let fill = driver ? await driver.fill(page, ctx) : await unknownForm.handle(page, ctx);
+      const runFallback = async (handler: UnknownFormHandler): Promise<BrowserOutcome> => {
+        const fallbackCtx = { ...ctx, ...account };
+        const fill = managed && useStagehand
+          ? await driver.fill(page, { ...fallbackCtx, managedForm: handler })
+          : await handler.handle(page, fallbackCtx);
+        // Only the built-in managed handler can authorize submission, never an injected fallback.
+        const submit = useStagehand && fill.status === "filled" && !fill.pending.length && submitAllowed(ctx)
+          ? await submitFlow(page, ctx, { name: driverName }) : undefined;
+        return { fill, submit, driverName, fallback: true };
+      };
+      if (fallback && (!driver || managed)) return runFallback(fallback);
+      let fill = driver ? await driver.fill(page, ctx) : await defaultUnknownFormHandler.handle(page, ctx);
+      if (fallback && driver?.name === "careers-site" && (fill.needsUser?.kind === "unsupported" || (useStagehand && fill.needsUser?.kind === "account"))) {
+        return runFallback(fallback);
+      }
       // A future AI browser agent may take over an unknown form or fields that failed read-back; unset, nothing changes.
       if (deps.aiFallback && fill.status === "needs_user" && (fill.needsUser?.kind === "unsupported" || (fill.needsUser?.kind === "questions" && fill.pending.length > 0 && !driver))) {
         const helped = await deps.aiFallback.assist(page, { applicationId: id, reason: driver ? "read_back_failed" : "unknown_form", fields: fill.pending.map((p) => ({ label: p.text, reason: "pending" })) }).catch(() => false);
@@ -413,9 +519,22 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
       if (fill.status !== "filled") return { fill, driverName } satisfies BrowserOutcome;
 
       const screenshotPath = await handle.screenshot("filled");
+      while (ctx.checkpoint) {
+        const state = await ctx.checkpoint();
+        if (!state) break;
+        if (state === "cancel") throw new ControlStopped();
+        const root = ctx.formRoot ?? activePage;
+        const fields = await discoverFields(root);
+        if (!fields.length) throw new ControlStopped();
+        const rest = await fillFields(root, ctx, fields, ctx.strategyHints);
+        if (rest.pending.length) return { driverName, fill: { ...fill, status: "needs_user", pending: rest.pending,
+          needsUser: { kind: "questions", reason: "A required answer is still missing." } } };
+      }
       if (!driver || !submitAllowed(ctx)) return { fill, screenshotPath, driverName } satisfies BrowserOutcome;
-
       const submit = await driver.submit(page, ctx);
+      if (submit.needsUser?.kind === "blocked") {
+        fill = { ...fill, fields: handoffFields(fill.fields, preserved, corrections) };
+      }
       if (submit.status === "failed") handle.keepArtifacts();
       const after = await handle.screenshot(submit.status === "submitted" ? "submitted" : "after-submit");
       return { fill, submit, screenshotPath: after ?? screenshotPath, driverName } satisfies BrowserOutcome;
@@ -444,8 +563,8 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   await flush();
 
   const { fill, submit } = outcome;
-  if (inputs.fingerprint && fill.strategies && Object.keys(fill.strategies).length) {
-    await recordStrategies(db, inputs.fingerprint, fill.strategies, fill.healed === true).catch(() => {});
+  if (inputs.fingerprint && (Object.keys(strategies).length || Object.keys(fill.strategies ?? {}).length)) {
+    await recordStrategies(db, inputs.fingerprint, { ...fill.strategies, ...strategies }, fill.healed === true || Object.keys(strategies).length > 0).catch(() => {});
   }
   const latest = (await loadApplication(db, id)) ?? row;
   // The stored mark wins over what the driver reported: a click that threw half way may still have gone through.
@@ -459,7 +578,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   });
 
   // Filling stopped at a captcha or a sign-in with every answer in hand: one step left, for the person in the live view.
-  const finishReason = fill.status === "needs_user" && fill.pending.length === 0 && fill.needsUser ? FINISH_REASON[fill.needsUser.kind] : undefined;
+  const finishReason = !outcome.fallback && fill.status === "needs_user" && fill.pending.length === 0 && fill.needsUser ? FINISH_REASON[fill.needsUser.kind] : undefined;
   if (finishReason) {
     return done("ready_to_finish", await transitionApplication(db, id, "ready_to_finish", {
       from: "applying", error: finishReason, receipt: receiptFor(), message: finishReason, data: { kind: fill.needsUser!.kind },
@@ -492,8 +611,10 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   }
   // The click met a captcha challenge: the challenge holds the form until it is solved, so nothing was sent yet.
   if (submit.status === "needs_user" && submit.needsUser?.kind === "captcha") {
-    return done("ready_to_finish", await transitionApplication(db, id, "ready_to_finish", {
-      from: "applying", error: FINISH_CAPTCHA_REASON, receipt: { ...receiptFor(), captchaHeld: true }, message: FINISH_CAPTCHA_REASON, data: { kind: "captcha", afterSubmit: true },
+    const status = outcome.fallback ? "needs_user" : "ready_to_finish";
+    const reason = outcome.fallback ? submit.needsUser.reason : FINISH_CAPTCHA_REASON;
+    return done(status, await transitionApplication(db, id, status, {
+      from: "applying", error: reason, pendingQuestions: [], receipt: { ...receiptFor(), captchaHeld: true }, message: reason, data: { kind: "captcha", afterSubmit: true },
     }));
   }
   if (submit.status === "needs_user") {
@@ -541,7 +662,7 @@ export type FinishDeps = ApplyDeps & {
 };
 
 /** Opens (or with null, closes) the hand-off on the receipt, merged in place like the submit click. */
-const setHandoff = (db: Db, applicationId: string, handoff: { kind: string; since: string } | null) =>
+const setHandoff = (db: Db, applicationId: string, handoff: LiveHandoff | null) =>
   db.update(applications)
     .set({ receipt: sql`coalesce(${applications.receipt}, '{}'::jsonb) || jsonb_build_object('handoff', ${JSON.stringify(handoff)}::jsonb)`, updatedAt: new Date() })
     .where(eq(applications.id, applicationId));
@@ -554,18 +675,30 @@ const wallCleared = async (page: Page, kind: "captcha" | "account"): Promise<boo
  * on the page, and Nori looks every `handoffPollMs` whether the wall is gone (twice in a row, or once after the person
  * says done). Resolves false when they stop, the wait runs out, or the page is gone. Inputs are never logged or stored.
  */
-async function handOffToPerson(db: Db, page: Page, applicationId: string, kind: "captcha" | "account", deps: FinishDeps): Promise<boolean> {
+async function handOffToPerson(db: Db, page: Page, applicationId: string, kind: LiveHandoff["kind"], deps: FinishDeps): Promise<boolean> {
   const timeoutMs = deps.handoffTimeoutMs ?? DEFAULT_HANDOFF_MS;
   const pollMs = deps.handoffPollMs ?? 1000;
   const inbox: LiveInput[] = [];
   let wake: (() => void) | null = null;
-  const off = await deps.inputs.subscribe(applicationId, (input) => { inbox.push(input); wake?.(); });
-  await setHandoff(db, applicationId, { kind, since: (deps.now ?? (() => new Date()))().toISOString() });
-  await logEvent(db, applicationId, "handoff", kind === "captcha"
-    ? "Your turn: solve the captcha in the live view. Nori carries on once it's gone."
-    : "Your turn: sign in in the live view. Nori fills the form once you're in. Nori never stores your password.", { data: { kind } });
+  const since = (deps.now ?? (() => new Date()))().toISOString();
+  const receive = (input: LiveInput) => {
+    if (input.kind === "mousemove" && inbox.at(-1)?.kind === "mousemove") inbox.pop();
+    inbox.push(input);
+    wake?.();
+  };
+  const cast = openScreencast(page, receive);
+  const off = await deps.inputs.subscribe(applicationId, (input) => {
+    if (input.kind === "take") return;
+    if (input.kind !== "stream") receive(input);
+    else if (input.since === since) cast.connect(input.token, input.instance);
+  });
   let outcome: "done" | "cancelled" | "timeout" = "timeout";
   try {
+    await prepareManagedView(page);
+    await setHandoff(db, applicationId, { kind, since });
+    await logEvent(db, applicationId, "handoff", kind === "manual" ? "You have control. Hand back to Nori when ready." : kind === "captcha"
+      ? "Your turn: solve the captcha in the live view. Nori carries on once it's gone."
+      : "Your turn: sign in in the live view. Nori fills the form once you're in. Nori never stores your password.", { data: { kind } });
     const deadline = Date.now() + timeoutMs;
     let lastLook = 0;
     let clearLooks = 0;
@@ -580,15 +713,19 @@ async function handOffToPerson(db: Db, page: Page, applicationId: string, kind: 
       if (outcome === "cancelled") break;
       if (checkNow || Date.now() - lastLook >= pollMs) {
         lastLook = Date.now();
-        clearLooks = (await wallCleared(page, kind).catch(() => false)) ? clearLooks + 1 : 0;
+        if (kind === "manual") {
+          if (checkNow) { outcome = "done"; break; }
+        } else clearLooks = (await wallCleared(page, kind).catch(() => false)) ? clearLooks + 1 : 0;
         if (clearLooks >= 2 || (checkNow && clearLooks >= 1)) { outcome = "done"; break; }
       }
-      await new Promise<void>((resolve) => { wake = resolve; setTimeout(resolve, Math.max(50, pollMs - (Date.now() - lastLook))); });
+      if (!inbox.length) await new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, Math.max(50, pollMs - (Date.now() - lastLook)));
+        wake = () => { clearTimeout(timer); resolve(); };
+      });
       wake = null;
     }
   } finally {
-    await off();
-    await setHandoff(db, applicationId, null);
+    await Promise.all([setHandoff(db, applicationId, null), off(), cast.stop()]);
   }
   await logEvent(db, applicationId, "handoff_done", outcome === "done" ? "Thanks, Nori takes it from here"
     : outcome === "cancelled" ? "You stopped the live view" : `Nobody took the step in ${Math.round(timeoutMs / 60_000)} minutes`, { data: { kind, outcome } });
@@ -596,7 +733,7 @@ async function handOffToPerson(db: Db, page: Page, applicationId: string, kind: 
 }
 
 /**
- * A Finish session: the person's applications with one step left, one after another on one fresh browser context. Each is
+ * A Finish session: consecutive local applications share one fresh context. Managed sessions are isolated per job. Each is
  * filled again from its recipe and answers; at the captcha or sign-in Nori hands the page to the person in the live view,
  * waits until it is done, then submits. A sign-in carries over to the next application in the session; the context, and
  * with it every sign-in, is thrown away at the end. Nothing in the session is traced or kept as a failure screenshot.
@@ -604,6 +741,22 @@ async function handOffToPerson(db: Db, page: Page, applicationId: string, kind: 
  */
 export async function finishApplications(db: Db, userId: string, applicationIds: string[], deps: FinishDeps): Promise<StepResult[]> {
   const ids = [...new Set(applicationIds)].slice(0, MAX_FINISH_BATCH);
+  const rows = await db.select({ id: applications.id, ats: jobs.atsType }).from(applications)
+    .innerJoin(jobs, eq(jobs.id, applications.jobId))
+    .where(and(inArray(applications.id, ids), eq(applications.userId, userId), eq(applications.status, "ready_to_finish")));
+  const groups: { ats: string; ids: string[] }[] = [];
+  for (const id of ids) {
+    const ats = rows.find((r) => r.id === id)?.ats ?? "";
+    const last = groups.at(-1);
+    if (last && browserTier(last.ats) === "local-fly" && browserTier(ats) === "local-fly") last.ids.push(id);
+    else groups.push({ ats, ids: [id] });
+  }
+  const results: StepResult[] = [];
+  for (const group of groups) results.push(...await finishGroup(db, userId, group.ids, group.ats, deps));
+  return results;
+}
+
+async function finishGroup(db: Db, userId: string, ids: string[], ats: string, deps: FinishDeps): Promise<StepResult[]> {
   const results: StepResult[] = [];
   const perApp = (deps.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS) + (deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS) + (deps.handoffTimeoutMs ?? DEFAULT_HANDOFF_MS);
   const backToFinish = async (id: string, why: string) => {
@@ -612,7 +765,7 @@ export async function finishApplications(db: Db, userId: string, applicationIds:
   };
   let current: string | null = null;
   try {
-    await deps.pool.run(`finish-${userId}`, async (page, handle) => {
+    await runBrowser(deps.pool, ats, `finish-${userId}`, async (page, handle) => {
       const session: Session = { page, handle, handoff: (id, kind) => handOffToPerson(db, page, id, kind, deps) };
       for (const id of ids) {
         const row = await loadApplication(db, id);
@@ -628,9 +781,16 @@ export async function finishApplications(db: Db, userId: string, applicationIds:
         // A try that broke is not retried in the background, where nobody could take the step: it waits for Finish.
         results.push(step.retry && step.status === "applying" ? await backToFinish(id, `The run broke (${step.message ?? "unknown error"}).`) : step);
       }
-    }, { personal: true, owner: userId, timeoutMs: perApp * Math.max(1, ids.length) });
+    }, { manualFinish: true, personal: true, owner: userId, timeoutMs: perApp * Math.max(1, ids.length) });
   } catch (err) {
     if (current) results.push(await backToFinish(current, `The live view stopped (${err instanceof Error ? err.message : String(err)}).`));
+    else if (!results.length && browserTier(ats) === "managed-cloud") {
+      const message = "Could not open the managed live view. Press Finish to try again.";
+      for (const id of ids) {
+        await logEvent(db, id, "handoff_unavailable", message, { level: "warn" });
+        results.push(result(id, "ready_to_finish", { waiting: "user", message }));
+      }
+    }
   }
   return results;
 }

@@ -14,7 +14,10 @@ export function ashbyFormUrl(url: string): string | null {
   return u.toString();
 }
 
+export const ASHBY_REJECTION = /flagged\s+as\s+possible\s+spam|we\s+couldn['’]t\s+submit\s+your\s+application/i;
+
 const flow: FlowOptions = {
+  submitRejection: ASHBY_REJECTION,
   name: "ashby",
   preferredForms: [".ashby-application-form-container", "form[class*='application' i]", "form:has(input[name='_systemfield_email'])"],
   firstField: "input[name='_systemfield_email'], input[name='_systemfield_name'], .ashby-application-form-container input",

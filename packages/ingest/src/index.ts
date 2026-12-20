@@ -19,6 +19,7 @@ export {
   autoCloseDeadApplications, listClosedRolesSince,
 } from "./closed-feed.js";
 export type { ClosedRoleItem } from "./closed-feed.js";
+export { addFirecrawlJob, discoverHirebase, enrichLinkedIn, CreditLimitError } from "./discovery/firecrawl-alexandria.js";
 export { createFirecrawlClient } from "./firecrawl.js";
 export type { FirecrawlClientOptions, FirecrawlScrapeResult } from "./firecrawl.js";
 

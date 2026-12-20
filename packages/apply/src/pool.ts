@@ -4,9 +4,6 @@ import path from "node:path";
 import { chromium, type Browser, type BrowserContext, type Page, type Route } from "playwright";
 import { artifactsRoot, fileStoreFromEnv, uploadFile, userApplicationsDir, type FileStore } from "@norinote/shared/files";
 
-/** Sent with every page request: the project's polite identifier, appended to the browser's own user agent. */
-export const POLITE_UA_SUFFIX = "NorinoteJobAgent/1.0 (+https://norinote.xyz)";
-
 /** Requests a form never needs. Captcha scripts are never blocked (a blocked captcha would only fail the application). */
 const BLOCKED_TYPES = new Set(["image", "font", "media"]);
 const ANALYTICS = /google-analytics\.com|googletagmanager\.com|doubleclick\.net|segment\.(io|com)|hotjar|fullstory|mixpanel|amplitude|browser-intake-datadoghq|datadoghq-browser|intercom|facebook\.(net|com)\/tr|connect\.facebook|linkedin\.com\/(px|li)|snap\.licdn|recruitics|clarity\.ms|sentry\.io|bat\.bing|quantserve|tiktok|onetrust|cookielaw/i;
@@ -102,19 +99,10 @@ export function createBrowserPool(options: BrowserPoolOptions = {}): BrowserPool
   const launch = options.launch ?? (() => chromium.launch({ headless }));
   const blockResources = options.blockResources ?? true;
   const spareTarget = Math.max(0, Math.min(2, options.spareContexts ?? 1));
-  let userAgent: string | null = null;
   const spares: Promise<BrowserContext>[] = [];
 
-  /** A fresh, never-used context with the polite user agent and the resource filter installed. */
   async function newContext(browser: Browser, block = blockResources): Promise<BrowserContext> {
-    if (!userAgent) {
-      const probe = await browser.newContext();
-      const p = await probe.newPage();
-      const real = String(await p.evaluate("navigator.userAgent").catch(() => ""));
-      await probe.close().catch(() => {});
-      userAgent = real ? `${real} ${POLITE_UA_SUFFIX}` : POLITE_UA_SUFFIX;
-    }
-    const ctx = await browser.newContext({ viewport, userAgent });
+    const ctx = await browser.newContext({ viewport });
     if (block) await ctx.route("**/*", blockHeavy);
     return ctx;
   }

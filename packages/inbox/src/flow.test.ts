@@ -1,3 +1,4 @@
+import { createVerificationWaiter, trustedVerificationLink } from "./waiter.js";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { AiUnavailableError, createFakeProvider, setProvider } from "@norinote/ai";
 import { applications, companies, eq, inboxMessages, jobs, outcomes, profiles, users, type Db } from "@norinote/db";
@@ -9,6 +10,14 @@ import {
   verifyWebhookSignature, type AppCandidate, type InboxModel,
 } from "./index.js";
 import { ASHBY_CONFIRMATION, CALENDLY_INTERVIEW, GREENHOUSE_CODE_HTML, NEWSLETTER, ORDER_RECEIPT, WORKDAY_ACCOUNT, genericPayload, withTo } from "./fixtures.js";
+
+it("restricts magic links to HTTPS on the job system or verified company domain", () => {
+  const ok = (s: string) => trustedVerificationLink(s, "workday", "example.org");
+  expect(ok("https://example.org/verify")).toBe(true);
+  expect(ok("https://wd5.myworkdaysite.com/verify")).toBe(true);
+  for (const site of ["http://myworkdayjobs.com", "https://icims.com", "https://myworkdayjobs.com.attacker.org",
+    "https://evilmyworkdayjobs.com", "https://user@myworkdayjobs.com", "javascript:alert(1)"]) expect(ok(site)).toBe(false);
+});
 
 let t: TestDb;
 beforeAll(async () => { t = await createTestDb(); });
@@ -231,7 +240,8 @@ describe("awaitVerification", () => {
 
     const wd = await seedApp(t.db, userId, "Umbrella Corporation", { ats: "workday", token: "umbrella", status: "applying" });
     await receiveInbound(t.db, withTo(WORKDAY_ACCOUNT, address));
-    expect(await awaitVerification({ db: t.db, applicationId: wd, since, timeoutMs: 100, pollMs: 20 })).toMatchObject({ type: "link", link: expect.stringContaining("/activate/") });
+    expect(await createVerificationWaiter(t.db)({ applicationId: wd, since, timeoutMs: 100 })).toMatchObject({ type: "link", link: expect.stringContaining("/activate/") });
+    expect(await createVerificationWaiter(t.db)({ applicationId: wd, since, timeoutMs: 0 })).toBeNull();
     expect(await awaitVerification({ db: t.db, applicationId: wd, since, timeoutMs: 50, pollMs: 20, accept: "code" })).toBeNull();
   });
 

@@ -1,5 +1,5 @@
 import { AiUnavailableError, BudgetExceededError } from "@norinote/ai";
-import { and, careerPoints, eq, profiles, sql } from "@norinote/db";
+import { and, careerPoints, verifiedFact, eq, profiles, sql } from "@norinote/db";
 import { RESUME_READ_BASIC, buildCareerPoints, getGraph, type Contact } from "@norinote/graph";
 import { JOBS } from "@norinote/queue";
 import { ensureProfile } from "./auth/session.js";
@@ -87,6 +87,6 @@ export async function ingestResume(ctx: Ctx, userId: string, text: string, conta
 
 /** True when the user has at least one career point. */
 export async function hasCareerPoints(ctx: Ctx, userId: string): Promise<boolean> {
-  const [row] = await ctx.db.select({ n: sql<number>`count(*)::int` }).from(careerPoints).where(and(eq(careerPoints.userId, userId)));
+  const [row] = await ctx.db.select({ n: sql<number>`count(*)::int` }).from(careerPoints).where(and(verifiedFact, eq(careerPoints.userId, userId)));
   return (row?.n ?? 0) > 0;
 }

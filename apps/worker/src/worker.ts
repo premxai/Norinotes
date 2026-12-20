@@ -5,7 +5,7 @@ import { JOBS } from "@norinote/queue";
 import { artifactsRoot, fileStoreFromEnv } from "@norinote/shared/files";
 import { setAiLogger } from "@norinote/ai";
 import { seedCompanies } from "@norinote/ingest";
-import { awaitVerification, startInboxRetention } from "@norinote/inbox";
+import { createVerificationWaiter, startInboxRetention } from "@norinote/inbox";
 import { createQueue, type QueueAdapter } from "@norinote/queue";
 import { closeSharedBrowser } from "@norinote/tailor";
 import { createAiAlert } from "./ai-alert.js";
@@ -82,7 +82,7 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
     pool,
     preparer: opts.preparer ?? createPreparer(db, { artifactsDir: config.artifactsDir, pool, renderLoop: renderLoopDeps(db, config, now) }),
     // A code reaches the waiting run from the person's private Nori inbox (or typed in Nori). A link, or no code in time, parks the application.
-    verification: (args) => awaitVerification({ ...args, db }),
+    verification: createVerificationWaiter(db),
     codeTimeoutMs: config.codeWaitMs,
     // "Watch Nori apply": the latest picture of the employer's page, for the owner's dashboard (GET /api/applications/:id/live).
     liveFrames: createLiveFrameSink({ root: config.artifactsDir ?? artifactsRoot(), store: fileStoreFromEnv(), log: (line) => log.info("apply.live", { line }) }),

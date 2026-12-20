@@ -3,13 +3,13 @@
  * Prepare and fill run for real; the run stops before submit: ALLOW_REAL_SUBMIT is forced off, dryRun is true, and
  * submit is never called.
  *
- * Workday needs an account per employer, and Norinote never creates one, so the wall is the expected stopping point: the
+ * Workday needs an account per employer, and the benchmark never creates one, so the wall is the expected stopping point: the
  * first measurement is how many postings reach the application flow and park as one step left (kind `account`) instead of
  * dead-ending. What the wizard would then ask is measured without an account: the posting's public questionnaire API and
  * the progress bar's step names are read in the same browser, and every question is classified the way the planner
  * classifies it, so the numbers separate "the plan answers it" from "only the person can".
  *
- *   npx tsx scripts/eval/workday-live.mts --targets <targets.json> [--json <out.json>]
+ *   npx tsx scripts/eval/workday-live.mts --targets <targets.json> [--limit 20] [--json <out.json>]
  *
  * targets.json: [{ company, tenant, wd, site, id, title, location, url }], from scripts/eval/workday-targets.mts.
  */
@@ -19,7 +19,9 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { applications, companies, connect, eq, jobs, loadDotEnv, migrate, resumes, type Db } from "@norinote/db";
-import { createApplication, createBrowserPool, prepareForm, submitAllowed, workdayDriver, workdaySite, readWorkdayStep, type DriverContext, type FillResult } from "@norinote/apply";
+import { createApplication, createBrowserPool, prepareForm, submitAllowed, workdayDriver, workdaySite, readWorkdayStep, type BrowserPool, type DriverContext, type FillResult } from "@norinote/apply";
+import { browserTier, runBrowser } from "../../packages/apply/src/browser-router.js";
+import { measureTransfer, readiness } from "./lib/workday.js";
 import { classifySlot, EEO_SLOTS, LEGAL_SLOTS, type SlotField } from "@norinote/answers";
 import { htmlToText } from "@norinote/ingest";
 import { seedApplicant, APPLICANT_PROFILE } from "./lib/applicant.js";
@@ -37,7 +39,25 @@ const outJson = path.resolve(opt("json", "scripts/eval/results/workday-live-run1
 const onlyIds = opt("ids")?.split(",");
 
 type Target = { company: string; tenant: string; wd: string; site: string; id: string; title: string; location: string; url: string };
-const targets = (JSON.parse(readFileSync(targetsFile, "utf8")) as Target[]).filter((t) => !onlyIds || onlyIds.includes(t.id));
+const limit = Number(opt("limit", "20"));
+if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new Error("Choose --limit 1–20");
+const targets: Target[] = [];
+const seen = new Set<string>();
+for (const t of JSON.parse(readFileSync(targetsFile, "utf8")) as Target[]) {
+  if (onlyIds && !onlyIds.includes(t.id)) continue;
+  const url = new URL(t.url);
+  const site = workdaySite(t.url);
+  if (!site || site.tenant !== t.tenant || url.protocol !== "https:" || url.username || url.password || url.port) {
+    throw new Error("Expected an HTTPS Workday posting for the named tenant");
+  }
+  if (seen.has(site.tenant)) continue;
+  seen.add(site.tenant);
+  targets.push(t);
+  if (targets.length === limit) break;
+}
+if (!targets.length) throw new Error("No matching tenants");
+const tier = browserTier("workday");
+console.log(`Workday dry run: ${targets.length} tenants, ${tier}`);
 
 /** Slots the fictional applicant's profile answers without help (contact, links, address, work authorisation, salary, EEO). */
 const PROFILE_SLOTS = new Set(["first_name", "last_name", "full_name", "email", "phone", "phone_country", "linkedin", "github", "website",
@@ -64,13 +84,13 @@ async function readQuestions(page: Page, slug: string, tenant: string, site: str
   const id = await page.evaluate(async (u) => {
     const r = await fetch(u, { headers: { accept: "application/json" } });
     if (!r.ok) return null;
-    const j = await r.json();
+    const j = await r.json() as { jobPostingInfo?: { questionnaireId?: string }; questionnaireId?: string };
     return j?.jobPostingInfo?.questionnaireId ?? j?.questionnaireId ?? null;
   }, url).catch(() => null);
   if (!id) return [];
   const raw = await page.evaluate(async (u) => {
     const r = await fetch(u, { headers: { accept: "application/json" } });
-    return r.ok ? r.json() : null;
+    return r.ok ? await r.json() as { questions?: unknown[] } : null;
   }, `https://${new URL(page.url()).hostname}/wday/calypso/cxs/common/${tenant}/questionnaire/${id}`).catch(() => null);
   const questions = (raw?.questions ?? []) as { id?: string; body?: string; required?: boolean; type?: { descriptor?: string }; possibleAnswers?: { answerText?: string }[] }[];
   return questions.filter((q) => q.id).map((q) => ({
@@ -85,7 +105,7 @@ async function readQuestions(page: Page, slug: string, tenant: string, site: str
 async function ensureJob(db: Db, t: Target): Promise<string> {
   const [co] = await db.insert(companies).values({ atsType: "workday", atsToken: `${t.tenant}|${t.wd}|${t.site}`, name: t.company })
     .onConflictDoUpdate({ target: [companies.atsType, companies.atsToken], set: { name: t.company } }).returning();
-  const [job] = await db.insert(jobs).values({ companyId: co!.id, atsType: "workday", externalId: t.id, title: t.title, applyUrl: t.url, dedupeKey: `workday-live|${t.id}`, descriptionText: `${t.title} at ${t.company}.` })
+  const [job] = await db.insert(jobs).values({ companyId: co!.id, atsType: "workday", externalId: `${t.tenant}|${t.id}`, title: t.title, applyUrl: t.url, dedupeKey: `workday-live|${t.tenant}|${t.id}`, descriptionText: `${t.title} at ${t.company}.` })
     .onConflictDoUpdate({ target: [jobs.atsType, jobs.externalId], set: { applyUrl: t.url } }).returning();
   return job!.id;
 }
@@ -96,8 +116,8 @@ async function main() {
   const db = handle.db;
   const { userId, resumePath } = await seedApplicant(db);
   const pool = createBrowserPool({ size: 1, artifactsDir: path.join(os.tmpdir(), "norinote-workday-live-artifacts"), spareContexts: 1 });
-  await pool.warmUp();
-  const results: Record<string, unknown>[] = [];
+
+  const results = [];
   try {
     for (const t of targets) {
       const jobId = await ensureJob(db, t);
@@ -107,34 +127,42 @@ async function main() {
       await db.update(applications).set({ status: "preparing", resumeId: resume!.id, receipt: null, answers: {}, pendingQuestions: [] }).where(eq(applications.id, appId));
 
       let prep: Awaited<ReturnType<typeof prepareForm>> | null = null;
-      try { prep = await prepareForm(db, appId, { pool }); } catch (err) { console.log(`${t.company}: prepare threw ${String(err).slice(0, 160)}`); }
-      const [row] = await db.select().from(applications).where(eq(applications.id, appId));
       const events: { step: string; message: string; data?: Record<string, unknown> }[] = [];
-      const ctx: DriverContext = {
-        applicationId: appId, applyUrl: t.url, profile: APPLICANT_PROFILE, resumePdfPath: resumePath, answers: row?.answers ?? {}, dryRun: true,
-        onEvent: (step, message, data) => { events.push({ step, message, data }); },
-        recordSubmitClick: async () => { throw new Error("live dry runs never submit"); },
-      };
-      if (submitAllowed(ctx)) throw new Error("refusing: submit would be allowed");
-
       const reading: Reading = { steps: { index: 0, total: 0, name: "" }, questions: [], wall: null };
       let fill: FillResult;
+      let proxyMB: number | null = null;
       try {
-        fill = (await pool.run(`workday-${t.tenant}`, async (page) => {
+        const run = await runBrowser(pool, "workday", `workday-${t.tenant}`, async (page, handle) => {
+          const finish = measureTransfer(page);
+          // Reuse the routed page for the public questionnaire instead of launching a second browser.
+          const scoped: BrowserPool = {
+            ...pool, run: async (_label, read) => ({ value: await read(page, handle), artifacts: {} }),
+          };
+          const prepared = await prepareForm(db, appId, { pool: scoped, noModel: true }).catch(() => null);
+          const [row] = await db.select().from(applications).where(eq(applications.id, appId));
+          const ctx: DriverContext = {
+            applicationId: appId, applyUrl: t.url, profile: APPLICANT_PROFILE, resumePdfPath: resumePath, answers: row?.answers ?? {}, dryRun: true,
+            onEvent: (step, message, data) => { events.push({ step, message, data }); },
+            recordSubmitClick: async () => { throw new Error("live dry runs never submit"); },
+          };
+          if (submitAllowed(ctx)) throw new Error("refusing: submit would be allowed");
           const f = await workdayDriver.fill(page, ctx);
           reading.steps = await readWorkdayStep(page);
           reading.wall = f.needsUser?.kind ?? null;
           const site = workdaySite(t.url);
           // The questionnaire API takes the posting's path after "job/".
           if (site) reading.questions = await readQuestions(page, site.jobPath.replace(/^job\//, ""), site.tenant, site.site);
-          return f;
-        }, { timeoutMs: 120_000 })).value;
+          return { fill: f, prep: prepared, proxyMB: await finish() };
+        }, { timeoutMs: 120_000 });
+        ({ fill, prep, proxyMB } = run.value);
       } catch (err) {
         fill = { status: "failed", formUrl: null, fields: [], files: [], pending: [], error: String(err).slice(0, 300), durationMs: 0 };
       }
 
-      const reachable = fill.status !== "failed";
+      const wizardReached = events.some((e) => e.step === "workday_step");
+      const botCheck = fill.needsUser?.kind === "captcha" || fill.needsUser?.kind === "blocked";
       const parked = fill.needsUser?.kind === "account";
+      const reachable = parked || wizardReached;
       const required = reading.questions.filter((q) => q.required);
       const classified = required.map((q) => ({
         ...q,
@@ -147,6 +175,7 @@ async function main() {
       const r = {
         company: t.company, tenant: t.tenant, wd: t.wd, id: t.id, url: t.url, title: t.title, location: t.location,
         prepare: prep ? { outcome: prep.outcome, reason: prep.reason } : null,
+        wizardReached, botCheck, proxyMB,
         status: fill.status, needsUser: fill.needsUser, error: fill.error, reachable, parkedAccount: parked,
         steps: reading.steps, sections: events.filter((e) => e.step === "workday_step").map((e) => String(e.data?.step && (e.data.step as { name?: string }).name || e.message)),
         fieldsFilled: fill.fields.length, files: fill.files.length, pending: fill.pending.map((p) => p.text),
@@ -166,14 +195,16 @@ async function main() {
   const forms = results.length;
   const reachable = results.filter((r) => r.reachable).length;
   const parked = results.filter((r) => r.parkedAccount).length;
-  const questions = results.reduce((n, r) => n + (r.questions as { required: number }).required, 0);
-  const answeredByProfile = results.reduce((n, r) => n + (r.questions as { answeredByProfile: number }).answeredByProfile, 0);
+  const questions = results.reduce((n, r) => n + r.questions.required, 0);
+  const answeredByProfile = results.reduce((n, r) => n + r.questions.answeredByProfile, 0);
   const toThePerson = Math.max(0, questions - answeredByProfile);
   const summary = {
+    tier, provider: tier === "managed-cloud" ? process.env.CLOUD_BROWSER_PROVIDER || "browser-use" : null,
+    ...readiness(results),
     forms, reachedTheApplication: reachable, parkedAsOneStepLeft: parked,
     requiredQuestions: questions, answeredByProfile, toThePerson,
     planCoverage: questions ? answeredByProfile / questions : 0,
-    fullyHandled: results.filter((r) => r.reachable).length,
+    fullyHandled: results.filter((r) => r.status === "filled").length,
   };
   mkdirSync(path.dirname(outJson), { recursive: true });
   writeFileSync(outJson, JSON.stringify({ at: new Date().toISOString(), summary, results }, null, 1));

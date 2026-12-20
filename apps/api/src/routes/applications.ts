@@ -171,7 +171,10 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const [resume] = app.resumeId ? await db.select().from(resumes).where(and(eq(resumes.id, app.resumeId), eq(resumes.applicationId, app.id))).limit(1) : [];
     const events = await db.select().from(runEvents).where(eq(runEvents.applicationId, app.id)).orderBy(asc(runEvents.ts), asc(runEvents.id)).limit(500);
     return {
-      application: toApplication(app, artifacts, { batchRunning: await batchRunning(db, app) }),
+      application: {
+        ...toApplication(app, artifacts, { batchRunning: await batchRunning(db, app) }),
+        ...(app.answersBeforeGraphReview ? { answersBeforeGraphReview: app.answersBeforeGraphReview } : {}),
+      },
       job: toJob(row.job, { name: row.companyName, logoUrl: logo(row.logoDomain) }),
       resume: resume ? toResume(resume) : null,
       events: events.map(toRunEvent),
@@ -351,6 +354,23 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     return c.json({ ok: true, applicationIds });
   });
 
+  r.get("/:id/live/turn", auth, async (c) => {
+    const app = await ownedApplication(db, c.get("user").id, uuidParam(c));
+    if (app.status !== "applying" || !app.receipt?.handoff) throw new HttpError(409, "No active handoff");
+    return c.json(app.receipt.handoff);
+  });
+
+  r.post("/:id/live/take", auth, async (c) => {
+    const user = c.get("user");
+    limitUser(ctx, "take-control", user.id, 30, 60_000, "Please wait for Nori to pause.");
+    const app = await ownedApplication(db, user.id, uuidParam(c));
+    if (app.status !== "applying" || app.receipt?.submitClicked || app.receipt?.handoff || !app.receipt?.canControl) {
+      throw new HttpError(409, "Nori is not filling this form right now");
+    }
+    await ctx.liveInputs.publish(app.id, { kind: "take" });
+    return c.json({ ok: true });
+  });
+
   // The person's click, keys or scroll on the live view while Nori hands them a captcha or a sign-in page. Passed straight
   // to the worker holding the page; never stored or logged (it may be a password). 409 when no hand-off is open.
   r.post("/:id/live/input", auth, async (c) => {
@@ -358,7 +378,8 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     limitUser(ctx, "live-input", user.id, 1200, 60_000, "Too many inputs at once. Slow down a little.");
     const app = await ownedApplication(db, user.id, uuidParam(c));
     const input = await parseBody(c, LiveInput);
-    if (app.status !== "applying" || !app.receipt?.handoff) throw new HttpError(409, "Nori isn't waiting for you on this application", app.status);
+    const skipping = input.kind === "cancel" && app.receipt?.canControl && !app.receipt.submitClicked;
+    if (app.status !== "applying" || (!app.receipt?.handoff && !skipping)) throw new HttpError(409, "Nori isn't waiting for you on this application", app.status);
     await ctx.liveInputs.publish(app.id, input);
     return c.json({ ok: true });
   });

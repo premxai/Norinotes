@@ -1,3 +1,4 @@
+import { handoffFields } from "./corrections.js";
 import { describe, expect, it } from "vitest";
 import { buildReceipt, formatReceipt, groupFields, sectionFor } from "./receipt.js";
 import type { FilledField } from "./types.js";
@@ -59,4 +60,16 @@ describe("receipt sections", () => {
     expect(text).toContain("Confirmation: Thank you for applying.");
     expect(text).toContain("Took 5.5 s");
   });
+});
+
+it("uses safe handoff edits instead of stale answers, without reviving excluded or cleared fields", () => {
+  const retained = { ...f("Start date", "July"), identity: "other" };
+  const original = [
+    retained, { ...f("Start date", "May"), identity: "start" },
+    { ...f("Phone", "old"), identity: "phone" }, { ...f("City", "old"), identity: "cleared" },
+  ];
+  const updated = f("Start date", "June");
+  const fields = handoffFields(original, new Set(["start", "phone", "cleared"]), new Map([["start", updated]]));
+  expect(fields).toEqual([retained, updated]);
+  expect(JSON.stringify(groupFields(fields))).not.toContain("identity");
 });

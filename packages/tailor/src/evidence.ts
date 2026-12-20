@@ -109,7 +109,7 @@ export function wordShare(words: readonly string[], text: string): { share: numb
 /** All the text of a career point that evidence may come from. */
 export function pointCorpus(p: CareerPoint): string {
   const parts = [
-    p.title, p.org ?? "", p.text, p.skills.join(", "), p.sourceQuote ?? "",
+    p.title, p.org ?? "", p.text, p.skills.join(", "),
     p.startDate ?? "", p.endDate ?? "",
     ...Object.entries(p.metrics ?? {}).map(([k, v]) => `${k} ${typeof v === "object" ? JSON.stringify(v) : String(v)}`),
     ...Object.entries(p.scope ?? {}).map(([k, v]) => `${k} ${typeof v === "object" ? JSON.stringify(v) : String(v)}`),

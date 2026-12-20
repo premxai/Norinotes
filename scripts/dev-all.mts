@@ -5,6 +5,7 @@
  * queue, so nothing else needs to be installed. With DATABASE_URL it uses that Postgres and pg-boss, the same as
  * production, where the API and the worker run as separate processes.
  */
+import { attachLiveStream } from "../apps/api/src/live-stream.js";
 import path from "node:path";
 import { serve } from "@hono/node-server";
 import { connect, loadDotEnv, migrate } from "@norinote/db";
@@ -26,12 +27,14 @@ const worker = await startWorker({ db: handle.db, queue, liveInputs: sharedMemor
 const config = loadConfig(process.env);
 const app = createApp({ db: handle.db, enqueue: (name, payload, opts) => queue.enqueue(name, payload, opts), config });
 const server = serve({ fetch: app.fetch, port: config.port });
+const stopStreams = attachLiveStream(server, app, config, sharedMemoryInputBus());
 console.log(`[dev] api on :${config.port}, worker running, ${url ? "Postgres" : "embedded database"}`);
 
 let stopping = false;
 async function stop() {
   if (stopping) return;
   stopping = true;
+  stopStreams();
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await worker.stop();
   await queue.stop();

@@ -1,18 +1,15 @@
-/**
- * Reading a source the person named for their career graph (`graph_sources`): their public GitHub repos, or their own
- * website. Only what they named is read: never a search for the person by name, and a LinkedIn URL is only kept, never
- * fetched. Each read replaces that source's earlier facts (`career_points.graph_source_id`).
- */
+/** Read only explicitly configured sources. Only review can promote a suggestion to evidence. */
+import { exa, githubGraph, linkedInApi, portfolio, publications } from "./graph-providers.js";
 import { AiUnavailableError, BudgetExceededError } from "@norinote/ai";
-import { and, careerPoints, eq, graphSources, type Db } from "@norinote/db";
-import { draftsFromText, embedCareerPoints, normalizeSkills, type DraftPoint } from "@norinote/graph";
+import { eq, graphSources, sql, systemLlmUsage, users, type Db } from "@norinote/db";
+import { draftsFromText, stageFacts, normalizeSkills, type ImportedFact, type DraftPoint } from "@norinote/graph";
 import { USER_AGENT, htmlToText, safeFetch, type HostLookup } from "@norinote/ingest";
 
 export type SourceReadDeps = { fetch?: typeof fetch; lookup?: HostLookup; now?: () => Date };
 export type SourceReadResult = { userId: string; status: "done" | "failed"; factsAdded: number; error?: string };
 
 const GITHUB_API = "https://api.github.com";
-const MAX_REPOS = 30;
+const MAX_REPOS = 10;
 const MAX_SITE_BYTES = 600_000;
 const TIMEOUT_MS = 15_000;
 
@@ -94,20 +91,6 @@ async function readSite(url: string, deps: SourceReadDeps): Promise<string> {
   return text;
 }
 
-/** Replaces the source's facts with `drafts`; github facts point at their repo, site facts at the page. */
-async function replaceSourcePoints(db: Db, userId: string, sourceId: string, kind: "github" | "site", drafts: DraftPoint[], refs: (string | null)[]): Promise<string[]> {
-  return db.transaction(async (tx) => {
-    await tx.delete(careerPoints).where(and(eq(careerPoints.userId, userId), eq(careerPoints.graphSourceId, sourceId)));
-    if (!drafts.length) return [];
-    const rows = await tx.insert(careerPoints).values(drafts.map((d, i) => ({
-      userId, kind: d.kind, title: d.title, org: d.org, startDate: d.startDate, endDate: d.endDate, text: d.text,
-      skills: d.skills, scope: d.scope, metrics: { items: d.metrics }, sourceQuote: d.sourceQuote,
-      source: kind, sourceRef: refs[i] ?? refs[0] ?? null, graphSourceId: sourceId,
-    }))).returning({ id: careerPoints.id });
-    return rows.map((r) => r.id);
-  });
-}
-
 /**
  * Reads one source and stores its facts. Never throws for a source that cannot be read: the source is marked failed with
  * a message the person can act on. Returns null when the source no longer exists.
@@ -116,6 +99,7 @@ export async function readGraphSource(db: Db, sourceId: string, deps: SourceRead
   const now = deps.now ?? (() => new Date());
   const [src] = await db.select().from(graphSources).where(eq(graphSources.id, sourceId)).limit(1);
   if (!src) return null;
+  if (src.kind === "linkedin_export") return { userId: src.userId, status: "done", factsAdded: 0 };
   if (src.kind === "linkedin") {
     // Kept so the person's link is on file; LinkedIn is never fetched.
     await db.update(graphSources).set({ status: "done", error: null, lastReadAt: now() }).where(eq(graphSources.id, src.id));
@@ -123,27 +107,57 @@ export async function readGraphSource(db: Db, sourceId: string, deps: SourceRead
   }
   await db.update(graphSources).set({ status: "reading", error: null }).where(eq(graphSources.id, src.id));
   try {
-    let drafts: DraftPoint[];
-    let refs: (string | null)[];
-    if (src.kind === "github") ({ drafts, refs } = await readGithub(src.value, deps));
-    else {
-      const text = await readSite(src.value, deps);
-      try {
-        drafts = await draftsFromText(db, src.userId, text);
-      } catch (err) {
-        if (err instanceof BudgetExceededError) throw new Error("Today's AI allowance is used up. Nori reads the site again tomorrow, or use Refresh.");
-        if (err instanceof AiUnavailableError) throw new Error("The AI service is unavailable, so the site could not be read. Try Refresh in a few minutes.");
-        throw err;
-      }
-      refs = [src.value];
+    const read = deps.fetch ?? fetch;
+    const providers: Record<string, string> = {
+      linkedin_api: process.env.ENRICHLAYER_API_KEY?.trim() ? "ENRICHLAYER_API_KEY" : "FIRECRAWL_API_KEY",
+      portfolio_firecrawl: "FIRECRAWL_API_KEY", web_exa: "EXA_API_KEY",
+    };
+    const key = providers[src.kind];
+    if (key) {
+      const [owner] = await db.select({ verified: users.emailVerifiedAt }).from(users).where(eq(users.id, src.userId));
+      if (!owner?.verified || !process.env[key]?.trim()) throw new Error("Provider unavailable");
+      // Reserve before dispatch: concurrent workers and retries share one daily allowance per provider.
+      const cap = Number(process.env.GRAPH_PROVIDER_DAILY_LIMIT ?? 25);
+      if (!Number.isSafeInteger(cap) || cap <= 0) throw new Error("Provider disabled");
+      const [reserved] = await db.insert(systemLlmUsage).values({
+        day: now().toISOString().slice(0, 10), model: "graph:" + src.kind, calls: 1,
+      }).onConflictDoUpdate({
+        target: [systemLlmUsage.day, systemLlmUsage.model],
+        set: { calls: sql`${systemLlmUsage.calls} + 1`, updatedAt: now() },
+        setWhere: sql`${systemLlmUsage.calls} < ${cap}`,
+      }).returning();
+      if (!reserved) throw new Error("Daily allowance reached");
     }
-    const ids = await replaceSourcePoints(db, src.userId, src.id, src.kind, drafts, refs);
-    // Embedding can wait for the next run when the AI service is down; the facts are saved either way.
-    if (ids.length) await embedCareerPoints(db, src.userId, ids).catch(() => undefined);
-    await db.update(graphSources).set({ status: "done", error: null, factsAdded: ids.length, lastReadAt: now() }).where(eq(graphSources.id, src.id));
-    return { userId: src.userId, status: "done", factsAdded: ids.length };
+    let facts: ImportedFact[];
+    switch (src.kind) {
+      case "github": {
+        const token = process.env.GITHUB_GRAPH_TOKEN;
+        if (token) facts = await githubGraph(read, src.value, token, now());
+        else {
+          const { drafts, refs } = await readGithub(src.value, deps);
+          facts = drafts.map((draft, i) => ({ draft, ref: refs[i]! }));
+        }
+        break;
+      }
+      case "linkedin_api": facts = await linkedInApi(db, src.userId, read, src.value, now()); break;
+      case "web_exa": facts = await exa(read, src.value); break;
+      case "orcid": facts = await publications(read, src.value); break;
+      case "portfolio_firecrawl": facts = await portfolio(db, src.userId, read, src.value); break;
+      case "site": {
+        const text = await readSite(src.value, deps);
+        const drafts = await draftsFromText(db, src.userId, text);
+        facts = drafts.map((draft) => ({ draft, ref: src.value }));
+        break;
+      }
+    }
+    const saved = await stageFacts(db, src.id, facts, now());
+    return { userId: src.userId, status: "done", factsAdded: saved.factsAdded };
   } catch (err) {
-    const error = (err instanceof Error ? err.message : String(err)).slice(0, 300);
+    const error = err instanceof BudgetExceededError ? "Today's AI allowance is used up. Try again tomorrow."
+      : err instanceof AiUnavailableError ? "The AI service is unavailable. Try Refresh in a few minutes."
+      : src.kind === "site" || (src.kind === "github" && !process.env.GITHUB_GRAPH_TOKEN)
+        ? (err instanceof Error ? err.message : String(err)).slice(0, 300)
+        : "Could not read this provider. Check the source and provider configuration.";
     await db.update(graphSources).set({ status: "failed", error, lastReadAt: now() }).where(eq(graphSources.id, src.id));
     return { userId: src.userId, status: "failed", factsAdded: 0, error };
   }

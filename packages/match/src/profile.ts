@@ -1,4 +1,4 @@
-import { and, asc, careerPointEmbeddings, careerPoints, eq, lanes, profiles, type Db } from "@norinote/db";
+import { and, asc, careerPointEmbeddings, careerPoints, verifiedFact, eq, lanes, profiles, type Db } from "@norinote/db";
 import { companyKey, readMatchingPreferences, normalizeCountry, parseWorkAuthMap, readSkipCompanies, type CountryAuth } from "@norinote/shared";
 import { canonicalSkills, type SkillMap, DEFAULT_SKILL_MAP } from "./skills.js";
 import type { LaneLike } from "./lanes.js";
@@ -153,7 +153,7 @@ export async function loadMatchProfile(db: Db, userId: string, now: Date, skills
     .select({ p: careerPoints, embedding: careerPointEmbeddings.embedding })
     .from(careerPoints)
     .leftJoin(careerPointEmbeddings, eq(careerPointEmbeddings.careerPointId, careerPoints.id))
-    .where(eq(careerPoints.userId, userId));
+    .where(and(verifiedFact, eq(careerPoints.userId, userId)));
   const points: EvidencePoint[] = pointRows.map(({ p, embedding }) => ({
     id: p.id, kind: p.kind, title: p.title, org: p.org, startDate: p.startDate, endDate: p.endDate, text: p.text,
     skills: canonicalSkills(p.skills, skills), scope: p.scope, metrics: p.metrics, embedding: embedding ?? null,

@@ -30,6 +30,37 @@ Change a machine here first, then in code.
   and no code or captcha held the form), and none once the worker's 3 attempts are used up (the person's own answers and
   Retry start a fresh set).
 
+- **Managed fallback:** SmartRecruiters, iCIMS, BambooHR, JazzHR and unsupported HTTPS forms require
+  `STAGEHAND_FALLBACK=true`, `OPENAI_API_KEY` and a managed browser. During `applying`, follow at most six pages.
+  Unanswered required fields go to `needs_user` with pending questions; user responses follow the existing
+  answer-bank path. Completed dry runs return to `prepared`. Only a real run with `ALLOW_REAL_SUBMIT=true`,
+  no pending questions and a successful `recordSubmitClick` can click Submit. No new transitions or batch defaults.
+
+- **Tenant accounts (Workday and managed fallback):** Only real runs with explicit profile consent, an owned `@in.norinote.xyz` address,
+  the inbox waiter and a worker `VAULT_MASTER_KEY` (32 random bytes encoded as base64) use the vault.
+  Reserve a unique encrypted credential as `pending` before Create Account; sign in on later runs.
+  Credentials remain unique per user and tenant host; a different ATS cannot reuse that row. Shared
+  Workday hosts also require the same tenant in the path. The account wall only opens inbox links
+  on the posting's exact HTTPS origin in the same context, without following redirects.
+  Only an explicit expiry form after sign-in with a verified credential can rotate the password;
+  update the vault after confirmation, never initiate unsolicited recovery.
+  A confirmed activation link or successful wizard entry marks it `verified`. Code/link waits (up to 180 seconds)
+  stay in `applying`: account creation is not application submission. Failed verification, missing consent
+  or unusable credentials leave the account step to the person. Dry runs and live Finish never use the vault.
+  Workday, iCIMS, SmartRecruiters, BambooHR, JazzHR, Oracle, careers-site and opt-in Stagehand can use isolated CDP sessions:
+  `CLOUD_BROWSER_PROVIDER=browser-use` (default) with `BROWSER_USE_API_KEY`, or `browserbase` with
+  `BROWSERBASE_API_KEY` (optional `BROWSERBASE_PROJECT_ID`). No selected key means local pool and no Stagehand.
+  No provider recording, automatic CAPTCHA solving or retry on another network. Fonts and media are filtered.
+  Images load only on manual Finish, since challenges can appear before detection or during sign-in.
+  Each run requests release even on connection failure.
+  Workday stays out of scheduled batches pending review of the 80–85% readiness target.
+  For a dry run, supply 15–20 distinct tenants to
+  `npx tsx scripts/eval/workday-live.mts --targets targets.json --limit 20` with the provider and key above.
+  Check the reported tier: without a key it runs locally. Each tenant uses one routed session for prepare
+  and fill. Bot checks (captcha/blocked) and wizard entry (an actual wizard step, not a sign-in wall)
+  are fractions of all attempted tenants. `proxyMB` and mean `proxyMBPerRun` estimate completed HTTP
+  request/response bytes in decimal MB, not billed proxy usage. Missing samples are null and excluded
+  from the mean. No account access or submission.
 - **One step left (`ready_to_finish`):** `applying → ready_to_finish` when the form is filled (every question answered) and
   a visible captcha or a sign-in page is all that is left (a bot-check page shown instead of the form, such as Cloudflare's
   "Performing security verification", counts as a captcha; a job system's own account step, such as Workday's Create
@@ -39,11 +70,14 @@ Change a machine here first, then in code.
   (`by: "user"`, approved), with a fresh set of attempts: Finish in the live view, or Retry. `ready_to_finish → failed` on
   Cancel. The worker never moves it on its own; Telegram groups these into "N applications need one tap". A site that
   refuses the browser outright (Access Denied, 403) is `needs_user` with kind `blocked`, not `failed` and not one step left.
-- **Finish session** (`apply.finish`, `finishApplications`): up to 5 applications, one after another on one fresh browser
-  context. Each moves `ready_to_finish → applying` when its turn comes, never earlier. While the person is at the wall the
+  An explicit Ashby rejection after submit also parks as `blocked`, even after a human CAPTCHA handoff.
+  Keep the click recorded; never automatically retry or treat this as a held challenge.
+- **Finish session** (`apply.finish`, `finishApplications`): up to 5 applications in order. Consecutive local runs share
+  one fresh context; managed runs get one session each. Each moves `ready_to_finish → applying` when its turn comes, never earlier. While the person is at the wall the
   receipt holds `handoff`; afterwards the usual `applying` exits apply. A wall the person did not get past, or a run that
   broke, goes back to `ready_to_finish` (never a background retry: nobody would be there to take the step). The handoff
-  wait (10 minutes) stays well inside `staleRuns`' 25 minutes.
+  wait (10 minutes) stays well inside `staleRuns`' 25 minutes. Browser Use and Browserbase cap each session at four minutes.
+  Both are explicitly stopped in finally, including on park. Finish opens a fresh session.
 
 - **Hidden state that changes behaviour:**
   - `attempts`: at most 3 browser tries. A browser retry counts; the person's own answer or Retry starts again at 1.
@@ -150,7 +184,14 @@ the status does not change).
 
 ## Graph sources (`graph_sources.status`)
 
-`pending → reading → done | failed`. Failed GitHub or site sources are tried again after a day, at most 3 times.
+`pending → reading → done | failed`. Failed remote reads are eligible for daily retry. A saved LinkedIn URL stays inert;
+a LinkedIn export goes straight to done. Source deletion and committing read results lock the same source row.
+
+### Career fact review (`career_points.review_status`)
+
+Resume and manual facts start verified. Imported facts start `pending_review` and move to `verified` on approval or
+edit, or to `rejected` on rejection. A refresh cannot overwrite a reviewed fact. Verification materializes skill
+edges and queues matching. Derived skills disappear with their parent and never count as separate evidence.
 
 ## Onboarding (`profiles.preferences.onboarding.step`)
 
@@ -173,7 +214,6 @@ Scored as how often (1–10) × how bad (1–10). Below 5: written down, code le
 | Score | Issue | Where |
 |---|---|---|
 | 4 | A drain pass between `startBatch` inserting the batch and linking its applications can mark it done and send a "0 sent" Telegram summary; the next pass reopens it. | `packages/apply/src/batch.ts` startBatch / drainBatches |
-| 4 | Deleting a graph source while it is being read leaves the read's facts without a source. | `apps/api/src/routes/graph.ts`, `apps/worker/src/graph-sources.ts` |
 | 4 | "Show earlier messages" double-click duplicates chat messages. | `apps/landing/components/app/NoriV2.tsx` |
 | 4 | A Telegram Apply on a job that has since closed still creates the application. | `apps/api/src/routes/applications.ts` |
 | 3 | Changing the schedule while the scheduler writes `lastRunOn` can run a second batch that day. | `packages/apply/src/schedule.ts` |
@@ -181,3 +221,9 @@ Scored as how often (1–10) × how bad (1–10). Below 5: written down, code le
 | 3 | A failed onboarding load shows the error with no retry button. | `apps/landing` onboarding steps |
 | 2 | A batch whose last item is an approved dry-run application can show `done` slightly early. | `apps/worker/src/consumers.ts` prepare consumer |
 | — | Gmail connect passes no callback URL to Composio, so the person lands on Composio's page after approving. The dashboard now refreshes its Gmail status when they come back. Check whether Composio's link call accepts a callback. | `packages/inbox/src/gmail.ts` |
+
+### Firecrawl supplements
+
+A successful atomic reservation in `firecrawl_usage` (user, UTC date) precedes each paid job import, Hirebase search or Alexandria profile call. There is no retry refund. Exhaustion skips discovery without failing local matching; graph imports retain their existing failed/review states.
+
+Hirebase core ATS hits and recognized apply links enter `board_candidates` as `new` without resetting existing candidates. Normal verification owns promotion to direct polling. Other fresh Hirebase postings enter the catalog before the usual understanding backlog. Extracted postings use disabled, unscheduled careers-site company rows; pasted jobs also follow the existing saved-job path.

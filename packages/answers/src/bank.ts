@@ -20,7 +20,7 @@ export const SOURCE_RANK: Record<AnswerSource, number> = { user: 3, default: 2, 
 /** All of a user's bank rows without their vectors (a bank is hundreds of rows at most). */
 export async function loadBank(db: Db, userId: string): Promise<BankRow[]> {
   return db.select({ id: answerBank.id, questionText: answerBank.questionText, answer: answerBank.answer, source: answerBank.source, lastUsedAt: answerBank.lastUsedAt })
-    .from(answerBank).where(eq(answerBank.userId, userId));
+    .from(answerBank).where(and(eq(answerBank.userId, userId), eq(answerBank.kind, "answer")));
 }
 
 /** The user's closest bank rows to a question vector, best first. */
@@ -29,7 +29,7 @@ export async function findSimilar(db: Db, userId: string, vector: number[], limi
   const rows = await db.select({
     id: answerBank.id, questionText: answerBank.questionText, answer: answerBank.answer, source: answerBank.source, lastUsedAt: answerBank.lastUsedAt,
     similarity: sql<number>`1 - (${distance})`,
-  }).from(answerBank).where(and(eq(answerBank.userId, userId), isNotNull(answerBank.questionEmbedding))).orderBy(asc(distance)).limit(limit);
+  }).from(answerBank).where(and(eq(answerBank.userId, userId), eq(answerBank.kind, "answer"), isNotNull(answerBank.questionEmbedding))).orderBy(asc(distance)).limit(limit);
   return rows.map((r) => ({ ...r, similarity: Number(r.similarity) }));
 }
 

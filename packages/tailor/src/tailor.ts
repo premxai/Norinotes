@@ -5,7 +5,7 @@ import type { Browser } from "playwright";
 import { z } from "zod";
 import { embed } from "@norinote/ai";
 import {
-  and, applications, careerPointEmbeddings, careerPoints, companies, desc, eq, inboxAddresses, jobSpecs, jobs, profiles, resumes, shortlist, users, type Db,
+  and, applications, careerPointEmbeddings, careerPoints, verifiedFact, companies, desc, eq, inboxAddresses, jobSpecs, jobs, profiles, resumes, shortlist, users, type Db,
 } from "@norinote/db";
 import { CareerPoint, FitMapEntry, JobSpec, type CareerPoint as CareerPointT } from "@norinote/shared";
 import { artifactsRoot, fileStoreFromEnv, storageKey, type FileStore } from "@norinote/shared/files";
@@ -81,7 +81,7 @@ const allBullets = (c: ResumeContent): ResumeBullet[] => [...c.experience.flatMa
 function toCareerPoints(rows: (typeof careerPoints.$inferSelect)[]): CareerPointT[] {
   return rows.map((r) => CareerPoint.parse({
     id: r.id, kind: r.kind, title: r.title, org: r.org, startDate: r.startDate, endDate: r.endDate, text: r.text,
-    skills: r.skills, scope: r.scope, metrics: r.metrics, sourceQuote: r.sourceQuote,
+    skills: r.skills, scope: r.scope, metrics: r.metrics, sourceQuote: r.sourceQuote, source: r.source, sourceRef: r.sourceRef, reviewStatus: r.reviewStatus,
   }));
 }
 
@@ -185,7 +185,9 @@ async function loadSimilarity(db: Db, userId: string, texts: string[]): Promise<
   if (texts.length === 0) return null;
   try {
     const rows = await db.select({ id: careerPointEmbeddings.careerPointId, embedding: careerPointEmbeddings.embedding })
-      .from(careerPointEmbeddings).where(eq(careerPointEmbeddings.userId, userId));
+      .from(careerPointEmbeddings)
+      .innerJoin(careerPoints, eq(careerPoints.id, careerPointEmbeddings.careerPointId))
+      .where(and(verifiedFact, eq(careerPointEmbeddings.userId, userId)));
     if (rows.length === 0) return null;
     const vectors = await embed(texts, { userId, db });
     const reqVec = new Map(texts.map((t, i) => [t, vectors[i]!]));
@@ -259,7 +261,7 @@ export async function tailorResume(db: Db, input: TailorInput): Promise<TailorRe
   const [fitRow] = await db.select({ fitMap: shortlist.fitMap }).from(shortlist).where(and(eq(shortlist.userId, userId), eq(shortlist.jobId, jobId))).limit(1);
   const fitMap = z.array(FitMapEntry).catch([]).parse(fitRow?.fitMap ?? []);
 
-  const points = toCareerPoints(await db.select().from(careerPoints).where(eq(careerPoints.userId, userId)));
+  const points = toCareerPoints(await db.select().from(careerPoints).where(and(verifiedFact, eq(careerPoints.userId, userId))));
   if (points.length === 0) throw new Error(`User ${userId} has no career points to build a resume from`);
   const applicationId = await resolveApplication(db, input);
   const [profile] = await db.select().from(profiles).where(eq(profiles.userId, userId)).limit(1);

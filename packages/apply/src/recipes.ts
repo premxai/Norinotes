@@ -27,6 +27,7 @@ export type RecipeField = {
   slot: Slot;
   strategy?: WidgetStrategy;
   classifierVersion?: number;
+  selector?: string;
 };
 
 /** True when any field in the cached recipe was classified under an older classifier version. */
@@ -53,16 +54,21 @@ export async function loadRecipe(db: Db, fingerprint: string): Promise<FormRecip
   return row ? toRecipe(row) : null;
 }
 
+// Only absolute, positional control paths. No attribute predicates, values, commands or page text.
+export const safeInputPath = (path?: string): path is string =>
+  typeof path === "string" && path.length <= 1024 && /^xpath=\/html(?:\[1\])?\/body(?:\[1\])?(?:\/[a-z][a-z0-9-]*(?:\[\d+\])?)*\/(?:input|select|textarea)(?:\[\d+\])?$/.test(path);
+
 /** Only the allowed keys survive, so a value can never be written into the shared cache by mistake. */
 const scrub = (f: RecipeField): RecipeField => ({
   labelKey: String(f.labelKey).slice(0, 300), label: String(f.label).slice(0, 300), type: String(f.type), slot: f.slot,
+  ...(safeInputPath(f.selector) ? { selector: f.selector } : {}),
   ...(f.strategy ? { strategy: f.strategy } : {}),
   ...(typeof f.classifierVersion === "number" && Number.isFinite(f.classifierVersion) ? { classifierVersion: f.classifierVersion } : {}),
 });
 
 /** Insert or replace the recipe for a fingerprint (merging field entries by label). */
-export async function saveRecipe(db: Db, recipe: Pick<FormRecipe, "fingerprint" | "ats" | "companyToken" | "fields">, opts: { healed?: boolean } = {}): Promise<void> {
-  const existing = await loadRecipe(db, recipe.fingerprint);
+export async function saveRecipe(db: Db, recipe: Pick<FormRecipe, "fingerprint" | "ats" | "companyToken" | "fields">, opts: { healed?: boolean; replace?: boolean } = {}): Promise<void> {
+  const existing = opts.replace ? null : await loadRecipe(db, recipe.fingerprint);
   const k = (f: RecipeField) => `${f.labelKey}|${f.type}`;
   const merged = new Map<string, RecipeField>((existing?.fields ?? []).map((f) => [k(f), f]));
   for (const f of recipe.fields) merged.set(k(f), { ...merged.get(k(f)), ...scrub(f) });

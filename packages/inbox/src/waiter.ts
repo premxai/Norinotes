@@ -1,4 +1,4 @@
-import { and, applications, desc, eq, getDb, gte, inArray, inboxMessages, isNull, jobs, type Db } from "@norinote/db";
+import { and, applications, companies, desc, eq, getDb, gte, inArray, inboxMessages, isNull, jobs, type Db } from "@norinote/db";
 import { atsOfSender } from "./link.js";
 import { onInbox } from "./notify.js";
 import type { InboxMeta } from "./receive.js";
@@ -33,7 +33,24 @@ export type AwaitVerificationArgs = {
   now?: () => Date;
 };
 
-type Row = { id: string; externalId: string | null; code: string | null; links: string[]; meta: unknown; receivedAt: Date; from: string; applicationId: string | null };
+type Row = { id: string; externalId: string | null; code: string | null; usedAt: Date | null; meta: unknown; receivedAt: Date; from: string; applicationId: string | null };
+
+const domains: Record<string, string[]> = {
+  workday: ["myworkdayjobs.com", "myworkdaysite.com"],
+  icims: ["icims.com"], oracle: ["oraclecloud.com"], dayforce: ["dayforcehcm.com"],
+};
+
+export function trustedVerificationLink(link: string, ats: string, domain: string | null) {
+  const url = URL.parse(link);
+  if (!url || url.protocol !== "https:" || url.username || url.password || url.port) return false;
+  return url.hostname === domain?.toLowerCase() ||
+    (domains[ats] ?? []).some((d) => url.hostname === d || url.hostname.endsWith("." + d));
+}
+
+export function createVerificationWaiter(db: Db) {
+  return (args: Pick<AwaitVerificationArgs, "applicationId" | "since" | "timeoutMs" | "accept" | "signal">) =>
+    awaitVerification({ ...args, db, accept: args.accept ?? "any" });
+}
 
 function toResult(r: Row, accept: "code" | "link" | "any"): VerificationResult | null {
   const meta = (r.meta ?? {}) as InboxMeta;
@@ -41,7 +58,7 @@ function toResult(r: Row, accept: "code" | "link" | "any"): VerificationResult |
   const source = sourceOf(r.externalId);
   if (r.code && accept !== "link") return { type: "code", code: r.code, messageId: r.id, receivedAt: r.receivedAt, from: r.from, source };
   const link = meta.verificationLink ?? null;
-  if (link && accept !== "code") return { type: "link", link, messageId: r.id, receivedAt: r.receivedAt, from: r.from, source };
+  if (link && !r.usedAt && accept !== "code") return { type: "link", link, messageId: r.id, receivedAt: r.receivedAt, from: r.from, source };
   return null;
 }
 
@@ -53,12 +70,14 @@ function toResult(r: Row, accept: "code" | "link" | "any"): VerificationResult |
  */
 export async function findVerification(db: Db, args: Pick<AwaitVerificationArgs, "applicationId" | "since" | "accept" | "exclude">): Promise<VerificationResult | null> {
   const accept = args.accept ?? "any";
-  const [app] = await db.select({ userId: applications.userId, jobId: applications.jobId }).from(applications).where(eq(applications.id, args.applicationId)).limit(1);
+  const [app] = await db.select({ userId: applications.userId, atsType: jobs.atsType, domain: companies.domain })
+    .from(applications).innerJoin(jobs, eq(applications.jobId, jobs.id)).innerJoin(companies, eq(jobs.companyId, companies.id))
+    .where(eq(applications.id, args.applicationId)).limit(1);
   if (!app) return null;
-  const cols = { id: inboxMessages.id, externalId: inboxMessages.messageId, code: inboxMessages.code, links: inboxMessages.links, meta: inboxMessages.meta, receivedAt: inboxMessages.receivedAt, from: inboxMessages.fromAddress, applicationId: inboxMessages.applicationId };
+  const cols = { id: inboxMessages.id, externalId: inboxMessages.messageId, code: inboxMessages.code, usedAt: inboxMessages.usedAt, meta: inboxMessages.meta, receivedAt: inboxMessages.receivedAt, from: inboxMessages.fromAddress, applicationId: inboxMessages.applicationId };
 
   const linked = await db.select(cols).from(inboxMessages)
-    .where(and(eq(inboxMessages.applicationId, args.applicationId), eq(inboxMessages.kind, "verification_code"), gte(inboxMessages.receivedAt, args.since)))
+    .where(and(eq(inboxMessages.userId, app.userId), eq(inboxMessages.applicationId, args.applicationId), eq(inboxMessages.kind, "verification_code"), gte(inboxMessages.receivedAt, args.since)))
     .orderBy(desc(inboxMessages.receivedAt));
   const pick = (rows: Row[], ok: (r: Row) => boolean): VerificationResult | null => {
     // A code beats a link when both arrived.
@@ -66,6 +85,10 @@ export async function findVerification(db: Db, args: Pick<AwaitVerificationArgs,
     for (const want of accept === "any" ? (["code", "link"] as const) : [accept]) {
       for (const r of usable) {
         const res = toResult(r, want);
+        if (res?.type === "link") {
+          if (r.applicationId && !(r.meta as InboxMeta).trusted) continue;
+          if (!trustedVerificationLink(res.link, app.atsType, app.domain)) continue;
+        }
         if (res) return res;
       }
     }
@@ -74,19 +97,17 @@ export async function findVerification(db: Db, args: Pick<AwaitVerificationArgs,
   const hit = pick(linked, (r) => (r.meta as InboxMeta).trusted !== false);
   if (hit) return hit;
 
-  const [job] = await db.select({ atsType: jobs.atsType }).from(jobs).where(eq(jobs.id, app.jobId)).limit(1);
-  if (!job) return null;
   const waiting = await db.select({ id: applications.id, jobId: applications.jobId }).from(applications)
     .where(and(eq(applications.userId, app.userId), inArray(applications.status, ["applying", "awaiting_code"])));
   const others = waiting.filter((w) => w.id !== args.applicationId);
   if (others.length) {
     const otherJobs = await db.select({ atsType: jobs.atsType }).from(jobs).where(inArray(jobs.id, others.map((o) => o.jobId)));
-    if (otherJobs.some((j) => j.atsType === job.atsType)) return null;
+    if (otherJobs.some((j) => j.atsType === app.atsType)) return null;
   }
   const loose = await db.select(cols).from(inboxMessages)
     .where(and(eq(inboxMessages.userId, app.userId), isNull(inboxMessages.applicationId), eq(inboxMessages.kind, "verification_code"), gte(inboxMessages.receivedAt, args.since)))
     .orderBy(desc(inboxMessages.receivedAt));
-  return pick(loose, (r) => atsOfSender(r.from) === job.atsType);
+  return pick(loose, (r) => atsOfSender(r.from) === app.atsType);
 }
 
 /**
@@ -117,7 +138,13 @@ export async function awaitVerification(args: AwaitVerificationArgs): Promise<Ve
       if (hit) {
         args.exclude?.add(hit.messageId);
         // "Nori used this code": the inbox shows when a run took it.
-        await db.update(inboxMessages).set({ usedAt: now() }).where(eq(inboxMessages.id, hit.messageId)).catch(() => undefined);
+        if (hit.type === "link") {
+          const [claimed] = await db.update(inboxMessages).set({ usedAt: now() })
+            .where(and(eq(inboxMessages.id, hit.messageId), isNull(inboxMessages.usedAt))).returning({ id: inboxMessages.id });
+          if (!claimed) continue;
+        } else {
+          await db.update(inboxMessages).set({ usedAt: now() }).where(eq(inboxMessages.id, hit.messageId)).catch(() => undefined);
+        }
         return hit;
       }
       const remaining = deadline - now().getTime();

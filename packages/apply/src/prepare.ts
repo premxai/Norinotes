@@ -8,8 +8,9 @@ import { fieldAnswerKey, planForm, type FormPlan, type Slot } from "@norinote/an
 import { applications, companies, eq, jobs, type Db } from "@norinote/db";
 import type { PendingQuestion } from "@norinote/shared";
 import { detectDriver, driverForPosting } from "./drivers/index.js";
+import { stagehandEnabled } from "./browser-router.js";
 import { robotsAllowsUrl } from "./careers.js";
-import { NOT_YET_REASON } from "./drivers/stubs.js";
+import { isManagedForm, managedNames, NOT_YET_REASON } from "./drivers/managed.js";
 import { discoverFields, PREFERRED_FORM_SELECTORS } from "./form.js";
 import type { BrowserPool } from "./pool.js";
 import type { DraftedAnswer } from "./receipt.js";
@@ -85,8 +86,9 @@ export function applyYourselfReason(applyUrl: string, atsType?: string | null): 
   // A job whose stored ATS Nori fills is fillable even when its address is the company's own page: the driver follows
   // that page to the form (an Ashby posting on a company careers site, an embedded Ashby form).
   const driver = driverForPosting(applyUrl, atsType);
-  if (driver && ["smartrecruiters", "icims"].includes(driver.name)) {
-    return NOT_YET_REASON(driver.name === "icims" ? "iCIMS" : "SmartRecruiters");
+  if (stagehandEnabled(applyUrl)) return null;
+  if (driver && isManagedForm(driver.name)) {
+    return NOT_YET_REASON(managedNames[driver.name]);
   }
   if (!driver) return "This form type is not supported yet: open the posting and apply yourself.";
   return null;

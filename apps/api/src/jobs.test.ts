@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { MAX_JOB_AGE_HOURS, eq, jobSpecs, jobs, sql } from "@norinote/db";
 import { JobNotFoundError, UnsupportedJobUrlError } from "@norinote/ingest";
 import { makeApi, seedJob, seedShortlist, seedApplication, type Api } from "./testkit.js";
@@ -265,4 +265,32 @@ describe("jobs the user added by link", () => {
     expect(await ids(other.cookie, "view=best")).not.toContain(id);
     expect(await ids(other.cookie, "view=new&lanes=false")).not.toContain(id);
   });
+});
+
+it("saves an unsupported link through structured scrape and queues understanding", async () => {
+  vi.stubEnv("FIRECRAWL_API_KEY", "fixture");
+  vi.stubEnv("ALEXANDRIA_DAILY_CREDIT_CAP", "5");
+  const read = vi.fn(async (input: string, init: RequestInit) => {
+    if (input.endsWith("/robots.txt")) return new Response("", { status: 404 });
+    expect(input).toBe("https://api.firecrawl.dev/v2/scrape");
+    expect(JSON.parse(String(init.body))).toMatchObject({ formats: [{ type: "json" }] });
+    return Response.json({ success: true, data: { json: { title: "Painter", company: "Paint Co", description: "Paint houses" } } });
+  });
+  const previous = api.config.engineAts;
+  api.config.engineAts = ["greenhouse", "lever", "ashby", "workable", "rippling", "workday"];
+  vi.stubGlobal("fetch", read);
+  try {
+    const add = () => api.call("POST", "/api/jobs/url", { cookie, body: { url: "https://93.184.216.34/unknown" } });
+    const res = await add();
+    expect(res.status).toBe(201);
+    expect(res.json.job).toMatchObject({ title: "Painter", companyName: "Paint Co" });
+    expect(api.queuedOf("understand.job").at(-1)?.payload.jobId).toBe(res.json.job.id);
+    const list = await api.call("GET", "/api/jobs?view=new&q=Painter", { cookie });
+    expect(list.json).toMatchObject([{ job: { id: res.json.job.id } }]);
+    expect((await add()).status).toBe(429);
+  } finally {
+    api.config.engineAts = previous;
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
 });
