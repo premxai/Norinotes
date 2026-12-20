@@ -12,6 +12,9 @@ it("fills a local fixture without submitting, then learns only eligible human ed
     await page.setContent(`<form onsubmit="event.preventDefault(); document.title='submitted'">
       <label>First name<input name="first_name"></label>
       <label>Last name<input value="Keep"></label>
+      <div role="radiogroup" aria-label="Available weekends?">
+        <label><input type="radio" name="weekends">Yes</label><label><input type="radio" name="weekends" id="weekend-no">No</label>
+      </div>
       <label>Experience<input name="years"></label>
       <label>Preferred team<select name="team"><option value="">Choose</option><option>Engineering</option></select></label>
       <label>Missing<textarea required></textarea></label>
@@ -31,7 +34,7 @@ it("fills a local fixture without submitting, then learns only eligible human ed
         pdf: btoa("%PDF-fixture"), resume: { filename: "Ada.pdf" }
       }, change => edits.push(change), new AbortController().signal);
     ` });
-    expect(await page.getByText("Yes", { exact: true }).getAttribute("aria-pressed")).toBe("true");
+    expect(await page.locator("[data-field-path=travel] button").first().getAttribute("aria-pressed")).toBe("true");
     expect(await page.locator("#custom").inputValue()).toBe("SQL");
     expect(await page.getByLabel("First name").inputValue()).toBe("Ada");
     expect(await page.getByLabel("Last name").inputValue()).toBe("Keep");
@@ -45,6 +48,8 @@ it("fills a local fixture without submitting, then learns only eligible human ed
       await page.getByLabel(label).blur();
     }
     expect(await page.evaluate("window.edits")).toEqual([{ label: "Experience", kind: "text", value: "3" }]);
+    await page.locator("#weekend-no").check();
+    expect(await page.evaluate("window.edits.at(-1)")).toEqual({ label: "Available weekends?", kind: "radio", value: "No" });
     expect(await page.title()).toBe("");
   } finally {
     await browser.close();

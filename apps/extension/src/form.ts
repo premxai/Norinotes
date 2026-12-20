@@ -25,9 +25,12 @@ function describe(el: Control) {
   const legend = el.closest("fieldset")?.querySelector("legend")?.textContent;
   const placeholder = el.getAttribute("placeholder");
   const title = wrapper?.querySelector(".ashby-application-form-question-title, label") ?? workdayField(el)?.querySelector("label");
-  const group = el.closest('[role="group"][aria-labelledby]');
+  const group = el.closest('[role="group"],[role="radiogroup"]');
   const groupLabel = group?.getAttribute("aria-labelledby")?.split(/\s+/).map(id => document.getElementById(id)?.textContent).join(" ");
-  const label = normalize((el.type === "file" && groupLabel) || (el.type === "radio" && legend) || text("aria-labelledby") || option(el)
+  const radioQuestion = legend || groupLabel || group?.getAttribute("aria-label")
+    || wrapper?.querySelector(".ashby-application-form-question-title")?.textContent
+    || (title && !Array.from(el.labels ?? []).some(l => l === title) ? title.textContent : "");
+  const label = normalize(el.type === "radio" ? radioQuestion || "" : (el.type === "file" && groupLabel) || text("aria-labelledby") || option(el)
     || title?.textContent || placeholder || "");
   const meta = [wrapper?.querySelector(".ashby-application-form-question-description")?.textContent, label, legend, path, groupLabel, title?.textContent, workdayKey(el), el.name, el.id, el.autocomplete, placeholder, el.getAttribute("aria-label"),
     el.getAttribute("data-automation-id"), text("aria-describedby"), text("aria-labelledby"),
