@@ -40,6 +40,7 @@ describe.skipIf(!run)("browser pool (real Chromium)", () => {
         max = Math.max(max, active);
         sawWaiting = Math.max(sawWaiting, pool.stats().waiting);
         await page.goto(`${server.origin}/hello`);
+        expect(await page.evaluate("navigator.userAgent")).not.toContain("NorinoteJobAgent");
         await sleep(150);
         active--;
         return i;

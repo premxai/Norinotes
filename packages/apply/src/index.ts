@@ -37,7 +37,7 @@ export { CompanyGate, companyGateFor, defaultCooldownMs, COMPANY_LEASE_MS } from
 export { acquireLock, lockTaken, stampLock, companyLockKey, userSendLockKey } from "./locks.js";
 export { DEFAULT_DAILY_CAP, DEFAULT_TIME_ZONE, effectiveDailyCap, readTimeZone } from "./day.js";
 export { readNoriPaused, isNoriPaused, setNoriPaused } from "./pause.js";
-export { blockHeavy, POLITE_UA_SUFFIX } from "./pool.js";
+export { blockHeavy } from "./pool.js";
 export { createLiveFrameSink, liveFrameKey, startLiveFrames, type LiveFrame, type LiveFrameSink } from "./live.js";
 export {
   BATCH_CANCELLED, DEFAULT_BATCH_DAILY_LIMIT, DEFAULT_NORI_SETTINGS, MAX_BATCH, batchView, countBatch, drainBatches, getNoriSettings,

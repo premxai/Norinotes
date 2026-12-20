@@ -65,7 +65,7 @@ it("doesn't expose a signed browser URL or fall back to local after a CDP failur
   vi.stubEnv("CLOUD_BROWSER_PROVIDER", "browserbase");
   vi.stubEnv("BROWSERBASE_API_KEY", "fixture");
   const connectUrl = "wss://connect.browserbase.com/?fixture=private";
-  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ connectUrl })));
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(Response.json({ id: "fixture", connectUrl })));
   const cdp = vi.spyOn(chromium, "connectOverCDP").mockRejectedValue(new Error(connectUrl));
   const pool = createBrowserPool();
   try {

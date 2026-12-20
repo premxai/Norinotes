@@ -205,6 +205,8 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   with the reason (never `ok` without a resume). Approve on a parked application with no question to answer (captcha,
   unsupported form, a code that never came) is 409 with the reason and changes nothing; Retry is the way back. Retrying a
   failed application clears its approval: it waits for the person's OK (or its batch's turn) again.
+- Ashby submission rejection: `status: "needs_user"`, `receipt.needsUser.kind: "blocked"`, `receipt.submitClicked: true`.
+  Offer the employer link, tailored PDF and prepared answers from `receipt.sections[].fields`, not another Finish.
 - `status: "ready_to_finish"` ("One step left"): Nori filled the form and stopped at a visible captcha or a sign-in page
   that only the person can do. The resume, answers and receipt stay; `error` holds the one-line reason (it names a
   captcha or a sign-in). Approve is 409; Cancel works; Retry runs it again without the person (a captcha is not always
@@ -254,7 +256,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   fills it again from its recipe and answers, and at the captcha or sign-in sets `receipt.handoff: { kind: "captcha" |
   "account", since }`: the person's turn. Managed provider links grant control until the session stops, so
   neither these links nor CDP URLs leave the worker. Only the guarded frame and input endpoints are used.
-  Browser Use sessions expire after at most four minutes including fill time. The dashboard makes the live view clickable and polls frames faster (a new
+  Browser Use and Browserbase sessions expire after at most four minutes including fill time. The dashboard makes the live view clickable and polls frames faster (a new
   one about every half second). When the wall is gone Nori clears `handoff` and submits; if the person stops or 10 minutes
   pass it goes back to `ready_to_finish`. Sign-ins carry over only between consecutive local applications; the
   browser context, with every sign-in, is thrown away when the session ends. Nothing in a session is traced.

@@ -112,8 +112,8 @@ copy later.
 `runApplication` → driver `fill` on a warm pool page → `submit` only when allowed.
 
 - **Pool** (pool.ts): one Chromium, fresh context per application (one spare context kept ready, never reused),
-  images, fonts, media and analytics blocked (captcha scripts never), the browser's own user agent plus the project's
-  polite `NorinoteJobAgent/1.0 (+https://norinote.xyz)`. No stealth plugins, no fingerprint tricks. A Playwright trace
+  images, fonts, media and analytics blocked (captcha scripts never), the browser's own user agent unchanged.
+  Only ingestion and robots.txt checks use `NorinoteJobAgent/1.0 (+https://norinote.xyz)`. No stealth plugins, no fingerprint tricks. A Playwright trace
   (DOM snapshots) is recorded per run.
 - **Open**: straight to the form URL (`job-boards.greenhouse.io/{token}/jobs/{id}` for both Greenhouse hosts, never
   `/embed/`; Lever `/apply`; Ashby `/application`; Workday the posting's own `/apply/applyManually`), wait for the first

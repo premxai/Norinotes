@@ -180,7 +180,11 @@ export type Application = {
   status: AppStatus;
   pendingQuestions: Question[];
   /** `handoff`: Nori is waiting on the person in the live view (Finish), at a captcha or a sign-in. */
-  receipt: (Record<string, unknown> & { handoff?: Handoff | null }) | null;
+  receipt: (Record<string, unknown> & {
+    handoff?: Handoff | null;
+    needsUser?: { kind: string; reason: string };
+    sections?: { fields: { label: string; value: string }[] }[];
+  }) | null;
   error: string | null;
   preparedAt: string | null;
   approvedAt: string | null;

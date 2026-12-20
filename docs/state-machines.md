@@ -70,11 +70,14 @@ Change a machine here first, then in code.
   (`by: "user"`, approved), with a fresh set of attempts: Finish in the live view, or Retry. `ready_to_finish → failed` on
   Cancel. The worker never moves it on its own; Telegram groups these into "N applications need one tap". A site that
   refuses the browser outright (Access Denied, 403) is `needs_user` with kind `blocked`, not `failed` and not one step left.
+  An explicit Ashby rejection after submit also parks as `blocked`, even after a human CAPTCHA handoff.
+  Keep the click recorded; never automatically retry or treat this as a held challenge.
 - **Finish session** (`apply.finish`, `finishApplications`): up to 5 applications in order. Consecutive local runs share
   one fresh context; managed runs get one session each. Each moves `ready_to_finish → applying` when its turn comes, never earlier. While the person is at the wall the
   receipt holds `handoff`; afterwards the usual `applying` exits apply. A wall the person did not get past, or a run that
   broke, goes back to `ready_to_finish` (never a background retry: nobody would be there to take the step). The handoff
-  wait (10 minutes) stays well inside `staleRuns`' 25 minutes. Browser Use caps the entire session at four minutes.
+  wait (10 minutes) stays well inside `staleRuns`' 25 minutes. Browser Use and Browserbase cap each session at four minutes.
+  Both are explicitly stopped in finally, including on park. Finish opens a fresh session.
 
 - **Hidden state that changes behaviour:**
   - `attempts`: at most 3 browser tries. A browser retry counts; the person's own answer or Retry starts again at 1.
