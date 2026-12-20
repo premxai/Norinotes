@@ -96,6 +96,6 @@ it("allows local completion after an explicit Ashby rejection without clearing t
   expect((await api.call("POST", base + "/extension-complete", { cookie, body })).status).toBe(200);
   const [row] = await api.db.select().from(applications).where(eq(applications.id, app.id));
   expect(row?.receipt).toMatchObject({ submitted: true, submitClicked: true, extensionConfirmed: true });
-  expect(row?.receipt?.screenshotPath).toBeUndefined();
+  expect(row?.receipt?.screenshotPath).toBe("artifacts/rejected.png");
   expect(row?.receipt?.needsUser).toBeUndefined();
 });

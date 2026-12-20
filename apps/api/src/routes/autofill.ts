@@ -65,13 +65,12 @@ export async function complete(ctx: Ctx, app: ApplicationRow, body: z.output<typ
   if (url.origin !== new URL(job.applyUrl).origin || url.username || url.password) throw new HttpError(400, "Wrong confirmation site");
   const now = ctx.now();
   const receipt = { ...app.receipt };
-  delete receipt.screenshotPath;
   delete receipt.needsUser;
   delete receipt.handoff;
   delete receipt.captchaHeld;
   const result = await transitionApplication(ctx.db, app.id, "submitted", {
     from: app.status, by: "user", now, message: "You confirmed submission in Chrome",
-    receipt: { ...receipt, submitted: true, summary: "You confirmed submission in Chrome", finishedAt: now.toISOString(),
+    receipt: { ...receipt, dryRun: false, submitted: true, summary: "You confirmed submission in Chrome", finishedAt: now.toISOString(),
       markedSent: true, markedSentAt: now.toISOString(), extensionConfirmed: true,
       confirmationText: body.confirmationText, formUrl: url.origin + url.pathname },
   });

@@ -297,8 +297,9 @@ function Applied({ detail, onResume }: { detail: ApplicationDetail; onResume: ()
   const a = detail.application;
   const [shot, setShot] = useState(false);
   const receipt = a.receipt;
-  const confirmation = typeof receipt?.confirmation === "string" ? receipt.confirmation : null;
-  const path = typeof receipt?.screenshotPath === "string" && receipt.screenshotPath.startsWith("artifacts/") ? `${API_URL}/api/${receipt.screenshotPath}` : null;
+  const message = receipt?.extensionConfirmed ? receipt.confirmationText : receipt?.confirmation;
+  const confirmation = typeof message === "string" ? message : null;
+  const path = !receipt?.extensionConfirmed && typeof receipt?.screenshotPath === "string" && receipt.screenshotPath.startsWith("artifacts/") ? `${API_URL}/api/${receipt.screenshotPath}` : null;
   const took = a.approvedAt && a.submittedAt ? Math.max(0, Math.round((Date.parse(a.submittedAt) - Date.parse(a.approvedAt)) / 1000)) : null;
   const changes = detail.resume?.changes.length ?? 0;
   if (shot && path) return <Shot url={path} onBack={() => setShot(false)} />;
