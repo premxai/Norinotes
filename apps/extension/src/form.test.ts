@@ -18,6 +18,9 @@ it("fills a local fixture without submitting, then learns only eligible human ed
       <label>Experience<input name="years"></label>
       <label>Preferred team<select name="team"><option value="">Choose</option><option>Engineering</option></select></label>
       <label>Missing<textarea required></textarea></label>
+      <div data-automation-id="formField-attachments" data-fkit-id="resumeAttachments--attachments">
+        <label>Upload a file (5MB max)*<input type="file" id="workday"></label>
+      </div>
       <label>Resume<input type="file" name="resume"></label>
       <div data-field-path="travel"><label>Can you travel?</label>
         <button type="button" onclick="this.ariaPressed='true'">Yes</button><button type="button">No</button></div>
@@ -40,6 +43,7 @@ it("fills a local fixture without submitting, then learns only eligible human ed
     expect(await page.getByLabel("Last name").inputValue()).toBe("Keep");
     expect(await page.getByLabel("Experience").inputValue()).toBe("2");
     expect(await page.getByLabel("Preferred team").inputValue()).toBe("Engineering");
+    expect(await page.locator("#workday").inputValue()).toMatch(/Ada.pdf$/);
     expect(await page.getByLabel("Resume").inputValue()).toMatch(/Ada.pdf$/);
     expect(await page.locator("textarea").evaluate(el => el.style.outline)).toContain("solid");
     expect(await page.locator("[name=trap]").inputValue()).toBe("");

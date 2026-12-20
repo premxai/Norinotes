@@ -53,7 +53,8 @@ function fill(el: Control, field: NonNullable<ReturnType<typeof describe>>, data
   const hint = data.hints.find(h => field.label && labelKey(h.label) === labelKey(field.label));
   const slot = field.slot === "custom" ? hint?.slot : field.slot;
   if (el instanceof HTMLInputElement && el.type === "file") {
-    if (slot !== "resume" || !data.pdf || !data.resume || el.files?.length) return false;
+    const resume = slot === "resume" || workdayKey(el) === "resumeAttachments--attachments";
+    if (!resume || !data.pdf || !data.resume || el.files?.length) return false;
     const files = new DataTransfer();
     files.items.add(new File([Uint8Array.from(atob(data.pdf), c => c.charCodeAt(0))], data.resume.filename, { type: "application/pdf" }));
     assign(el, "files", files.files);
