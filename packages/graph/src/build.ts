@@ -158,7 +158,7 @@ function groundCertification(d: DraftPoint, fullSquashed: string, resumeText: st
 const normalizeResult = (s: string) => squash(s).replace(/\s+per\s+|\s*\/\s*/g, "/");
 
 /** A verified substring like "10 hours" is not evidence on its own. Never guess between repeated numbers. */
-function achievementQuote(p: ModelPointT, lines: { raw: string; normalized: string; tokens: Set<string> }[]): string | null {
+function achievementQuote(p: ModelPointT, lines: { raw: string; normalized: string; tokens: Set<string> }[], isolated: Set<string>): string | null {
   const quote = normalizeResult(p.source_quote);
   if (!quote) return null;
   const candidates = lines.filter(({ normalized }) => {
@@ -174,6 +174,7 @@ function achievementQuote(p: ModelPointT, lines: { raw: string; normalized: stri
   // A partial quote's spelling is weaker evidence than the task it qualifies.
   const statement = normalizeResult(p.text);
   const specific = statement && statement !== quote ? candidates.filter(({ normalized }) => normalized.includes(statement)) : [];
+  if (isolated.has(quote) && !specific.length) return null;
   const contextual = specific.length ? specific : candidates;
   const verbatim = contextual.filter(({ raw }) => squash(raw).includes(original));
   const matches = verbatim.length ? verbatim : contextual;
@@ -200,7 +201,9 @@ function achievementQuote(p: ModelPointT, lines: { raw: string; normalized: stri
 /** Model output to drafts: quotes verified, skills canonical, dates normalised, duplicates dropped. */
 export function draftsFromModel(out: z.infer<typeof ResumeGraphSchema>, resumeText: string): DraftPoint[] {
   const fullSquashed = squash(resumeText);
-  const results = achievementLines(resumeText).filter(achievementText).map((raw) => ({ raw, normalized: normalizeResult(raw), tokens: tokens(raw) }));
+  const evidence = achievementLines(resumeText);
+  const isolated = new Set(evidence.filter((raw) => !achievementText(raw)).map((raw) => normalizeResult(raw).replace(/^[-–—*]\s+/, "")));
+  const results = evidence.filter(achievementText).map((raw) => ({ raw, normalized: normalizeResult(raw), tokens: tokens(raw) }));
   const lines = resumeText.split("\n").map((l) => l.trim()).filter(Boolean).map((raw) => ({ raw, tokens: tokens(raw) }));
   const groups: [PointKind, ModelPointT[]][] = [
     ["role", out.roles], ["project", out.projects], ["achievement", out.achievements], ["education", out.education],
@@ -210,7 +213,7 @@ export function draftsFromModel(out: z.infer<typeof ResumeGraphSchema>, resumeTe
   const drafts: DraftPoint[] = [];
   for (const [kind, list] of groups) {
     for (const p of list) {
-      const quote = kind === "achievement" ? achievementQuote(p, results) : verifiedQuote(p.source_quote, fullSquashed, lines);
+      const quote = kind === "achievement" ? achievementQuote(p, results, isolated) : verifiedQuote(p.source_quote, fullSquashed, lines);
       if (!quote) continue;
       const made = toDraft(kind, p, quote);
       if (!made) continue;

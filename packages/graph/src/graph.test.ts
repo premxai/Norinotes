@@ -57,6 +57,13 @@ const goodModelOutput = {
 };
 
 describe("buildCareerPoints", () => {
+  it("does not assign an isolated duration to the only other task mentioning it", () => {
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Migration", text: "Migrated payroll in 10 hours", org: "Acme", source_quote: "10 hours" }),
+    ] }), "Analyst at Acme\n• 10 hours\nAnalyst at Beta\n• Audited invoices in 10 hours");
+    expect(drafts).toEqual([]);
+  });
+
   it("prefers task context to the spelling of a shared rate fragment", () => {
     const result = "Treated 30 patients/day";
     const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
