@@ -2,6 +2,7 @@ import { and, applications, companies, desc, eq, freshJobSql, inArray, isNotNull
 import { engineJobSql, inlineLanesFitSql, laneFitsSql, loadTemporaryLane, needsUsCitizenshipOrClearance, notDismissedRoleSql, previewMatches } from "@norinote/match";
 import { companyKey, isSkippedCompany, readSkipCompanies } from "@norinote/shared";
 import type { SQL } from "drizzle-orm";
+import { discoverJobs } from "./job-discovery.js";
 import { PAY_SQL_PATTERN } from "./listing-facts.js";
 import { companyLogoDomain, toJob, toMatch, type LogoUrl } from "./serialize.js";
 
@@ -14,7 +15,7 @@ export type JobListParams = {
    * `saved`: the user's bookmarked jobs, newest saved first; `applied`: jobs with an application of theirs, newest
    * application first. Both whatever the job's age or lane fit, open or closed.
    */
-  view: "best" | "new" | "today" | "saved" | "applied";
+  view: "discover" | "best" | "new" | "today" | "saved" | "applied";
   sort: "best" | "new";
   lanes: boolean;
   /** Posted within this many hours, at most MAX_JOB_AGE_HOURS (7 days). */
@@ -84,6 +85,7 @@ export type JobListItem = {
  * belong, whatever their age or lane fit (in New today: links added in the last 24 hours).
  */
 export async function listJobs(db: Db, userId: string, p: JobListParams, now: Date, logo: LogoUrl = () => null): Promise<JobListItem[]> {
+  const discovery = p.view === "discover";
   const today = p.view === "today";
   const bookmarks = p.view === "saved";
   const applied = p.view === "applied";
@@ -93,20 +95,27 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
   // Saved: every bookmarked job, open or closed, whatever its age (job.closedAt says when one closed).
   if (bookmarks) conds.push(isNotNull(jobBookmarks.createdAt));
   else if (applied) conds.push(isNotNull(applications.id));
+  else if (discovery) conds.push(freshJobSql(now, p.maxAgeHours), isNull(jobs.closedAt));
   else conds.push(or(freshJobSql(now, today ? Math.min(24, p.maxAgeHours) : p.maxAgeHours), saved));
-  if (p.status === "open" && !ownList) conds.push(isNull(jobs.closedAt));
+  if (p.status === "open" && !ownList && !discovery) conds.push(isNull(jobs.closedAt));
   const scope = engineJobSql(p.engineAts);
-  if (!ownList && scope) conds.push(p.view === "best" ? scope : or(scope, saved));
+  if (!ownList && scope) conds.push(p.view === "best" || discovery ? scope : or(scope, saved));
   if (p.location) conds.push(sql`${jobs.location} ilike ${likePattern(p.location)}`);
-  if (p.remote) conds.push(eq(jobs.remote, true));
-  if (p.onsite) conds.push(eq(jobs.remote, false));
+  if (!discovery && p.remote) conds.push(eq(jobs.remote, true));
+  if (!discovery && p.onsite) conds.push(eq(jobs.remote, false));
   if (p.ats) conds.push(eq(jobs.atsType, p.ats));
   if (p.q) {
     const pattern = likePattern(p.q);
     conds.push(or(sql`${jobs.title} ilike ${pattern}`, sql`${companies.name} ilike ${pattern}`, sql`${jobs.location} ilike ${pattern}`));
   }
+  if (discovery) {
+    const ids = await discoverJobs(db, userId, now, and(...conds), p);
+    if (!ids.length) return [];
+    conds.push(inArray(jobs.id, ids));
+  }
+  const minScore = discovery ? undefined : p.minScore;
   const picks = p.view === "best" && p.lanes;
-  const personalized = !ownList && (p.view === "best" || !!p.minScore);
+  const personalized = !ownList && (p.view === "best" || !!minScore);
   const skip = new Set<string>();
   if (personalized) {
     const [profile] = await db.select({ preferences: profiles.preferences }).from(profiles).where(eq(profiles.userId, userId));
@@ -116,15 +125,15 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     for (const name of readSkipCompanies(profile?.preferences)) skip.add(companyKey(name));
   }
   const stored: (SQL | undefined)[] = [];
-  if (p.view === "best" || (!ownList && p.minScore)) stored.push(or(isNull(shortlist.status), and(ne(shortlist.status, "dismissed"), ne(shortlist.lane, "hidden"))));
+  if (p.view === "best" || (!ownList && minScore)) stored.push(or(isNull(shortlist.status), and(ne(shortlist.status, "dismissed"), ne(shortlist.lane, "hidden"))));
   if (picks) {
     // Keep the indexed shortlist query separate: OR-ing in lane matches scans the whole fresh index.
     stored.push(isNotNull(shortlist.id), eq(shortlist.status, "new"));
-  } else if (p.lanes && !ownList) {
+  } else if (p.lanes && !ownList && !discovery) {
     const fits = await laneCondition(db, userId, now);
     if (fits) stored.push(or(fits, saved));
   }
-  if (p.minScore) stored.push(sql`${shortlist.fit} >= ${p.minScore}`);
+  if (minScore) stored.push(sql`${shortlist.fit} >= ${minScore}`);
 
   const order = bookmarks
     ? [desc(jobBookmarks.createdAt), jobs.id]
@@ -164,9 +173,9 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     if (page.length < pageSize) break;
   }
 
-  if (!ownList && !picked.size && (picks || p.minScore)) {
+  if (!ownList && !picked.size && (picks || minScore)) {
     const matches = await previewMatches(db, userId, now, and(...conds));
-    const scores = new Map(matches.filter((m) => m.fit >= (p.minScore ?? 0)).map((m) => [m.jobId, m]));
+    const scores = new Map(matches.filter((m) => m.fit >= (minScore ?? 0)).map((m) => [m.jobId, m]));
     if (scores.size) {
       const page = await fetchPage(0, [...scores.keys()]);
       for (const row of page) {
@@ -188,7 +197,7 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
       .from(jobs).where(inArray(jobs.id, rows.map(([, r]) => r.id)));
     for (const f of found) payTexts.set(f.id, f.payText);
   }
-  const places = p.group ? await postingPlaces(db, rows.map(([, r]) => r.companyId), now, p, rows.map(([, r]) => r.title)) : null;
+  const places = p.group && !discovery ? await postingPlaces(db, rows.map(([, r]) => r.companyId), now, p, rows.map(([, r]) => r.title)) : null;
   return rows.map(([key, row]): JobListItem => {
     const description = needFullText ? row.descriptionText.slice(0, LIST_DESCRIPTION_CHARS) : row.descriptionText;
     const item: JobListItem = {

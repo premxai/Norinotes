@@ -153,7 +153,8 @@ export function Jobs() {
   const [tab, setTab] = useState<Tab>("picks");
   const [search, setSearch] = useState("");
   const [workMode, setWorkMode] = useState<"all" | "remote" | "onsite">("all");
-  const [minFit, setMinFit] = useState<number>(0);
+  const [fitFilter, setMinFit] = useState<number>(0);
+  const minFit = tab === "picks" ? 0 : fitFilter;
   const [atsFilter, setAtsFilter] = useState<"all" | "greenhouse" | "ashby" | "lever">("all");
   const [sortBy, setSortBy] = useState<"fit" | "newest">("fit");
   const [pageNum, setPageNum] = useState(1);
@@ -203,7 +204,7 @@ export function Jobs() {
     setPageNum(1);
   }
 
-  const queryView = tab === "applied" ? null : tab === "saved" ? "saved" : tab === "all" ? "new" : "best";
+  const queryView = tab === "applied" ? null : tab === "saved" ? "saved" : tab === "all" ? "new" : "discover";
   const serverSort = sortBy === "fit" ? "best" : "new";
   const serverMinScore = minFit > 0 ? minFit / 100 : undefined;
   const filtered = debouncedSearch || workMode !== "all" || minFit > 0 || atsFilter !== "all" || sortBy !== "fit";
@@ -241,8 +242,8 @@ export function Jobs() {
     return base
       .filter((item) => {
         if (dismissedIds.has(item.job.id)) return false;
-        if (workMode === "remote" && !item.job.remote) return false;
-        if (workMode === "onsite" && item.job.remote) return false;
+        if (tab !== "picks" && workMode === "remote" && !item.job.remote) return false;
+        if (tab !== "picks" && workMode === "onsite" && item.job.remote) return false;
         const pct = item.match ? Math.round(item.match.score * 100) : null;
         if (minFit > 0 && (pct === null || pct < minFit)) return false;
         if (atsFilter !== "all" && (item.job.atsType ?? "").toLowerCase() !== atsFilter) return false;
@@ -380,7 +381,7 @@ export function Jobs() {
           <h1 className="text-[22px] leading-[1.2] font-semibold tracking-[-0.02em] text-ink">Explore jobs</h1>
           <p className="mt-1 text-[13px] text-ink-2">
             {tab === "picks"
-              ? "Nori's Picks — highest-fit US roles ranked directly against your Career Graph and target lanes."
+              ? "Fresh roles in your search, including related titles and jobs that match your Career Graph skills."
               : tab === "all"
                 ? "All open US roles indexed across Greenhouse, Ashby, and Lever."
                 : tab === "saved"
@@ -441,7 +442,7 @@ export function Jobs() {
           {(
             [
               ["all", "Any mode"],
-              ["remote", "Remote"],
+              ["remote", tab === "picks" ? "Remote / Hybrid" : "Remote"],
               ["onsite", "Hybrid / Onsite"],
             ] as const
           ).map(([m, label]) => (
@@ -459,7 +460,7 @@ export function Jobs() {
 
           <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
 
-          {[0, 60, 80, 85, 90].map((v) => (
+          {tab !== "picks" && [0, 60, 80, 85, 90].map((v) => (
             <button
               key={v}
               type="button"
@@ -472,7 +473,7 @@ export function Jobs() {
             </button>
           ))}
 
-          <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
+          {tab !== "picks" && <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />}
 
           {(["all", "greenhouse", "ashby", "lever"] as const).map((a) => (
             <button

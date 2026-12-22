@@ -17,7 +17,7 @@ const flag = (dflt: boolean) => z.enum(["true", "false", "1", "0"]).optional().t
 const int = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
 
 const Query = z.object({
-  view: z.enum(["best", "new", "today", "saved", "applied"]).default("best"),
+  view: z.enum(["discover", "best", "new", "today", "saved", "applied"]).default("best"),
   sort: z.enum(["best", "new"]).optional(),
   lanes: z.enum(["true", "false", "1", "0"]).optional(),
   group: flag(true),

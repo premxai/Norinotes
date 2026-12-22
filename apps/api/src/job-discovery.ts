@@ -1,0 +1,121 @@
+import { and, applications, companies, cosineDistance, desc, eq, inArray, isNull, jobs, jobEmbeddings, jobSpecs, shortlist, sql, type Db } from "@norinote/db";
+import {
+  adjacentTitles, deriveTemporaryLane, findSkillsInText, loadMatchProfile, locationFits, meanVector, needsUsCitizenshipOrClearance,
+  notDismissedRoleSql, roleFamilyOf, SPEC_VERSION, titleMatches, type JobLike, type MatchProfile, type RoleFamily,
+} from "@norinote/match";
+import { isSkippedCompany } from "@norinote/shared";
+import type { SQL } from "drizzle-orm";
+
+const DUTIES: Partial<Record<RoleFamily, RegExp>> = {
+  software_engineering: /\b(?:build|develop|design|maintain|deploy|ship|implement|scale|train|fine[- ]tune)\w*\b[^.!?\n]{0,75}\b(?:software|apis?|microservices|applications?|distributed systems|backend|pipelines?|machine learning|models?|llms?|web services|infrastructure)\b/i,
+  data_analysis: /\b(?:analy[sz]\w* (?:\w+ ){0,3}data|(?:build|create|develop)\w* (?:\w+ ){0,3}(?:dashboards?|reports?|predictive models)|statistical analysis)\b/i,
+  product: /\b(?:product (?:strategy|roadmap|discovery)|prioriti[sz]\w* (?:the )?(?:backlog|features))\b/i,
+  design: /\b(?:user research|usability testing|interaction design|wireframes?|design systems?|user flows?)\b/i,
+};
+
+function coreSkills(points: MatchProfile["points"]) {
+  const counts = new Map<string, number>();
+  for (const point of points) {
+    for (const skill of new Set(point.skills)) counts.set(skill, (counts.get(skill) ?? 0) + 1);
+  }
+  return new Set([...counts].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([skill]) => skill));
+}
+
+function roleSearch(titles: string[], points: MatchProfile["points"]) {
+  const targets = [...new Set(titles.flatMap((title) => [title, ...adjacentTitles(title)]))];
+  const families = new Set(titles.map((t) => roleFamilyOf(t).family));
+  const duties = [...families].flatMap((f) => DUTIES[f] ?? []);
+  const vector = meanVector(points.flatMap((p) =>
+    p.embedding && p.kind === "role" && targets.some((t) => titleMatches(t, p.title)) ? [p.embedding] : []));
+  const cache = new Map<string, boolean>();
+  return {
+    // Stored embeddings only. No model calls and no dependency on having a spec.
+    meaning: vector ? sql`${cosineDistance(jobEmbeddings.embedding, vector)} <= 0.55` : sql`false`,
+    titleFits(title: string) {
+      if (!cache.has(title)) cache.set(title, targets.some((t) => titleMatches(t, title)));
+      return cache.get(title);
+    },
+    descriptionFits(text: string) {
+      // Require role context in addition to distinct skills, not a list of tools alone.
+      const prose = text.toLowerCase().replace(/\s+/g, " ");
+      return duties.some((pattern) => pattern.test(prose)) || targets.some((t) => prose.includes(t.toLowerCase()));
+    },
+  };
+}
+
+const nationwide = (location: string | null) =>
+  !(location ?? "").replace(/\b(?:remote|fully|anywhere|usa?|united states(?: of america)?|work from home|wfh|nationwide)\b/gi, "").match(/[a-z]/i);
+
+function workplace(job: JobLike, description: string, mode: string | null) {
+  const label = job.title + " " + (job.location ?? "");
+  if (/\b(?:fully|100%) (?:on[- ]?site|in[- ]office)|\b(?:on[- ]?site|in[- ]office) only\b/i.test(description)) return "onsite";
+  if (/\bhybrid\b/i.test(label) || /\bhybrid (?:work|role|position|schedule|model|arrangement)|\b(?:location|workplace|work mode|role is):? (?:a )?hybrid\b/i.test(description)) return "hybrid";
+  if (/\bon[- ]?site\b/i.test(label) || /\b(?:this (?:role|position) is|workplace:|location:) (?:an? )?on[- ]?site\b/i.test(description)) return "onsite";
+  if (mode && mode !== "unknown") return mode;
+  return job.remote || /\b(?:remote(?![- ]sensing)|work from home|wfh)\b/i.test(label) ? "remote" : "onsite";
+}
+
+// Walk fresh metadata by recency. Only read descriptions for possible locations;
+// neither a page of unrelated jobs nor a shortlist limit can exhaust the search.
+export async function discoverJobs(db: Db, userId: string, now: Date, filters: SQL | undefined,
+  options: { group: boolean; limit: number; clearance: string; remote?: boolean; onsite?: boolean }) {
+  const profile = await loadMatchProfile(db, userId, now);
+  const lanes = profile.lanes.length ? profile.lanes : [deriveTemporaryLane(profile.points, profile.location, now)].filter((l) => l !== null);
+  if (!lanes.length) return [];
+  const skills = coreSkills(profile.points);
+  const searches = lanes.map((lane) => ({ lane, ...roleSearch(lane.titles, profile.points) }));
+  const meaning = sql<boolean[]>`array[${sql.join(searches.map((s) => s.meaning), sql`, `)}]`;
+  const ids = new Set<string>();
+  const groups = new Set<string>();
+  const posted = sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`;
+  const batch = 1000;
+  let cursor: SQL | undefined;
+  while (ids.size < options.limit) {
+    const page = await db.select({
+      id: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, company: companies.name,
+      companyId: jobs.companyId, posted: sql<string>`${posted}::text`,
+    }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
+      .leftJoin(applications, and(eq(applications.jobId, jobs.id), eq(applications.userId, userId)))
+      .where(and(filters, cursor, isNull(applications.id), notDismissedRoleSql(userId),
+        sql`not exists (select 1 from ${shortlist} where ${shortlist.jobId} = ${jobs.id} and ${shortlist.userId} = ${userId} and ${shortlist.status} = 'dismissed')`))
+      .orderBy(desc(posted), desc(jobs.id)).limit(batch);
+    const candidates = page.flatMap((job) => {
+      if (profile.skipCompanies && isSkippedCompany(profile.skipCompanies, job.company)) return [];
+      const possible = searches.filter(({ lane }) => nationwide(job.location) || locationFits(lane, { ...job, remote: false }));
+      if (!possible.length) return [];
+      const titles = possible.filter((s) => s.titleFits(job.title));
+      return titles.length || skills.size >= 2 ? [{ job, possible, titles }] : [];
+    });
+    const details = candidates.length ? await db.select({
+      id: jobs.id, text: jobs.descriptionText, meaning, mode: sql<string | null>`${jobSpecs.spec} #>> '{location,remote}'`,
+    }).from(jobs).leftJoin(jobSpecs, and(eq(jobSpecs.jobId, jobs.id), eq(jobSpecs.version, SPEC_VERSION)))
+      .leftJoin(jobEmbeddings, eq(jobEmbeddings.jobId, jobs.id))
+      .where(inArray(jobs.id, candidates.map(({ job }) => job.id))) : [];
+    const byId = new Map(details.map((row) => [row.id, row]));
+    for (const { job, possible, titles } of candidates) {
+      const detail = byId.get(job.id);
+      if (!detail) continue;
+      const mode = workplace(job, detail.text, detail.mode);
+      if ((profile.remotePreference === "only" || options.remote) && mode === "onsite") continue;
+      if ((profile.remotePreference === "no" || options.onsite) && mode === "remote") continue;
+      let strongSkills: boolean | undefined;
+      const eligible = possible.some((search) => {
+        if (mode === "remote" && !search.lane.remote) return false;
+        if (mode !== "remote" && !locationFits(search.lane, { ...job, remote: false })) return false;
+        if (titles.includes(search)) return true;
+        strongSkills ??= findSkillsInText(detail.text).filter((s) => skills.has(s)).length >= 2;
+        return strongSkills && (detail.meaning[searches.indexOf(search)] || search.descriptionFits(detail.text));
+      });
+      if (!eligible || (options.clearance === "hide" && needsUsCitizenshipOrClearance({ title: job.title, descriptionText: detail.text }))) continue;
+      const key = job.companyId + "|" + job.title.trim().toLowerCase();
+      if (options.group && groups.has(key)) continue;
+      groups.add(key);
+      ids.add(job.id);
+      if (ids.size === options.limit) break;
+    }
+    const last = page.at(-1);
+    if (!last || page.length < batch) break;
+    cursor = sql`(${posted}, ${jobs.id}) < (${last.posted}::timestamptz, ${last.id}::uuid)`;
+  }
+  return [...ids];
+}

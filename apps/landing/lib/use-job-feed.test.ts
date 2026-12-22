@@ -14,10 +14,10 @@ beforeEach(() => vi.clearAllMocks());
 
 it("requests only personalized jobs while Picks is loading, including filtered searches", () => {
   useJobFeed("best", 10);
-  useJobFeed("best", 180, { q: "Engineer", sort: "new" });
+  useJobFeed("discover", 180, { q: "Engineer", sort: "new" });
   expect(vi.mocked(api.jobs).mock.calls).toEqual([
     [{ view: "best", lanes: true, sort: "best", limit: 10 }],
-    [{ view: "best", lanes: true, sort: "new", limit: 180, q: "Engineer" }],
+    [{ view: "discover", lanes: false, sort: "new", limit: 180, q: "Engineer" }],
   ]);
 });
 
