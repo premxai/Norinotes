@@ -47,7 +47,7 @@ export async function approvedEvidence(db: Db, userId: string): Promise<Evidence
   for (const row of rows) {
     const p = available(row.p);
     if (!p) continue;
-    const key = claimKey(p);
+    const key = JSON.stringify([claimKey(row.p), claimKey(p)]);
     const { id, revision, source, sourceRef, sourceVersion, sourceQuote } = p;
     const support = { id, revision, source, sourceRef, sourceVersion, sourceQuote };
     const existing = claims.get(key);

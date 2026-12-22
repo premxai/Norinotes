@@ -580,3 +580,15 @@ it("removes all supports for a combined fact without touching another owner's co
   expect((await getGraph(t.db, userId)).points).toEqual([]);
   expect((await getGraph(t.db, other)).points).toHaveLength(1);
 });
+
+it("does not merge distinct roles when disputed dates are hidden", async () => {
+  const userId = await newUser();
+  const role = { userId, title: "Engineer", text: "Built Atlas", kind: "role" as const };
+  const [undated] = await t.db.insert(careerPoints).values([
+    { ...role, source: "user" },
+    { ...role, source: "resume", startDate: "2021-01", disputed: ["endDate"] },
+  ]).returning();
+  expect((await getGraph(t.db, userId)).points).toHaveLength(2);
+  await deleteCareerPoint(t.db, userId, undated!.id);
+  expect((await getGraph(t.db, userId)).points).toHaveLength(1);
+});
