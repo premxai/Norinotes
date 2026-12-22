@@ -157,12 +157,16 @@ function groundCertification(d: DraftPoint, fullSquashed: string, resumeText: st
 
 const normalizeResult = (s: string) => squash(s)
   .replace(/[.!;]+$/, "")
+  .replace(/(\d),(?=\d{3}(?!\d))/g, "$1")
   .replace(/\s+per\s+|\s*\/\s*/g, "/")
   .replace(/(\d)(?=(?:milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|hours?|hrs?|h|days?|weeks?|wks?)\b)/g, "$1 ");
 
 function containsResult(line: string, phrase: string): boolean {
   if (!phrase) return false;
   for (let at = line.indexOf(phrase); at >= 0; at = line.indexOf(phrase, at + 1)) {
+    const end = at + phrase.length;
+    if (/^\d/.test(phrase) && /\d[.,]$/.test(line.slice(Math.max(0, at - 2), at))) continue;
+    if (/\d$/.test(phrase) && /^[.,]\d/.test(line.slice(end, end + 2))) continue;
     if (at && /\w/.test(line[at - 1]!) && /^\w/.test(phrase)) continue;
     if (/\w$/.test(phrase) && /\w/.test(line[at + phrase.length] ?? "")) continue;
     return true;

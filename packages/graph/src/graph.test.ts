@@ -57,6 +57,13 @@ const goodModelOutput = {
 };
 
 describe("buildCareerPoints", () => {
+  it.each(["1,500ms", "1.500ms", "500.2ms", "500,000ms"])("does not match a 500 quote inside %s", (duration) => {
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Latency", text: "500", source_quote: "500" }),
+    ] }), "• Reduced latency to " + duration);
+    expect(drafts).toEqual([]);
+  });
+
   it("supports a numeric quote from a compact duration without matching a larger number", () => {
     const result = "Reduced latency to 10ms";
     const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
