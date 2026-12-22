@@ -111,9 +111,9 @@ function parseHeader(rawLines: string[]): Header {
 
 function looksLikeHeader(line: string): boolean {
   if (DATE_RANGE.test(line)) return true;
-  // A wrapped result can begin with a team name such as "Platform Engineering".
-  if (extractMetrics(line).length && !SEP_RE.test(line)) return false;
   if (line.length <= 90 && !/[.;]$/.test(line) && (SEP_RE.test(line) || (/\s(?:at|@)\s/.test(line) && TITLE_RE.test(line)))) return true;
+  // A team name followed by a duration is a result continuation, not a job title.
+  if (/\b(?:in|within|by)\s+\d+(?:\.\d+)?\s*(?:hours?|hrs?|minutes?|mins?|days?|weeks?|%)\s*$/i.test(line)) return false;
   return line.length <= 60 && /^[A-Z]/.test(line) && TITLE_RE.test(line) && !/[.;,]$/.test(line);
 }
 

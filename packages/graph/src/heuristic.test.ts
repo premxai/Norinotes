@@ -4,6 +4,11 @@ import { SAMPLE_RESUME } from "./testkit.js";
 import { extractMetrics, extractScope, normalizeDate, sectionOf } from "./text.js";
 
 describe("heuristicPoints", () => {
+  it("starts a new role at a numeric employer after a bullet", () => {
+    const points = heuristicPoints("Experience\nAnalyst at Acme\n• Built dashboards\nProduct Manager at 10x Genomics\n• Launched 3 products");
+    expect(points.find((p) => p.text === "Launched 3 products")?.org).toBe("10x Genomics");
+  });
+
   it("keeps long wrapped results distinct even when their durations match", () => {
     const first = "Completed the payroll migration for the international accounting department including archived invoices and reconciliation records in 10 hours";
     const second = "Validated customer balances in 10 hours";
