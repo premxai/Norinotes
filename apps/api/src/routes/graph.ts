@@ -150,7 +150,7 @@ export function graphRoutes(ctx: Ctx): Hono<AppEnv> {
         const [saved] = await tx.update(careerPoints).set({
           ...patch, disputed: [], corrected: [...new Set([...target.corrected, ...Object.keys(edit)])],
           claimId: equivalent?.claimId ?? equivalent?.id ?? target.claimId, sourceQuote: point.sourceQuote,
-          sourceVersion: point.sourceVersion, reviewStatus: "verified",
+          itemKey: point.itemKey, sourceVersion: point.sourceVersion, reviewStatus: "verified",
         }).where(and(eq(careerPoints.userId, userId), eq(careerPoints.id, target.id))).returning();
         if (saved?.reviewStatus !== "verified") continue;
         approved.push(saved);

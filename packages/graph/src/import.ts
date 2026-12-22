@@ -56,7 +56,10 @@ export async function stageFacts(db: Db, sourceId: string, facts: ImportedFact[]
       const legacy = importIdentity(src.kind, ref, draft);
       const same = existing.filter((p) => p.itemKey === key || (!p.itemKey &&
         (p.externalId === identity || p.externalId === legacy ||
-          (p.sourceRef === ref && importIdentity(src.kind, ref, p) === legacy))));
+          (p.sourceRef === ref && (importIdentity(src.kind, ref, p) === legacy ||
+            (p.kind === "role" && draft.kind === "role" &&
+              (p.externalId === importIdentity(src.kind, ref, { ...draft, endDate: p.endDate }) ||
+                (p.title === draft.title && p.org === draft.org && p.startDate === draft.startDate))))))));
       for (const point of same) observed.add(point.id);
       const current = same.find((p) => p.reviewStatus === "verified");
       const pending = same.find((p) => p.reviewStatus === "pending_review");
