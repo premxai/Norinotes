@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { createBrowserPool, detectDriver, profileFromRows, workdayApplyUrl, workdayDriver, workdaySite, WORKDAY_REASON, WORKDAY_SIGN_IN_REASON, type BrowserPool, type DriverContext } from "./index.js";
 import { chromiumInstalled, startFixtureServer, type FixtureServer } from "./test-helpers.js";
 import { matchesTenant } from "./account-wall.js";
+import { readWorkdayForm } from "./drivers/workday.js";
 import * as flow from "./flow.js";
 
 const run = chromiumInstalled();
@@ -174,6 +175,63 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
     expect(fill.fields).toEqual([]);
     expect(events.some((e) => e.step === "sign_in")).toBe(true);
   }, 90_000);
+
+  it("does not query the questionnaire through a Workday security check", async () => {
+    const url = "https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1";
+    const requests: string[] = [];
+    await pool.run("wd-read", async (page) => {
+      await page.route("**/*", (route) => {
+        requests.push(route.request().url());
+        return route.fulfill({ contentType: "text/html", body: "<h1>Security Check</h1>" });
+      });
+      expect(await readWorkdayForm(page, url)).toEqual([]);
+    });
+    expect(requests).toEqual([url]);
+  });
+
+  it.each([true, false])("rechecks the page after handoff (cleared: %s)", async (cleared) => {
+    const applyUrl = "https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1";
+    const result = await pool.run("wd-handoff", async (page) => {
+      await page.route("**/*", (route) => route.fulfill({ contentType: "text/html",
+        body: route.request().url() === applyUrl ? "<input><h1>Security Check</h1>" : signInPage() }));
+      return workdayDriver.fill(page, { ...ctx, applyUrl, handoff: async (kind) => {
+        if (kind !== "captcha") return false;
+        if (cleared) await page.setContent("<input>Job posting");
+        return true;
+      } });
+    });
+    expect(result.value.needsUser?.kind).toBe(cleared ? "account" : "captcha");
+  });
+
+  it.each(["posting", "apply", "refusal"])("stops at a 429 on %s without probing past it", async (stage) => {
+    const applyUrl = "https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1";
+    const requests: string[] = [];
+    const result = await pool.run("wd-gate", async (page) => {
+      await page.route("**/*", (route) => {
+        requests.push(route.request().url());
+        const gated = stage !== "apply" || requests.length > 1;
+        return route.fulfill({ status: gated ? 429 : 200, contentType: "text/html",
+          body: "<input>" + (gated && stage !== "refusal" ? "<h1>Security Check</h1>" : "") });
+      });
+      return workdayDriver.fill(page, { ...ctx, applyUrl });
+    });
+    expect(result.value.needsUser?.kind).toBe(stage === "refusal" ? "blocked" : "captcha");
+    expect(requests).toHaveLength(stage === "apply" ? 2 : 1);
+  });
+
+  it.each(["delayed", "unknown"])("handles a %s wizard transition without clicking an unknown footer", async (mode) => {
+    const applyUrl = "https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1";
+    const result = await pool.run("wd-footer", async (page) => {
+      const body = mode === "delayed"
+        ? myInformationPage(true).replace("location.href='/review'", "setTimeout(() => document.body.innerHTML='<h1>Security Check</h1>', 500)")
+        : myInformationPage(true).replace("Save and Continue", "Finalize");
+      await page.route("**/*", (route) => route.fulfill({ contentType: "text/html", body }));
+      const fill = await workdayDriver.fill(page, { ...ctx, applyUrl });
+      expect(page.url()).toBe(workdayApplyUrl(applyUrl));
+      return fill;
+    });
+    expect(result.value.needsUser?.kind).toBe(mode === "delayed" ? "captcha" : "unsupported");
+  });
 
   it("reports a block on Apply even when the posting loaded", async () => {
     const applyUrl = "https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1";
