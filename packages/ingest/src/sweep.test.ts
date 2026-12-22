@@ -54,6 +54,15 @@ const FULL: [boolean, boolean, boolean] = [true, true, true];
 const BARE: [boolean, boolean, boolean] = [false, false, false];
 
 describe("sweepStaleJobs", () => {
+  it("retains second-week data across a missed read until age plus grace expires", async () => {
+    const id = await job(await company(), hoursAgo(10 * 24));
+    await t.db.update(jobs).set({ missingReads: 1, lastSeenAt: hoursAgo(36) }).where(eq(jobs.id, id));
+    await sweepStaleJobs(t.db, { now: NOW });
+    expect(await state(id)).toEqual(FULL);
+    await sweepStaleJobs(t.db, { now: hoursAgo(-5 * 24) });
+    expect(await state(id)).toEqual(BARE);
+  });
+
   it("trims jobs out of the discovery window that nobody refers to, and keeps fresh and referenced ones whole", async () => {
     const co = await company();
     const firstRead = hoursAgo(24 * 30);

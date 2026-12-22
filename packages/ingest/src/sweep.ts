@@ -1,5 +1,5 @@
 import {
-  and, applications, companies, eq, discoveryJobSql, inArray, jobEmbeddings, jobSpecs, jobs, notInArray, savedJobs, shortlist, sql,
+  and, applications, companies, eq, inArray, jobEmbeddings, jobSpecs, jobs, notInArray, retainJobSql, savedJobs, shortlist, sql,
 } from "@norinote/db";
 import type { Db } from "@norinote/db";
 import type { SQL } from "drizzle-orm";
@@ -48,7 +48,7 @@ function unreferencedSql(): SQL {
 }
 
 /**
- * Lean job storage. A job nobody can be shown any more (outside the discovery window, see `discoveryJobSql`) and that no user
+ * Lean job storage. A job nobody can be shown any more (outside the discovery window, see `retainJobSql`) and that no user
  * refers to needs only its small row, so the collector still knows it has seen it: its description is blanked and its
  * `job_specs` and `job_embeddings` rows are deleted. Rows in `jobs` are never deleted (an undated job inserted again
  * would count as new).
@@ -64,7 +64,7 @@ export async function sweepStaleJobs(db: Db, opts: SweepOptions = {}): Promise<S
   // Fresh as of `graceHours` ago = posted within DISCOVERY_AGE_HOURS + graceHours hours of now.
   const asOf = new Date(now.getTime() - Math.max(0, opts.graceHours ?? SWEEP_GRACE_HOURS) * HOUR_MS);
   // coalesce: an undated job compares as null in the dated half; like everywhere else, null is not fresh.
-  const stale = and(sql`NOT coalesce((${discoveryJobSql(asOf)}), false)`, unreferencedSql());
+  const stale = and(sql`NOT coalesce((${retainJobSql(asOf)}), false)`, unreferencedSql());
   // What there is to trim. A literal '' so the partial index on jobs with text can serve the first.
   const needs: SQL[] = [
     sql`${jobs.descriptionText} <> ''`,
