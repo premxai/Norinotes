@@ -1,3 +1,4 @@
+import { importIdentity, stageFacts } from "@norinote/graph";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { careerPoints, eq, graphSources, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
@@ -233,4 +234,23 @@ it("uses Alexandria EnrichLayer with only the Firecrawl key", async () => {
     return Response.json({ success: true, data: { alexandria: [{ data: { experiences: [{ title: "Engineer", company: "Example" }] } }] } });
   };
   expect(await readGraphSource(t.db, src.id, { fetch: read })).toMatchObject({ factsAdded: 1 });
+});
+
+it("links a changed legacy project to the approved correction without touching unchanged evidence", async () => {
+  const src = await source("linkedin_export", "LinkedIn export");
+  const ref = "Projects.csv";
+  const draft = { kind: "project" as const, title: "Atlas", org: null, startDate: null, endDate: null,
+    text: "Built Atlas", skills: [], sourceQuote: "Built Atlas", scope: {}, metrics: [] };
+  const [original] = await t.db.insert(careerPoints).values({ ...draft, source: src.kind,
+    userId: src.userId, graphSourceId: src.id, sourceRef: ref, externalId: importIdentity(src.kind, ref, draft) }).returning();
+  const [saved] = await t.db.update(careerPoints).set({ reviewStatus: "verified", title: "Atlas Lab",
+    corrected: ["title"] }).where(eq(careerPoints.id, original!.id)).returning();
+  await stageFacts(t.db, src.id, [{ ref, draft }], NOW);
+  const rows = () => t.db.select().from(careerPoints).where(eq(careerPoints.graphSourceId, src.id));
+  expect(await rows()).toEqual([saved]);
+  await stageFacts(t.db, src.id, [{ ref, draft: { ...draft, text: "Built Atlas in Go", sourceQuote: "Built Atlas in Go" } }], NOW);
+  expect(await rows()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ title: "Atlas Lab", disputed: ["text"] }),
+    expect.objectContaining({ reviewStatus: "pending_review", replaces: original!.id }),
+  ]));
 });
