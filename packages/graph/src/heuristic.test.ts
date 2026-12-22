@@ -11,6 +11,7 @@ describe("heuristicPoints", () => {
 
   it("keeps thousands separators in compact durations", () => {
     expect(extractMetrics("Reduced latency by 1,200ms")).toMatchObject([{ value: 1200, unit: "ms" }]);
+    expect(extractMetrics("Recorded 80ms,120ms").map((m) => m.value)).toEqual([80, 120]);
   });
 
   it.each(["10hrs", "10h", "30min", "1.5hours", "5s"])("keeps wrapped compact durations (%s) under the same role", (duration) => {
