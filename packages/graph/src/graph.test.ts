@@ -57,6 +57,51 @@ const goodModelOutput = {
 };
 
 describe("buildCareerPoints", () => {
+  it("preserves number formatting when grounding partial compact durations", () => {
+    const result = "Reduced latency to 1,500ms";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Latency", text: "1,500", source_quote: "1,500" }),
+    ] }), "• Updated cache in 1500ms\n• " + result);
+    expect(drafts).toMatchObject([{ text: result }]);
+  });
+
+  it.each(["1,500ms", "1.500ms", "500.2ms", "500,000ms"])("does not match a 500 quote inside %s", (duration) => {
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Latency", text: "500", source_quote: "500" }),
+    ] }), "• Reduced latency to " + duration);
+    expect(drafts).toEqual([]);
+  });
+
+  it("supports a numeric quote from a compact duration without matching a larger number", () => {
+    const result = "Reduced latency to 10ms";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Latency", text: result, source_quote: "10" }),
+    ] }), "• Updated cache in 110ms\n• " + result);
+    expect(drafts).toMatchObject([{ text: result }]);
+  });
+
+  it("accepts a final period added to a task when the duration also appears alone", () => {
+    const result = "Completed payroll migration in 10 hours";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Migration", text: result + ".", source_quote: "10 hours" }),
+    ] }), "• 10 hours\n• " + result);
+    expect(drafts).toMatchObject([{ text: result }]);
+  });
+
+  it("does not match approved inside preapproved", () => {
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Approval", text: "Approved", source_quote: "30 claims per day" }),
+    ] }), "• Preapproved 30 claims/day\n• Approved 30 claims per day");
+    expect(drafts).toMatchObject([{ text: "Approved 30 claims per day" }]);
+  });
+
+  it("does not assign an isolated duration to the only other task mentioning it", () => {
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Migration", text: "Migrated payroll in 10 hours", org: "Acme", source_quote: "10 hours" }),
+    ] }), "Analyst at Acme\n• 10 hours\nAnalyst at Beta\n• Audited invoices in 10 hours");
+    expect(drafts).toEqual([]);
+  });
+
   it("prefers task context to the spelling of a shared rate fragment", () => {
     const result = "Treated 30 patients/day";
     const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
