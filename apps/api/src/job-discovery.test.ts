@@ -137,7 +137,7 @@ it("keeps AI neighbors without required skills but rejects unrelated jobs even w
   const adjacent = [
     "AI Engineer", "Applied AI Architect, Enterprise", "ML Engineer", "Machine Learning Engineer",
     "Research Engineer", "Research Scientist", "Forward Deployed Engineer", "Member of Technical Staff",
-    "Software Engineer, Finance", "Data Engineer",
+    "Software Engineer, Finance", "Data Engineer", "Software Engineer, Marketing", "AI Operations Engineer",
   ];
   for (const title of adjacent) await seed(title, { title, description: "Join us." });
   const description = "Our team builds AI systems with Python and Docker.";
@@ -147,6 +147,7 @@ it("keeps AI neighbors without required skills but rejects unrelated jobs even w
   for (const title of [
     "Finance & Strategy Compute, Non-Accelerator", "Sr. SEO & AEO Manager", "People Data & Insights Analyst",
     "Senior Supplier Quality Engineer", "Senior Financial Analyst, FP&A", "Product Manager, Applied AI",
+    "Marketing Systems Engineer", "Technical Insider Risk Investigator", "Economist, Atlas Benchmarks", "Applied AI Delivery Lead",
   ]) {
     const job = await seed(title, { title, description });
     rejected.push(job.id);
