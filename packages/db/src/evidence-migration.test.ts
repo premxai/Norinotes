@@ -59,6 +59,7 @@ it("upgrades populated legacy evidence without changing decisions or existing ar
     ])));
     const before = await snapshots(Object.fromEntries(Object.keys(added).map(t => [t, []])));
     await migrate(handle);
+    assert.deepEqual((await run(`select corrected from career_points where id='${verified}'`))[0]!.corrected, ["text"]);
     assert.deepEqual(await snapshots(added), before);
     const revisions = () => run("select point_id, revision, claim_id, actor, decision, snapshot->>'text' as text from evidence_revisions order by decision");
     const history = await revisions();
