@@ -314,6 +314,22 @@ export function placeAllowed(place: ParsedLocation, allowed: ReadonlySet<string>
   return true;
 }
 
+// Expand complete place labels only, not a substring of a foreign address.
+// Keep the feed label for display, workplace detection and scoring.
+const OFFICE_PLACES = new Map([
+  ["sf", "San Francisco, CA"], ["nyc", "New York, NY"], ["la", "Los Angeles, CA"], ["dc", "Washington, DC"],
+  ["alpharetta", "Alpharetta, GA"], ["wenatchee", "Wenatchee, WA"],
+]);
+
+export function normalizeOfficeLocation(location: string | null | undefined) {
+  return location?.replace(/[^;|/]+/g, (part) => {
+    const place = part.toLowerCase().replace(/\./g, "")
+      .replace(/\b(?:office|headquarters|hq|hybrid|on[- ]?site|remote)\b/g, "")
+      .replace(/[(),\s–—-]+/g, " ").trim();
+    return OFFICE_PLACES.get(place) ?? part;
+  }) ?? null;
+}
+
 const US_ONLY: ReadonlySet<string> = new Set(["US"]);
 
 /**
@@ -322,7 +338,7 @@ const US_ONLY: ReadonlySet<string> = new Set(["US"]);
  * Philippines`, `EMEA`) is out, and one that names no place at all (plain `Remote`, `2 Locations`, no text) is in.
  */
 export function isUsPlace(raw: string | null | undefined, remoteFlag = false): boolean {
-  return placeAllowed(parseLocation(raw, remoteFlag), US_ONLY);
+  return placeAllowed(parseLocation(normalizeOfficeLocation(raw), remoteFlag), US_ONLY);
 }
 
 const REGION_LABELS: Record<string, string> = { EU: "Europe", NA: "North America", LATAM: "Latin America", APAC: "Asia Pacific", MENA: "the Middle East", AFRICA: "Africa", GLOBAL: "anywhere" };

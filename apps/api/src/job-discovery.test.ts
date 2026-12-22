@@ -11,9 +11,9 @@ let api: Api;
 beforeAll(async () => { api = await makeApi(); });
 afterAll(() => api.close());
 
-async function setup(name: string, titles = ["Backend Engineer"]) {
+async function setup(name: string, titles = ["Backend Engineer"], locations = ["Austin, TX"]) {
   const { cookie, user } = await api.signup(name + "@example.test");
-  const lane = { name: "Backend", titles, locations: ["Austin, TX"], remote: true, enabled: true, minFit: 1 };
+  const lane = { name: "Backend", titles, locations, remote: true, enabled: true, minFit: 1 };
   expect((await api.call("PUT", "/api/lanes", { cookie, body: [lane] })).status).toBe(200);
   await api.db.update(profiles).set({ preferences: { salaryMin: 300000, remote: "only" } }).where(eq(profiles.userId, user.id));
   const list = async (extra = "") => {
@@ -212,4 +212,19 @@ it("matches adjacent data work across the analytics and engineering classificati
   const match = await seed("Data", { title, description: "Build dashboards using Python and PostgreSQL." });
   await seed("Other", { title, description: "Maintain Python and PostgreSQL services." });
   expect(await list()).toMatchObject([{ job: { id: match.id } }]);
+});
+
+it("recognizes U.S. office labels without treating foreign or unknown places as American", async () => {
+  const { seed, list, userId } = await setup("Offices", ["Backend Engineer"], ["United States"]);
+  await api.db.update(profiles).set({ preferences: {} }).where(eq(profiles.userId, userId));
+  const domestic = [
+    "SF Office", "S.F. HQ (Hybrid)", "Hybrid - NYC Office", "LA Headquarters", "DC Office",
+    "Alpharetta", "Wenatchee", "Seattle Office", "London, UK; SF Office", "Richmond, VA",
+  ];
+  for (const location of [...domestic, "SF Office, Canada", "London, UK", "Toronto Office", "Berlin, DE",
+    "Aachen", "CZE - Brno", "Chengdu", "Utrecht", "Richmond", "Hybrid", "Office", "Unknown HQ"]) {
+    await seed(location, { location, remote: false });
+  }
+  expect((await list()).map(({ job }) => job.location).sort()).toEqual(domestic.sort());
+  expect((await list("&remote=true")).map(({ job }) => job.location).sort()).toEqual(["Hybrid - NYC Office", "S.F. HQ (Hybrid)"]);
 });

@@ -3,7 +3,7 @@ import {
   adjacentTitles, deriveTemporaryLane, findSkillsInText, loadMatchProfile, locationFits, meanVector, needsUsCitizenshipOrClearance,
   notDismissedRoleSql, roleFamilyOf, significantTitleWords, SPEC_VERSION, targetFamilyOf, titleMatches, type JobLike, type MatchProfile, type RoleFamily,
 } from "@norinote/match";
-import { isSkippedCompany } from "@norinote/shared";
+import { isSkippedCompany, normalizeOfficeLocation } from "@norinote/shared";
 import type { SQL } from "drizzle-orm";
 
 // Shortlist requires a numeric fit even for a dismissal. Never present that placeholder as a score.
@@ -136,11 +136,12 @@ export async function discoverJobs(db: Db, userId: string, now: Date, filters: S
       .orderBy(desc(posted), desc(jobs.id)).limit(batch);
     const candidates = page.flatMap((job) => {
       if (profile.skipCompanies && isSkippedCompany(profile.skipCompanies, job.company)) return [];
+      const local = { ...job, location: normalizeOfficeLocation(job.location), remote: false };
       const possible = searches.filter(({ lane, route }) =>
-        (nationwide(job.location) || locationFits(lane, { ...job, remote: false })) && route(job.title));
+        (nationwide(job.location) || locationFits(lane, local)) && route(job.title));
       if (!possible.length) return [];
       const titles = possible.filter((s) => s.route(job.title) === "title");
-      return titles.length || skills.size >= 2 ? [{ job, possible, titles }] : [];
+      return titles.length || skills.size >= 2 ? [{ job, local, possible, titles }] : [];
     });
     const details = candidates.length ? await db.select({
       id: jobs.id, text: jobs.descriptionText, meaning, mode: sql<string | null>`${jobSpecs.spec} #>> '{location,remote}'`,
@@ -148,7 +149,7 @@ export async function discoverJobs(db: Db, userId: string, now: Date, filters: S
       .leftJoin(jobEmbeddings, eq(jobEmbeddings.jobId, jobs.id))
       .where(inArray(jobs.id, candidates.map(({ job }) => job.id))) : [];
     const byId = new Map(details.map((row) => [row.id, row]));
-    for (const { job, possible, titles } of candidates) {
+    for (const { job, local, possible, titles } of candidates) {
       const detail = byId.get(job.id);
       if (!detail) continue;
       const mode = workplace(job, detail.text, detail.mode);
@@ -157,7 +158,7 @@ export async function discoverJobs(db: Db, userId: string, now: Date, filters: S
       let strongSkills: boolean | undefined;
       const eligible = possible.some((search) => {
         if (mode === "remote" && !search.lane.remote) return false;
-        if (mode !== "remote" && !locationFits(search.lane, { ...job, remote: false })) return false;
+        if (mode !== "remote" && !locationFits(search.lane, local)) return false;
         if (titles.includes(search)) return true;
         strongSkills ??= findSkillsInText(detail.text).filter((s) => skills.has(s)).length >= 2;
         return strongSkills && (search.descriptionFits(detail.text) ||
