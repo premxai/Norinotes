@@ -52,7 +52,9 @@ function roleSearch(target: string, points: MatchProfile["points"]) {
     if (ai) {
       const head = title.split(/[,;|(]|\s[-–—]\s/, 1)[0]!;
       if (OTHER_FUNCTION.test(head)) return null;
-      if (AI_SPECIALISTS.test(title)) return "title";
+      if (AI_SPECIALISTS.test(title)) {
+        return role.family === "software_engineering" || role.family === "unknown" ? "title" : null;
+      }
       // Explicit technical roles outrank broad labels like customer success
       // (AI Solutions Architect) or security (Software Engineer, AI Security).
       if (/\b(?:ai|ml|machine learning) (?:operations engineer|solutions? architect)\b/i.test(head)) return "title";
