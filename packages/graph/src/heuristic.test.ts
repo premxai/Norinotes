@@ -4,6 +4,10 @@ import { SAMPLE_RESUME } from "./testkit.js";
 import { extractMetrics, extractScope, normalizeDate, sectionOf } from "./text.js";
 
 describe("heuristicPoints", () => {
+  it("keeps thousands separators in compact durations", () => {
+    expect(extractMetrics("Reduced latency by 1,200ms")).toMatchObject([{ value: 1200, unit: "ms" }]);
+  });
+
   it.each(["10hrs", "10h", "30min", "1.5hours"])("keeps wrapped compact durations (%s) under the same role", (duration) => {
     const points = heuristicPoints(`Experience\nAnalyst at Acme\n• Onboarded\nPlatform Engineering in ${duration}\n• Audited 5 accounts`);
     expect(points.filter((p) => p.kind === "role")).toHaveLength(1);
