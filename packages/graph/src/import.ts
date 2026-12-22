@@ -56,13 +56,13 @@ export async function stageFacts(db: Db, sourceId: string, facts: ImportedFact[]
       const legacy = importIdentity(src.kind, ref, draft);
       const same = existing.filter((p) => p.itemKey === key || (!p.itemKey &&
         (p.externalId === identity || p.externalId === legacy ||
-          (p.sourceRef === ref && importIdentity(src.kind, ref, p) === legacy))));
+          (!p.externalId && p.sourceRef === ref && importIdentity(src.kind, ref, p) === legacy))));
       // Prefer exact legacy identities. A changed archive may extend one previously approved term.
       if ((draft.kind === "role" || draft.kind === "project") && !same.some((p) => p.reviewStatus === "verified")) {
         const candidates = existing.filter((p) => !p.itemKey && p.reviewStatus === "verified" &&
           p.kind === draft.kind && p.sourceRef === ref &&
           (p.externalId === importIdentity(src.kind, ref, { ...draft, endDate: p.endDate, sourceQuote: p.sourceQuote, text: p.text }) ||
-            (p.title === draft.title && p.org === draft.org && p.startDate === draft.startDate)));
+            (!p.externalId && p.title === draft.title && p.org === draft.org && p.startDate === draft.startDate)));
         if (candidates.length === 1) same.push(candidates[0]!);
       }
       for (const point of same) observed.add(point.id);

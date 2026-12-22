@@ -248,6 +248,10 @@ it("links a changed legacy project to the approved correction without touching u
   await stageFacts(t.db, src.id, [{ ref, draft }], NOW);
   const rows = () => t.db.select().from(careerPoints).where(eq(careerPoints.graphSourceId, src.id));
   expect(await rows()).toEqual([saved]);
+  const other = { ref, draft: { ...draft, title: "Atlas Lab", text: "Different project", sourceQuote: "Different project" } };
+  await stageFacts(t.db, src.id, [other, { ref, draft }], NOW);
+  expect(await rows()).toEqual(expect.arrayContaining([saved,
+    expect.objectContaining({ title: "Atlas Lab", reviewStatus: "pending_review", replaces: null })]));
   await stageFacts(t.db, src.id, [{ ref, draft: { ...draft, text: "Built Atlas in Go", sourceQuote: "Built Atlas in Go" } }], NOW);
   expect(await rows()).toEqual(expect.arrayContaining([
     expect.objectContaining({ title: "Atlas Lab", disputed: ["text"] }),
