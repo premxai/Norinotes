@@ -283,8 +283,7 @@ async function accessBlock(page: Page, ctx?: DriverContext, status?: number): Pr
   const text = String(await page.evaluate("document.body?.innerText ?? ''").catch(() => "")).trim();
   const short = text.length < 2000 ? text : "";
   // Workday returns a bare “Security Check” heading with HTTP 429 and a Turnstile frame.
-  if (BOT_CHECK_RE.test(title) || BOT_CHECK_RE.test(short) || /^security check$/im.test(short) ||
-      /^security check$/i.test(title) || await detectCaptcha(page)) {
+  if (BOT_CHECK_RE.test(title) || BOT_CHECK_RE.test(short) || await detectCaptcha(page)) {
     if (await ctx?.handoff?.("captcha")) return accessBlock(page);
     return "captcha";
   }

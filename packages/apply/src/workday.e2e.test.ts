@@ -5,6 +5,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { createBrowserPool, detectDriver, profileFromRows, workdayApplyUrl, workdayDriver, workdaySite, WORKDAY_REASON, WORKDAY_SIGN_IN_REASON, type BrowserPool, type DriverContext } from "./index.js";
 import { chromiumInstalled, startFixtureServer, type FixtureServer } from "./test-helpers.js";
 import { matchesTenant } from "./account-wall.js";
+import { detectCaptcha } from "./form.js";
 import { readWorkdayForm } from "./drivers/workday.js";
 import * as flow from "./flow.js";
 
@@ -175,6 +176,19 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
     expect(fill.fields).toEqual([]);
     expect(events.some((e) => e.step === "sign_in")).toBe(true);
   }, 90_000);
+
+  it("keeps the frame-less security handoff scoped to Workday hosts", async () => {
+    await pool.run("wd-security", async (page) => {
+      await page.route("**/*", (route) => route.fulfill({ contentType: "text/html", body: "<h1>Security Check</h1>" }));
+      for (const host of ["acme.wd1.myworkdayjobs.com", "wd5.myworkdaysite.com", "jobs.lever.co", "boards.greenhouse.io", "myworkdayjobs.com.example.org"]) {
+        await page.goto("https://" + host);
+        expect(await detectCaptcha(page)).toBe(host.startsWith("acme.") || host.startsWith("wd5.") ? "text:workday security check" : null);
+      }
+      await page.goto("https://acme.wd1.myworkdayjobs.com");
+      await page.setContent("<p>Do you have a security check clearance?</p>");
+      expect(await detectCaptcha(page)).toBeNull();
+    });
+  });
 
   it("does not query the questionnaire through a Workday security check", async () => {
     const url = "https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1";
