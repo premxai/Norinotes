@@ -117,6 +117,24 @@ describe.skipIf(!run)("saved real forms, replayed locally", () => {
     });
   });
 
+  it("does not advance when a revealed answer invalidates an earlier upload", async () => {
+    const { ctx } = ctxFor("follow-up", {});
+    await pool.run("follow-up", async (page) => {
+      await page.route(ctx.applyUrl, route => route.fulfill({ contentType: "text/html", body: `
+        <form class="ashby-application-form-container">
+          <label>Email<input name="_systemfield_email" type="email" oninput="followup.hidden=false"></label>
+          <div class="field"><label>Resume<input type="file" id="_systemfield_resume"
+            onchange="chip.textContent='Upload complete: '+this.files[0].name"></label><span id="chip"></span></div>
+          <label id="followup" hidden>First name<input name="first" oninput="chip.textContent='Upload failed'"></label>
+          <button type="button" onclick="this.dataset.clicked=1">Next</button>
+        </form>` }));
+      const fill = await ashbyDriver.fill(page, ctx);
+      expect(await page.locator("#chip").innerText()).toBe("Upload failed");
+      expect(fill).toMatchObject({ status: "needs_user", files: [], pending: [] });
+      expect(await page.locator("[data-clicked]").count()).toBe(0);
+    });
+  });
+
   it("never types an internal decline marker into a required disclosure text box", async () => {
     const { ctx } = ctxFor("orientation", {});
     await pool.run("orientation", async (page) => {

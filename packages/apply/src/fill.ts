@@ -26,6 +26,13 @@ import type { DriverContext, FilledField, FillResult, PendingQuestion } from "./
 
 export type FillTimings = { filesMs: number; textMs: number; choicesMs: number; validateMs: number };
 
+export async function uploadsConfirmed(ctx: DriverContext): Promise<boolean> {
+  for (const check of ctx.uploadChecks?.values() ?? []) {
+    if (!await check()) return false;
+  }
+  return true;
+}
+
 /** A failed transfer is not a question the worker can auto-answer from the profile. */
 export function uploadBlocked(fill: FillResult): FillResult {
   return {

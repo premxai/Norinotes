@@ -18,7 +18,7 @@ import { approveAndSubmit, loadApplication, logEvent, transitionApplication, typ
 import { JOB_CLOSED_REASON, OPEN_CHECK_FRESH_MS, type StillOpen } from "./still-open.js";
 import { startLiveFrames, type LiveFrameSink } from "./live.js";
 import { ControlStopped, handoffFields, learnChanges, trackEdits, snapshot } from "./corrections.js";
-import { fillFields, uploadBlocked } from "./fill.js";
+import { fillFields, uploadBlocked, uploadsConfirmed } from "./fill.js";
 import { displayUrl, openScreencast } from "./screencast.js";
 import { applyLiveInput, type LiveInput, type LiveInputBus } from "./control.js";
 import { detectCaptcha, discoverFields } from "./form.js";
@@ -498,12 +498,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     outcome = run.value;
     artifacts = run.artifacts;
     async function onPage(page: Parameters<Parameters<BrowserPool["run"]>[1]>[0], handle: Parameters<Parameters<BrowserPool["run"]>[1]>[1]): Promise<BrowserOutcome> {
-      const recheckUploads = async (fill: FillResult): Promise<FillResult> => {
-        for (const check of ctx.uploadChecks!.values()) {
-          if (!await check()) return uploadBlocked(fill);
-        }
-        return fill;
-      };
+      const recheckUploads = async (fill: FillResult) => await uploadsConfirmed(ctx) ? fill : uploadBlocked(fill);
       const runFallback = async (handler: UnknownFormHandler): Promise<BrowserOutcome> => {
         const fallbackCtx = { ...ctx, ...account };
         const fill = await recheckUploads(managed && useStagehand
@@ -526,7 +521,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
         if (helped && driver) fill = await driver.fill(page, ctx);
       }
       if (fill.status === "failed" || (fill.needsUser && fill.needsUser.kind !== "questions")) handle.keepArtifacts();
-      if (fill.status !== "filled") return { fill, driverName } satisfies BrowserOutcome;
+      if (fill.status !== "filled") return { fill: await recheckUploads(fill), driverName } satisfies BrowserOutcome;
 
       const screenshotPath = await handle.screenshot("filled");
       while (ctx.checkpoint) {

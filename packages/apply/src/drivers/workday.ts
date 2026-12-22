@@ -16,7 +16,7 @@
  */
 import type { Page } from "playwright";
 import { runScript, ERRORS_SCRIPT, PASSWORD_SCRIPT } from "../dom.js";
-import { fillFields, uploadBlocked, type FillOutcome } from "../fill.js";
+import { fillFields, uploadBlocked, uploadsConfirmed, type FillOutcome } from "../fill.js";
 import { detectCaptcha, discoverFields, findSubmitButton, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "../form.js";
 import { BLOCKED_RE, BOT_CHECK_RE, CAPTCHA_REASON, BLOCKED_REASON, declineCookies, submitFlow } from "../flow.js";
 import type { Driver, DriverContext, FillResult, SubmitResult } from "../types.js";
@@ -371,6 +371,7 @@ async function movedOn(page: Page, before: { step: number; signature: string }):
 
 async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> {
   const started = Date.now();
+  ctx.uploadChecks ??= new Map();
   const sections: string[] = [];
   const all: FillOutcome = { filled: [], pending: [], files: [], strategies: {}, unresolved: [], healed: false, timings: { filesMs: 0, textMs: 0, choicesMs: 0, validateMs: 0 } };
   const done = (extra: Partial<FillResult> = {}): FillResult =>
@@ -476,6 +477,7 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
     if (control === "resume") { pageNo--; continue; }
     const before = { step: step.index, signature: `${step.name}|${(await page.locator('[data-automation-id^="formField-"]').count().catch(() => 0))}` };
     ctx.onEvent("next_page", `Workday: going on from ${step.name || `step ${pageNo}`}`);
+    if (!await uploadsConfirmed(ctx)) return uploadBlocked(done());
     await next.click({ timeout: 8000 }).catch(() => {});
     const moved = await Promise.race([
       movedOn(page, before).then((m) => m),

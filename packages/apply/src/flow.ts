@@ -9,7 +9,7 @@
 import path from "node:path";
 import type { Page, Response } from "playwright";
 import type { DriverContext, FillResult, PendingQuestion, SubmitResult } from "./types.js";
-import { confirmUpload, fillFields, uploadBlocked, type FillOutcome } from "./fill.js";
+import { confirmUpload, fillFields, uploadBlocked, uploadsConfirmed, type FillOutcome } from "./fill.js";
 import { detectCaptcha, discoverFields, findSubmitButton, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "./form.js";
 import {
   runScript, CONFIRMATION_SCRIPT, CODE_INPUTS_SCRIPT, ERRORS_SCRIPT, PASSWORD_SCRIPT, FORM_VISIBLE_SCRIPT, EMAIL_CODE_SCRIPT,
@@ -201,6 +201,7 @@ const handOff = (ctx: DriverContext, kind: "captcha" | "account"): Promise<boole
 export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions): Promise<FillResult> {
   const started = Date.now();
   const timings: Record<string, number> = {};
+  ctx.uploadChecks ??= new Map();
   const preferred = opts.preferredForms ?? PREFERRED_FORM_SELECTORS;
   const firstField = opts.firstField ?? FIELD_SEL;
   const derived = opts.formUrl(ctx.applyUrl);
@@ -317,6 +318,7 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
     }
     const before = new Set(fields.map((f) => f.selector));
     ctx.onEvent("next_page", `Going to page ${pageNo} of the form`);
+    if (!await uploadsConfirmed(ctx)) return uploadBlocked(needsUser("other", "", { fields: all.filled }));
     await next.click({ timeout: 4000 });
     ctx.uploadChecks?.clear();
     await page.waitForFunction(`document.querySelectorAll(${JSON.stringify(FIELD_SEL)}).length > 0`, undefined, { timeout: 8000 }).catch(() => {});
@@ -334,7 +336,7 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
 
   const attachment = !files.length && ctx.resumePdfPath && !pending.some((p) => p.type === "file")
     ? await attachResumeFallback(page, ctx) : null;
-  if (attachment === false) {
+  if (attachment === false || !await uploadsConfirmed(ctx)) {
     return uploadBlocked(needsUser("other", "", { fields: filled }));
   }
   if (attachment) {

@@ -8,7 +8,7 @@ import { managedEndpoint } from "./browser-router.js";
 import { followToForm, robotsAllowsUrl } from "./careers.js";
 import { EMAIL_CODE_SCRIPT, runScript } from "./dom.js";
 import { enterPortal } from "./drivers/managed.js";
-import { fillFields, uploadBlocked } from "./fill.js";
+import { fillFields, uploadBlocked, uploadsConfirmed } from "./fill.js";
 import { classifyField, detectCaptcha, discoverFields, findSubmitButton, pendingFromField, type DiscoveredField } from "./form.js";
 import { labelKey, loadRecipe, safeInputPath, saveRecipe, touchRecipe, type RecipeField } from "./recipes.js";
 import { formFingerprint, schemaFieldsFromDom } from "./schema.js";
@@ -239,6 +239,7 @@ async function fillPage(
 export function stagehandFallback(db: Db, company: string, ats = "unknown", opts: Options = {}): UnknownFormHandler {
   const handle: UnknownFormHandler["handle"] = async (page, ctx) => {
     const start = Date.now();
+    ctx.uploadChecks ??= new Map();
     const fields: FillResult["fields"] = [], files: FillResult["files"] = [], pending: FillResult["pending"] = [];
     const park = (kind: NeedsUserKind = "unsupported", reason = "Open this application to finish it yourself."): FillResult => ({
       status: "needs_user", formUrl: null, fields, files, pending, needsUser: { kind, reason }, durationMs: Date.now() - start,
@@ -312,6 +313,7 @@ export function stagehandFallback(db: Db, company: string, ats = "unknown", opts
           fields.push(...more.filled);
           files.push(...more.files);
         }
+        if (!await uploadsConfirmed(ctx)) return uploadBlocked(park());
         if (pending.length) return park("questions", "Answer the required questions to continue.");
         if (await detectCaptcha(page)) return park("captcha");
         const submit = await findSubmitButton(page);
@@ -327,6 +329,7 @@ export function stagehandFallback(db: Db, company: string, ats = "unknown", opts
         if (!sameOrigin()) return park();
         const before = schemaFieldsFromDom(await discoverFields(page));
         const layout = formFingerprint(ats, companyToken, before);
+        if (!await uploadsConfirmed(ctx)) return uploadBlocked(park());
         await next.and(page.locator('button[type="button"],input[type="button"]')).click({ timeout: 4000 });
         ctx.uploadChecks?.clear();
         const deadline = Date.now() + 6000;
