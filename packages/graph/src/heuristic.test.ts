@@ -6,6 +6,8 @@ import { extractMetrics, extractScope, normalizeDate, sectionOf } from "./text.j
 describe("heuristicPoints", () => {
   it("does not turn 5S or decades into quantified results", () => {
     expect(extractMetrics("Introduced Lean 5S in the 1990s")).toEqual([]);
+    expect(extractMetrics("Taught Lean 5s and tested iPhone 6s")).toEqual([]);
+    expect(extractMetrics("Reduced latency from 6s to 5s").map((m) => m.value)).toEqual([6, 5]);
     expect(extractMetrics("Reduced startup by 5sec")).toMatchObject([{ value: 5, unit: "sec" }]);
   });
 

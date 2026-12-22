@@ -113,8 +113,12 @@ export function extractMetrics(line: string): Metric[] {
     push({ value: num(m[1]!) * (MULT[(m[2] ?? "").toLowerCase()] ?? 1), unit, measures });
   }
   for (const m of line.matchAll(/(?<![\w.$]|\d,)(\d+(?:,\d{3})*(?:\.\d+)?)(milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|hours?|hrs?|h|days?|weeks?|wks?)\b/gi)) {
-    // Exclude Lean 5S and decades, but keep compact seconds like 5s.
-    if (m[2] === "S" || (m[2] === "s" && /^(?:19|20)\d0$/.test(m[1]!))) continue;
+    // Single-letter suffixes also occur in product names, methods and decades.
+    if (m[2]!.length === 1) {
+      const before = line.slice(0, m.index);
+      if (!/\b(?:in|within|under|over|by|from|to|below|above|after|before|took|saved|latency|time|duration|runtime|timeout|averaged?)\s*[:=<>~]?\s*$/i.test(before)) continue;
+      if (m[2] === "S" || (m[2] === "s" && /^(?:19|20)\d0$/.test(m[1]!))) continue;
+    }
     push({ value: num(m[1]!), unit: m[2]!.toLowerCase(), measures });
   }
   return out.slice(0, 4);
