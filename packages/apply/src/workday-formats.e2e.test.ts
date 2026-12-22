@@ -130,6 +130,24 @@ describe.skipIf(!run)("Workday tenants, replayed locally", () => {
     expect(sections(events)).toEqual(["My Information", "My Experience", "Application Questions", "Review"]);
   }, TIMEOUT);
 
+  it("continues after a person advances past a confirmed upload", async () => {
+    const { ctx, events } = ctxFor("contoso", { "field:previousWorker--candidateIsPreviousWorker": "No" });
+    let resumed = false;
+    const fill = (await pool.run("wd-handback", async (page) => {
+      ctx.checkpoint = async () => {
+        if (resumed || !ctx.uploadChecks?.size || !events.some(e => e.step === "field_filled" && e.data?.kind === "file")) return;
+        resumed = true;
+        await page.getByRole("button", { name: "Save and Continue" }).click();
+        return "resume";
+      };
+      return workdayDriver.fill(page, ctx);
+    })).value;
+    expect(resumed).toBe(true);
+    expect(fill.status).toBe("filled");
+    expect(fill.files).toHaveLength(1);
+    expect(sections(events).at(-1)).toBe("Review");
+  }, TIMEOUT);
+
   it("Fabrikam (seven steps): two question pages and a Self Identify page, with the years question left to the person", async () => {
     // Years with a skill is a fact only the person has: unanswered, it stops the wizard there rather than being drafted.
     const bare = (await pool.run("wd-fabrikam-bare", (page) => workdayDriver.fill(page, ctxFor("fabrikam", {

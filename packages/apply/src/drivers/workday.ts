@@ -474,7 +474,12 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
     if (!next) break;
     const control = await ctx.checkpoint?.();
     if (control === "cancel") return needs("other", "You stopped the live view.");
-    if (control === "resume") { pageNo--; continue; }
+    if (control === "resume") {
+      const current = await readWorkdayStep(page);
+      if (step.index && current.index > step.index) ctx.uploadChecks.clear();
+      pageNo--;
+      continue;
+    }
     const before = { step: step.index, signature: `${step.name}|${(await page.locator('[data-automation-id^="formField-"]').count().catch(() => 0))}` };
     ctx.onEvent("next_page", `Workday: going on from ${step.name || `step ${pageNo}`}`);
     if (!await uploadsConfirmed(ctx)) return uploadBlocked(done());
