@@ -41,6 +41,21 @@ describe("profile defaults", () => {
     expect(defaultAnswer(q("1", "Do you require sponsorship?", "boolean"), noAuth, ctx)).toBeNull();
   });
 
+  it("requires authorization as well as no sponsorship for work without employer support", () => {
+    const question = q("1", "Are you authorized to work without employer support?", "boolean");
+    const answer = (authorized: boolean | null) => defaultAnswer(question, {
+      ...facts, workAuth: { US: { authorized, needsSponsorship: false } },
+    }, ctx);
+    expect(answer(false)).toBe("No");
+    expect(answer(null)).toBeNull();
+    expect(answer(true)).toBe("Yes");
+  });
+
+  it("does not mistake a permit without restrictions for working without support", () => {
+    const question = q("1", "Do you need employer support to obtain a work permit without restrictions?", "boolean");
+    expect(defaultAnswer(question, { ...facts, workAuth: { US: { needsSponsorship: true } } }, ctx)).toBe("Yes");
+  });
+
   it("asks a work authorisation question a skipped profile never answered", () => {
     // The onboarding steps may be skipped ("fill in later"): unanswered stays unanswered, so the question is
     // left for the person at the form it belongs to (needs_user), never defaulted.
