@@ -185,3 +185,19 @@ it("requires fresh preparation after a stale unconfirmed click is cleared", asyn
   });
   expect((await retryApplication(t.db, id)).application?.status).toBe("preparing");
 });
+
+it("does not pair answers from a code timeout with a new resume", async () => {
+  const id = await seedApp("00000000-0000-4000-8000-000000000005");
+  const [app] = await t.db.update(applications).set({ receipt: { submitClicked: true, codeMissing: true },
+    answers: { why: "Old draft" } }).where(eq(applications.id, id)).returning();
+  await t.db.update(users).set({ evidenceVersion: 1 }).where(eq(users.id, app!.userId));
+  const preparer = createPreparer(t.db, {
+    tailor: (async () => ({})) as never, answer: noAnswers, checkLiveness: alwaysLive,
+    form: async () => {
+      const [row] = await t.db.select().from(applications).where(eq(applications.id, id));
+      expect(row).toMatchObject({ answers: {}, answersBeforeGraphReview: { why: "Old draft" } });
+      return { outcome: "prepared", pending: [], timings: {} };
+    },
+  });
+  expect(await preparer.prepare(id)).toEqual({ outcome: "prepared" });
+});

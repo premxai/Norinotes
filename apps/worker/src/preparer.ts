@@ -102,6 +102,15 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
         .where(and(eq(resumes.id, app.resumeId), eq(resumes.applicationId, applicationId),
           eq(resumes.evidenceVersion, version))) : [];
 
+      if (app.resumeId && !current) {
+        await db.update(applications).set({
+          resumeId: null, approvedAt: null, pendingQuestions: [], answers: {},
+          answersBeforeGraphReview: sql`coalesce(${applications.answersBeforeGraphReview}, '{}'::jsonb) || ${applications.answers}`,
+          receipt: null,
+        }).where(and(eq(applications.id, applicationId), eq(applications.resumeId, app.resumeId)));
+        app.approvedAt = null;
+      }
+
       // Pre-tailor liveness check: verify the posting is still live before spending LLM tokens on tailoring.
       if (!current && job?.applyUrl) {
         const probe = await (deps.checkLiveness ?? checkJobLiveness)(job.applyUrl);
