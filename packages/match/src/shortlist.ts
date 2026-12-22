@@ -163,12 +163,13 @@ function notActedOnSql(userId: SqlUser, unscoredOnly = false) {
   );
 }
 /** A skip also covers other locations of the same role already posted at dismissal time. */
-export function notDismissedRoleSql(userId: SqlUser) {
+export function notDismissedRoleSql(userId: SqlUser, options?: { matchDescription: boolean }) {
   return sql`NOT EXISTS (
   SELECT 1 FROM ${shortlist} AS dismissed JOIN ${jobs} AS sibling ON sibling.id = dismissed.job_id
   WHERE dismissed.user_id = ${userId} AND dismissed.status = 'dismissed'
     AND ${jobs.firstSeenAt} <= dismissed.dismissed_at
     AND sibling.company_id = ${jobs.companyId}
+    ${options?.matchDescription ? sql`AND btrim(sibling.description_text) = btrim(${jobs.descriptionText})` : sql``}
     AND btrim(regexp_replace(lower(sibling.title), '[^a-z0-9]+', ' ', 'g'))
       = btrim(regexp_replace(lower(${jobs.title}), '[^a-z0-9]+', ' ', 'g'))
 )`;

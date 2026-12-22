@@ -128,7 +128,7 @@ export async function discoverJobs(db: Db, userId: string, now: Date, filters: S
       companyId: jobs.companyId, posted: sql<string>`${posted}::text`,
     }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
       .leftJoin(applications, and(eq(applications.jobId, jobs.id), eq(applications.userId, userId)))
-      .where(and(filters, cursor, isNull(applications.id), notDismissedRoleSql(userId),
+      .where(and(filters, cursor, isNull(applications.id), notDismissedRoleSql(userId, { matchDescription: true }),
         sql`not exists (select 1 from ${shortlist} where ${shortlist.jobId} = ${jobs.id} and ${shortlist.userId} = ${userId} and ${shortlist.status} = 'dismissed')`))
       .orderBy(desc(posted), desc(jobs.id)).limit(batch);
     const candidates = page.flatMap((job) => {

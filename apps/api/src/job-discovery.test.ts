@@ -178,7 +178,7 @@ it("checks each target independently when a lane spans different professions", a
 });
 
 it("groups duplicate postings without hiding distinct openings sharing a generic title", async () => {
-  const { seed, list } = await setup("Distinct", ["AI Engineer"]);
+  const { seed, list, cookie, userId } = await setup("Distinct", ["AI Engineer"]);
   const title = "Member of Technical Staff";
   const older = await seed("Lab", { title, description: "Build agents", hoursAgo: 3 });
   const duplicate = await seed("Copy", { title, description: "Train models", hoursAgo: 2 });
@@ -187,4 +187,7 @@ it("groups duplicate postings without hiding distinct openings sharing a generic
   await seed("Science", { title: "Research Scientist, Life Sciences", description: "Study biology." });
   expect((await list("&sort=new")).map(({ job }) => job.id)).toEqual([newer.id, older.id]);
   expect(await list("&group=false")).toHaveLength(3);
+  await seedShortlist(api.db, userId, older.id, 0.7);
+  expect((await api.call("POST", "/api/shortlist/" + newer.id + "/dismiss", { cookie, body: {} })).status).toBe(200);
+  expect(await list("&group=false")).toMatchObject([{ job: { id: older.id } }]);
 });
