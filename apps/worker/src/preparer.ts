@@ -1,4 +1,4 @@
-import { and, applications, companies, desc, eq, inArray, jobs, runEvents, shortlist, sql, type Db } from "@norinote/db";
+import { evidenceState, and, applications, companies, desc, eq, inArray, jobs, runEvents, shortlist, sql, type Db } from "@norinote/db";
 import { STRONG_FIT_STEP, applyYourselfReason, logEvent, prepareForm, saveAnswers, questionId, type BrowserPool, type PrepareFormDeps, type PrepareResult, type Preparer } from "@norinote/apply";
 import { answerQuestions } from "@norinote/answers";
 import { tailorResume, type RenderScorer } from "@norinote/tailor";
@@ -142,6 +142,7 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
         }
       }
 
+      const { version } = await evidenceState(db, app.userId);
       const res = await answer(db, { userId: app.userId, jobId: app.jobId, questions: [...STANDARD_QUESTIONS] });
       // Keyed the way the form drivers look answers up: by the id derived from the question text.
       const keyed: Record<string, string> = {};
@@ -149,7 +150,10 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
         const a = res.answers[q.id];
         if (a) keyed[questionId(q.text)] = a;
       }
-      if (Object.keys(keyed).length > 0) await saveAnswers(db, applicationId, keyed);
+      if (Object.keys(keyed).length > 0) await db.transaction(async (tx) => {
+        await evidenceState(tx, app.userId, version);
+        await saveAnswers(tx, applicationId, keyed);
+      });
 
       // The real form: its schema, the recipe cache, the answer plan. Questions only the person can answer park it now,
       // batched with their other pending questions, so the click itself never waits on them.

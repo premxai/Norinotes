@@ -327,10 +327,10 @@ async function approveLocked(db: Db, applicationId: string, opts: { now?: Date; 
 
 /** Merge answers the user gave (question id or text -> answer) into the application. */
 export async function saveAnswers(db: Db, applicationId: string, answers: Record<string, string>): Promise<ApplicationRow | null> {
-  const row = await loadApplication(db, applicationId);
-  if (!row) return null;
-  const merged = { ...row.answers, ...answers };
-  const [updated] = await db.update(applications).set({ answers: merged, updatedAt: new Date() }).where(eq(applications.id, applicationId)).returning();
+  const [updated] = await db.update(applications).set({
+    answers: sql`${applications.answers} || ${JSON.stringify(answers)}::jsonb`, updatedAt: new Date(),
+  }).where(eq(applications.id, applicationId)).returning();
+  if (!updated) return null;
   await logEvent(db, applicationId, "answers", `Saved ${Object.keys(answers).length} answer(s)`, { data: { questions: Object.keys(answers) } });
   return updated ?? null;
 }
