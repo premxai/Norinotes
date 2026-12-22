@@ -203,7 +203,10 @@ export function employerSupport(label: string): "required" | "not_required" | "w
   if (!AUTH.test(label) && !/\b(employment authori[sz]ation|permission to work|immigration|visa|legally work)\b/.test(label)) return null;
   const before = label.slice(0, help.index);
   const qualifier = before.replace(/\b(any |future |kind of |form of |type of )+$/, "");
-  if (/\b(not (need|require)|no need for) $/.test(qualifier)) return "not_required";
+  if (/\b(not (need|require)|no need for) $/.test(qualifier)) {
+    // "Are you authorized to work and do not need support?" requires both facts.
+    return AUTH.test(before) ? "without" : "not_required";
+  }
   if (/\bwithout (needing |requiring )?$/.test(qualifier)) return "without";
   return /\b(need|require|required|requiring|seek)\b/.test(label) ? "required" : null;
 }
