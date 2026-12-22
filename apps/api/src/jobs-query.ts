@@ -2,7 +2,7 @@ import { and, applications, companies, desc, eq, freshJobSql, inArray, isNotNull
 import { engineJobSql, inlineLanesFitSql, laneFitsSql, loadTemporaryLane, needsUsCitizenshipOrClearance, notDismissedRoleSql, previewMatches } from "@norinote/match";
 import { companyKey, isSkippedCompany, readSkipCompanies } from "@norinote/shared";
 import type { SQL } from "drizzle-orm";
-import { discoverJobs } from "./job-discovery.js";
+import { discoverJobs, UNSCORED_DISMISSAL } from "./job-discovery.js";
 import { PAY_SQL_PATTERN } from "./listing-facts.js";
 import { companyLogoDomain, toJob, toMatch, type LogoUrl } from "./serialize.js";
 
@@ -202,7 +202,7 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     const description = needFullText ? row.descriptionText.slice(0, LIST_DESCRIPTION_CHARS) : row.descriptionText;
     const item: JobListItem = {
       job: toJob({ ...row, descriptionText: description }, { name: row.companyName, logoUrl: logo(row.logoDomain) }, undefined, { payText: payTexts.get(row.id) ?? null }),
-      match: row.fit === null ? null : { lane: row.lane, laneReason: row.laneReason, flags: row.flags, ...toMatch(row.id, { fit: row.fit, fitMap: row.fitMap ?? [], reasons: row.reasons ?? [], createdAt: row.matchAt ?? now }) },
+      match: row.fit === null || row.laneReason === UNSCORED_DISMISSAL ? null : { lane: row.lane, laneReason: row.laneReason, flags: row.flags, ...toMatch(row.id, { fit: row.fit, fitMap: row.fitMap ?? [], reasons: row.reasons ?? [], createdAt: row.matchAt ?? now }) },
       applicationStatus: row.appStatus,
       saved: row.savedAt !== null,
     };

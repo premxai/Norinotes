@@ -22,7 +22,7 @@ async function setup(name: string) {
   };
   const seed = (company: string, overrides: Parameters<typeof seedJob>[1] = {}) =>
     seedJob(api.db, { title: "Backend Engineer", company: name + " " + company, ...overrides }).then(({ job }) => job);
-  return { userId: user.id, list, seed };
+  return { userId: user.id, cookie, list, seed };
 }
 
 it("discovers fresh target and adjacent roles regardless of pay, score, hidden routing or missing skills", async () => {
@@ -98,4 +98,17 @@ it("accepts nationwide U.S. labels without losing named regional restrictions", 
   const match = await seed("National", { location: "Remote - U.S." });
   await seed("Regional", { location: "Remote - U.S. (California)" });
   expect(await list()).toMatchObject([{ job: { id: match.id } }]);
+});
+
+it("lets people dismiss an unscored adjacent pick without exposing a placeholder score", async () => {
+  const { cookie, seed, list } = await setup("Foxtrot");
+  const pick = await seed("Platform", { title: "Platform Engineer" });
+  const other = await seed("Other", { title: "Pastry Chef" });
+  const skip = (id: string) => api.call("POST", `/api/shortlist/${id}/dismiss`, { cookie, body: { reason: "missing_skills" } });
+  expect(await list()).toMatchObject([{ job: { id: pick.id }, match: null }]);
+  expect((await skip(other.id)).status).toBe(404);
+  expect((await skip(pick.id)).status).toBe(200);
+  expect(await list()).toEqual([]);
+  expect((await api.call("GET", "/api/jobs/" + pick.id, { cookie })).json.match).toBeNull();
+  expect((await api.call("GET", "/api/jobs?view=new&q=Foxtrot", { cookie })).json).toMatchObject([{ match: null }, { match: null }]);
 });

@@ -357,6 +357,7 @@ export function Jobs() {
   const hasFilters = Boolean(search.trim()) || workMode !== "all" || minFit > 0 || atsFilter !== "all";
   const drawerJob = detail?.job ?? activeItem?.job ?? null;
   const drawerMatch = detail?.match ?? activeItem?.match ?? null;
+  const canSkip = !!drawerMatch || (tab === "picks" && !!activeItem);
   const drawerApp = drawerJobId ? appByJob.get(drawerJobId) ?? null : null;
   const drawerSaved = drawerJobId
     ? (savedOverrides[drawerJobId] ?? detail?.job.saved ?? activeItem?.saved ?? false)
@@ -580,7 +581,7 @@ export function Jobs() {
           </p>
           <p className="mt-1 text-[13px] text-ink-2">{tab === "picks" && !filtered
             ? "Check your target roles or browse All Jobs while you wait for new matches."
-            : "Try widening your fit floor, work mode, or switching to All Jobs."}</p>
+            : "Try clearing your search or choosing a different work mode."}</p>
           <div className="mt-4 flex items-center justify-center gap-2">
             {hasFilters && (
               <button
@@ -950,7 +951,7 @@ export function Jobs() {
                   {drawerSaved ? "Saved" : "Save"}
                 </button>
 
-                {drawerMatch && (
+                {canSkip && (
                   <button
                     type="button"
                     onClick={() => setDismissOpen((o) => !o)}
@@ -973,7 +974,7 @@ export function Jobs() {
                 )}
               </div>
 
-              {drawerMatch && dismissOpen && (
+              {canSkip && dismissOpen && (
                 <div className="flex flex-wrap items-center gap-1.5 rounded-[8px] border border-line bg-bg p-2.5">
                   <span className="mr-1 text-[12px] text-ink-2">Why skip?</span>
                   {(Object.entries(SKIP_REASON_LABELS) as [SkipReason, string][]).map(([key, label]) => (

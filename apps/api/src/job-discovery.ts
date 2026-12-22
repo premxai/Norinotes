@@ -6,6 +6,9 @@ import {
 import { isSkippedCompany } from "@norinote/shared";
 import type { SQL } from "drizzle-orm";
 
+// Shortlist requires a numeric fit even for a dismissal. Never present that placeholder as a score.
+export const UNSCORED_DISMISSAL = "Skipped before scoring";
+
 const DUTIES: Partial<Record<RoleFamily, RegExp>> = {
   software_engineering: /\b(?:build|develop|design|maintain|deploy|ship|implement|scale|train|fine[- ]tune)\w*\b[^.!?\n]{0,75}\b(?:software|apis?|microservices|applications?|distributed systems|backend|pipelines?|machine learning|models?|llms?|web services|infrastructure)\b/i,
   data_analysis: /\b(?:analy[sz]\w* (?:\w+ ){0,3}data|(?:build|create|develop)\w* (?:\w+ ){0,3}(?:dashboards?|reports?|predictive models)|statistical analysis)\b/i,

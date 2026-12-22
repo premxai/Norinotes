@@ -7,6 +7,7 @@ import { JOBS } from "@norinote/queue";
 import { JobSpec } from "@norinote/shared";
 import { requireUser } from "../auth/session.js";
 import { HttpError, intParam, notFound, parseBody, parseWith, uuidParam } from "../http.js";
+import { UNSCORED_DISMISSAL } from "../job-discovery.js";
 import { jobPreview } from "../job-preview.js";
 import { jobLocations, jobsSummary, listJobs, type JobListParams } from "../jobs-query.js";
 import { PAY_SQL_PATTERN, parsePay } from "../listing-facts.js";
@@ -169,7 +170,7 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
         // What is known of the employer. Size and about are not collected yet: they stay null.
         company: { name: row.companyName, website: row.logoDomain ? `https://${row.logoDomain}` : null, logoUrl: logo(row.logoDomain), size: null, about: null },
       },
-      match: fit ? toMatch(id, { fit: fit.fit, fitMap: fit.fitMap, reasons: fit.reasons, createdAt: fit.createdAt }) : null,
+      match: fit && fit.laneReason !== UNSCORED_DISMISSAL ? toMatch(id, { fit: fit.fit, fitMap: fit.fitMap, reasons: fit.reasons, createdAt: fit.createdAt }) : null,
     });
   });
 
