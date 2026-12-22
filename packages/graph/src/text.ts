@@ -113,11 +113,13 @@ export function extractMetrics(line: string): Metric[] {
     push({ value: num(m[1]!) * (MULT[(m[2] ?? "").toLowerCase()] ?? 1), unit, measures });
   }
   for (const m of line.matchAll(/(?<![\w.$]|\d,)(\d+(?:,\d{3})*(?:\.\d+)?)(milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|hours?|hrs?|h|days?|weeks?|wks?)\b/gi)) {
-    // Single-letter suffixes also occur in product names, methods and decades.
-    if (m[2]!.length === 1) {
+    // A trailing s also occurs in product names, methods and decades.
+    if (m[2]!.toLowerCase() === "s") {
       const before = line.slice(0, m.index);
-      if (!/\b(?:in|within|under|over|by|from|to|below|above|after|before|took|saved|latency|time|duration|runtime|timeout|averaged?)\s*[:=<>~]?\s*$/i.test(before)) continue;
-      if (m[2] === "S" || (m[2] === "s" && /^(?:19|20)\d0$/.test(m[1]!))) continue;
+      const after = line.slice(m.index + m[0].length);
+      if (m[2] === "S" || /^(?:19|20)\d0$/.test(m[1]!)) continue;
+      if (!/\b(?:in|within|under|over|by|from|to|below|above|after|before|took|saved|saving|latency|time|duration|runtime|timeout|averaged?)\s*[:=<>~]?\s*$/i.test(before)
+        && !/^\s*(?:\/|per\b)/i.test(after)) continue;
     }
     push({ value: num(m[1]!), unit: m[2]!.toLowerCase(), measures });
   }

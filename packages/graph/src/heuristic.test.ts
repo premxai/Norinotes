@@ -4,6 +4,15 @@ import { SAMPLE_RESUME } from "./testkit.js";
 import { extractMetrics, extractScope, normalizeDate, sectionOf } from "./text.js";
 
 describe("heuristicPoints", () => {
+  it("keeps compact hourly rates in wrapped bullets and edited results", () => {
+    const points = heuristicPoints("Experience\nAnalyst at Acme\n• Automated\nDeveloper onboarding flow (2h per hire)\n• Audited 5 accounts");
+    expect(points.filter((p) => p.kind === "achievement")).toMatchObject([
+      { org: "Acme", metrics: [{ value: 2, unit: "h" }] },
+      { org: "Acme", text: "Audited 5 accounts" },
+    ]);
+    expect(extractMetrics("Automated reporting, saving 4h/week")).toMatchObject([{ value: 4, unit: "h" }]);
+  });
+
   it("does not turn 5S or decades into quantified results", () => {
     expect(extractMetrics("Introduced Lean 5S in the 1990s")).toEqual([]);
     expect(extractMetrics("Taught Lean 5s and tested iPhone 6s")).toEqual([]);
