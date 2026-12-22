@@ -166,7 +166,8 @@ function achievementQuote(p: ModelPointT, lines: { raw: string; normalized: stri
     return !(at > 0 && /\d/.test(normalized[at - 1]!) && /^\d/.test(quote))
       && !(/\d$/.test(quote) && /\d/.test(normalized[at + quote.length] ?? ""));
   });
-  if (matches.length === 1) return matches[0]!.raw;
+  // Identical evidence can recur across employers; the draft key includes org and dates.
+  if (matches.length && matches.every((line) => line.normalized === matches[0]!.normalized)) return matches[0]!.raw;
   if (matches.length > 1) {
     const specific = matches.filter(({ normalized }) => normalized.includes(squash(p.text)));
     return specific.length === 1 ? specific[0]!.raw : null;

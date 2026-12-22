@@ -57,6 +57,15 @@ const goodModelOutput = {
 };
 
 describe("buildCareerPoints", () => {
+  it("keeps the same result at different employers", () => {
+    const result = "Completed payroll migration in 10 hours";
+    const employers = ["Acme", "Beta"];
+    const resume = employers.map((org) => `Engineer | ${org}\n• ${result}`).join("\n");
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: employers.map((org) =>
+      pt({ org, title: "Migration", source_quote: result, text: result })) }), resume);
+    expect(drafts.map((d) => d.org)).toEqual(employers);
+  });
+
   it("grounds paraphrases by duration and rejects ambiguous evidence", () => {
     const resume = "• Completed payroll migration in 15 hours\n• Completed invoice migration in 10 hours";
     const parse = (source_quote: string) => draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
