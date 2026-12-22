@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { resumes, and, applyBatches, applications, companies, eq, jobs, queryRows, runEvents, shortlist, sql, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
-import { autopilotStrongFit, createPrepareHandler, retryApplication, STRONG_FIT_STEP, type PrepareFormResult } from "@norinote/apply";
+import { clearSubmitClick, autopilotStrongFit, createPrepareHandler, retryApplication, STRONG_FIT_STEP, type PrepareFormResult } from "@norinote/apply";
 import { createPreparer, tailorForApplication } from "./preparer.js";
 import { needsUserEvents } from "@norinote/telegram";
 import { checkJobLiveness } from "./liveness.js";
@@ -173,4 +173,15 @@ describe("checkJobLiveness", () => {
     expect(await checkJobLiveness("https://example.test/job/5", (async () => { throw new Error("ETIMEDOUT"); }) as never))
       .toMatchObject({ live: true });
   });
+});
+
+it("requires fresh preparation after a stale unconfirmed click is cleared", async () => {
+  const id = await seedApp("00000000-0000-4000-8000-000000000004");
+  const [app] = await t.db.update(applications).set({ status: "needs_user", approvedAt: new Date(),
+    receipt: { submitClicked: true }, answers: { why: "Previous draft" } }).where(eq(applications.id, id)).returning();
+  await t.db.update(users).set({ evidenceVersion: 1 }).where(eq(users.id, app!.userId));
+  expect((await clearSubmitClick(t.db, id)).application).toMatchObject({
+    resumeId: null, approvedAt: null, answers: {}, answersBeforeGraphReview: { why: "Previous draft" },
+  });
+  expect((await retryApplication(t.db, id)).application?.status).toBe("preparing");
 });
