@@ -16,7 +16,8 @@ describe("isUsPlace", () => {
     }
     for (const abroad of [
       "London, United Kingdom", "Bengaluru, India", "Remote - Philippines", "Europe Remote - Parking", "EMEA", "Berlin, Germany", "Toronto, Canada",
-      "Tel Aviv - IL", "Berlin, DE", "Bangalore, IN", "Toronto, CA", "Buenos Aires, AR", "Kitchener-Waterloo, ON", "Hannover", "Nicosia", "Marseille", "Milan",
+      "Tel Aviv - IL", "Berlin, DE", "Bangalore, IN", "Toronto, CA", "Buenos Aires, AR", "Kitchener-Waterloo, ON", "Hannover", "Nicosia",
+      "Marseille", "Milan", "Milan | Marseille", "Marseille (Hybrid)", "Remote - Milan",
     ]) {
       expect(isUsPlace(abroad, false), abroad).toBe(false);
     }

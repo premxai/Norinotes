@@ -235,6 +235,13 @@ function parseLocationUncached(raw: string | null | undefined, remoteFlag: boole
   const original = (raw ?? "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\./g, "");
   for (const segment of original.split(/[|;]|\s+or\s+/i)) {
     const segClean = clean(segment);
+    // These office names also occur in US addresses. Only infer a country
+    // for a complete label, never a qualified name like "Milan, mi".
+    const office = segClean.replace(/\b(?:hybrid|remote|office|on-?site)\b/g, "").replace(/[(), -]/g, "");
+    if (office === "milan" || office === "marseille") {
+      add(out.cities, office);
+      add(out.countries, office === "milan" ? "IT" : "FR");
+    }
     const segForeign = new Set<string>();
     for (const name of CITY_NAMES) if (has(segClean, name) && CITIES[name]!.country !== "US") segForeign.add(CITIES[name]!.country);
     for (const name of COUNTRY_NAMES) if (has(segClean, name) && COUNTRIES[name]! !== "US") segForeign.add(COUNTRIES[name]!);
@@ -322,9 +329,6 @@ const US_ONLY: ReadonlySet<string> = new Set(["US"]);
  * Philippines`, `EMEA`) is out, and one that names no place at all (plain `Remote`, `2 Locations`, no text) is in.
  */
 export function isUsPlace(raw: string | null | undefined, remoteFlag = false): boolean {
-  // Bare Ashby office labels (Italy and France). Don't infer a country for
-  // candidate preferences or qualified names like "Milan, MI".
-  if (/^(?:Milan|Marseille)$/i.test(raw?.trim() ?? "")) return false;
   return placeAllowed(parseLocation(raw, remoteFlag), US_ONLY);
 }
 
