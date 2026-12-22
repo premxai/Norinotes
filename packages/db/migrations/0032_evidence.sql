@@ -102,6 +102,7 @@ BEGIN
     WHERE user_id=owner_id AND status IN ('new','maybe') AND lane_reason IS DISTINCT FROM 'Refreshing evidence';
   DELETE FROM answer_bank WHERE user_id=owner_id AND source='model';
   UPDATE applications SET status='failed', resume_id=NULL, approved_at=NULL, prepared_at=NULL,
+    answers_before_graph_review=NULLIF(coalesce(answers_before_graph_review,'{}'::jsonb) || answers,'{}'::jsonb),
     answers='{}', pending_questions='[]', receipt=NULL, updated_at=now(),
     error='Career evidence changed. Retry to prepare a fresh application.'
     WHERE user_id=owner_id AND submitted_at IS NULL AND status <> 'submitted'

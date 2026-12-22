@@ -228,7 +228,7 @@ it("revokes an in-flight approval and model answers before submit, not historica
   ]);
   await api.db.delete(careerPoints).where(eq(careerPoints.id, p!.id));
   const rows = await api.db.select().from(applications).where(eq(applications.userId, userId));
-  expect(rows.find((r) => r.id === live.id)).toMatchObject({ status: "failed", approvedAt: null, answers: {} });
+  expect(rows.find((r) => r.id === live.id)).toMatchObject({ status: "failed", approvedAt: null, answers: {}, answersBeforeGraphReview: { why: "Rust" } });
   expect(rows.find((r) => r.id === sent.id)).toEqual(sent);
   expect(await api.db.select().from(shortlist).where(eq(shortlist.userId, userId))).toMatchObject([{ lane: "hidden", fit: 0, fitMap: [] }]);
   expect(await api.db.select().from(answerBank).where(eq(answerBank.userId, userId))).toMatchObject([{ source: "user", answer: "Austin" }]);
