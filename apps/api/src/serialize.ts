@@ -77,7 +77,7 @@ export function toRequirements(spec: JobSpec) {
   };
 }
 
-type FitMapLike = { requirement?: unknown; mustHave?: unknown; score?: unknown; careerPointIds?: unknown; note?: unknown; evidence?: unknown };
+type FitMapLike = { proof?: { status: string }; requirement?: unknown; mustHave?: unknown; score?: unknown; careerPointIds?: unknown; note?: unknown; evidence?: unknown };
 
 /** The user's fit for a job (a shortlist row) in the web's `Match` shape. */
 export function toMatch(jobId: string, row: { fit: number; fitMap: unknown[]; reasons: string[]; createdAt: Date }) {
@@ -89,9 +89,9 @@ export function toMatch(jobId: string, row: { fit: number; fitMap: unknown[]; re
     if (!requirement) continue;
     const required = e.mustHave === true;
     const score = typeof e.score === "number" ? e.score : 0;
-    if (score >= 0.5 && e.evidence !== "none") {
-      matched.push({ requirement, nodeId: strs(e.careerPointIds)[0] ?? "", label: str(e.note) || requirement, required });
-    } else missing.push({ requirement, required });
+    if (score >= 0.5 && e.evidence !== "none" && (!e.proof || e.proof.status === "supported")) {
+      matched.push({ requirement, ...(e.proof && { proof: e.proof }), nodeId: strs(e.careerPointIds)[0] ?? "", label: str(e.note) || requirement, required });
+    } else missing.push({ requirement, required, ...(e.proof && { proof: e.proof }) });
   }
   // `widenedBy` is set when the job is on the list because the shortlist was widened, not because a lane fits it.
   return { jobId, score: row.fit, explanation: { matched, missing, reasons: withoutWidenedReasons(row.reasons) }, widenedBy: widenedByOf(row.reasons), computedAt: row.createdAt.toISOString() };

@@ -5,7 +5,7 @@
  * pending, so the person answers them (batched with every other pending question) before the click, not after.
  */
 import { fieldAnswerKey, planForm, type FormPlan, type Slot } from "@norinote/answers";
-import { applications, companies, eq, jobs, type Db } from "@norinote/db";
+import { evidenceState, applications, companies, eq, jobs, type Db } from "@norinote/db";
 import type { PendingQuestion } from "@norinote/shared";
 import { detectDriver, driverForPosting } from "./drivers/index.js";
 import { stagehandEnabled } from "./browser-router.js";
@@ -136,6 +136,7 @@ export async function prepareForm(db: Db, applicationId: string, deps: PrepareFo
       .filter((f) => (f.classifierVersion ?? 1) >= RECIPE_CLASSIFIER_VERSION)
       .map((f) => [`${f.labelKey}|${f.type}`, f.slot]),
   );
+  const { version } = await evidenceState(db, row.userId);
   const plan = await planForm(db, {
     userId: row.userId, jobId: row.jobId, explicit: row.answers, noModel: deps.noModel,
     fields: schema.fields.map((f) => ({ ...f, slotHint: hints.get(`${labelKey(f.label)}|${f.type}`) ?? null })),
@@ -149,7 +150,7 @@ export async function prepareForm(db: Db, applicationId: string, deps: PrepareFo
     const key = fieldAnswerKey(entry.key);
     if (entry.source !== "eeo" && row.answers[key] === undefined && plan.answers[key] !== undefined) fresh[key] = plan.answers[key];
   }
-  if (Object.keys(fresh).length) await saveAnswers(db, applicationId, fresh);
+
 
   const fields: RecipeField[] = schema.fields.map((f) => ({
     labelKey: labelKey(f.label), label: f.label, type: f.type,
@@ -168,12 +169,16 @@ export async function prepareForm(db: Db, applicationId: string, deps: PrepareFo
   timings.totalMs = Date.now() - t0;
   // Answers Nori wrote (story and motivation drafts), marked "Nori wrote this" on the receipt. A draft from an earlier
   // preparation comes back as an answer on the application; it stays marked while the form still gets the same text.
-  const latest = await loadApplication(db, applicationId);
-  const earlier = ((latest?.receipt?.prepared as { drafted?: DraftedAnswer[] } | undefined)?.drafted ?? []).filter((d) => row.answers[fieldAnswerKey(d.key)] === d.value);
-  const drafted: DraftedAnswer[] = [...earlier, ...plan.entries.filter((e) => e.source === "large" && e.value !== undefined && !earlier.some((d) => d.key === e.key)).map((e) => ({ key: e.key, label: e.label, value: e.value! }))];
-  const prepared = { fingerprint, ats: schema.ats, schemaSource: schema.source, recipeHit, ...counts, sources, usage: plan.usage, timings, drafted, at: new Date().toISOString() };
-  await db.update(applications).set({ receipt: { ...(latest?.receipt ?? {}), prepared }, updatedAt: new Date() }).where(eq(applications.id, applicationId));
-  await logEvent(db, applicationId, "prepare_form", `Form read (${schema.source}${recipeHit ? ", recipe hit" : recipeStale ? ", recipe refreshed" : ""}): ${counts.ready} of ${counts.fields} fields ready, ${counts.pending} pending`, { data: prepared });
+  await db.transaction(async (tx) => {
+    await evidenceState(tx, row.userId, version);
+    if (Object.keys(fresh).length) await saveAnswers(tx, applicationId, fresh);
+    const latest = await loadApplication(tx, applicationId);
+    const earlier = ((latest?.receipt?.prepared as { drafted?: DraftedAnswer[] } | undefined)?.drafted ?? []).filter((d) => row.answers[fieldAnswerKey(d.key)] === d.value);
+    const drafted: DraftedAnswer[] = [...earlier, ...plan.entries.filter((e) => e.source === "large" && e.value !== undefined && !earlier.some((d) => d.key === e.key)).map((e) => ({ key: e.key, label: e.label, value: e.value! }))];
+    const prepared = { fingerprint, ats: schema.ats, schemaSource: schema.source, recipeHit, ...counts, sources, usage: plan.usage, timings, drafted, at: new Date().toISOString() };
+    await tx.update(applications).set({ receipt: { ...(latest?.receipt ?? {}), prepared }, updatedAt: new Date() }).where(eq(applications.id, applicationId));
+    await logEvent(tx, applicationId, "prepare_form", `Form read (${schema.source}${recipeHit ? ", recipe hit" : recipeStale ? ", recipe refreshed" : ""}): ${counts.ready} of ${counts.fields} fields ready, ${counts.pending} pending`, { data: prepared });
+  });
 
   if (plan.pending.length) {
     const n = plan.pending.length;

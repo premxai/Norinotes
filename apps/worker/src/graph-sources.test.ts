@@ -1,3 +1,4 @@
+import { importIdentity, stageFacts } from "@norinote/graph";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { careerPoints, eq, graphSources, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
@@ -56,7 +57,7 @@ describe("reading a GitHub source", () => {
     const cli = facts.find((p) => p.title === "norinote-cli")!;
     expect(cli).toMatchObject({ kind: "project", source: "github", sourceRef: "https://github.com/ada/norinote-cli", text: "CLI for job search", endDate: null });
     expect(cli.skills.map((x) => x.toLowerCase())).toEqual(expect.arrayContaining(["typescript"]));
-    expect(facts.find((p) => p.title === "stale")!.endDate).toBe("2024-03");
+    expect(facts.find((p) => p.title === "stale")!.endDate).toBeNull();
     const [row] = await t.db.select().from(graphSources).where(eq(graphSources.id, s.id));
     expect(row).toMatchObject({ status: "done", factsAdded: 2, error: null });
 
@@ -233,4 +234,39 @@ it("uses Alexandria EnrichLayer with only the Firecrawl key", async () => {
     return Response.json({ success: true, data: { alexandria: [{ data: { experiences: [{ title: "Engineer", company: "Example" }] } }] } });
   };
   expect(await readGraphSource(t.db, src.id, { fetch: read })).toMatchObject({ factsAdded: 1 });
+});
+
+it("links a changed legacy project to the approved correction without touching unchanged evidence", async () => {
+  const src = await source("linkedin_export", "LinkedIn export");
+  const ref = "Projects.csv";
+  const draft = { kind: "project" as const, title: "Atlas", org: null, startDate: null, endDate: null,
+    text: "Built Atlas", skills: [], sourceQuote: "Built Atlas", scope: {}, metrics: [] };
+  const [original] = await t.db.insert(careerPoints).values({ ...draft, metrics: {}, source: src.kind,
+    userId: src.userId, graphSourceId: src.id, sourceRef: ref, externalId: importIdentity(src.kind, ref, draft) }).returning();
+  const [saved] = await t.db.update(careerPoints).set({ reviewStatus: "verified", title: "Atlas Lab",
+    corrected: ["title"] }).where(eq(careerPoints.id, original!.id)).returning();
+  await stageFacts(t.db, src.id, [{ ref, draft }], NOW);
+  const rows = () => t.db.select().from(careerPoints).where(eq(careerPoints.graphSourceId, src.id));
+  expect(await rows()).toEqual([saved]);
+  const other = { ref, draft: { ...draft, title: "Atlas Lab", text: "Different project", sourceQuote: "Different project" } };
+  await stageFacts(t.db, src.id, [other, { ref, draft }], NOW);
+  expect(await rows()).toEqual(expect.arrayContaining([saved,
+    expect.objectContaining({ title: "Atlas Lab", reviewStatus: "pending_review", replaces: null })]));
+  await stageFacts(t.db, src.id, [{ ref, draft: { ...draft, text: "Built Atlas in Go", sourceQuote: "Built Atlas in Go" } }], NOW);
+  expect(await rows()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ title: "Atlas Lab", disputed: ["text"] }),
+    expect.objectContaining({ reviewStatus: "pending_review", replaces: original!.id }),
+  ]));
+});
+
+it("supersedes a legacy pending term on a partial LinkedIn refresh", async () => {
+  const src = await source("linkedin_export", "LinkedIn export");
+  const ref = "Positions.csv";
+  const draft = { kind: "role" as const, title: "Engineer", org: "Atlas", startDate: "2021-01", endDate: null,
+    text: "Built Atlas", skills: [], sourceQuote: "Built Atlas", scope: {}, metrics: [] };
+  await t.db.insert(careerPoints).values({ ...draft, metrics: {}, source: src.kind,
+    userId: src.userId, graphSourceId: src.id, sourceRef: ref, externalId: importIdentity(src.kind, ref, draft) });
+  await stageFacts(t.db, src.id, [{ ref, draft: { ...draft, endDate: "2023-12" } }], NOW, { incomplete: true });
+  expect(await t.db.select().from(careerPoints).where(eq(careerPoints.graphSourceId, src.id)))
+    .toEqual([expect.objectContaining({ endDate: "2023-12", reviewStatus: "pending_review" })]);
 });

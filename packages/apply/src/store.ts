@@ -1,5 +1,5 @@
 import type { ApplicationStatus } from "@norinote/shared";
-import { and, applications, companies, eq, gte, inboxAddresses, inArray, isNull, jobs, ne, or, profiles, runEvents, shortlist, sql, users } from "@norinote/db";
+import { and, resumes, applications, companies, eq, gte, inboxAddresses, inArray, isNull, jobs, ne, or, profiles, runEvents, shortlist, sql, users } from "@norinote/db";
 import type { Db } from "@norinote/db";
 import { pipelineEventsForTransition, recordOutcomeEvent, shortlistStatuses } from "@norinote/match";
 import { capDayStart, effectiveDailyCap, readTimeZone } from "./day.js";
@@ -327,10 +327,10 @@ async function approveLocked(db: Db, applicationId: string, opts: { now?: Date; 
 
 /** Merge answers the user gave (question id or text -> answer) into the application. */
 export async function saveAnswers(db: Db, applicationId: string, answers: Record<string, string>): Promise<ApplicationRow | null> {
-  const row = await loadApplication(db, applicationId);
-  if (!row) return null;
-  const merged = { ...row.answers, ...answers };
-  const [updated] = await db.update(applications).set({ answers: merged, updatedAt: new Date() }).where(eq(applications.id, applicationId)).returning();
+  const [updated] = await db.update(applications).set({
+    answers: sql`${applications.answers} || ${JSON.stringify(answers)}::jsonb`, updatedAt: new Date(),
+  }).where(eq(applications.id, applicationId)).returning();
+  if (!updated) return null;
   await logEvent(db, applicationId, "answers", `Saved ${Object.keys(answers).length} answer(s)`, { data: { questions: Object.keys(answers) } });
   return updated ?? null;
 }
@@ -361,10 +361,20 @@ export async function clearSubmitClick(db: Db, applicationId: string, opts: { no
   if (!submitMayHaveHappened(row)) return { ok: false, reason: "no submit click is marked on this application", application: row };
   const now = opts.now ?? new Date();
   const { submitClicked: _clicked, awaitingCode: _code, codeMissing: _missing, captchaHeld: _held, ...rest } = (row.receipt ?? {}) as Record<string, unknown>;
-  const [updated] = await db.update(applications)
-    .set({ receipt: { ...rest, clickClearedAt: now.toISOString() }, updatedAt: now })
-    .where(and(eq(applications.id, applicationId), eq(applications.status, row.status)))
-    .returning();
+  const [updated] = await db.transaction(async (tx) => {
+    const [owner] = await tx.select({ version: users.evidenceVersion }).from(users)
+      .where(eq(users.id, row.userId)).for("update");
+    const [attachment] = row.resumeId ? await tx.select({ version: resumes.evidenceVersion }).from(resumes)
+      .where(and(eq(resumes.id, row.resumeId), eq(resumes.applicationId, applicationId))) : [];
+    const stale = attachment && attachment.version !== owner?.version;
+    return tx.update(applications).set({
+      ...(stale ? {
+        resumeId: null, approvedAt: null, pendingQuestions: [], answers: {},
+        answersBeforeGraphReview: sql`coalesce(${applications.answersBeforeGraphReview}, '{}'::jsonb) || ${applications.answers}`,
+      } : {}),
+      receipt: { ...(stale ? { needsUser: rest.needsUser } : rest), clickClearedAt: now.toISOString() }, updatedAt: now,
+    }).where(and(eq(applications.id, applicationId), eq(applications.status, row.status))).returning();
+  });
   if (!updated) return { ok: false, reason: "status changed concurrently", application: await loadApplication(db, applicationId) };
   await logEvent(db, applicationId, "click_cleared", "You said it did not go through; the submit mark is cleared", { level: "warn", data: { from: row.status } });
   return { ok: true, application: updated };

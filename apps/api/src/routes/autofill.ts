@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { and, eq, jobs, resumes } from "@norinote/db";
+import { and, eq, evidenceState, jobs, resumes } from "@norinote/db";
 import { rememberCorrection } from "@norinote/answers";
 import { isAiTrap, safeCorrection, unsafeControl } from "@norinote/shared/autofill";
 import {
@@ -41,7 +41,7 @@ export async function bundle(ctx: Ctx, app: ApplicationRow) {
   const job = await target(ctx, app);
   const p = await loadApplicant(ctx.db, app.userId);
   const [resume] = app.resumeId ? await ctx.db.select().from(resumes)
-    .where(and(eq(resumes.id, app.resumeId), eq(resumes.applicationId, app.id))) : [];
+    .where(and(eq(resumes.id, app.resumeId), eq(resumes.evidenceVersion, (await evidenceState(ctx.db, app.userId)).version), eq(resumes.applicationId, app.id))) : [];
   const fingerprint = (app.receipt?.prepared as { fingerprint?: unknown })?.fingerprint;
   const recipe = typeof fingerprint === "string" ? await loadRecipe(ctx.db, fingerprint) : null;
   return {

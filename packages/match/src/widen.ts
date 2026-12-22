@@ -1,4 +1,4 @@
-import { and, careerPoints, verifiedFact, eq, profiles, type Db } from "@norinote/db";
+import { approvedEvidence, eq, profiles, type Db } from "@norinote/db";
 import type { LaneLike } from "./lanes.js";
 import { dateToYear, pointInterval, type EvidencePoint } from "./profile.js";
 import { adjacentTitles, mainFamilyOf, type RoleFamily } from "./roles.js";
@@ -92,9 +92,7 @@ export function deriveTemporaryLane(points: readonly TempPoint[], profileLocatio
 /** `deriveTemporaryLane` for a stored user: reads the profile location and the role points (no embeddings). */
 export async function loadTemporaryLane(db: Db, userId: string, now: Date): Promise<TemporaryLane | null> {
   const [profile] = await db.select({ location: profiles.location }).from(profiles).where(eq(profiles.userId, userId));
-  const points = await db
-    .select({ kind: careerPoints.kind, title: careerPoints.title, startDate: careerPoints.startDate, endDate: careerPoints.endDate, scope: careerPoints.scope })
-    .from(careerPoints).where(and(verifiedFact, eq(careerPoints.userId, userId), eq(careerPoints.kind, "role")));
+  const points = (await approvedEvidence(db, userId)).map(({ p }) => p).filter((p) => p.kind === "role");
   return deriveTemporaryLane(points, profile?.location ?? null, now);
 }
 

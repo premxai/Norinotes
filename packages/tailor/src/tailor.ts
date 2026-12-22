@@ -1,11 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Browser } from "playwright";
 import { z } from "zod";
 import { embed } from "@norinote/ai";
 import {
-  and, applications, careerPointEmbeddings, careerPoints, verifiedFact, companies, desc, eq, inboxAddresses, jobSpecs, jobs, profiles, resumes, shortlist, users, type Db,
+  and, approvedEvidence, evidenceState, applications, careerPointEmbeddings, careerPoints, verifiedFact, companies, desc, eq, inboxAddresses, jobSpecs, jobs, profiles, resumes, shortlist, users, type Db,
 } from "@norinote/db";
 import { CareerPoint, FitMapEntry, JobSpec, type CareerPoint as CareerPointT } from "@norinote/shared";
 import { artifactsRoot, fileStoreFromEnv, storageKey, type FileStore } from "@norinote/shared/files";
@@ -187,7 +187,8 @@ async function loadSimilarity(db: Db, userId: string, texts: string[]): Promise<
     const rows = await db.select({ id: careerPointEmbeddings.careerPointId, embedding: careerPointEmbeddings.embedding })
       .from(careerPointEmbeddings)
       .innerJoin(careerPoints, eq(careerPoints.id, careerPointEmbeddings.careerPointId))
-      .where(and(verifiedFact, eq(careerPointEmbeddings.userId, userId)));
+      .where(and(verifiedFact, eq(careerPoints.userId, userId), eq(careerPointEmbeddings.revision, careerPoints.revision),
+        eq(careerPointEmbeddings.userId, userId)));
     if (rows.length === 0) return null;
     const vectors = await embed(texts, { userId, db });
     const reqVec = new Map(texts.map((t, i) => [t, vectors[i]!]));
@@ -261,7 +262,9 @@ export async function tailorResume(db: Db, input: TailorInput): Promise<TailorRe
   const [fitRow] = await db.select({ fitMap: shortlist.fitMap }).from(shortlist).where(and(eq(shortlist.userId, userId), eq(shortlist.jobId, jobId))).limit(1);
   const fitMap = z.array(FitMapEntry).catch([]).parse(fitRow?.fitMap ?? []);
 
-  const points = toCareerPoints(await db.select().from(careerPoints).where(and(verifiedFact, eq(careerPoints.userId, userId))));
+  const { version } = await evidenceState(db, userId);
+  const approved = await approvedEvidence(db, userId);
+  const points = toCareerPoints(approved.map(({ p }) => p));
   if (points.length === 0) throw new Error(`User ${userId} has no career points to build a resume from`);
   const applicationId = await resolveApplication(db, input);
   const [profile] = await db.select().from(profiles).where(eq(profiles.userId, userId)).limit(1);
@@ -276,7 +279,7 @@ export async function tailorResume(db: Db, input: TailorInput): Promise<TailorRe
   // 1. Evidence.
   const descriptive = buildRequirements(spec, fitMap).filter((r) => r.terms.length === 0).map((r) => r.text);
   const similarity = input.embeddings === false ? null : await loadSimilarity(db, userId, descriptive);
-  const evidence = buildEvidence({ spec, fitMap, points, similarity });
+  const evidence = buildEvidence({ spec, fitMap, points, similarity, requireDirectSupport: true });
 
   // 2. Selection.
   const selection = selectContent({ points, fitMap, spec, contact, now, evidence, jobTitle: jobRow.title });
@@ -385,11 +388,20 @@ export async function tailorResume(db: Db, input: TailorInput): Promise<TailorRe
   const store = input.fileStore === undefined ? fileStoreFromEnv() : input.fileStore;
   if (store) await store.put(storageKey(pdfPath, root)!, rendered.pdf, "application/pdf");
 
-  await db.insert(resumes).values({
-    id: resumeId, applicationId, content: finalContent as unknown as Record<string, unknown>, changes, pdfPath,
-    pages: rendered.pages, atsChecks: ats as unknown as Record<string, unknown>,
-  });
-  await db.update(applications).set({ resumeId, updatedAt: new Date() }).where(eq(applications.id, applicationId));
+  try {
+    await db.transaction(async (tx) => {
+      await evidenceState(tx, userId, version);
+      await tx.insert(resumes).values({
+        id: resumeId, applicationId, evidenceVersion: version, content: finalContent as unknown as Record<string, unknown>, changes, pdfPath,
+        pages: rendered.pages, atsChecks: { ...ats, evidence: approved.map(({ p }) => ({ id: p.id, revision: p.revision })) },
+      });
+      await tx.update(applications).set({ resumeId, updatedAt: new Date() }).where(and(eq(applications.userId, userId), eq(applications.id, applicationId)));
+    });
+  } catch (error) {
+    await rm(pdfPath, { force: true });
+    await store?.deletePrefix(storageKey(pdfPath, root)!);
+    throw error;
+  }
 
   return { resumeId, applicationId, content: finalContent, changes, rejected: opt.rejected, atsChecks: ats, report, pages: rendered.pages, pdfPath, model: opt.model, modelError: opt.error };
 }

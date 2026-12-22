@@ -6,7 +6,7 @@
  * The first run per database in a process also repairs what the old no-key fake wrote (see repair-ai-stub.ts) first.
  */
 import { AiUnavailableError, BudgetExceededError, aiAvailability } from "@norinote/ai";
-import { and, careerPointEmbeddings, careerPoints, verifiedFact, eq, graphSources, gt, isNotNull, isNull, lt, ne, profiles, sql, type Db } from "@norinote/db";
+import { and, evidenceRebuilds, careerPointEmbeddings, careerPoints, verifiedFact, eq, graphSources, gt, isNotNull, isNull, lt, ne, profiles, sql, type Db } from "@norinote/db";
 import { RESUME_READ_BASIC, buildCareerPoints, embedCareerPoints } from "@norinote/graph";
 import { reclassifyFallbackMessages, smallModel } from "@norinote/inbox";
 import { heuristicOnlyJobs } from "@norinote/match";
@@ -37,6 +37,14 @@ const repaired = new WeakSet<Db>();
 const SOURCE_RETRY_DAYS = 4;
 
 export async function catchUp(deps: CatchUpDeps): Promise<Record<string, string | number | boolean>> {
+  // Retry committed graph changes even if the original enqueue failed or AI is offline.
+  const pending = await deps.db.select().from(evidenceRebuilds)
+    .where(lt(evidenceRebuilds.requestedAt, new Date(deps.now().getTime() - EMBED_GRACE_MS)))
+    .orderBy(evidenceRebuilds.requestedAt).limit(50);
+  for (const { userId, version } of pending) {
+    await deps.queue.enqueue(JOBS.matchUser, { userId, reason: "graph" });
+    await deps.db.delete(evidenceRebuilds).where(and(eq(evidenceRebuilds.userId, userId), eq(evidenceRebuilds.version, version)));
+  }
   if (!aiAvailability().available) return { skipped: "ai unavailable" };
   const { db, queue } = deps;
   const now = deps.now();

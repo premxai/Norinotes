@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { and, applyBatches, applications, companies, eq, jobs, queryRows, runEvents, shortlist, sql, users } from "@norinote/db";
+import { resumes, and, applyBatches, applications, companies, eq, jobs, queryRows, runEvents, shortlist, sql, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
-import { autopilotStrongFit, createPrepareHandler, retryApplication, STRONG_FIT_STEP, type PrepareFormResult } from "@norinote/apply";
+import { clearSubmitClick, autopilotStrongFit, createPrepareHandler, retryApplication, STRONG_FIT_STEP, type PrepareFormResult } from "@norinote/apply";
 import { createPreparer, tailorForApplication } from "./preparer.js";
 import { needsUserEvents } from "@norinote/telegram";
 import { checkJobLiveness } from "./liveness.js";
@@ -17,6 +17,7 @@ async function seedApp(resumeId: string | null = null, applyUrl?: string) {
   const [c] = await t.db.insert(companies).values({ atsType: "greenhouse", atsToken: `prep-${n}`, name: "Acme" }).returning();
   const [j] = await t.db.insert(jobs).values({ companyId: c!.id, atsType: "greenhouse", externalId: `prep-${n}`, title: "Engineer", applyUrl: applyUrl ?? `https://job-boards.greenhouse.io/acme/jobs/${n}`, dedupeKey: `prep-${n}` }).returning();
   const [a] = await t.db.insert(applications).values({ userId: u!.id, jobId: j!.id, status: "preparing", resumeId }).returning();
+  if (resumeId) await t.db.insert(resumes).values({ id: resumeId, applicationId: a!.id, content: {} });
   return a!.id;
 }
 
@@ -172,4 +173,31 @@ describe("checkJobLiveness", () => {
     expect(await checkJobLiveness("https://example.test/job/5", (async () => { throw new Error("ETIMEDOUT"); }) as never))
       .toMatchObject({ live: true });
   });
+});
+
+it("requires fresh preparation after a stale unconfirmed click is cleared", async () => {
+  const id = await seedApp("00000000-0000-4000-8000-000000000004");
+  const [app] = await t.db.update(applications).set({ status: "needs_user", approvedAt: new Date(),
+    receipt: { submitClicked: true, needsUser: { kind: "blocked" } }, answers: { why: "Previous draft" } }).where(eq(applications.id, id)).returning();
+  await t.db.update(users).set({ evidenceVersion: 1 }).where(eq(users.id, app!.userId));
+  expect((await clearSubmitClick(t.db, id)).application).toMatchObject({
+    receipt: { needsUser: { kind: "blocked" } }, resumeId: null, approvedAt: null, answers: {}, answersBeforeGraphReview: { why: "Previous draft" },
+  });
+  expect((await retryApplication(t.db, id)).application?.status).toBe("preparing");
+});
+
+it("does not pair answers from a code timeout with a new resume", async () => {
+  const id = await seedApp("00000000-0000-4000-8000-000000000005");
+  const [app] = await t.db.update(applications).set({ receipt: { submitClicked: true, codeMissing: true },
+    answers: { why: "Old draft" } }).where(eq(applications.id, id)).returning();
+  await t.db.update(users).set({ evidenceVersion: 1 }).where(eq(users.id, app!.userId));
+  const preparer = createPreparer(t.db, {
+    tailor: (async () => ({})) as never, answer: noAnswers, checkLiveness: alwaysLive,
+    form: async () => {
+      const [row] = await t.db.select().from(applications).where(eq(applications.id, id));
+      expect(row).toMatchObject({ answers: {}, answersBeforeGraphReview: { why: "Old draft" } });
+      return { outcome: "prepared", pending: [], timings: {} };
+    },
+  });
+  expect(await preparer.prepare(id)).toEqual({ outcome: "prepared" });
 });

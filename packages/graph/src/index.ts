@@ -18,5 +18,5 @@ export { sectionOf, normalizeDate, extractMetrics, extractScope } from "./text.j
 export type { Metric, Section } from "./text.js";
 export { refreshEdges } from "./edges.js";
 export { patchValues } from "./graph.js";
-export { importIdentity, stageFacts, type ImportedFact } from "./import.js";
+export { importIdentity, changes, stageFacts, type ImportedFact } from "./import.js";
 export { linkedinExport } from "./linkedin.js";

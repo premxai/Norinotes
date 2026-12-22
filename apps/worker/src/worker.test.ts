@@ -195,7 +195,9 @@ function stubPreparer(db: Db): Preparer & { calls: string[] } {
     calls,
     async prepare(applicationId) {
       calls.push(applicationId);
-      const [r] = await db.insert(resumes).values({ applicationId, content: {}, pdfPath: "/tmp/resume.pdf" }).returning();
+      const [owner] = await db.select({ version: users.evidenceVersion }).from(applications)
+        .innerJoin(users, eq(applications.userId, users.id)).where(eq(applications.id, applicationId));
+      const [r] = await db.insert(resumes).values({ applicationId, evidenceVersion: owner!.version, content: {}, pdfPath: "/tmp/resume.pdf" }).returning();
       await db.update(applications).set({ resumeId: r!.id }).where(eq(applications.id, applicationId));
       return { outcome: "prepared" };
     },

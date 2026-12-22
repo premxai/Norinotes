@@ -531,8 +531,8 @@ describe("getGraph, deleteCareerPoint", () => {
     const g = await getGraph(t.db, userId, new Date("2026-01-15T00:00:00Z"));
     expect(g.points[0]!.endDate).toBeNull();
     const k8s = g.skills.find((s) => s.skill === "Kubernetes")!;
-    expect(k8s).toMatchObject({ lastUsed: "2026-01", current: true, parents: ["Container Orchestration", "DevOps"] });
-    expect(k8s.years).toBe(5.1); // Jan 2021 to Jan 2026 inclusive: 61 months
+    expect(k8s).toMatchObject({ lastUsed: null, current: false, parents: ["Container Orchestration", "DevOps"] });
+    expect(k8s.years).toBe(0); // A role is context, not a dated skill assertion.
     expect(k8s.points.length).toBeGreaterThanOrEqual(2); // role, achievement and the skills list
     expect(g.skills.find((s) => s.skill === "Docker")).toMatchObject({ years: 0, lastUsed: null, current: false });
   });
@@ -564,4 +564,31 @@ describe("getGraph, deleteCareerPoint", () => {
     const left = await t.db.select().from(careerPointEmbeddings).where(eq(careerPointEmbeddings.careerPointId, target.id));
     expect(left).toHaveLength(0);
   });
+});
+
+it("removes all supports for a combined fact without touching another owner's copy", async () => {
+  const userId = await newUser();
+  const other = await newUser();
+  const claim = { title: "Atlas", text: "Built Atlas", kind: "project" as const };
+  await t.db.insert(careerPoints).values([
+    { ...claim, userId, source: "user" }, { ...claim, userId, source: "resume" },
+    { ...claim, userId: other, source: "resume" },
+  ]);
+  const { points } = await getGraph(t.db, userId);
+  expect(points).toHaveLength(1);
+  expect(await deleteCareerPoint(t.db, userId, points[0]!.id)).toBe(true);
+  expect((await getGraph(t.db, userId)).points).toEqual([]);
+  expect((await getGraph(t.db, other)).points).toHaveLength(1);
+});
+
+it("does not merge distinct roles when disputed dates are hidden", async () => {
+  const userId = await newUser();
+  const role = { userId, title: "Engineer", text: "Built Atlas", kind: "role" as const };
+  const [undated] = await t.db.insert(careerPoints).values([
+    { ...role, source: "user" },
+    { ...role, source: "resume", startDate: "2021-01", disputed: ["endDate"] },
+  ]).returning();
+  expect((await getGraph(t.db, userId)).points).toHaveLength(2);
+  await deleteCareerPoint(t.db, userId, undated!.id);
+  expect((await getGraph(t.db, userId)).points).toHaveLength(1);
 });

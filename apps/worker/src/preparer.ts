@@ -1,4 +1,4 @@
-import { and, applications, companies, desc, eq, inArray, jobs, runEvents, shortlist, sql, type Db } from "@norinote/db";
+import { resumes, evidenceState, and, applications, companies, desc, eq, inArray, jobs, runEvents, shortlist, sql, type Db } from "@norinote/db";
 import { STRONG_FIT_STEP, applyYourselfReason, logEvent, prepareForm, saveAnswers, questionId, type BrowserPool, type PrepareFormDeps, type PrepareResult, type Preparer } from "@norinote/apply";
 import { answerQuestions } from "@norinote/answers";
 import { tailorResume, type RenderScorer } from "@norinote/tailor";
@@ -97,8 +97,22 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
         return { outcome: "needs_user", reason: applyYourself };
       }
 
+      const { version } = await evidenceState(db, app.userId);
+      const [current] = app.resumeId ? await db.select({ id: resumes.id }).from(resumes)
+        .where(and(eq(resumes.id, app.resumeId), eq(resumes.applicationId, applicationId),
+          eq(resumes.evidenceVersion, version))) : [];
+
+      if (app.resumeId && !current) {
+        await db.update(applications).set({
+          resumeId: null, approvedAt: null, pendingQuestions: [], answers: {},
+          answersBeforeGraphReview: sql`coalesce(${applications.answersBeforeGraphReview}, '{}'::jsonb) || ${applications.answers}`,
+          receipt: null,
+        }).where(and(eq(applications.id, applicationId), eq(applications.resumeId, app.resumeId)));
+        app.approvedAt = null;
+      }
+
       // Pre-tailor liveness check: verify the posting is still live before spending LLM tokens on tailoring.
-      if (!app.resumeId && job?.applyUrl) {
+      if (!current && job?.applyUrl) {
         const probe = await (deps.checkLiveness ?? checkJobLiveness)(job.applyUrl);
         if (!probe.live) {
           await db.update(jobs).set({ closedAt: new Date() }).where(eq(jobs.id, app.jobId));
@@ -122,7 +136,7 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
       }
 
       // Preparing again after the person answered questions: the tailored resume is already there.
-      if (!app.resumeId) {
+      if (!current) {
         const automatic = !app.approvedAt && marker?.step !== "safety_veto" && (marker?.step === STRONG_FIT_STEP || app.batchId != null);
         try {
           await tailor(db, {
@@ -149,7 +163,10 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
         const a = res.answers[q.id];
         if (a) keyed[questionId(q.text)] = a;
       }
-      if (Object.keys(keyed).length > 0) await saveAnswers(db, applicationId, keyed);
+      if (Object.keys(keyed).length > 0) await db.transaction(async (tx) => {
+        await evidenceState(tx, app.userId, version);
+        await saveAnswers(tx, applicationId, keyed);
+      });
 
       // The real form: its schema, the recipe cache, the answer plan. Questions only the person can answer park it now,
       // batched with their other pending questions, so the click itself never waits on them.

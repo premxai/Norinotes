@@ -243,6 +243,8 @@ it("never offers pending or rejected claims to the resume writer", async () => {
     userId: w.userId, source: "linkedin_export" as const, reviewStatus, kind: "role" as const,
     title: "Developer", org: "Imported " + reviewStatus, startDate: "2026-01", text: "Built Kubernetes tools for " + reviewStatus,
   })));
+  await t.db.update(careerPoints).set({ reviewStatus: "verified" }).where(eq(careerPoints.org, "Imported verified"));
+  await t.db.update(careerPoints).set({ reviewStatus: "rejected" }).where(eq(careerPoints.org, "Imported rejected"));
   const model = scriptModel({ rewrite: (offered) => keep(offered, {}) });
   const result = await run(w);
   expect(result.content.experience.map((r) => r.company)).toContain("Imported verified");

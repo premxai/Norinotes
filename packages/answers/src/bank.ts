@@ -1,5 +1,5 @@
 import { embed } from "@norinote/ai";
-import { and, answerBank, asc, cosineDistance, desc, eq, inArray, isNotNull, sql, type Db } from "@norinote/db";
+import { and, evidenceState, answerBank, asc, cosineDistance, desc, eq, inArray, isNotNull, sql, type Db } from "@norinote/db";
 import type { Answer } from "@norinote/shared";
 import { normalizeQuestion } from "./text.js";
 
@@ -71,7 +71,7 @@ export async function deleteAnswer(db: Db, userId: string, id: string): Promise<
  * anything. The question is embedded so later rewordings find it; if embedding fails (budget), the row is saved
  * without a vector and still matches by exact text.
  */
-export async function saveAnswer(db: Db, userId: string, question: string, answer: string, source: AnswerSource): Promise<Answer> {
+export async function saveAnswer(db: Db, userId: string, question: string, answer: string, source: AnswerSource, version?: number): Promise<Answer> {
   const text = question.trim();
   const key = normalizeQuestion(text);
   if (!key) throw new Error("Cannot save an answer for an empty question");
@@ -81,12 +81,15 @@ export async function saveAnswer(db: Db, userId: string, question: string, answe
   let vector: number[] | null = null;
   try { vector = (await embed([text], { userId, db }))[0] ?? null; } catch { vector = null; }
 
-  if (existing) {
-    const [row] = await db.update(answerBank).set({ answer, source, questionText: text, questionEmbedding: vector, lastUsedAt: new Date() }).where(eq(answerBank.id, existing.id))
+  return db.transaction(async (tx) => {
+    const evidenceVersion = source === "model" ? (await evidenceState(tx, userId, version)).version : 0;
+    if (existing) {
+      const [row] = await tx.update(answerBank).set({ evidenceVersion, answer, source, questionText: text, questionEmbedding: vector, lastUsedAt: new Date() }).where(eq(answerBank.id, existing.id))
+        .returning({ id: answerBank.id, questionText: answerBank.questionText, answer: answerBank.answer, source: answerBank.source, lastUsedAt: answerBank.lastUsedAt });
+      return toAnswer(row!);
+    }
+    const [row] = await tx.insert(answerBank).values({ evidenceVersion, userId, questionText: text, questionEmbedding: vector, answer, source, lastUsedAt: new Date() })
       .returning({ id: answerBank.id, questionText: answerBank.questionText, answer: answerBank.answer, source: answerBank.source, lastUsedAt: answerBank.lastUsedAt });
     return toAnswer(row!);
-  }
-  const [row] = await db.insert(answerBank).values({ userId, questionText: text, questionEmbedding: vector, answer, source, lastUsedAt: new Date() })
-    .returning({ id: answerBank.id, questionText: answerBank.questionText, answer: answerBank.answer, source: answerBank.source, lastUsedAt: answerBank.lastUsedAt });
-  return toAnswer(row!);
+  });
 }
