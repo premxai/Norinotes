@@ -143,7 +143,7 @@ it("keeps AI neighbors without required skills but rejects unrelated jobs even w
     "Senior Backend Developer", "Full-Stack Engineer", "Platform Engineer", "Site Reliability Engineer",
     "Infrastructure Engineer", "Kubernetes Infrastructure Engineer", "Founding Engineer", "MLOps Engineer", "Senior Data Scientist",
     "Cloud Engineer", "DevOps Engineer", "Inference Engineer", "Computer Vision Engineer",
-    "Intern, Machine Learning & AI", "Head of Machine Learning - Perception",
+    "Intern, Machine Learning & AI", "Intern, AI – Data Science", "Head of Machine Learning - Perception",
   ];
   for (const title of adjacent) await seed(title, { title, description: "Join us." });
   const description = "Our team builds AI systems with Python and Docker.";
