@@ -134,3 +134,11 @@ describe("placeAllowed", () => {
     expect(placeFactor("San Francisco, CA")).toBe(1);
   });
 });
+
+it("does not interpret Latin American regions as the United States", () => {
+  for (const label of ["Latin America", "Remote - South America", "Central America", "LATAM"]) {
+    expect(isUsPlace(label)).toBe(false);
+    expect(parseLocation(label).regions).toContain("LATAM");
+  }
+  expect(isUsPlace("Latin America; United States")).toBe(true);
+});

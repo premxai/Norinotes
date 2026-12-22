@@ -224,6 +224,9 @@ it("matches adjacent data work across the analytics and engineering classificati
 it("recognizes U.S. office labels without treating foreign or unknown places as American", async () => {
   const { seed, list, userId } = await setup("Offices", ["Backend Engineer"], ["United States"]);
   await api.db.update(profiles).set({ preferences: {} }).where(eq(profiles.userId, userId));
+  const latin = await seed("Latin", { location: "Latin America", remote: true });
+  // A posted job may have been marked US before region parsing was corrected.
+  await api.db.update(jobs).set({ us: true }).where(eq(jobs.id, latin.id));
   const domestic = [
     "SF Office", "S.F. HQ (Hybrid)", "Hybrid - NYC Office", "LA Headquarters", "DC Office",
     "Alpharetta", "Wenatchee", "Seattle Office", "London, UK; SF Office", "Richmond, VA",
