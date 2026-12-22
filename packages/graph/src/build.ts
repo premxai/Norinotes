@@ -155,7 +155,10 @@ function groundCertification(d: DraftPoint, fullSquashed: string, resumeText: st
   return { ...d, org, startDate: stated(d.startDate), endDate: stated(d.endDate) };
 }
 
-const normalizeResult = (s: string) => squash(s).replace(/[.!;]+$/, "").replace(/\s+per\s+|\s*\/\s*/g, "/");
+const normalizeResult = (s: string) => squash(s)
+  .replace(/[.!;]+$/, "")
+  .replace(/\s+per\s+|\s*\/\s*/g, "/")
+  .replace(/(\d)(?=(?:milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|hours?|hrs?|h|days?|weeks?|wks?)\b)/g, "$1 ");
 
 function containsResult(line: string, phrase: string): boolean {
   if (!phrase) return false;

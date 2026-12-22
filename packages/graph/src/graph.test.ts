@@ -57,6 +57,14 @@ const goodModelOutput = {
 };
 
 describe("buildCareerPoints", () => {
+  it("supports a numeric quote from a compact duration without matching a larger number", () => {
+    const result = "Reduced latency to 10ms";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Latency", text: result, source_quote: "10" }),
+    ] }), "• Updated cache in 110ms\n• " + result);
+    expect(drafts).toMatchObject([{ text: result }]);
+  });
+
   it("accepts a final period added to a task when the duration also appears alone", () => {
     const result = "Completed payroll migration in 10 hours";
     const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
