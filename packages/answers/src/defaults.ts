@@ -248,6 +248,10 @@ export function defaultAnswer(q: PendingQuestion, facts: Facts, ctx: { jobCountr
     if (needs === null) return null;
     // "Are you able to work without sponsorship?" asks the opposite way round.
     const inverted = /without (any )?(future |visa |employer |company )*sponsorship|not (require|need) (visa |employer )?sponsorship|able to work (in|without)/.test(label);
+    if (inverted && (AUTH.test(label) || /able to work/.test(label))) {
+      if (a.authorized === false || needs) return yesNo(q, false);
+      if (a.authorized === null) return null;
+    }
     return yesNo(q, inverted ? !needs : needs);
   }
   if (AUTH.test(label)) {

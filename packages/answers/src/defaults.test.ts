@@ -32,6 +32,16 @@ describe("profile defaults", () => {
     expect(ans("Are you authorized to work in the US?", "select", ["Yes, I am authorized", "No, I am not authorized"])).toBe("Yes, I am authorized");
   });
 
+  it("does not infer work authorization from a lack of sponsorship needs", () => {
+    const question = q("1", "Are you legally authorized to work in the United States on a full-time basis without sponsorship now and in the future?", "select", ["Yes", "No"]);
+    const answer = (authorized?: boolean) => defaultAnswer(question, factsFrom({
+      ...profile, workAuth: { US: { authorized, needsSponsorship: false } },
+    }), ctx);
+    expect(answer(false)).toBe("No");
+    expect(answer()).toBeNull();
+    expect(answer(true)).toBe("Yes");
+  });
+
   it("does not answer about a country the profile says nothing about", () => {
     expect(ans("Are you legally authorized to work in Canada?", "boolean")).toBeNull();
     const noAuth = factsFrom({ ...profile, workAuth: {} });
