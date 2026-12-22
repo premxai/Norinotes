@@ -15,7 +15,7 @@ function validate($json, allowed) {
 
 function refresh(store) {
   const recent = store.latest ?? {};
-  return Object.values(recent).filter(row => row.next === "poll" && row.polls < 30)
+  return Object.values(recent).filter(row => row.polls > 0 && row.polls < 30)
     .map(({ applicationId, ats }) => ({ json: { body: { applicationId, ats } } }));
 }
 
@@ -34,7 +34,7 @@ function observe({ application: app, job }, { applicationId, ats }, store) {
   }[app.status];
   const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0;
   const latest = store.latest ??= {};
-  const polls = next === "poll" ? (latest[applicationId]?.polls ?? 0) + 1 : 0;
+  const polls = ["poll", "verify_in_nori"].includes(next) ? (latest[applicationId]?.polls ?? 0) + 1 : 0;
   const row = { applicationId, ats, status: app.status, next: polls >= 30 ? "check_in_nori" : next, polls,
     resumeSelected: !!app.resumeId, answers: Object.keys(app.answers ?? {}).length, pending: count(app.pendingQuestions?.length),
     approved: !!app.approvedAt, fields: count(r.totals?.fields), files: count(r.totals?.files), clicked, confirmed };

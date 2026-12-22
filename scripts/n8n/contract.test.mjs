@@ -37,6 +37,7 @@ for (const ats of boards) test(ats + " synthetic apply, pause, resume and receip
   assert.deepEqual(run("Active runs"), []);
   assert.equal(observe("ready_to_finish"), "finish_in_nori");
   assert.equal(observe("awaiting_code"), "verify_in_nori");
+  assert.equal(run("Active runs").length, 1);
   assert.equal(observe("applying"), "poll");
   const receipt = { submitted: true, submitClicked: true, dryRun: false };
   assert.equal(observe("failed", receipt), "check_receipt");
