@@ -25,7 +25,12 @@ function coreSkills(points: MatchProfile["points"]) {
 }
 
 const AI_DUTIES = /\b(?:build|develop|design|deploy|train|fine[- ]?tun|evaluat|optimiz|implement|serv|scal)\w*\b[^.!?\n]{0,75}\b(?:machine learning|deep learning|neural networks?|language models?|ml models?|llms?|inference|ai (?:systems?|agents?|models?|applications?)|rag pipelines?|recommendation systems?)\b/i;
-const AI_ROLES = /\b(?:forward[- ]deployed (?:software )?engineer|member of (?:the )?technical staff|research (?:engineer|scientist)|applied scientist|applied ai|(?:ml|machine learning|ai|llm|nlp|artificial intelligence) (?:[a-z]+ ){0,2}(?:engineer|researcher|scientist|architect|developer|intern))\b/i;
+const AI_ROLES = /\b(?:forward[- ]deployed (?:software )?engineer|member of (?:the )?technical staff|research (?:engineer|scientist)|applied scientist|applied ai(?=$|[,(:])|(?:ml|machine learning|ai|llm|nlp|artificial intelligence) (?:[a-z]+ ){0,2}(?:engineer|researcher|scientist|architect|developer|intern))\b/i;
+
+// Some functions have an engineering suffix or no family in the shared classifier.
+// Look only at the role, not its team ("Software Engineer, Marketing").
+const OTHER_FUNCTION = /\b(?:investigat(?:or|ions?)|enforcement|economist|analyst|success manager|delivery lead|marketing|supplier quality|hardware|manufacturing|account engineer|network engineer)\b/i;
+const TECHNICAL_CONTEXT = /\b(?:software|backend|full[- ]?stack|product engineer|founding engineer|data|machine learning|ml|ai|inference|agents?|platform|research|modeling|distributed systems)\b/i;
 
 function roleSearch(target: string, points: MatchProfile["points"]) {
   const targets = [target, ...adjacentTitles(target)];
@@ -39,14 +44,15 @@ function roleSearch(target: string, points: MatchProfile["points"]) {
     const role = roleFamilyOf(title);
     if (title.toLowerCase() === target.toLowerCase()) return "title";
     if (ai) {
+      const head = title.split(/[,;|(]|\s[-–—]\s/, 1)[0]!;
+      if (OTHER_FUNCTION.test(head)) return null;
+      if (AI_ROLES.test(head) && (role.family === "software_engineering" || role.family === "unknown" || role.specialty === "science" || /\b(?:ai|ml|machine learning) operations engineer\b/i.test(head))) return "title";
       if (role.family !== "software_engineering" && role.family !== "unknown" && role.specialty !== "science") return null;
-      if (/\b(?:supplier quality|harness|low voltage|hardware|manufacturing) engineer\b/i.test(title)) return null;
-      if (AI_ROLES.test(title)) return "title";
       if (role.subfamily && ["quality", "enterprise", "security", "mobile", "frontend"].includes(role.subfamily)) return null;
     }
     if (targets.some((t) => titleMatches(t, title))) return "title";
     if (family !== "unknown" && role.family !== family && role.family !== "unknown" && !(ai && role.specialty === "science")) return null;
-    return "description";
+    return ai && !TECHNICAL_CONTEXT.test(title) ? "duties" : "description";
   }
 
   const vector = meanVector(points.flatMap((p) =>
@@ -147,7 +153,8 @@ export async function discoverJobs(db: Db, userId: string, now: Date, filters: S
         if (mode !== "remote" && !locationFits(search.lane, { ...job, remote: false })) return false;
         if (titles.includes(search)) return true;
         strongSkills ??= findSkillsInText(detail.text).filter((s) => skills.has(s)).length >= 2;
-        return strongSkills && (detail.meaning[searches.indexOf(search)] || search.descriptionFits(detail.text));
+        return strongSkills && (search.descriptionFits(detail.text) ||
+          (search.route(job.title) === "description" && detail.meaning[searches.indexOf(search)]));
       });
       if (!eligible || (options.clearance === "hide" && needsUsCitizenshipOrClearance({ title: job.title, descriptionText: detail.text }))) continue;
       const key = job.companyId + "|" + job.title.trim().toLowerCase();
