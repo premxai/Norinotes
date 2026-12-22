@@ -26,6 +26,18 @@ import type { DriverContext, FilledField, FillResult, PendingQuestion } from "./
 
 export type FillTimings = { filesMs: number; textMs: number; choicesMs: number; validateMs: number };
 
+export function appendReceipts(all: FillOutcome, out: FillOutcome) {
+  let fileIndex = 0;
+  for (const field of out.filled) {
+    if (field.kind === "file") {
+      const file = out.files[fileIndex++]!;
+      if (field.identity && all.filled.some(f => f.kind === "file" && f.identity === field.identity && f.value === field.value)) continue;
+      all.files.push(file);
+    }
+    all.filled.push(field);
+  }
+}
+
 export async function uploadsConfirmed(ctx: DriverContext): Promise<boolean> {
   for (const check of ctx.uploadChecks?.values() ?? []) {
     if (!await check.confirmed()) return false;

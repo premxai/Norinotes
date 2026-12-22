@@ -9,7 +9,7 @@
 import path from "node:path";
 import type { Page, Response } from "playwright";
 import type { DriverContext, FillResult, PendingQuestion, SubmitResult } from "./types.js";
-import { confirmUpload, fillFields, uploadBlocked, uploadsConfirmed, type FillOutcome } from "./fill.js";
+import { confirmUpload, appendReceipts, fillFields, uploadBlocked, uploadsConfirmed, type FillOutcome } from "./fill.js";
 import { detectCaptcha, discoverFields, findSubmitButton, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "./form.js";
 import {
   runScript, CONFIRMATION_SCRIPT, CODE_INPUTS_SCRIPT, ERRORS_SCRIPT, PASSWORD_SCRIPT, FORM_VISIBLE_SCRIPT, EMAIL_CODE_SCRIPT,
@@ -286,9 +286,8 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
     for (const f of fields) seenAll.add(f.selector);
     const out = await fillFields(page, ctx, fields, ctx.strategyHints ?? {});
     if (out.uploadFailed) return uploadBlocked(needsUser("other", "", { fields: [...all.filled, ...out.filled] }));
-    all.filled.push(...out.filled);
+    appendReceipts(all, out);
     all.pending.push(...out.pending);
-    all.files.push(...out.files);
     all.unresolved.push(...out.unresolved);
     Object.assign(all.strategies, out.strategies);
     all.healed ||= out.healed;
