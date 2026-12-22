@@ -1,4 +1,5 @@
 import type { Page } from "playwright";
+import type { DiscoveredField } from "../form.js";
 import type { Driver, DriverContext } from "../types.js";
 import { fillFlow, submitFlow, type FlowOptions } from "../flow.js";
 import { parseHttpUrl } from "./util.js";
@@ -37,7 +38,22 @@ async function leaveEmbed(page: Page, ctx: DriverContext): Promise<void> {
   await page.locator("form#application-form input, #application_form input").first().waitFor({ state: "attached", timeout: 15_000 }).catch(() => {});
 }
 
+/** Greenhouse nests the dialing picker too deeply for the generic proximity check.
+ * Its "country" id must not consume a saved country-of-residence answer. */
+export async function greenhouseFields(page: Page, fields: DiscoveredField[]): Promise<DiscoveredField[]> {
+  const picker = fields.find((f) => f.id === "country" && f.combobox);
+  if (picker && await page.locator(`.phone-input__country ${picker.selector}`).count()) {
+    picker.group = "phone_country";
+    picker.widget = "phone-country";
+    picker.label = "Phone country code";
+    picker.key = picker.id = "phone_country";
+    if (picker.name === "country") picker.name = "phone_country";
+  }
+  return fields;
+}
+
 const flow: FlowOptions = {
+  enrich: greenhouseFields,
   name: "greenhouse", preferredForms: GREENHOUSE_FORM_SELECTORS, formUrl: greenhouseFormUrl, beforeDiscover: leaveEmbed,
   firstField: "#first_name, form#application-form input, #application_form input, iframe#grnhse_iframe",
 };

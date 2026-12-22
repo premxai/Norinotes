@@ -3,7 +3,7 @@
  * from 127.0.0.1 by the test. No real site, no real submission. Skipped when Chromium is not installed.
  */
 import { existsSync } from "node:fs";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import type { Page } from "playwright";
@@ -13,7 +13,7 @@ import { createTestDb, type TestDb } from "@norinote/db/testing";
 import {
   approveAndSubmit, createApplication, createBrowserPool, greenhouseDriver, runApplication, type BrowserPool, type Driver, type DriverContext,
 } from "./index.js";
-import { chromiumInstalled, startFixtureServer, type FixtureServer } from "./test-helpers.js";
+import { FIXTURES_DIR, chromiumInstalled, startFixtureServer, type FixtureServer } from "./test-helpers.js";
 import { CompanyGate } from "./gate.js";
 
 const run = chromiumInstalled();
@@ -41,7 +41,12 @@ describe.skipIf(!run)("Greenhouse driver on the local fixture form", () => {
     tmp = await mkdtemp(path.join(os.tmpdir(), "norinote-gh-"));
     resumePath = path.join(tmp, "resume.pdf");
     await writeFile(resumePath, "%PDF-1.4\n% test resume\n%%EOF\n");
+    const hosted = (await readFile(path.join(FIXTURES_DIR, "greenhouse-form.html"), "utf8"))
+      .replace('id="phone_country"', 'id="country"')
+      .replace('<div class="select-shell" data-combo="phone_country">', '<div class="phone-input__country"><div><div><div><div class="select-shell" data-combo="phone_country">')
+      .replace('<input type="tel"', '</div></div></div></div><input type="tel"');
     server = await startFixtureServer({
+      "/hosted": hosted,
       "/captcha": CAPTCHA_PAGE,
       "/recaptcha/api2/anchor": "<html><body>I am not a robot</body></html>",
       "/bot-check": BOT_CHECK_PAGE,
@@ -148,6 +153,14 @@ describe.skipIf(!run)("Greenhouse driver on the local fixture form", () => {
     expect(out.formStillThere).toBe(1);
     expect(events.some((e) => e.step === "submit")).toBe(false);
     expect(events.some((e) => e.step === "field_warn")).toBe(false);
+  }, TIMEOUT);
+
+  it("uses the phone prefix for the deeply nested hosted picker, not a saved residence", async () => {
+    const { ctx } = ctxFor({ applyUrl: `${server.origin}/hosted`, answers: { ...ANSWERS, "field:country": "United States" } });
+    ctx.profile.phone = "+44 7700 900123";
+    const fields = await withPage(async (page) => (await greenhouseDriver.fill(page, ctx)).fields);
+    expect(fields.find((f) => f.label === "Phone country code")?.value).toBe("United Kingdom +44");
+    expect(fields.find((f) => f.label === "Country")?.value).toBe("United States");
   }, TIMEOUT);
 
   it("collects unknown required questions as pending instead of guessing", async () => {
