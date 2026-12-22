@@ -335,12 +335,13 @@ async function openApplication(page: Page, ctx: DriverContext): Promise<Entry> {
   return "missing";
 }
 
-async function enterAccount(page: Page, ctx: DriverContext): Promise<boolean> {
+async function enterAccount(page: Page, ctx: DriverContext): Promise<boolean | "captcha" | "blocked"> {
   const site = workdaySite(ctx.applyUrl);
   if (!site || !/^[a-z0-9-]+$/i.test(site.tenant)) return false;
   const shared = site.host.endsWith(".myworkdaysite.com");
   if (shared ? !/^wd\d+\.myworkdaysite\.com$/.test(site.host) : !/^[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com$/.test(site.host)) return false;
-  return accountWall(page, ctx, {
+  let gate: "captcha" | "blocked" | null = null;
+  const signedIn = await accountWall(page, ctx, {
     host: shared ? site.tenant + "." + site.host : site.host,
     matches: (url, activation) => !shared || /^\/(?:[a-z]{2}-[a-z]{2}\/)?recruiting\/([^/]+)\//i.exec(url.pathname)?.[1] === site.tenant ||
       (activation && /^\/(?:[a-z]{2}-[a-z]{2}\/)?([^/]+)\/verify\/?$/i.exec(url.pathname)?.[1] === site.tenant),
@@ -351,15 +352,19 @@ async function enterAccount(page: Page, ctx: DriverContext): Promise<boolean> {
     code: 'input[autocomplete="one-time-code"], input[data-automation-id="verificationCode"], input[name="verificationCode"]',
     onSignIn,
     resume: async () => {
-      await page.reload({ waitUntil: "domcontentloaded", timeout: 15_000 });
+      const response = await page.reload({ waitUntil: "domcontentloaded", timeout: 15_000 });
       await settle(page);
-      if (await accessBlock(page)) return "missing";
+      gate = await accessBlock(page, ctx, response?.status());
+      if (gate) return "missing";
       if (await onSignIn(page)) return "wall";
       if (await onWizard(page)) return "wizard";
       const entry = await openApplication(page, ctx);
-      return entry === "captcha" || entry === "blocked" ? "missing" : entry;
+      if (entry !== "captcha" && entry !== "blocked") return entry;
+      gate = entry;
+      return "missing";
     },
   });
+  return gate ?? signedIn;
 }
 
 /** Save and Continue, or the footer's Continue: the button that moves the wizard on (never the one that sends it). */
@@ -416,6 +421,7 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
   if (entry === "wall") {
     ctx.onEvent("sign_in", "Workday asks for an account or a sign-in before the application");
     const signedIn = await enterAccount(page, ctx).catch(() => false);
+    if (typeof signedIn === "string") return stop(signedIn);
     const gate = await accessBlock(page);
     if (gate) return stop(gate);
     const passed = signedIn || (ctx.handoff ? await ctx.handoff("account") : false);

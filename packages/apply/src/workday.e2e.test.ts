@@ -274,7 +274,7 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
 
   afterEach(() => { vi.restoreAllMocks(); });
 
-  it.each(["link", "code", "existing", "declined", "stale", "rejected", "foreign", "shared", "shared-foreign", "expired", "expired-short", "expired-rejected"])("respects consent in the %s flow without exposing credentials", async (mode) => {
+  it.each(["link", "blocked-resume", "code", "existing", "declined", "stale", "rejected", "foreign", "shared", "shared-foreign", "expired", "expired-short", "expired-rejected"])("respects consent in the %s flow without exposing credentials", async (mode) => {
     vi.spyOn(flow, "submitAllowed").mockImplementation(({ dryRun }) => !dryRun);
     const expired = mode.startsWith("expired");
     const create = mode !== "existing" && !expired;
@@ -295,6 +295,9 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
       const activation = vi.spyOn(request, "get").mockImplementation(() => get(server.origin + "/verify"));
       await page.route("**/*", (route) => {
         const path = new URL(route.request().url()).pathname;
+        if (verified && mode === "blocked-resume") {
+          return route.fulfill({ contentType: "text/html", status: path === "/confirm" ? 200 : 403, body: "<input>" });
+        }
         const signup = create && !verified;
         const form = `<input type="email"><input type="password">
           ${signup ? '<input type="password"><label><input type="checkbox">Accept terms</label>' : ""}
@@ -328,7 +331,7 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
         waitForVerification: async () => mode === "code" ? { type: "code", code: "123456" } : { type: "link", link },
         onEvent: (...args) => { events.push(JSON.stringify(args)); },
       });
-      expect(activation).toHaveBeenCalledTimes(mode === "link" || mode === "stale" || mode === "shared" ? 1 : 0);
+      expect(activation).toHaveBeenCalledTimes(mode === "link" || mode === "blocked-resume" || mode === "stale" || mode === "shared" ? 1 : 0);
       expect(page.context().pages()).toHaveLength(1);
       return result;
     }, { personal: true });
@@ -345,6 +348,10 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
     }
     expect(reserved).toBe(true);
     expect(verified).toBe(true);
+    if (mode === "blocked-resume") {
+      expect(fill.value.needsUser?.kind).toBe("blocked");
+      return;
+    }
     expect(fill.value.status).toBe("filled");
     expect(fill.value.fields.find((field) => field.label === "Given Name(s)")?.value).toBe("Ada");
     expect(events.join(" ")).not.toContain(password);
