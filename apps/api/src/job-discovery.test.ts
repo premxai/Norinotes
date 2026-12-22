@@ -149,7 +149,7 @@ it("keeps AI neighbors without required skills but rejects unrelated jobs even w
   const description = "Our team builds AI systems with Python and Docker.";
   await seed("Unusual", { title: "Inference Wrangler", description });
   await seed("Client", { title: "Endpoint Platform Engineer", description: "Build client software using Python and Docker." });
-  await seed("DeviceFleet", { title: "Client Platform Engineer", description: "Manage employee Macs using Python and Docker." });
+  await seed("DeviceFleet", { title: "Client Platform Engineer", description: "Manage employee Macs and deploy applications to employee laptops using Python and Docker." });
   await seed("Generic", { title: "Planning Lead", description: "Build financial models with Python and Docker." });
   const rejected: string[] = [];
   for (const title of [
