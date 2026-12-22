@@ -422,13 +422,14 @@ export const CAPTCHA_SCRIPT = String.raw`function () {
   var text = (document.body && document.body.innerText) || '';
   if (/verify (that )?you('| a)re (a )?human/i.test(text)) return 'text:verify you are human';
   // Workday's challenge frame can disappear before the security interstitial clears.
-  if (/(^|\.)(myworkdayjobs|myworkdaysite)\.com$/i.test(location.hostname) &&
+  var workday = /(^|\.)(myworkdayjobs|myworkdaysite)\.com$/i.test(location.hostname);
+  if (workday &&
       (/^security check$/i.test(document.title.trim()) || (text.length < 2000 && /^security check$/im.test(text.trim())))) {
     return 'text:workday security check';
   }
   // A bot-check page in place of the site (Cloudflare's "Just a moment..."): the person passes it in the live view.
   var check = /performing security verification|verify(ing)? you are (a )?human|checking (if the site connection is secure|your browser)|just a moment...|are you a robot|press (&|and) hold|complete the security check/i;
-  if (check.test(document.title) || (text.length < 1500 && check.test(text))) return 'text:bot check';
+  if (check.test(document.title) || (text.length < (workday ? 2000 : 1500) && check.test(text))) return 'text:bot check';
   return null;
 }`;
 
