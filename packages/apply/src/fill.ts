@@ -22,11 +22,20 @@ import {
 } from "./form.js";
 import { schemaFieldsFromDom } from "./schema.js";
 import { labelKey, type WidgetStrategy } from "./recipes.js";
-import type { DriverContext, FilledField, PendingQuestion } from "./types.js";
+import type { DriverContext, FilledField, FillResult, PendingQuestion } from "./types.js";
 
 export type FillTimings = { filesMs: number; textMs: number; choicesMs: number; validateMs: number };
 
+/** A failed transfer is not a question the worker can auto-answer from the profile. */
+export function uploadBlocked(fill: FillResult): FillResult {
+  return {
+    ...fill, status: "needs_user", fields: fill.fields.filter(f => f.kind !== "file"), files: [], pending: [],
+    needsUser: { kind: "other", reason: "The site did not confirm the file upload." },
+  };
+}
+
 export type FillOutcome = {
+  uploadFailed?: boolean;
   filled: FilledField[];
   pending: PendingQuestion[];
   files: { label: string; path: string }[];
@@ -649,16 +658,18 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
   const fail = (r: Resolved, err: unknown) => {
     const reason = err instanceof Error ? err.message.split(/\r?\n/)[0]! : String(err);
     ctx.onEvent("field_error", `Could not fill "${r.field.label}": ${reason}`, { label: r.field.label, kind: r.field.kind }, "warn");
-    if (r.field.required || r.field.kind === "file") { unresolved.push({ label: r.field.label, reason }); pending.push(pendingFromField(r.field)); }
+    if (r.field.kind === "file") unresolved.push({ label: r.field.label, reason });
+    else if (r.field.required) { unresolved.push({ label: r.field.label, reason }); pending.push(pendingFromField(r.field)); }
   };
 
+  const uploadFailure = (): FillOutcome => ({ filled, pending: [], files: [], strategies, unresolved, healed, timings, uploadFailed: true });
   // 1. Files. Defer reporting until validation: other fields can trigger a late rejection.
   const uploads: { r: Resolved; upload: Awaited<ReturnType<typeof uploadFile>> }[] = [];
   let t = Date.now();
   for (const r of todo.filter((x) => x.field.kind === "file")) {
     try {
       uploads.push({ r, upload: await uploadFile(page, r.field, r.value) });
-    } catch (err) { fail(r, err); }
+    } catch (err) { fail(r, err); return uploadFailure(); }
   }
   timings.filesMs = Date.now() - t;
 
@@ -742,7 +753,7 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
   for (const { r, upload } of uploads) {
     if (!(await upload.confirmed())) {
       fail(r, new Error("the upload no longer reads back"));
-      continue;
+      return uploadFailure();
     }
     ctx.uploadChecks?.set(r.field.selector, upload.confirmed);
     files.push({ label: r.field.label, path: r.value });

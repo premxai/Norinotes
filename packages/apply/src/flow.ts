@@ -9,7 +9,7 @@
 import path from "node:path";
 import type { Page, Response } from "playwright";
 import type { DriverContext, FillResult, PendingQuestion, SubmitResult } from "./types.js";
-import { confirmUpload, fillFields, type FillOutcome } from "./fill.js";
+import { confirmUpload, fillFields, uploadBlocked, type FillOutcome } from "./fill.js";
 import { detectCaptcha, discoverFields, findSubmitButton, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "./form.js";
 import {
   runScript, CONFIRMATION_SCRIPT, CODE_INPUTS_SCRIPT, ERRORS_SCRIPT, PASSWORD_SCRIPT, FORM_VISIBLE_SCRIPT, EMAIL_CODE_SCRIPT,
@@ -284,6 +284,7 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
   for (let pageNo = 1, round = 0; ; round++) {
     for (const f of fields) seenAll.add(f.selector);
     const out = await fillFields(page, ctx, fields, ctx.strategyHints ?? {});
+    if (out.uploadFailed) return uploadBlocked(needsUser("other", "", { fields: [...all.filled, ...out.filled] }));
     all.filled.push(...out.filled);
     all.pending.push(...out.pending);
     all.files.push(...out.files);
@@ -331,13 +332,10 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
   const { filled, files } = all;
   const pending: PendingQuestion[] = dedupePending(all.pending);
 
-  if (pending.some((p) => p.type === "file") && all.unresolved.length) {
-    return needsUser("other", "The site did not confirm the file upload.", { fields: filled, files, pending });
-  }
   const attachment = !files.length && ctx.resumePdfPath && !pending.some((p) => p.type === "file")
     ? await attachResumeFallback(page, ctx) : null;
   if (attachment === false) {
-    return needsUser("other", "The site did not confirm the resume upload.", { fields: filled, files, pending });
+    return uploadBlocked(needsUser("other", "", { fields: filled }));
   }
   if (attachment) {
     files.push({ label: "Resume/CV", path: ctx.resumePdfPath });

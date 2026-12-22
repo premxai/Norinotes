@@ -110,6 +110,7 @@ describe.skipIf(!run)("saved real forms, replayed locally", () => {
       } else {
         expect(fill.status).toBe("needs_user");
         expect(fill.files).toEqual([]);
+        expect(fill.pending).toEqual([]);
         expect(fill.fields.some(f => f.kind === "file")).toBe(false);
         expect(events.some(e => e.step === "field_error")).toBe(true);
       }

@@ -302,7 +302,7 @@ describe.skipIf(!chromiumInstalled())("Stagehand fallback on isolated applicatio
   it("rechecks the resume if a later field clears the upload", async () => {
     html = form.replace('type="email"', 'type="email" oninput="this.form.elements[3].value=String()"');
     const handler = stagehandFallback(t.db, "cleared-file", "unknown", { connect, allow, settleMs: 0 });
-    expect(await handler.handle(page, ctx)).toMatchObject({ status: "needs_user", pending: [{ text: "Resume" }] });
+    expect(await handler.handle(page, ctx)).toMatchObject({ status: "needs_user", pending: [], files: [], needsUser: { kind: "other" } });
   });
 
   it("parks robots refusals and challenges without connecting", async () => {

@@ -16,7 +16,7 @@
  */
 import type { Page } from "playwright";
 import { runScript, ERRORS_SCRIPT, PASSWORD_SCRIPT } from "../dom.js";
-import { fillFields, type FillOutcome } from "../fill.js";
+import { fillFields, uploadBlocked, type FillOutcome } from "../fill.js";
 import { detectCaptcha, discoverFields, findSubmitButton, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "../form.js";
 import { BLOCKED_RE, BOT_CHECK_RE, CAPTCHA_REASON, BLOCKED_REASON, declineCookies, submitFlow } from "../flow.js";
 import type { Driver, DriverContext, FillResult, SubmitResult } from "../types.js";
@@ -442,6 +442,7 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
     for (let round = 0; round < 3; round++) {
       const out = await fillFields(page, ctx, fields, ctx.strategyHints ?? {});
       all.filled.push(...out.filled);
+      if (out.uploadFailed) return uploadBlocked(done());
       all.pending.push(...out.pending);
       all.files.push(...out.files);
       all.unresolved.push(...out.unresolved);

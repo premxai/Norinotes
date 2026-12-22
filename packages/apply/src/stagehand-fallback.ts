@@ -8,7 +8,7 @@ import { managedEndpoint } from "./browser-router.js";
 import { followToForm, robotsAllowsUrl } from "./careers.js";
 import { EMAIL_CODE_SCRIPT, runScript } from "./dom.js";
 import { enterPortal } from "./drivers/managed.js";
-import { fillFields } from "./fill.js";
+import { fillFields, uploadBlocked } from "./fill.js";
 import { classifyField, detectCaptcha, discoverFields, findSubmitButton, pendingFromField, type DiscoveredField } from "./form.js";
 import { labelKey, loadRecipe, safeInputPath, saveRecipe, touchRecipe, type RecipeField } from "./recipes.js";
 import { formFingerprint, schemaFieldsFromDom } from "./schema.js";
@@ -228,7 +228,7 @@ async function fillPage(
     const slot = contact ?? classifySlot(schemaFieldsFromDom([field])[0]!);
     verified.push({ labelKey: `${contact ? "contact" : "field"}-${i}`, label: slot, slot, strategy, selector, type: field.kind });
   }
-  if (verified.length && verifiedContacts === matches.size && !result.pending.length) {
+  if (!result.uploadFailed && verified.length && verifiedContacts === matches.size && !result.pending.length) {
     if (hit && !result.healed) await touchRecipe(db, fingerprint);
     else await saveRecipe(db, { fingerprint, companyToken, ats, fields: verified }, { healed: !!recipe, replace: true });
   }
@@ -284,6 +284,7 @@ export function stagehandFallback(db: Db, company: string, ats = "unknown", opts
         const observeUrl = step === 1 && !signedIn ? site.url : undefined;
         const result = await fillPage(db, page, ctx, initial, { fingerprint, companyToken, ats }, opts, observeUrl);
         fields.push(...result.filled);
+        if (result.uploadFailed) return uploadBlocked(park());
         files.push(...result.files);
         pending.push(...result.pending);
         const resumeName = path.basename(ctx.resumePdfPath);
@@ -306,6 +307,7 @@ export function stagehandFallback(db: Db, company: string, ats = "unknown", opts
           }
           for (const f of revealed) seen.add(identity(f));
           const more = await fillPlanned(db, page, ctx, revealed, opts.applicant, {});
+          if (more.uploadFailed) return uploadBlocked(park());
           pending.push(...more.pending);
           fields.push(...more.filled);
           files.push(...more.files);
