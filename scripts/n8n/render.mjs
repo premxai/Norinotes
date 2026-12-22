@@ -45,10 +45,11 @@ function observe({ application: app, job }, { applicationId, ats }, store) {
   return { json: row };
 }
 
-export function render(ats = "all") {
+export function render(ats = "all", suffix = "") {
   if (ats !== "all" && !boards.includes(ats)) throw new Error("Unsupported ATS");
   const allowed = ats === "all" ? boards : [ats];
-  const path = "nori-apply-" + ats;
+  if (suffix && !/^[a-z0-9-]{1,40}$/.test(suffix)) throw new Error("Invalid webhook suffix");
+  const path = "nori-apply-" + ats + (suffix ? "-" + suffix : "");
   const nodes = [];
   const connections = {};
   function add(name, type, typeVersion, position, parameters, target) {
@@ -59,6 +60,7 @@ export function render(ats = "all") {
   add("Apply or resume in Nori", "webhook", 2, [0, 0], {
     path, httpMethod: "POST", authentication: "headerAuth", responseMode: "lastNode", responseData: "firstEntryJson",
   }, "Validate");
+  nodes[0].webhookId = path;
   add("Every minute", "scheduleTrigger", 1.2, [-240, 220], { rule: { interval: [{ field: "minutes", minutesInterval: 1 }] } }, "Active runs");
   add("Active runs", "code", 2, [0, 220], {
     mode: "runOnceForAllItems", jsCode: `return (${refresh})($getWorkflowStaticData('global'));`,
@@ -82,6 +84,6 @@ export function render(ats = "all") {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const ats = process.argv[2] ?? "all";
-  const workflow = render(ats);
+  const workflow = render(ats, process.argv[3]);
   writeFileSync(new URL(ats + ".json", import.meta.url), JSON.stringify(workflow, null, 2) + "\n");
 }

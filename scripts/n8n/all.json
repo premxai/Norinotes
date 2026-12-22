@@ -17,7 +17,8 @@
         "authentication": "headerAuth",
         "responseMode": "lastNode",
         "responseData": "firstEntryJson"
-      }
+      },
+      "webhookId": "nori-apply-all"
     },
     {
       "id": "nori-apply-all-1",

@@ -8,6 +8,12 @@ const applicationId = "00000000-0000-4000-8000-000000000001";
 const file = name => JSON.parse(readFileSync(new URL(name + ".json", import.meta.url), "utf8"));
 test("shared import matches generator", () => assert.deepEqual(file("all"), render()));
 
+test("multiple accounts can activate distinct webhook routes", () => {
+  const hook = suffix => render("all", suffix).nodes[0];
+  assert.equal(hook().webhookId, "nori-apply-all");
+  assert.notEqual(hook("a").parameters.path, hook("b").parameters.path);
+});
+
 for (const ats of boards) test(ats + " synthetic apply, pause, resume and receipt", () => {
   const { nodes } = render(ats);
   const store = {};
