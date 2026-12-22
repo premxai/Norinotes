@@ -335,7 +335,13 @@ export const DISCOVER_SCRIPT = String.raw`function (preferred) {
     var autocompleting = combo || !!el.getAttribute('aria-autocomplete') || /location/i.test(el.getAttribute('name') || '');
     if (autocompleting && /location|(^|\W)city\b/i.test(where) && !(combo && el.closest('.select__container'))) f.widget = 'location';
     if (/candidate-location/.test(el.id || '')) f.widget = 'location';
-    if (kind === 'select' && isPhoneCountry(el, rawLabel)) { f.group = 'phone_country'; f.label = 'Phone country code'; f.widget = 'phone-country'; }
+    // Greenhouse's deeply nested dial picker shares the residence key, including on handoff rediscovery.
+    var greenhouseDial = combo && el.id === 'country' && el.closest('.phone-input__country');
+    if (greenhouseDial) {
+      f.key = f.id = 'phone_country';
+      if (f.name === 'country') f.name = 'phone_country';
+    }
+    if (greenhouseDial || (kind === 'select' && isPhoneCountry(el, rawLabel))) { f.group = 'phone_country'; f.label = 'Phone country code'; f.widget = 'phone-country'; }
     fields.push(f);
   });
   return fields;

@@ -155,8 +155,12 @@ describe.skipIf(!run)("Greenhouse driver on the local fixture form", () => {
     expect(events.some((e) => e.step === "field_warn")).toBe(false);
   }, TIMEOUT);
 
-  it("uses the phone prefix for the deeply nested hosted picker, not a saved residence", async () => {
+  it.each([false, true])("uses the phone prefix for the deeply nested hosted picker, not a saved residence (handoff: %s)", async (handoff) => {
     const { ctx } = ctxFor({ applyUrl: `${server.origin}/hosted`, answers: { ...ANSWERS, "field:country": "United States" } });
+    if (handoff) ctx.checkpoint = async () => {
+      ctx.checkpoint = undefined;
+      return "resume";
+    };
     ctx.profile.phone = "+44 7700 900123";
     const fields = await withPage(async (page) => (await greenhouseDriver.fill(page, ctx)).fields);
     expect(fields.find((f) => f.label === "Phone country code")?.value).toBe("United Kingdom +44");
