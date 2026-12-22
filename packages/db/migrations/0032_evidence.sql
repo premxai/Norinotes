@@ -12,6 +12,10 @@ ALTER TABLE career_points ADD COLUMN revision integer NOT NULL DEFAULT 1,
   ADD COLUMN corrected text[] NOT NULL DEFAULT '{}',
   ADD CONSTRAINT point_owner UNIQUE(user_id,id);
 --> statement-breakpoint
+UPDATE career_points SET corrected = ARRAY['text']
+WHERE source = 'linkedin_export' AND review_status = 'verified' AND derived_from IS NULL
+  AND lower(source_ref) LIKE '%.csv' AND source_quote IS NOT NULL AND text <> source_quote;
+--> statement-breakpoint
 ALTER TABLE career_points ADD CONSTRAINT source_owner FOREIGN KEY(user_id,graph_source_id)
   REFERENCES graph_sources(user_id,id) ON DELETE CASCADE NOT VALID,
   ADD CONSTRAINT derived_owner FOREIGN KEY(user_id,derived_from)

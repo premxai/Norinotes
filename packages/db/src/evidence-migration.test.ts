@@ -25,6 +25,7 @@ it("upgrades populated legacy evidence without changing decisions or existing ar
     const makeClaim = (title: string, status: string) => create("career_points", "user_id,kind,title,text,source,graph_source_id,review_status",
       `'${user}','role','${title}','${title} claim','linkedin_export','${source}','${status}'`);
     const verified = await makeClaim("Verified fixture", "verified");
+    await run(`update career_points set source_ref='Positions.csv', source_quote='Original statement' where id='${verified}'`);
     await makeClaim("Pending fixture", "pending_review");
     await makeClaim("Rejected fixture", "rejected");
     const skill = await create("career_points", "user_id,kind,title,text,source,derived_from,review_status",
