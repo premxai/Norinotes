@@ -57,6 +57,14 @@ const goodModelOutput = {
 };
 
 describe("buildCareerPoints", () => {
+  it("accepts a final period added to a task when the duration also appears alone", () => {
+    const result = "Completed payroll migration in 10 hours";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Migration", text: result + ".", source_quote: "10 hours" }),
+    ] }), "• 10 hours\n• " + result);
+    expect(drafts).toMatchObject([{ text: result }]);
+  });
+
   it("does not match approved inside preapproved", () => {
     const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
       pt({ title: "Approval", text: "Approved", source_quote: "30 claims per day" }),
