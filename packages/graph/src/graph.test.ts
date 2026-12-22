@@ -57,6 +57,15 @@ const goodModelOutput = {
 };
 
 describe("buildCareerPoints", () => {
+  it("keeps a wrapped team name with the action on the previous line", () => {
+    const result = "Completed payroll migration for Platform Engineering in 10 hours";
+    const resume = "Experience\nEngineer | Acme | 2021 - Present\n• Completed payroll migration for\nPlatform Engineering in 10 hours";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Migration", source_quote: result, text: result }),
+    ] }), resume);
+    expect(drafts).toMatchObject([{ text: result, sourceQuote: "• " + result }]);
+  });
+
   it("keeps the same result at different employers", () => {
     const result = "Completed payroll migration in 10 hours";
     const employers = ["Acme", "Beta"];
