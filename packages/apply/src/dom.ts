@@ -549,7 +549,16 @@ export const VALIDATION_SCRIPT = String.raw`function (sels) {
 export const UPLOAD_STATE_SCRIPT = String.raw`function ({ selector, id, name, previousStep }) {
   function clean(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
   // Other fields can scroll a confirmed upload far above the viewport.
-  function visible(e) { return e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'; }
+  function visible(e) {
+    if (getComputedStyle(e).visibility === 'hidden') return false;
+    if (e.getClientRects().length) return true;
+    // Workday hides the entire previous panel, but individual markers can also be hidden.
+    if (!previousStep || block.getClientRects().length) return false;
+    for (var node = e; node !== block; node = node.parentElement) {
+      if (getComputedStyle(node).display === 'none') return false;
+    }
+    return true;
+  }
   var block;
   if (selector) {
     var el = document.querySelector(selector);
