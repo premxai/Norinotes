@@ -24,7 +24,7 @@ function coreSkills(points: MatchProfile["points"]) {
   return new Set([...counts].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([skill]) => skill));
 }
 
-const CLIENT_DEVELOPMENT = /\b(?:build|develop|design|implement|write|author)\w*\b[^.!?\n]{0,60}\b(?:software|code|apis?|sdks?|libraries|services|(?:native|desktop|client|mobile) (?:apps?|applications?))\b/i;
+const CLIENT_DEVELOPMENT = /\b(?:build|develop|design|implement|write|author)\w*\b[^.!?\n]{0,60}\b(?:software|code|apis?|sdks?|libraries|services|apps?|applications?)\b/i;
 const AI_DUTIES = /\b(?:build|develop|design|deploy|train|fine[- ]?tun|evaluat|optimiz|implement|serv|scal)\w*\b[^.!?\n]{0,75}\b(?:machine learning|deep learning|neural networks?|language models?|ml models?|llms?|inference|ai (?:systems?|agents?|models?|applications?)|rag pipelines?|recommendation systems?)\b/i;
 const AI_ROLES = /\b(?:forward[- ]deployed (?:software )?engineer|member of (?:the )?technical staff|research (?:engineer|scientist)|applied scientist|applied ai(?=$|[,(:])|(?:ml|machine learning|ai|llm|nlp|artificial intelligence) (?:[a-z]+ ){0,2}(?:engineer|researcher|scientist|architect|developer|intern))\b/i;
 
