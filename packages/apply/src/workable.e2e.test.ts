@@ -203,18 +203,35 @@ describe.skipIf(!run)("Workable boards, replayed locally", () => {
     expect(fill.fields.some((f) => /salary/i.test(f.label))).toBe(false);
   }, TIMEOUT);
 
-  it("submit (local stub only, ALLOW_REAL_SUBMIT=true): clicks once, reads the confirmation", async () => {
+  it.each(["receipt", "disabled without a receipt"])("local submit clicks once: %s", async (outcome) => {
     process.env.ALLOW_REAL_SUBMIT = "true";
-    const { ctx } = ctxFor("workable-berry-street-4782C909", { "field:resume": "@resume" }, { dryRun: false, recordSubmitClick: async () => {} });
+    const before = server.submits;
+    let clicks = 0;
+    const { ctx, events } = ctxFor("workable-berry-street-4782C909", { "field:resume": "@resume" }, { dryRun: false, recordSubmitClick: async () => { clicks++; } });
     const out = (await pool.run("wk-submit", async (page) => {
       const fill = await workableDriver.fill(page, ctx);
+      if (outcome !== "receipt") {
+        await page.evaluate(`window.addEventListener("click", e => {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          document.querySelectorAll("button").forEach(b => b.disabled = true);
+        }, true)`);
+      }
       const submit = await workableDriver.submit(page, ctx);
       return { fill, submit };
     })).value;
     expect(out.fill.status).toBe("filled");
+    expect(clicks).toBe(1);
+    if (outcome !== "receipt") {
+      expect(out.submit).toMatchObject({ status: "needs_user", submitClicked: true, needsUser: { kind: "other" } });
+      expect(events.some(e => e.step === "submit_unconfirmed")).toBe(true);
+      expect(events.some(e => e.step === "submitted")).toBe(false);
+      expect(server.submits).toBe(before);
+      return;
+    }
     expect(out.submit).toMatchObject({ status: "submitted", submitClicked: true });
     expect(out.submit.confirmationText).toMatch(/Thank you for applying/);
-    expect(server.submits).toBe(1);
+    expect(server.submits).toBe(before + 1);
   }, TIMEOUT);
 
   it("does not click submit when the click cannot be recorded (local stub only)", async () => {

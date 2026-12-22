@@ -18,6 +18,8 @@ import {
 export type FlowOptions = {
   name: string;
   submitRejection?: RegExp;
+  /** A click must yield a fresh receipt; never replay it on an ambiguous timeout. */
+  requireConfirmation?: boolean;
   preferredForms?: string[];
   /** Replace generic Apply matching when only a specific entry point opens the form safely. */
   revealForm?: (page: Page) => Promise<void>;
@@ -430,7 +432,7 @@ function waitForSubmitResponse(page: Page, ms: number): Promise<Response | null>
 }
 
 /** Send the filled form that `fillFlow` left on this page. */
-export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<FlowOptions, "name" | "submitRejection">): Promise<SubmitResult> {
+export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<FlowOptions, "name" | "submitRejection" | "requireConfirmation">): Promise<SubmitResult> {
   const started = Date.now();
   if (!submitAllowed(ctx)) {
     ctx.onEvent("submit_refused", "Not submitting: dry run, or ALLOW_REAL_SUBMIT is not \"true\"", undefined, "warn");
@@ -447,6 +449,8 @@ export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<Flow
   try {
     const startUrl = page.url();
     const confirmedBefore = CONFIRM_RE.test(await bodyText(page));
+    const priorReceipt = opts.requireConfirmation && confirmedBefore
+      ? await runScript<string | null>(page, CONFIRMATION_SCRIPT).catch(() => null) : null;
     const response = waitForSubmitResponse(page, 25_000);
     await clickSubmit(page, ctx);
     clicked = true;
@@ -474,7 +478,7 @@ export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<Flow
       if (!(await handOff(ctx, "captcha"))) return await rejected() ? blocked() : held;
       // Solved: most sites send the form from the captcha's own callback. When the form is still there, send it once more.
       state = await raceAfterSubmit(page, startUrl, 10_000, confirmedBefore, waitForSubmitResponse(page, 10_000), opts.submitRejection);
-      if (state === "timeout" && (await page.locator("[data-norinote-form]").count().catch(() => 0)) > 0) {
+      if (!opts.requireConfirmation && state === "timeout" && (await page.locator("[data-norinote-form]").count().catch(() => 0)) > 0) {
         if (await rejected()) return blocked();
         const again = waitForSubmitResponse(page, 25_000);
         await clickSubmit(page, ctx);
@@ -486,6 +490,11 @@ export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<Flow
 
     if (await rejected()) return blocked();
     const confirmationText = (await runScript<string | null>(page, CONFIRMATION_SCRIPT).catch(() => null)) ?? undefined;
+    if (opts.requireConfirmation && (state !== "confirmed" || !confirmationText || confirmationText === priorReceipt)) {
+      const reason = "Submit was clicked but not confirmed. Check your email or the employer’s site before trying again.";
+      ctx.onEvent("submit_unconfirmed", reason, undefined, "warn");
+      return { status: "needs_user", submitClicked: true, usedCode, finalUrl: page.url(), ...base(started), needsUser: { kind: "other", reason } };
+    }
     if (!confirmationText && state === "errors") {
       return { status: "failed", submitClicked: true, usedCode, error: "Form reported validation errors after submit", finalUrl: page.url(), ...base(started) };
     }
