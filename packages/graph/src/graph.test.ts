@@ -565,3 +565,18 @@ describe("getGraph, deleteCareerPoint", () => {
     expect(left).toHaveLength(0);
   });
 });
+
+it("removes all supports for a combined fact without touching another owner's copy", async () => {
+  const userId = await newUser();
+  const other = await newUser();
+  const claim = { title: "Atlas", text: "Built Atlas", kind: "project" as const };
+  await t.db.insert(careerPoints).values([
+    { ...claim, userId, source: "user" }, { ...claim, userId, source: "resume" },
+    { ...claim, userId: other, source: "resume" },
+  ]);
+  const { points } = await getGraph(t.db, userId);
+  expect(points).toHaveLength(1);
+  expect(await deleteCareerPoint(t.db, userId, points[0]!.id)).toBe(true);
+  expect((await getGraph(t.db, userId)).points).toEqual([]);
+  expect((await getGraph(t.db, other)).points).toHaveLength(1);
+});
