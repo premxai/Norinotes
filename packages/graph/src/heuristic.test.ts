@@ -4,6 +4,15 @@ import { SAMPLE_RESUME } from "./testkit.js";
 import { extractMetrics, extractScope, normalizeDate, sectionOf } from "./text.js";
 
 describe("heuristicPoints", () => {
+  it("keeps later results under the real job after a wrapped team and region count", () => {
+    const points = heuristicPoints("Experience\nAnalyst at Acme\n• Supported\nPlatform Engineering across 12 regions\n• Audited 5 accounts");
+    expect(points.filter((p) => p.kind === "role")).toHaveLength(1);
+    expect(points.filter((p) => p.kind === "achievement")).toMatchObject([
+      { text: "Supported Platform Engineering across 12 regions", org: "Acme" },
+      { text: "Audited 5 accounts", org: "Acme" },
+    ]);
+  });
+
   it("starts a new role at a numeric employer after a bullet", () => {
     const points = heuristicPoints("Experience\nAnalyst at Acme\n• Built dashboards\nProduct Manager at 10x Genomics\n• Launched 3 products");
     expect(points.find((p) => p.text === "Launched 3 products")?.org).toBe("10x Genomics");

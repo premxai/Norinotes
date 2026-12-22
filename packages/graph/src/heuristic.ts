@@ -109,11 +109,11 @@ function parseHeader(rawLines: string[]): Header {
   return { title, org: org ? clean(org) : null, start, end, lone, raw: rawLines.join(" ") };
 }
 
-function looksLikeHeader(line: string): boolean {
+function looksLikeHeader(line: string, previous?: string): boolean {
   if (DATE_RANGE.test(line)) return true;
   if (line.length <= 90 && !/[.;]$/.test(line) && (SEP_RE.test(line) || (/\s(?:at|@)\s/.test(line) && TITLE_RE.test(line)))) return true;
-  // A team name followed by a duration is a result continuation, not a job title.
-  if (/\b(?:in|within|by)\s+\d+(?:\.\d+)?\s*(?:hours?|hrs?|minutes?|mins?|days?|weeks?|%)\s*$/i.test(line)) return false;
+  // Explicit employer/date boundaries win, but a team name can continue a wrapped result.
+  if (previous && (/\b(?:for|with|to|by|across|from|in|of|and|the)$/i.test(previous) || extractMetrics(line).length)) return false;
   return line.length <= 60 && /^[A-Z]/.test(line) && TITLE_RE.test(line) && !/[.;,]$/.test(line);
 }
 
@@ -127,7 +127,7 @@ export function achievementLines(resume: string): string[] {
     const line = raw.trim();
     const bullet = BULLET.test(line);
     if (!line || sectionOf(line) || CONTACT_LINE.test(line)) { inBullet = false; continue; }
-    if (inBullet && !bullet && !looksLikeHeader(line)) {
+    if (inBullet && !bullet && !looksLikeHeader(line, lines.at(-1))) {
       lines[lines.length - 1] += " " + line;
     } else {
       lines.push(line);
@@ -195,7 +195,7 @@ function parseEntries(lines: string[]): Block[] {
         continue;
       }
       const hasRange = DATE_RANGE.test(line);
-      if (cur && hasLast && !pending.length && !looksLikeHeader(line)) {
+      if (cur && hasLast && !pending.length && !looksLikeHeader(line, cur.bullets.at(-1))) {
         const last = cur.bullets.length - 1;
         cur.bullets[last] = clean(`${cur.bullets[last]} ${line}`);
         cur.quotes[last] = `${cur.quotes[last]} ${line}`.trim();
