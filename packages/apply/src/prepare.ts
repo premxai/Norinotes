@@ -11,7 +11,7 @@ import { detectDriver, driverForPosting } from "./drivers/index.js";
 import { stagehandEnabled } from "./browser-router.js";
 import { robotsAllowsUrl } from "./careers.js";
 import { isManagedForm, managedNames, NOT_YET_REASON } from "./drivers/managed.js";
-import { discoverFields, PREFERRED_FORM_SELECTORS } from "./form.js";
+import { discoverFields, manualUploadReason, PREFERRED_FORM_SELECTORS } from "./form.js";
 import type { BrowserPool } from "./pool.js";
 import type { DraftedAnswer } from "./receipt.js";
 import { isStaleRecipe, labelKey, loadRecipe, RECIPE_CLASSIFIER_VERSION, saveRecipe, touchRecipe, type RecipeField } from "./recipes.js";
@@ -125,6 +125,9 @@ export async function prepareForm(db: Db, applicationId: string, deps: PrepareFo
     await logEvent(db, applicationId, "prepare_form", "Form schema not available ahead of time; it will be read at the click", { level: "warn", data: { timings } });
     return { outcome: "prepared", pending: [], timings };
   }
+
+  const manual = manualUploadReason(schema.fields);
+  if (manual) return { outcome: "needs_user", reason: manual, pending: [], schema, timings };
 
   const fingerprint = formFingerprint(schema.ats, schema.companyToken, schema.fields);
   const recipe = await loadRecipe(db, fingerprint);

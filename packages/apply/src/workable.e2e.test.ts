@@ -13,7 +13,8 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createBrowserPool, workableDriver, type BrowserPool, type DriverContext } from "./index.js";
-import { parseJobUrl } from "./schema.js";
+import { manualUploadReason } from "./form.js";
+import { parseJobUrl, schemaFieldsFromDom } from "./schema.js";
 import { chromiumInstalled, startFormServer, type FormServer } from "./test-helpers.js";
 
 describe("Workable routing", () => {
@@ -120,11 +121,14 @@ describe.skipIf(!run)("Workable boards, replayed locally", () => {
           <label>Choose file<input id="avatar" type="file" data-ui="avatar" ${required ? "required" : ""}></label>
           <button type="button" onclick="document.querySelector('#avatar').click()">Upload photo</button>
         </form></dialog>` }));
+      const schema = schemaFieldsFromDom(await workableDriver.readForm!(page, boardUrl));
+      expect(Boolean(manualUploadReason(schema))).toBe(required);
       return workableDriver.fill(page, ctx);
     })).value;
     expect(result.files).toEqual([]);
     expect(result.status).toBe(required ? "needs_user" : "filled");
-    expect(result.pending.map((p) => p.text)).toEqual(required ? ["Photo"] : []);
+    expect(result.pending).toEqual([]);
+    if (required) expect(result.needsUser).toMatchObject({ kind: "other", reason: /Photo.*employer/ });
   }, TIMEOUT);
 
   it("does not treat the board search as an application if opening the modal leads to sign-in", async () => {

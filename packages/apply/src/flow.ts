@@ -10,7 +10,7 @@ import path from "node:path";
 import type { Page, Response } from "playwright";
 import type { DriverContext, FillResult, PendingQuestion, SubmitResult } from "./types.js";
 import { fillFields, type FillOutcome } from "./fill.js";
-import { detectCaptcha, discoverFields, findSubmitButton, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "./form.js";
+import { detectCaptcha, discoverFields, findSubmitButton, manualUploadReason, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "./form.js";
 import {
   runScript, CONFIRMATION_SCRIPT, CODE_INPUTS_SCRIPT, ERRORS_SCRIPT, PASSWORD_SCRIPT, FORM_VISIBLE_SCRIPT, EMAIL_CODE_SCRIPT,
 } from "./dom.js";
@@ -282,6 +282,8 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
   const all: FillOutcome = { filled: [], pending: [], files: [], strategies: {}, unresolved: [], healed: false, timings: { filesMs: 0, textMs: 0, choicesMs: 0, validateMs: 0 } };
   const seenAll = new Set<string>();
   for (let pageNo = 1, round = 0; ; round++) {
+    const manual = manualUploadReason(fields);
+    if (manual) return needsUser("other", manual, { formUrl, fields: all.filled, files: all.files });
     for (const f of fields) seenAll.add(f.selector);
     const out = await fillFields(page, ctx, fields, ctx.strategyHints ?? {});
     all.filled.push(...out.filled);

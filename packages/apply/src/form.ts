@@ -31,6 +31,11 @@ export type DiscoveredField = FormField & {
   manualUpload?: boolean;
 };
 
+export function manualUploadReason(fields: Pick<DiscoveredField, "manualUpload" | "required" | "label">[]): string | undefined {
+  const upload = fields.find((f) => f.manualUpload && f.required);
+  if (upload) return `The employer requires a file for “${upload.label}”. Finish the application on the employer’s site.`;
+}
+
 /** Selectors tried, in order, as the form root before falling back to form heuristics. */
 export const PREFERRED_FORM_SELECTORS = ["#application_form", "form#application-form", "#application-form", "form[data-testid*=application i]"];
 

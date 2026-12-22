@@ -13,7 +13,7 @@ import { takeCheckedGreenhouseJob } from "./still-open.js";
 export type AtsName = "greenhouse" | "lever" | "ashby" | "workday" | "careers-site" | "smartrecruiters" | "workable" | "icims" | "rippling" | "unknown";
 
 /** One field of a form schema. `key` is stable for the posting: the field's name or id, never a generated id. */
-export type SchemaField = SlotField & { multiple?: boolean };
+export type SchemaField = SlotField & { multiple?: boolean; manualUpload?: boolean };
 
 export type FormSchema = {
   ats: AtsName;
@@ -182,6 +182,7 @@ export function schemaFieldsFromDom(fields: DiscoveredField[]): SchemaField[] {
     else if (f.kind === "checkbox" && (f.options?.length ?? 0) > 1) type = "multiselect";
     else if (f.kind === "select" && f.multiple) type = "multiselect";
     return {
+      ...(f.manualUpload ? { manualUpload: true } : {}),
       key: f.key ?? f.name ?? f.id ?? f.label, name: f.name ?? null, id: f.id ?? null, label: f.label, type, required: f.required,
       options: f.widget === "yesno" ? ["Yes", "No"] : f.options ?? [], autocomplete: f.autocomplete ?? null, placeholder: f.placeholder ?? null,
       section: /^eeo\[|^surveysResponses/.test(f.name ?? "") ? "eeo" : "main",
