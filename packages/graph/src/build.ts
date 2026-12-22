@@ -172,7 +172,20 @@ function achievementQuote(p: ModelPointT, lines: { raw: string; normalized: stri
     return specific.length === 1 ? specific[0]!.raw : null;
   }
   if (!achievementText(p.source_quote)) return null;
-  return verifiedQuote(p.source_quote, "", lines);
+  // A paraphrase must agree on every number and have a unique best source.
+  const numbers = quote.match(/\d+(?:[.,]\d+)*/g) ?? [];
+  const words = tokens(quote);
+  if (!words.size) return null;
+  let best: string | null = null;
+  let score = 0;
+  for (const line of lines) {
+    const stated = line.normalized.match(/\d+(?:[.,]\d+)*/g) ?? [];
+    if (!numbers.every((n) => stated.includes(n))) continue;
+    const hits = [...words].filter((w) => line.tokens.has(w)).length;
+    if (hits > score) { score = hits; best = line.raw; }
+    else if (hits === score && line.raw !== best) best = null;
+  }
+  return score / words.size >= 0.6 ? best : null;
 }
 
 /** Model output to drafts: quotes verified, skills canonical, dates normalised, duplicates dropped. */
@@ -198,7 +211,10 @@ export function draftsFromModel(out: z.infer<typeof ResumeGraphSchema>, resumeTe
         if (!text) continue;
         d.text = text;
         d.title = text.length <= 200 ? text : "Achievement";
-        d.metrics = (d.metrics.length ? d.metrics : extractMetrics(text)).map((m) => ({ ...m, measures: text }));
+        const extracted = extractMetrics(text);
+        const values = new Set([...extracted.map((m) => m.value), ...(text.replace(/,/g, "").match(/\d+(?:\.\d+)?/g) ?? []).map(Number)]);
+        const supported = d.metrics.filter((m) => values.has(m.value));
+        d.metrics = supported.length ? supported.map((m) => ({ ...m, measures: text })) : extracted;
       }
       const key = `${kind}|${squash(kind === "achievement" ? d.text : d.title)}|${squash(d.org ?? "")}|${d.startDate ?? ""}`;
       if (seen.has(key)) continue;

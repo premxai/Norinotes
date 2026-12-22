@@ -6,6 +6,7 @@ import {
   addFact, buildCareerPoints, deleteCareerPoint, embedCareerPoints, embeddingTag, getGraph, metricsOf, pointSource, profileEmbedding, summarizeSkills,
 } from "./index.js";
 import { SAMPLE_RESUME } from "./testkit.js";
+import { draftsFromModel, ResumeGraphSchema } from "./build.js";
 
 let t: TestDb;
 let n = 0;
@@ -56,6 +57,17 @@ const goodModelOutput = {
 };
 
 describe("buildCareerPoints", () => {
+  it("grounds paraphrases by duration and rejects ambiguous evidence", () => {
+    const resume = "• Completed payroll migration in 15 hours\n• Completed invoice migration in 10 hours";
+    const parse = (source_quote: string) => draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Migration", source_quote, metrics: [{ value: 15, unit: "hours", measures: "duration" }] }),
+    ] }), resume);
+    expect(parse("Completed a migration in 10 hours")).toMatchObject([
+      { text: "Completed invoice migration in 10 hours", metrics: [{ value: 10 }] },
+    ]);
+    expect(parse("Completed a migration")).toEqual([]);
+  });
+
   it("grounds a metric-only model reply in the complete wrapped bullet", async () => {
     const fragment = "10 hours";
     const result = "Completed the payroll migration in 10 hours";
