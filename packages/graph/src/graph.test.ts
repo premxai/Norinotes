@@ -57,6 +57,38 @@ const goodModelOutput = {
 };
 
 describe("buildCareerPoints", () => {
+  it("prefers task context to the spelling of a shared rate fragment", () => {
+    const result = "Treated 30 patients/day";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Care", text: "Treated 30 patients per day", source_quote: "30 patients per day" }),
+    ] }), "• 30 patients per day\n• Scheduled 30 patients per day\n• " + result);
+    expect(drafts).toMatchObject([{ text: result }]);
+  });
+
+  it("scores paraphrased rates using the original words on both sides", () => {
+    const result = "Treated 30 patients per day";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Patient care", source_quote: "Served 30 clients per day" }),
+    ] }), "• " + result);
+    expect(drafts).toMatchObject([{ text: result }]);
+  });
+
+  it("prefers the original rate wording when equivalent alternatives exist", () => {
+    const result = "Treated 30 patients per day";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Patient care", source_quote: result }),
+    ] }), "• Treated 30 patients/day\n• " + result);
+    expect(drafts).toMatchObject([{ sourceQuote: "• " + result }]);
+  });
+
+  it("resolves equivalent rate notation to the complete original statement", () => {
+    const result = "Treated 30 patients/day";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Patient care", source_quote: "30 patients per day" }),
+    ] }), "• " + result);
+    expect(drafts).toMatchObject([{ text: result, sourceQuote: "• " + result }]);
+  });
+
   it("keeps counts at their stated scale", () => {
     const result = "Supported 1.2 million users";
     const metric = { value: 1_200_000, unit: "users", measures: result };
