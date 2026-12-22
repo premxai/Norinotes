@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { DISCOVERY_AGE_HOURS, and, companies, eq, freshJobSql, jobs } from "@norinote/db";
+import { DISCOVERY_AGE_HOURS, and, companies, discoveryJobSql, eq, freshJobSql, jobs } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import ghBoard from "./__fixtures__/greenhouse-board.json";
 import { json, noSleep, routeFetch } from "./__fixtures__/helpers.js";
@@ -232,6 +232,22 @@ describe("pollBoard", () => {
   });
 
   describe("conditional requests", () => {
+    it("confirms second-week jobs on a 304, but not after an incomplete or missing read", async () => {
+      const now = new Date(t1.getTime() + 8 * 24 * HOUR);
+      const visible = () => t.db.select({ id: jobs.id }).from(jobs)
+        .innerJoin(companies, eq(companies.id, jobs.companyId)).where(discoveryJobSql(now));
+      const headers = { etag: '"v1"' };
+      await pollBoard(t.db, board, { now: t1, fetch: routeFetch({ [GH]: () => json(recent(ghBoard), 200, headers) }) });
+      expect(await visible()).toEqual([]);
+      await pollBoard(t.db, board, { now, fetch: routeFetch({ [GH]: () => new Response(null, { status: 304, headers }) }) });
+      expect((await visible()).length).toBeGreaterThan(0);
+      await t.db.update(jobs).set({ missingReads: 1 });
+      expect(await visible()).toEqual([]);
+      await t.db.update(jobs).set({ missingReads: 0 });
+      await t.db.update(companies).set({ etag: null });
+      expect(await visible()).toEqual([]);
+    });
+
     it("sends If-None-Match and answers a 304 without touching a single job", async () => {
       await pollBoard(t.db, board, { now: t1, fetch: routeFetch({ [GH]: () => json(ghBoard, 200, { etag: "\"v1\"" }) }) });
       let c = await company();

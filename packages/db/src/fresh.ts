@@ -23,12 +23,15 @@ export function discoveryJobSql(now: Date, hours = DISCOVERY_AGE_HOURS): SQL {
   if (hours <= MAX_JOB_AGE_HOURS) return freshJobSql(now, hours);
   const since = new Date(now.getTime() - Math.min(hours, DISCOVERY_AGE_HOURS) * HOUR_MS).toISOString();
   const confirmed = new Date(now.getTime() - 24 * HOUR_MS).toISOString();
+  // A 304 confirms the previous complete feed without rewriting its rows.
+  // Incomplete reads clear the ETag; their board timestamp cannot confirm a job.
   return sql`(coalesce(${jobs.postedAt}, ${jobs.firstSeenAt}) >= ${since}::timestamptz AND (
     ${freshJobSql(now)} OR (
       ${jobs.us} AND ${jobs.postedAt} IS NOT NULL
       AND (${jobs.originalPostedAt} IS NULL OR ${jobs.originalPostedAt} >= ${since}::timestamptz)
       AND ${jobs.closedAt} IS NULL AND ${jobs.missingReads} = 0
-      AND ${jobs.lastSeenAt} >= ${confirmed}::timestamptz
+      AND (${jobs.lastSeenAt} >= ${confirmed}::timestamptz OR
+        (${companies.etag} IS NOT NULL AND ${companies.lastSuccessAt} >= ${confirmed}::timestamptz))
     )
   ))`;
 }
