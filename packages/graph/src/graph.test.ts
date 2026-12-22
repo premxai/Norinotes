@@ -57,6 +57,15 @@ const goodModelOutput = {
 };
 
 describe("buildCareerPoints", () => {
+  it("keeps counts at their stated scale", () => {
+    const result = "Supported 1.2 million users";
+    const metric = { value: 1_200_000, unit: "users", measures: result };
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Support", source_quote: result, metrics: [metric] }),
+    ] }), result);
+    expect(drafts[0]?.metrics).toEqual([metric]);
+  });
+
   it("keeps a wrapped team name with the action on the previous line", () => {
     const result = "Completed payroll migration for Platform Engineering in 10 hours";
     const resume = "Experience\nEngineer | Acme | 2021 - Present\n• Completed payroll migration for\nPlatform Engineering in 10 hours";
