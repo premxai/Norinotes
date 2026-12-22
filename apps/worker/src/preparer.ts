@@ -1,4 +1,4 @@
-import { evidenceState, and, applications, companies, desc, eq, inArray, jobs, runEvents, shortlist, sql, type Db } from "@norinote/db";
+import { resumes, evidenceState, and, applications, companies, desc, eq, inArray, jobs, runEvents, shortlist, sql, type Db } from "@norinote/db";
 import { STRONG_FIT_STEP, applyYourselfReason, logEvent, prepareForm, saveAnswers, questionId, type BrowserPool, type PrepareFormDeps, type PrepareResult, type Preparer } from "@norinote/apply";
 import { answerQuestions } from "@norinote/answers";
 import { tailorResume, type RenderScorer } from "@norinote/tailor";
@@ -97,8 +97,13 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
         return { outcome: "needs_user", reason: applyYourself };
       }
 
+      const { version } = await evidenceState(db, app.userId);
+      const [current] = app.resumeId ? await db.select({ id: resumes.id }).from(resumes)
+        .where(and(eq(resumes.id, app.resumeId), eq(resumes.applicationId, applicationId),
+          eq(resumes.evidenceVersion, version))) : [];
+
       // Pre-tailor liveness check: verify the posting is still live before spending LLM tokens on tailoring.
-      if (!app.resumeId && job?.applyUrl) {
+      if (!current && job?.applyUrl) {
         const probe = await (deps.checkLiveness ?? checkJobLiveness)(job.applyUrl);
         if (!probe.live) {
           await db.update(jobs).set({ closedAt: new Date() }).where(eq(jobs.id, app.jobId));
@@ -122,7 +127,7 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
       }
 
       // Preparing again after the person answered questions: the tailored resume is already there.
-      if (!app.resumeId) {
+      if (!current) {
         const automatic = !app.approvedAt && marker?.step !== "safety_veto" && (marker?.step === STRONG_FIT_STEP || app.batchId != null);
         try {
           await tailor(db, {
@@ -142,7 +147,6 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
         }
       }
 
-      const { version } = await evidenceState(db, app.userId);
       const res = await answer(db, { userId: app.userId, jobId: app.jobId, questions: [...STANDARD_QUESTIONS] });
       // Keyed the way the form drivers look answers up: by the id derived from the question text.
       const keyed: Record<string, string> = {};

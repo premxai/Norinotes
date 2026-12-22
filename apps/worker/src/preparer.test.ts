@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { and, applyBatches, applications, companies, eq, jobs, queryRows, runEvents, shortlist, sql, users } from "@norinote/db";
+import { resumes, and, applyBatches, applications, companies, eq, jobs, queryRows, runEvents, shortlist, sql, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { autopilotStrongFit, createPrepareHandler, retryApplication, STRONG_FIT_STEP, type PrepareFormResult } from "@norinote/apply";
 import { createPreparer, tailorForApplication } from "./preparer.js";
@@ -17,6 +17,7 @@ async function seedApp(resumeId: string | null = null, applyUrl?: string) {
   const [c] = await t.db.insert(companies).values({ atsType: "greenhouse", atsToken: `prep-${n}`, name: "Acme" }).returning();
   const [j] = await t.db.insert(jobs).values({ companyId: c!.id, atsType: "greenhouse", externalId: `prep-${n}`, title: "Engineer", applyUrl: applyUrl ?? `https://job-boards.greenhouse.io/acme/jobs/${n}`, dedupeKey: `prep-${n}` }).returning();
   const [a] = await t.db.insert(applications).values({ userId: u!.id, jobId: j!.id, status: "preparing", resumeId }).returning();
+  if (resumeId) await t.db.insert(resumes).values({ id: resumeId, applicationId: a!.id, content: {} });
   return a!.id;
 }
 
