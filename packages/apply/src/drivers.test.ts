@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ashbyFormUrl, defaultUnknownFormHandler, detectDriver, driverForPosting, greenhouseFormUrl, leverFormUrl, UNSUPPORTED_FORM_REASON } from "./drivers/index.js";
+import { parseJobUrl } from "./schema.js";
 import { applyYourselfReason } from "./prepare.js";
 import { classifyField, cleanLabel, eeoValue, foreignWorkCountry, phoneCountryValue, questionId } from "./form.js";
 import type { DriverContext } from "./types.js";
@@ -14,6 +15,21 @@ describe("driver detection by URL", () => {
     expect(detectDriver("https://boards.greenhouse.io/embed/job_app?for=acme&token=123")?.name).toBe("greenhouse");
     expect(detectDriver("https://acme.com/careers?gh_jid=123")?.name).toBe("greenhouse");
     expect(detectDriver("https://boards.greenhouse.io/acme")).toBeNull(); // a board index is not a posting
+  });
+
+  it.each(["api/graphql", "auth/login", "acme", "acme//123", "acme/123/application/confirmation", "acme/123/edit", "acme%2Fother/123"])(
+    "does not open Ashby non-posting %s even with a stored ATS", (path) => {
+      const url = `https://jobs.ashbyhq.com/${path}`;
+      expect(parseJobUrl(url)).toBeNull();
+      expect(ashbyFormUrl(url)).toBeNull();
+      expect(driverForPosting(url, "ashby")).toBeNull();
+    },
+  );
+
+  it("preserves Ashby attribution, drops fragments and still follows company sites", () => {
+    const form = `https://jobs.ashbyhq.com/Acme%20Inc/${ID}/application?ashby_jid=${ID}&utm_source=test`;
+    expect(ashbyFormUrl(form.replace("https:", "http:").replace("?", "/?") + "#apply")).toBe(form);
+    expect(driverForPosting("https://acme.example/careers/123", "ashby")?.name).toBe("ashby");
   });
 
   it("routes Lever and Ashby postings, and decides by host, not by path", () => {
