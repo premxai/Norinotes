@@ -19,6 +19,8 @@ export type FlowOptions = {
   name: string;
   submitRejection?: RegExp;
   preferredForms?: string[];
+  /** Replace generic Apply matching when only a specific entry point opens the form safely. */
+  revealForm?: (page: Page) => Promise<void>;
   /** The form's own address when it can be derived from the posting URL (skips the job page). */
   formUrl: (url: string) => string | null;
   /** Site-specific step before discovery (e.g. leave an embedding career page for the hosted form). */
@@ -221,7 +223,7 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
     }
     if (opts.beforeDiscover) await opts.beforeDiscover(page, ctx);
     await declineCookies(page);
-    await revealForm(page, ctx, preferred);
+    await (opts.revealForm ?? revealForm)(page, ctx, preferred);
     timings.openMs = Date.now() - t;
 
     if (await runScript<boolean>(page, PASSWORD_SCRIPT)) {
@@ -231,7 +233,7 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
       await goto(page, ctx, target, firstField);
       if (opts.beforeDiscover) await opts.beforeDiscover(page, ctx);
       await declineCookies(page);
-      await revealForm(page, ctx, preferred);
+      await (opts.revealForm ?? revealForm)(page, ctx, preferred);
       if (await runScript<boolean>(page, PASSWORD_SCRIPT)) return needsUser("account", ACCOUNT_REASON);
     }
     const captcha = await detectCaptcha(page);
@@ -261,6 +263,7 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
       ctx.onEvent("captcha", "The page shows a bot check instead of the form; leaving it for the user", undefined, "warn");
       if (!(await handOff(ctx, "captcha"))) return needsUser("captcha", CAPTCHA_REASON);
       fields = await discoverFields(page, preferred);
+      if (opts.enrich) fields = await opts.enrich(page, fields);
       if (fields.length) break;
     }
     if (BLOCKED_RE.test(await bodyText(page))) {
@@ -289,7 +292,10 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
     if (out.pending.length) break;
     // An answer can reveal follow-up fields (Greenhouse shows Race after the Hispanic/Latino answer): fill those too.
     if (round < 3) {
-      const revealed = (await discoverFields(page, preferred)).filter((f) => !seenAll.has(f.selector) && !all.filled.some((x) => x.label === f.label));
+      // A replacement upload control can have a new selector and widget text but the same enriched label.
+      let current = await discoverFields(page, preferred);
+      if (opts.enrich) current = await opts.enrich(page, current);
+      const revealed = current.filter((f) => !seenAll.has(f.selector) && !all.filled.some((x) => x.label === f.label));
       if (revealed.length) {
         ctx.onEvent("revealed_fields", `${revealed.length} follow-up field(s) appeared`, { labels: revealed.map((f) => f.label) });
         fields = revealed;

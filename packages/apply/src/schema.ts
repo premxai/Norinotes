@@ -47,7 +47,11 @@ export function parseJobUrl(url: string): ParsedJobUrl | null {
   if (host === "jobs.ashbyhq.com" && parts.length >= 2) return { ats: "ashby", token: parts[0]!, jobId: parts[1]! };
   if (/\.myworkdayjobs\.com$|\.myworkdaysite\.com$|(^|\.)workday\.com$/.test(host)) return { ats: "workday", token: host.split(".")[0]!, jobId: parts.at(-1) ?? "" };
   if (/(^|\.)smartrecruiters\.com$/.test(host) && parts.length >= 2) return { ats: "smartrecruiters", token: parts[0]!, jobId: parts[1]! };
-  if (/(^|\.)workable\.com$/.test(host)) return { ats: "workable", token: host === "apply.workable.com" ? (parts[0] ?? "") : host.split(".")[0]!, jobId: parts.find((p) => /^[0-9A-F]{6,}$/i.test(p)) ?? parts.at(-1) ?? "" };
+  if (/(^|\.)workable\.com$/.test(host)) {
+    const token = host === "apply.workable.com" ? (parts[0] ?? "") : host.split(".")[0]!;
+    const jobId = host === "apply.workable.com" ? /^\/(?:[^/]+\/)?j\/([^/]+)/.exec(u.pathname)?.[1] : parts[1];
+    return { ats: "workable", token, jobId: jobId ?? parts.at(-1) ?? "" };
+  }
   if (/(^|\.)icims\.com$/.test(host)) return { ats: "icims", token: host.split(".")[0]!, jobId: /\/jobs\/(\d+)/.exec(u.pathname)?.[1] ?? "" };
   if (RIPPLING_HOST.test(host)) {
     const m = /^\/(?:[a-z]{2}-[A-Za-z]{2}\/)?([^/]+)\/jobs\/([0-9a-f-]{36})$/i.exec(u.pathname);

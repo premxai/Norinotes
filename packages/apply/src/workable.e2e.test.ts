@@ -13,7 +13,27 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createBrowserPool, workableDriver, type BrowserPool, type DriverContext } from "./index.js";
+import { parseJobUrl } from "./schema.js";
 import { chromiumInstalled, startFormServer, type FormServer } from "./test-helpers.js";
+
+describe("Workable routing", () => {
+  it.each(["/acme/j/ABC123", "/j/ABC123"])("recognises a posting and its direct application URL: %s", (path) => {
+    const url = `https://apply.workable.com${path}`;
+    expect(workableDriver.detect(url)).toBe(true);
+    expect(workableDriver.formUrl(`${url}/?ref=board#tab`)).toBe(`${url}/apply?ref=board`);
+    expect(workableDriver.detect(`${url}/apply/`)).toBe(true);
+    expect(workableDriver.formUrl(`${url}/apply/?ref=board#tab`)).toBe(`${url}/apply/?ref=board`);
+  });
+
+  it("keeps legacy postings but excludes non-job paths and unrelated hosts", () => {
+    expect(workableDriver.detect("https://acme.workable.com/jobs/123-abc")).toBe(true);
+    for (const url of ["https://apply.workable.com/api/j/ABC", "https://apply.workable.com/acme/j/ABC/apply/thanks",
+      "https://acme.workable.com/jobs/123/other", "https://notworkable.com/jobs/123"]) {
+      expect(workableDriver.detect(url)).toBe(false);
+      expect(workableDriver.formUrl(url)).toBeNull();
+    }
+  });
+});
 
 const run = chromiumInstalled();
 const TIMEOUT = 90_000;
@@ -56,6 +76,70 @@ describe.skipIf(!run)("Workable boards, replayed locally", () => {
     return { ctx, events };
   }
   const by = (fill: Awaited<ReturnType<typeof workableDriver.fill>>, re: RegExp) => fill.fields.find((f) => re.test(f.label));
+
+  const boardUrl = "https://jobs.workable.com/view/ab23XYZ/remote-test-role";
+  it("opens the board dialog for preparation and filling without touching search or the avatar", async () => {
+    expect(workableDriver.detect(boardUrl)).toBe(true);
+    expect(workableDriver.detect("https://jobs.workable.com/search")).toBe(false);
+    expect(parseJobUrl(boardUrl)?.jobId).toBe("ab23XYZ");
+    expect(parseJobUrl("https://apply.workable.com/acme/j/ab23XYZ/apply")?.jobId).toBe("ab23XYZ");
+    const { ctx } = ctxFor("board", {}, { applyUrl: boardUrl });
+    const result = (await pool.run("wk-board", async (page) => {
+      await page.route(boardUrl, (route) => route.fulfill({ contentType: "text/html", body: `
+        <form><label>Search<input type="search"></label></form>
+        <button data-ui="sticky-apply-now" hidden>Apply now</button>
+        <button data-ui="overview-apply-now" onclick="document.querySelector('dialog').showModal()">Apply now</button>
+        <dialog><form data-ui="application-form">
+          <label>First name<input required></label><label>Last name<input required></label>
+          <label>Email<input type="email" required></label>
+          <label>Choose file<input type="file" data-ui="avatar"></label>
+          <div><label><span id="prompt">Choose file</span><input id="upload" type="file" data-ui="resume" required
+            onchange="chip.textContent='Upload complete: '+this.files[0].name; chip.dataset.count++; this.id='replace'; promptLabel()"></label>
+            <span id="chip" data-count="0"></span></div>
+          <script>function promptLabel(){document.getElementById('prompt').textContent='Replace file'}</script>
+          <button data-ui="apply-button" type="submit">Submit application</button>
+        </form></dialog>` }));
+      const fields = await workableDriver.readForm!(page, boardUrl);
+      const fill = await workableDriver.fill(page, ctx);
+      const uploads = await page.locator('input[type=file]').evaluateAll((els) => els.map((e) => (e as unknown as { files?: { length: number } }).files?.length));
+      return { fields, fill, uploads, count: await page.locator("#chip").getAttribute("data-count") };
+    })).value;
+    expect(result.fields.map((f) => f.label)).toEqual(["First name", "Last name", "Email", "Photo", "Resume/CV"]);
+    expect(result.fill.status).toBe("filled");
+    expect(result.uploads).toEqual([0, 1]);
+    expect(result.count).toBe("1");
+    expect(result.fill.files).toEqual([{ label: "Resume/CV", path: resumePath }]);
+  }, TIMEOUT);
+
+  it("does not treat the board search as an application if opening the modal leads to sign-in", async () => {
+    const { ctx } = ctxFor("signin", {}, { applyUrl: boardUrl });
+    const result = (await pool.run("wk-board-login", async (page) => {
+      await page.route(boardUrl, (route) => route.fulfill({ contentType: "text/html", body: `
+        <form><label>Email<input type="email"></label></form>
+        <button data-ui="overview-apply-now" onclick="document.querySelector('dialog').showModal()">Apply now</button>
+        <dialog><input type="password"></dialog>` }));
+      const fields = await workableDriver.readForm!(page, boardUrl);
+      return { fields, fill: await workableDriver.fill(page, ctx) };
+    })).value;
+    expect(result.fields).toEqual([]);
+    expect(result.fill).toMatchObject({ status: "needs_user", needsUser: { kind: "account" }, fields: [], files: [] });
+  }, TIMEOUT);
+
+  it("reads only Workable's application and keeps a second upload distinct from the resume", async () => {
+    const fields = (await pool.run("wk-two-files", async (page) => {
+      const url = `${server.origin}/two-files`;
+      await page.route(url, (route) => route.fulfill({ contentType: "text/html", body: `
+        <form id="application_form"><label>Newsletter<input type="email"></label></form>
+        <form data-ui="application-form">
+          <label>Email<input type="email" required></label>
+          <div>Choose file<input type="file" data-ui="resume" required></div>
+          <label>Portfolio<input type="file"></label>
+        </form>` }));
+      return workableDriver.readForm!(page, url);
+    })).value;
+    expect(fields.map(({ label }) => label)).toEqual(["Email", "Resume/CV", "Portfolio"]);
+    expect(fields[1]?.required).toBe(true);
+  }, TIMEOUT);
 
   it("Berry Street (minimal): the contact fields and the resume upload, nothing else", async () => {
     const { ctx, events } = ctxFor("workable-berry-street-4782C909", { "field:resume": "@resume" });
