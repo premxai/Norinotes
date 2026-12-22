@@ -107,7 +107,6 @@ const CITIES: Record<string, { country: string; state?: string }> = {
   toronto: { country: "CA" }, vancouver: { country: "CA" }, montreal: { country: "CA" }, ottawa: { country: "CA" }, calgary: { country: "CA" },
   waterloo: { country: "CA" }, kitchener: { country: "CA" }, "british columbia": { country: "CA" }, quebec: { country: "CA" }, alberta: { country: "CA" },
   berlin: { country: "DE" }, munich: { country: "DE" }, hamburg: { country: "DE" }, frankfurt: { country: "DE" }, hannover: { country: "DE" }, stuttgart: { country: "DE" }, dusseldorf: { country: "DE" }, cologne: { country: "DE" }, paris: { country: "FR" },
-  marseille: { country: "FR" }, milan: { country: "IT" },
   amsterdam: { country: "NL" }, dublin: { country: "IE" }, zurich: { country: "CH" }, geneva: { country: "CH" }, madrid: { country: "ES" },
   barcelona: { country: "ES" }, lisbon: { country: "PT" }, warsaw: { country: "PL" }, krakow: { country: "PL" }, prague: { country: "CZ" },
   stockholm: { country: "SE" }, copenhagen: { country: "DK" }, oslo: { country: "NO" }, helsinki: { country: "FI" }, vienna: { country: "AT" },
@@ -323,6 +322,9 @@ const US_ONLY: ReadonlySet<string> = new Set(["US"]);
  * Philippines`, `EMEA`) is out, and one that names no place at all (plain `Remote`, `2 Locations`, no text) is in.
  */
 export function isUsPlace(raw: string | null | undefined, remoteFlag = false): boolean {
+  // Bare Ashby office labels (Italy and France). Don't infer a country for
+  // candidate preferences or qualified names like "Milan, MI".
+  if (/^(?:Milan|Marseille)$/i.test(raw?.trim() ?? "")) return false;
   return placeAllowed(parseLocation(raw, remoteFlag), US_ONLY);
 }
 

@@ -21,6 +21,9 @@ describe("isUsPlace", () => {
       expect(isUsPlace(abroad, false), abroad).toBe(false);
     }
     expect(isUsPlace("Milan, MI")).toBe(true);
+    expect(isUsPlace("Milan, mi")).toBe(true);
+    expect(parseLocation("Milan, mi").countries).not.toContain("IT");
+    expect(isUsPlace("Milan | New York, NY")).toBe(true);
     expect(isUsPlace("Toronto, CA | San Francisco, CA", false)).toBe(true);
     expect(parseLocation("Tel Aviv - IL")).toMatchObject({ countries: ["IL"], states: [] });
     const mixed = parseLocation("Toronto, CA | San Francisco, CA");
