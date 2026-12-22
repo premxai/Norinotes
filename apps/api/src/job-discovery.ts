@@ -1,7 +1,7 @@
 import { and, applications, companies, cosineDistance, desc, eq, inArray, isNull, jobs, jobEmbeddings, jobSpecs, shortlist, sql, type Db } from "@norinote/db";
 import {
   adjacentTitles, deriveTemporaryLane, findSkillsInText, loadMatchProfile, locationFits, meanVector, needsUsCitizenshipOrClearance,
-  notDismissedRoleSql, roleFamilyOf, SPEC_VERSION, titleMatches, type JobLike, type MatchProfile, type RoleFamily,
+  notDismissedRoleSql, roleFamilyOf, SPEC_VERSION, targetFamilyOf, titleMatches, type JobLike, type MatchProfile, type RoleFamily,
 } from "@norinote/match";
 import { isSkippedCompany } from "@norinote/shared";
 import type { SQL } from "drizzle-orm";
@@ -24,24 +24,45 @@ function coreSkills(points: MatchProfile["points"]) {
   return new Set([...counts].sort((a, b) => b[1] - a[1]).slice(0, 20).map(([skill]) => skill));
 }
 
-function roleSearch(titles: string[], points: MatchProfile["points"]) {
-  const targets = [...new Set(titles.flatMap((title) => [title, ...adjacentTitles(title)]))];
-  const families = new Set(titles.map((t) => roleFamilyOf(t).family));
-  const duties = [...families].flatMap((f) => DUTIES[f] ?? []);
+const AI_DUTIES = /\b(?:build|develop|design|deploy|train|fine[- ]?tun|evaluat|optimiz|implement|serv|scal)\w*\b[^.!?\n]{0,75}\b(?:machine learning|deep learning|neural networks?|language models?|ml models?|llms?|inference|ai (?:systems?|agents?|models?|applications?)|rag pipelines?|recommendation systems?)\b/i;
+const AI_ROLES = /\b(?:forward[- ]deployed (?:software )?engineer|member of (?:the )?technical staff|research (?:engineer|scientist)|applied scientist|applied ai|(?:ml|machine learning|ai|llm|nlp|artificial intelligence) (?:[a-z]+ ){0,2}(?:engineer|researcher|scientist|architect|developer|intern))\b/i;
+
+function roleSearch(target: string, points: MatchProfile["points"]) {
+  const targets = [target, ...adjacentTitles(target)];
+  const { family } = roleFamilyOf(target);
+  const ai = targetFamilyOf(target) === "ai_ml" || /\bartificial intelligence engineer\b/i.test(target);
+  const duties = ai ? AI_DUTIES : DUTIES[family];
+
+  // A company's boilerplate and even its embedding can describe a different team.
+  // Check the job's own function before using either as evidence of role meaning.
+  function route(title: string) {
+    const role = roleFamilyOf(title);
+    if (title.toLowerCase() === target.toLowerCase()) return "title";
+    if (ai) {
+      if (role.family !== "software_engineering" && role.family !== "unknown" && role.specialty !== "science") return null;
+      if (/\b(?:supplier quality|harness|low voltage|hardware|manufacturing) engineer\b/i.test(title)) return null;
+      if (AI_ROLES.test(title)) return "title";
+      if (role.subfamily && ["quality", "enterprise", "security", "mobile", "frontend"].includes(role.subfamily)) return null;
+    }
+    if (targets.some((t) => titleMatches(t, title))) return "title";
+    if (family !== "unknown" && role.family !== family && role.family !== "unknown" && !(ai && role.specialty === "science")) return null;
+    return "description";
+  }
+
   const vector = meanVector(points.flatMap((p) =>
     p.embedding && p.kind === "role" && targets.some((t) => titleMatches(t, p.title)) ? [p.embedding] : []));
-  const cache = new Map<string, boolean>();
+  const cache = new Map<string, ReturnType<typeof route>>();
   return {
     // Stored embeddings only. No model calls and no dependency on having a spec.
     meaning: vector ? sql`${cosineDistance(jobEmbeddings.embedding, vector)} <= 0.55` : sql`false`,
-    titleFits(title: string) {
-      if (!cache.has(title)) cache.set(title, targets.some((t) => titleMatches(t, title)));
+    route(title: string) {
+      if (!cache.has(title)) cache.set(title, route(title));
       return cache.get(title);
     },
     descriptionFits(text: string) {
       // Require role context in addition to distinct skills, not a list of tools alone.
       const prose = text.toLowerCase().replace(/\s+/g, " ");
-      return duties.some((pattern) => pattern.test(prose)) || targets.some((t) => prose.includes(t.toLowerCase()));
+      return duties?.test(prose) || (!ai && targets.some((t) => prose.includes(t.toLowerCase())));
     },
   };
 }
@@ -83,7 +104,8 @@ export async function discoverJobs(db: Db, userId: string, now: Date, filters: S
   const lanes = profile.lanes.length ? profile.lanes : [deriveTemporaryLane(profile.points, profile.location, now)].filter((l) => l !== null);
   if (!lanes.length) return [];
   const skills = coreSkills(profile.points);
-  const searches = lanes.map((lane) => ({ lane, ...roleSearch(lane.titles, profile.points) }));
+  const searches = lanes.flatMap((lane) => lane.titles.map((title) => ({ lane, ...roleSearch(title, profile.points) })));
+  if (!searches.length) return [];
   const meaning = sql<boolean[]>`array[${sql.join(searches.map((s) => s.meaning), sql`, `)}]`;
   const ids = new Set<string>();
   const groups = new Set<string>();
@@ -101,9 +123,10 @@ export async function discoverJobs(db: Db, userId: string, now: Date, filters: S
       .orderBy(desc(posted), desc(jobs.id)).limit(batch);
     const candidates = page.flatMap((job) => {
       if (profile.skipCompanies && isSkippedCompany(profile.skipCompanies, job.company)) return [];
-      const possible = searches.filter(({ lane }) => nationwide(job.location) || locationFits(lane, { ...job, remote: false }));
+      const possible = searches.filter(({ lane, route }) =>
+        (nationwide(job.location) || locationFits(lane, { ...job, remote: false })) && route(job.title));
       if (!possible.length) return [];
-      const titles = possible.filter((s) => s.titleFits(job.title));
+      const titles = possible.filter((s) => s.route(job.title) === "title");
       return titles.length || skills.size >= 2 ? [{ job, possible, titles }] : [];
     });
     const details = candidates.length ? await db.select({
