@@ -108,8 +108,9 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     const pattern = likePattern(p.q);
     conds.push(or(sql`${jobs.title} ilike ${pattern}`, sql`${companies.name} ilike ${pattern}`, sql`${jobs.location} ilike ${pattern}`));
   }
+  const discoveryPlaces = discovery && p.group ? new Map<string, Set<string>>() : undefined;
   if (discovery) {
-    const ids = await discoverJobs(db, userId, now, and(...conds), p);
+    const ids = await discoverJobs(db, userId, now, and(...conds), p, discoveryPlaces);
     if (!ids.length) return [];
     conds.push(inArray(jobs.id, ids));
   }
@@ -209,6 +210,8 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
       applicationStatus: row.appStatus,
       saved: row.savedAt !== null,
     };
+    const names = discoveryPlaces?.get(row.id);
+    if (names?.size) { item.locations = names.size; item.locationNames = [...names]; }
     const here = places?.get(key);
     if (here) { item.locations = here.count; item.locationNames = here.names; }
     return item;

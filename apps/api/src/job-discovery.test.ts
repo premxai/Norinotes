@@ -251,3 +251,18 @@ it("preserves LA as Louisiana unless it names an office", async () => {
   await seed("Office", { location: "LA Office (Hybrid)", remote: false });
   expect((await list()).map(({ job }) => job.location)).toEqual(["LA"]);
 });
+
+it("lists every eligible city for identical postings even after filling the feed", async () => {
+  const { seed, list, userId } = await setup("Orbital", ["Backend Engineer"], ["United States"]);
+  await api.db.update(profiles).set({ preferences: {} }).where(eq(profiles.userId, userId));
+  const copy = { remote: false, description: "Build our telemetry API" };
+  const first = await seed("CO", { ...copy, location: "Golden, CO", hoursAgo: 1 });
+  const copies = await Promise.all(["San Francisco, CA", "Golden, CO", "Toronto, Canada", "Seattle, WA"].map(
+    (location, i) => seed("Copy" + i, { ...copy, location, hoursAgo: 2 + i, ...(i === 3 ? { description: "Build a database" } : {}) }),
+  ));
+  await api.db.update(jobs).set({ companyId: first.companyId }).where(inArray(jobs.id, copies.map(j => j.id)));
+  expect(await list("&limit=1")).toMatchObject([{
+    job: { id: first.id }, locations: 2, locationNames: ["Golden, CO", "San Francisco, CA"],
+  }]);
+  expect(await list()).toHaveLength(2);
+});

@@ -123,7 +123,8 @@ function workplace(job: JobLike, description: string, mode: string | null) {
 // Walk fresh metadata by recency. Only read descriptions for possible locations;
 // neither a page of unrelated jobs nor a shortlist limit can exhaust the search.
 export async function discoverJobs(db: Db, userId: string, now: Date, filters: SQL | undefined,
-  options: { group: boolean; limit: number; clearance: string; remote?: boolean; onsite?: boolean }) {
+  options: { group: boolean; limit: number; clearance: string; remote?: boolean; onsite?: boolean },
+  locationsById?: Map<string, Set<string>>) {
   const profile = await loadMatchProfile(db, userId, now);
   const lanes = profile.lanes.length ? profile.lanes : [deriveTemporaryLane(profile.points, profile.location, now)].filter((l) => l !== null);
   if (!lanes.length) return [];
@@ -132,17 +133,21 @@ export async function discoverJobs(db: Db, userId: string, now: Date, filters: S
   if (!searches.length) return [];
   const meaning = sql<boolean[]>`array[${sql.join(searches.map((s) => s.meaning), sql`, `)}]`;
   const ids = new Set<string>();
-  const groups = new Set<string>();
+  const groups = new Map<string, string>();
+  const employers = new Set<string>();
   const posted = sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`;
   const batch = 1000;
   let cursor: SQL | undefined;
-  while (ids.size < options.limit) {
+  // After filling the feed, only check the selected employers for older copies.
+  const collectPlaces = options.group && locationsById;
+  while (ids.size < options.limit || collectPlaces) {
     const page = await db.select({
       id: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, company: companies.name,
       companyId: jobs.companyId, posted: sql<string>`${posted}::text`,
     }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
       .leftJoin(applications, and(eq(applications.jobId, jobs.id), eq(applications.userId, userId)))
-      .where(and(filters, cursor, isNull(applications.id), notDismissedRoleSql(userId, { matchDescription: true }),
+      .where(and(filters, cursor, ids.size >= options.limit ? inArray(jobs.companyId, [...employers]) : undefined,
+        isNull(applications.id), notDismissedRoleSql(userId, { matchDescription: true }),
         sql`not exists (select 1 from ${shortlist} where ${shortlist.jobId} = ${jobs.id} and ${shortlist.userId} = ${userId} and ${shortlist.status} = 'dismissed')`))
       .orderBy(desc(posted), desc(jobs.id)).limit(batch);
     const candidates = page.flatMap((job) => {
@@ -179,11 +184,18 @@ export async function discoverJobs(db: Db, userId: string, now: Date, filters: S
       if (options.group) {
         // Generic titles can cover distinct openings at the very same employer.
         const key = job.companyId + "|" + job.title.trim().toLowerCase() + "|" + detail.text.trim();
-        if (groups.has(key)) continue;
-        groups.add(key);
+        const representative = groups.get(key);
+        if (representative) {
+          if (job.location) locationsById?.get(representative)?.add(job.location);
+          continue;
+        }
+        if (ids.size >= options.limit) continue;
+        groups.set(key, job.id);
+        employers.add(job.companyId);
+        locationsById?.set(job.id, new Set(job.location ? [job.location] : []));
       }
       ids.add(job.id);
-      if (ids.size === options.limit) break;
+      if (!collectPlaces && ids.size === options.limit) break;
     }
     const last = page.at(-1);
     if (!last || page.length < batch) break;

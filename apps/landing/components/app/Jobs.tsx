@@ -248,7 +248,7 @@ export function Jobs() {
         if (minFit > 0 && (pct === null || pct < minFit)) return false;
         if (atsFilter !== "all" && (item.job.atsType ?? "").toLowerCase() !== atsFilter) return false;
         if (q) {
-          const hay = `${item.job.companyName} ${item.job.title} ${item.job.location ?? ""}`.toLowerCase();
+          const hay = `${item.job.companyName} ${item.job.title} ${item.job.location ?? ""} ${item.locationNames?.join(" ") ?? ""}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -615,8 +615,9 @@ export function Jobs() {
             const fitPct = item.match ? Math.round(item.match.score * 100) : null;
             const app = appByJob.get(item.job.id);
             const saved = savedOverrides[item.job.id] ?? item.saved ?? false;
-            const place = item.job.location ?? item.locationNames?.[0] ?? (item.job.remote ? "Remote (US)" : "United States");
-            const extraLocs = Math.max(0, (item.locations ?? item.locationNames?.length ?? 1) - 1);
+            const groupedPlaces = tab === "picks" ? item.locationNames?.join(" · ") : undefined;
+            const place = groupedPlaces ?? item.job.location ?? item.locationNames?.[0] ?? (item.job.remote ? "Remote (US)" : "United States");
+            const extraLocs = groupedPlaces ? 0 : Math.max(0, (item.locations ?? item.locationNames?.length ?? 1) - 1);
             const pay = payText(item.job.pay);
             const triage = cardTriage(item);
 
@@ -692,7 +693,7 @@ export function Jobs() {
                   <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-ink-2">
                     <span className="inline-flex min-w-0 items-center gap-1">
                       <MapPinIcon size={13} />
-                      <span className="truncate">
+                      <span className={groupedPlaces ? "break-words" : "truncate"}>
                         {place}
                         {extraLocs > 0 ? ` +${extraLocs}` : ""}
                       </span>
