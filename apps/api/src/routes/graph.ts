@@ -123,7 +123,7 @@ export function graphRoutes(ctx: Ctx): Hono<AppEnv> {
       for (const decision of decisions) {
         const point = rows.find((row) => row.id === decision.id)!;
         if (decision.action === "reject") {
-          await tx.update(careerPoints).set({ reviewStatus: "rejected", text: "", title: "Rejected",
+          await tx.update(careerPoints).set({ reviewStatus: "rejected", sourceRef: null, text: "", title: "Rejected",
             sourceQuote: null, skills: [], scope: {}, metrics: {}, org: null, startDate: null, endDate: null,
           }).where(eq(careerPoints.id, point.id));
           continue;

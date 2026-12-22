@@ -104,8 +104,8 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
     setBusy(false);
   }
 
-  const nodes = graph?.nodes ?? [];
-  const edges = graph?.edges ?? [];
+  const nodes = useMemo(() => graph?.nodes ?? [], [graph]);
+  const edges = useMemo(() => graph?.edges ?? [], [graph]);
   const byId = useMemo(() => new Map(nodes.map((n) => [n.id, n])), [nodes]);
 
   const visibleNodes = useMemo(() => {
@@ -451,12 +451,14 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
                   onClick={async () => {
                     const result = await api.refreshGraphSource(s.id);
                     if (!result.ok) return setStatusMsg(result.error);
+                    setStatusMsg("Refresh requested.");
                     await loadAll();
                   }}><RefreshIcon size={14} /></button>
                 <button type="button"
                   onClick={async () => {
                     const result = await api.removeGraphSource(s.id);
                     if (!result.ok) return setStatusMsg(result.error);
+                    setStatusMsg("Source removed. Nori will no longer use its evidence.");
                     await loadAll();
                   }}
                   aria-label="Remove source"

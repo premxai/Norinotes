@@ -1,9 +1,9 @@
 import { stageFacts } from "@norinote/graph";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { approvedEvidence, evidenceState, careerEdges, careerPoints, eq } from "@norinote/db";
+import { applications, answerBank, shortlist, approvedEvidence, evidenceState, careerEdges, careerPoints, eq } from "@norinote/db";
 import JSZip from "jszip";
 import { loadMatchProfile } from "@norinote/match";
-import { makeApi, type Api } from "./testkit.js";
+import { seedApplication, seedJob, seedShortlist, makeApi, type Api } from "./testkit.js";
 
 let api: Api;
 let cookie: string;
@@ -211,4 +211,25 @@ it("versions approvals, keeps independent supports, and prevents stale refresh o
   await api.call("DELETE", "/api/graph/sources/" + first, { cookie: session });
   await expect(stageFacts(api.db, first, original, now)).rejects.toThrow(/not available/);
   expect(await read()).toEqual([]);
+});
+
+it("revokes an in-flight approval and model answers before submit, not historical submissions", async () => {
+  const { user } = await api.signup("revoked@example.test");
+  const userId = user.id;
+  const [p] = await api.db.insert(careerPoints).values({ userId, source: "user", kind: "role", title: "Engineer", text: "Used Rust" }).returning();
+  const { job } = await seedJob(api.db, { title: "Rust Engineer" });
+  const other = await seedJob(api.db, { title: "Historical Engineer" });
+  const live = await seedApplication(api.db, userId, job.id, { status: "applying", approvedAt: new Date(), answers: { why: "Rust" } });
+  const sent = await seedApplication(api.db, userId, other.job.id, { status: "submitted", submittedAt: new Date() });
+  await seedShortlist(api.db, userId, job.id, 0.95);
+  await api.db.insert(answerBank).values([
+    { userId, source: "model", questionText: "Why this team?", answer: "Rust" },
+    { userId, source: "user", questionText: "Location?", answer: "Austin" },
+  ]);
+  await api.db.delete(careerPoints).where(eq(careerPoints.id, p!.id));
+  const rows = await api.db.select().from(applications).where(eq(applications.userId, userId));
+  expect(rows.find((r) => r.id === live.id)).toMatchObject({ status: "failed", approvedAt: null, answers: {} });
+  expect(rows.find((r) => r.id === sent.id)).toEqual(sent);
+  expect(await api.db.select().from(shortlist).where(eq(shortlist.userId, userId))).toMatchObject([{ lane: "hidden", fit: 0, fitMap: [] }]);
+  expect(await api.db.select().from(answerBank).where(eq(answerBank.userId, userId))).toMatchObject([{ source: "user", answer: "Austin" }]);
 });

@@ -35,6 +35,7 @@ try {
   await inbox.waitFor({ state: "hidden" });
   assert((await read("")).nodes.some((n) => n.props.statement === "Built Rust services in a lab"));
   await page.getByRole("button", { name: "Remove source" }).click();
+  await page.getByText("Source removed.", { exact: false }).waitFor();
   await page.getByRole("button", { name: "Sources (0)" }).waitFor();
   assert.deepEqual(await read(""), initial);
 } finally {

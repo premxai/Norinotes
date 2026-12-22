@@ -80,12 +80,16 @@ BEGIN
       WHERE user_id = OLD.user_id AND point_id = OLD.id AND revision = OLD.revision;
     DELETE FROM career_point_embeddings WHERE career_point_id = OLD.id;
   END IF;
+  IF TG_OP = 'UPDATE' AND NEW.review_status = 'rejected' THEN
+    UPDATE evidence_revisions SET snapshot='{}' WHERE user_id=owner_id AND point_id=NEW.id;
+  END IF;
   IF TG_OP <> 'DELETE' THEN
     INSERT INTO evidence_revisions(user_id,point_id,revision,claim_id,actor,decision,snapshot)
     VALUES(owner_id,NEW.id,NEW.revision,NEW.claim_id,
       CASE WHEN TG_OP = 'INSERT' AND NEW.source <> 'user' THEN 'extractor'
            WHEN NEW.disputed IS DISTINCT FROM OLD.disputed AND cardinality(NEW.disputed)>0 THEN 'refresh'
-           ELSE 'owner' END,NEW.review_status,to_jsonb(NEW));
+           ELSE 'owner' END,NEW.review_status,
+      CASE WHEN NEW.review_status='rejected' THEN '{}'::jsonb ELSE to_jsonb(NEW) END);
   END IF;
   IF NOT (coalesce(NEW.review_status='verified',false) OR coalesce(OLD.review_status='verified',false)) THEN RETURN NULL; END IF;
   UPDATE users SET evidence_version=evidence_version+1,
