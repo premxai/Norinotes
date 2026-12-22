@@ -1,4 +1,4 @@
-import { applications, companies, eq, inboxAddresses, jobs, profiles, resumes, users } from "@norinote/db";
+import { evidenceState, applications, companies, eq, inboxAddresses, jobs, profiles, resumes, users } from "@norinote/db";
 import { loadRecipe, type WidgetStrategy } from "./recipes.js";
 import type { Db } from "@norinote/db";
 import { parseWorkAuthMap } from "@norinote/shared";
@@ -7,6 +7,7 @@ import type { ApplicantProfile } from "./types.js";
 
 /** Everything the driver needs, read from the database at the moment the browser step starts. */
 export type ApplyInputs = {
+  evidenceVersion?: number;
   applyUrl: string;
   /** The job's stored ATS ("ashby", "greenhouse", …): how a posting kept on the company's own site finds its driver. */
   atsType?: string;
@@ -108,6 +109,9 @@ export async function loadApplyInputs(db: Db, applicationId: string): Promise<Ap
   if (!row.app.resumeId) throw new MissingInputError("no tailored resume is attached to this application");
   const [resume] = await db.select().from(resumes).where(eq(resumes.id, row.app.resumeId)).limit(1);
   if (!resume?.pdfPath) throw new MissingInputError("the tailored resume has no PDF yet");
+  if (resume.applicationId !== applicationId || resume.evidenceVersion !== (await evidenceState(db, row.app.userId)).version) {
+    throw new MissingInputError("Career evidence changed. Prepare a new resume.");
+  }
   // The PDF may have been made before this machine started (a restarted worker): fetch it back from object storage.
   await ensureLocalFile(fileStoreFromEnv(), resume.pdfPath, artifactsRoot());
 
@@ -117,7 +121,7 @@ export async function loadApplyInputs(db: Db, applicationId: string): Promise<Ap
   const strategyHints: Record<string, WidgetStrategy> = {};
   for (const f of recipe?.fields ?? []) if (f.strategy) strategyHints[f.labelKey] = f.strategy;
   return {
-    companyKey: row.companyId,
+    evidenceVersion: resume.evidenceVersion, companyKey: row.companyId,
     ...(fingerprint ? { fingerprint } : {}),
     ...(Object.keys(strategyHints).length ? { strategyHints } : {}),
     applyUrl: row.applyUrl,

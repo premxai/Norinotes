@@ -228,6 +228,8 @@ export const jobEmbeddings = pgTable("job_embeddings", {
 // ---------------------------------------------------------------------------------------------------------------------
 
 export const users = pgTable("users", {
+  resumeCorrected: boolean("resume_corrected").notNull().default(false),
+  evidenceVersion: integer("evidence_version").notNull().default(0),
   id: id(),
   /** Stored lower-cased. */
   email: text("email").notNull(),
@@ -290,6 +292,14 @@ export const lanes = pgTable("lanes", {
 }, (t) => [index("lanes_user_idx").on(t.userId)]);
 
 export const careerPoints = pgTable("career_points", {
+  periods: jsonb("periods").$type<{ skill: string; startDate: string; endDate: string | null }[]>().notNull().default([]),
+  claimId: uuid("claim_id"),
+  sourceVersion: text("source_version"),
+  itemKey: text("item_key"),
+  replaces: uuid("replaces"),
+  disputed: textArray("disputed").notNull().default(sql`'{}'::text[]`),
+  corrected: textArray("corrected").notNull().default(sql`'{}'::text[]`),
+  revision: integer("revision").notNull().default(1),
   id: id(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   kind: text("kind").$type<CareerPointKind>().notNull(),
@@ -318,6 +328,24 @@ export const careerPoints = pgTable("career_points", {
   uniqueIndex("career_points_external_uq").on(t.userId, t.graphSourceId, t.externalId),
   index("career_points_derived_idx").on(t.derivedFrom)]);
 
+export const evidenceRebuilds = pgTable("evidence_rebuilds", {
+  userId: uuid("user_id").primaryKey(),
+  version: integer("version").notNull(),
+  requestedAt: ts("requested_at").notNull().defaultNow(),
+});
+
+export const evidenceRevisions = pgTable("evidence_revisions", {
+  userId: uuid("user_id").notNull(),
+  pointId: uuid("point_id").notNull(),
+  revision: integer("revision").notNull(),
+  claimId: uuid("claim_id").notNull(),
+  recordedAt: ts("recorded_at").notNull().defaultNow(),
+  supersededAt: ts("superseded_at"),
+  actor: text("actor").notNull(),
+  decision: text("decision").notNull(),
+  snapshot: jsonb("snapshot").$type<Record<string, unknown>>().notNull(),
+}, (t) => [primaryKey({ columns: [t.userId, t.pointId, t.revision] })]);
+
 export const verifiedFact = sql`(${careerPoints.reviewStatus} = 'verified' and ${careerPoints.derivedFrom} is null)`;
 
 export const careerEdges = pgTable("career_edges", {
@@ -333,6 +361,7 @@ export const careerEdges = pgTable("career_edges", {
 }, (t) => [uniqueIndex("career_edges_relation_uq").on(t.userId, t.fromPointId, t.toPointId, t.relation)]);
 
 export const careerPointEmbeddings = pgTable("career_point_embeddings", {
+  revision: integer("revision").notNull().default(1),
   careerPointId: uuid("career_point_id").primaryKey().references(() => careerPoints.id, { onDelete: "cascade" }),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   embedding: vector("embedding", { dimensions: EMBEDDING_DIMENSIONS }).notNull(),
@@ -346,6 +375,7 @@ export const careerPointEmbeddings = pgTable("career_point_embeddings", {
 ]);
 
 export const shortlist = pgTable("shortlist", {
+  evidenceVersion: integer("evidence_version").notNull().default(0),
   id: id(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   jobId: uuid("job_id").notNull().references(() => jobs.id, { onDelete: "cascade" }),
@@ -465,6 +495,7 @@ export const applyLocks = pgTable("apply_locks", {
 });
 
 export const resumes = pgTable("resumes", {
+  evidenceVersion: integer("evidence_version").notNull().default(0),
   id: id(),
   applicationId: uuid("application_id").notNull().references(() => applications.id, { onDelete: "cascade" }),
   content: jsonb("content").$type<Record<string, unknown>>().notNull(),
@@ -477,6 +508,7 @@ export const resumes = pgTable("resumes", {
 }, (t) => [index("resumes_application_idx").on(t.applicationId)]);
 
 export const answerBank = pgTable("answer_bank", {
+  evidenceVersion: integer("evidence_version").notNull().default(0),
   id: id(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   kind: text("kind").$type<"answer" | "story">().notNull().default("answer"),
@@ -700,6 +732,9 @@ export const schema = {
 
 /** Sources explicitly named by the person, including provider-specific opt-ins. */
 export const graphSources = pgTable("graph_sources", {
+  generation: integer("generation").notNull().default(0),
+  fingerprint: text("fingerprint"),
+  incomplete: boolean("incomplete").notNull().default(false),
   id: id(),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   kind: text("kind").$type<GraphSourceKind>().notNull(),

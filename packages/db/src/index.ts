@@ -5,3 +5,4 @@ export { loadDotEnv } from "./env.js";
 export { createNotifyChannel, type NotifyChannel } from "./notify.js";
 export { MAX_JOB_AGE_HOURS, freshJobSql, isFreshJob } from "./fresh.js";
 export { and, asc, cosineDistance, desc, eq, gt, gte, inArray, isNull, isNotNull, lt, lte, ne, notInArray, or, sql } from "drizzle-orm";
+export * from "./evidence.js";

@@ -56,7 +56,7 @@ describe("reading a GitHub source", () => {
     const cli = facts.find((p) => p.title === "norinote-cli")!;
     expect(cli).toMatchObject({ kind: "project", source: "github", sourceRef: "https://github.com/ada/norinote-cli", text: "CLI for job search", endDate: null });
     expect(cli.skills.map((x) => x.toLowerCase())).toEqual(expect.arrayContaining(["typescript"]));
-    expect(facts.find((p) => p.title === "stale")!.endDate).toBe("2024-03");
+    expect(facts.find((p) => p.title === "stale")!.endDate).toBeNull();
     const [row] = await t.db.select().from(graphSources).where(eq(graphSources.id, s.id));
     expect(row).toMatchObject({ status: "done", factsAdded: 2, error: null });
 

@@ -1,5 +1,5 @@
 import { embed } from "@norinote/ai";
-import { careerPoints, verifiedFact, and, companies, desc, eq, jobSpecs, jobs, profiles, users, type Db } from "@norinote/db";
+import { approvedEvidence, evidenceState, companies, desc, eq, jobSpecs, jobs, profiles, users, type Db } from "@norinote/db";
 import { CareerPoint, JobSpec, type PendingQuestion } from "@norinote/shared";
 import { DEFAULT_MATCH_THRESHOLD, SOURCE_RANK, findSimilar, loadBank, markUsed, saveAnswer, type BankRow } from "./bank.js";
 import { defaultAnswer, factsFrom, jobCountry } from "./defaults.js";
@@ -47,6 +47,7 @@ export function fitAnswer(q: PendingQuestion, raw: string): string | null {
 }
 
 export type Ctx = {
+  version: number;
   facts: ReturnType<typeof factsFrom>;
   job: DraftJob & { country: string | null };
   points: () => Promise<CareerPoint[]>;
@@ -64,12 +65,10 @@ export async function loadContext(db: Db, userId: string, jobId: string): Promis
   const spec = parsed?.success ? parsed.data : null;
   let cached: CareerPoint[] | null = null;
   return {
+    version: (await evidenceState(db, userId)).version,
     facts: factsFrom(profile, user?.email ?? ""),
     job: { title: job.title, company: job.company, description: job.description, spec, country: jobCountry(spec, job.location) },
-    points: async () => (cached ??= (await db.select().from(careerPoints).where(and(verifiedFact, eq(careerPoints.userId, userId)))).map((r) => CareerPoint.parse({
-      id: r.id, kind: r.kind, title: r.title, org: r.org, startDate: r.startDate, endDate: r.endDate, text: r.text,
-      skills: r.skills, scope: r.scope, metrics: r.metrics, sourceQuote: r.sourceQuote,
-    }))),
+    points: async () => (cached ??= (await approvedEvidence(db, userId)).map(({ p }) => CareerPoint.parse(p))),
   };
 }
 
@@ -162,10 +161,11 @@ export async function answerQuestions(db: Db, input: AnswerQuestionsInput): Prom
     // An answer that names this company or role is only true for it: key the bank row by the company so another
     // company's "why do you want to work here?" does not reuse it.
     const specific = new RegExp(`\\b${ctx.job.company.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(`${fitted} ${q.text}`);
-    await saveAnswer(db, userId, specific ? `${q.text} [${ctx.job.company}]` : q.text, fitted, "model");
+    await saveAnswer(db, userId, specific ? `${q.text} [${ctx.job.company}]` : q.text, fitted, "model", ctx.version);
   }
 
   // 4. What is left: pending when it blocks the form, skipped when optional.
   for (const q of unanswered) (q.required ? pending : skipped).push(q);
+  await evidenceState(db, userId, ctx.version);
   return { answers, pending, sources, skipped };
 }

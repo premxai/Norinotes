@@ -109,7 +109,7 @@ export type JobForDecision = JobPay & {
   /** Posted, else first seen. */
   postedAt: Date | null;
   fit: number;
-  fitMap: ReadonlyArray<Pick<FitMapItem, "requirement" | "mustHave" | "score"> & { weight?: number }>;
+  fitMap: ReadonlyArray<Pick<FitMapItem, "requirement" | "mustHave" | "score" | "proof"> & { weight?: number }>;
   spec: StoredJobSpec;
   /** True when no model read the posting (heuristic spec). */
   heuristicSpec: boolean;
@@ -138,6 +138,9 @@ export function assessJob(job: JobForDecision, profile: MatchProfile, policy: Ap
   const central = musts.filter((m) => m.weight >= CENTRAL_MUST_HAVE && m.cov < LACKING_COVERAGE).sort((a, b) => b.weight - a.weight)[0];
   if (central) return { hardNo: `Missing a must-have: ${central.text}`, group: null, reasons: [`Missing a must-have: ${central.text}`] };
 
+  if (job.fitMap.some((e) => e.mustHave && e.proof && e.proof.status !== "supported")) {
+    return { hardNo: null, group: "stretch", reasons: ["Confirm missing career evidence"] };
+  }
   const mustWeight = musts.reduce((n, m) => n + m.weight, 0);
   const evidencedShare = mustWeight > 0 ? musts.filter((m) => m.cov >= EVIDENCED_COVERAGE).reduce((n, m) => n + m.weight, 0) / mustWeight : null;
   const alignment = titleAlignment(job.title, matchTargetOf(profile, now));

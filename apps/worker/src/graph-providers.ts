@@ -27,7 +27,7 @@ function project(title: string, text: string): DraftPoint {
 }
 
 type Repository = {
-  name: string; nameWithOwner: string; url: string; description: string | null; createdAt: string; pushedAt: string | null;
+  id?: string; name: string; nameWithOwner: string; url: string; description: string | null; createdAt: string; pushedAt: string | null;
   isFork: boolean; isArchived: boolean; isPrivate: boolean; stargazerCount: number; languages: { nodes: { name: string }[] };
   readme: { text: string | null } | null;
 };
@@ -41,12 +41,12 @@ const query = `query Graph($login: String!) {
   }
 }
 fragment Repo on Repository {
-  name nameWithOwner url description createdAt pushedAt isFork isArchived isPrivate stargazerCount
+  id name nameWithOwner url description createdAt pushedAt isFork isArchived isPrivate stargazerCount
   languages(first: 8, orderBy: {field: SIZE, direction: DESC}) { nodes { name } }
   readme: object(expression: "HEAD:README.md") { ... on Blob { text } }
 }`;
 
-export async function githubGraph(read: typeof fetch, login: string, token: string, now: Date): Promise<ImportedFact[]> {
+export async function githubGraph(read: typeof fetch, login: string, token: string, _now: Date): Promise<ImportedFact[]> {
   const result = await request<{ data?: { user: { pinnedItems: Repos; stars: Repos; recent: Repos } }; errors?: unknown[] }>(
     read, "https://api.github.com/graphql", { authorization: "Bearer " + token }, { query, variables: { login } });
   const user = result.data?.user;
@@ -60,14 +60,12 @@ export async function githubGraph(read: typeof fetch, login: string, token: stri
       || repo.nameWithOwner.split("/")[0]?.toLowerCase() !== login.toLowerCase()) continue;
     seen.add(repo.nameWithOwner);
     const ref = repo.url;
-    const externalId = "github:repo:" + repo.nameWithOwner.toLowerCase();
+    const externalId = "github:repo:" + (repo.id ?? repo.nameWithOwner.toLowerCase());
     const lines = (repo.readme?.text ?? "").slice(0, 16_000).split(/\r?\n/).map((l) => l.trim())
       .filter((l) => l.length >= 25 && l.length <= 500 && !/^(?:[#!<`]|\[!)/.test(l));
     const draft = project(repo.name, repo.description || lines[0] || repo.name);
     draft.skills = normalizeSkills(repo.languages.nodes.map((l) => l.name));
     draft.scope = { stars: repo.stargazerCount };
-    draft.startDate = repo.createdAt.slice(0, 7);
-    if (repo.pushedAt && Date.parse(repo.pushedAt) < now.getTime() - 180 * 86400000) draft.endDate = repo.pushedAt.slice(0, 7);
     facts.push({ draft, ref, externalId, confidence: 0.9 });
     const achievement = lines.find((l) => l !== draft.text && /\d|built|improved|reduced|supports|implemented/i.test(l));
     if (achievement || repo.stargazerCount) {
@@ -92,7 +90,7 @@ export async function linkedInApi(db: Db, userId: string, read: typeof fetch, ur
     : await enrichLinkedIn(db, userId, url, { fetch: read, now }) as Profile;
   return data.experiences.filter((e) => e.title).slice(0, 40).map((e) => ({
     ref: url, draft: { ...project(e.title, e.description || e.title), kind: "role", org: e.company || null,
-      startDate: date(e.starts_at), endDate: date(e.ends_at) },
+      skills: findSkills(e.description ?? ""), startDate: date(e.starts_at), endDate: date(e.ends_at) },
   }));
 }
 
@@ -146,7 +144,7 @@ export async function portfolio(db: Db, userId: string, read: typeof fetch, url:
     for (const page of crawl.data.slice(0, 8)) {
       const ref = page.metadata?.sourceURL ?? url;
       if (!page.markdown || new URL(ref).origin !== new URL(url).origin) continue;
-      const drafts = await draftsFromText(db, userId, page.markdown.slice(0, 20_000));
+      const drafts = await draftsFromText(db, userId, page.markdown.slice(0, 20_000).replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, "[email]"));
       facts.push(...drafts.map((draft) => ({ ref, draft })));
     }
     return facts;

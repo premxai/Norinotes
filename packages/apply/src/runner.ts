@@ -352,7 +352,10 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     await flush();
     const [marked] = await db.update(applications)
       .set({ receipt: sql`coalesce(${applications.receipt}, '{}'::jsonb) || '{"submitClicked":true,"awaitingCode":false,"codeMissing":false,"captchaHeld":false}'::jsonb`, updatedAt: new Date() })
-      .where(and(eq(applications.id, id), eq(applications.status, "applying")))
+      .where(and(eq(applications.id, id), eq(applications.status, "applying"),
+        inputs.evidenceVersion === undefined ? undefined : sql`
+          ${applications.approvedAt} is not null and ${applications.resumeId} = ${row.resumeId}
+          and exists (select 1 from users u where u.id = ${applications.userId} and u.evidence_version = ${inputs.evidenceVersion})`))
       .returning({ id: applications.id });
     if (!marked) throw new Error("Could not record the submit click, so submit was not clicked");
   };

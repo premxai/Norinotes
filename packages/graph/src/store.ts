@@ -7,7 +7,7 @@
  * - `metrics.items` is the list of `{ value, unit, measures }` found in the point.
  * - Dates are `YYYY` or `YYYY-MM`; a missing end date on a dated point means it is current.
  */
-import { and, careerPoints, eq, sql, type Db } from "@norinote/db";
+import { and, careerPoints, eq, users, sql, type Db } from "@norinote/db";
 import { PointSource, type CareerPoint } from "@norinote/shared";
 import type { DraftPoint } from "./heuristic.js";
 import type { Metric } from "./text.js";
@@ -32,7 +32,7 @@ export function metricsOf(p: { metrics: Record<string, unknown> }): Metric[] {
 
 export function toCareerPoint(r: Row): CareerPoint {
   return {
-    id: r.id, kind: r.kind, title: r.title, org: r.org, startDate: r.startDate, endDate: r.endDate,
+    id: r.id, revision: r.revision, claimId: r.claimId, periods: r.periods, kind: r.kind, title: r.title, org: r.org, startDate: r.startDate, endDate: r.endDate,
     text: r.text, skills: r.skills, scope: r.scope, metrics: r.metrics, sourceQuote: r.sourceQuote, source: r.source,
     sourceRef: r.sourceRef, reviewStatus: r.reviewStatus, confidence: r.confidence, externalId: r.externalId,
   };
@@ -55,6 +55,7 @@ export const isResumeSourced = sql`(${careerPoints.source} = 'resume' and coales
 export async function replaceResumePoints(db: Db, userId: string, drafts: DraftPoint[]): Promise<CareerPoint[]> {
   return db.transaction(async (tx) => {
     await tx.delete(careerPoints).where(and(eq(careerPoints.userId, userId), isResumeSourced));
+    await tx.update(users).set({ resumeCorrected: false }).where(eq(users.id, userId));
     if (!drafts.length) return [];
     const rows = await tx.insert(careerPoints).values(drafts.map((d) => toInsert(userId, d, "resume"))).returning();
     await refreshEdges(tx, rows);

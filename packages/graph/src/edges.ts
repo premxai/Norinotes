@@ -1,3 +1,4 @@
+import { skillPeriod } from "@norinote/shared";
 import { careerEdges, careerPoints, inArray, type Db } from "@norinote/db";
 import { normalizeSkills } from "./skills.js";
 import { currentMonthIndex, monthIndex } from "./text.js";
@@ -11,11 +12,12 @@ const provenance = {
 export function skillEvidence(point: Point, skill: string, now: Date) {
   const pattern = new RegExp(`(?:^|[^a-z0-9])${skill.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`, "i");
   const lines = point.text.split("\n").filter((line) => pattern.test(line));
-  const strong = lines.length && (pattern.test(point.title) || lines.some((line) => /\d/.test(line)));
+  const strong = lines.length && (pattern.test(point.title) || lines.some((line) => /\b(built|developed|implemented|deployed|managed|led)\b/i.test(line)));
   const depth = strong ? "primary" : lines.length || pattern.test(point.title) || point.source === "github" ? "secondary" : "mention";
-  const start = point.startDate && monthIndex(point.startDate, "start");
+  const period = skillPeriod(point, skill);
+  const start = period && monthIndex(period.startDate, "start");
   const current = currentMonthIndex(now);
-  const end = point.endDate ? monthIndex(point.endDate, "end") : current;
+  const end = period?.endDate ? monthIndex(period.endDate, "end") : current;
   const months = depth !== "mention" && typeof start === "number" && end !== null && Math.min(current, end) >= start
     ? Math.min(current, end) - start + 1 : null;
   return { depth, months } as const;

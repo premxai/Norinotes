@@ -8,7 +8,7 @@ import type { Db } from "@norinote/db";
 import type { CareerPoint, JobSpec, PendingQuestion } from "@norinote/shared";
 
 /** Questions that are facts only the person can give, or that are never ours to answer. */
-export const NEVER_DRAFT = /\b(ssn|social security|social insurance|passport|date of birth|birth ?date|national (id|insurance)|driver'?s licen[cs]e|tax (id|identification)|itin|aadhaar)\b|\breferences?\b|\breferee|referr|\bsalary history\b|current (salary|compensation)|previous (salary|compensation)|encoded|decode|figure out the (correct )?(secret|answer|code)|in the above question|not a bot|prove (that )?you|captcha/;
+export const NEVER_DRAFT = /\b(security clearance|work authori[sz]ation|certification|licensed|ssn|social security|social insurance|passport|date of birth|birth ?date|national (id|insurance)|driver'?s licen[cs]e|tax (id|identification)|itin|aadhaar)\b|\breferences?\b|\breferee|referr|\bsalary history\b|current (salary|compensation)|previous (salary|compensation)|encoded|decode|figure out the (correct )?(secret|answer|code)|in the above question|not a bot|prove (that )?you|captcha/;
 /** A text box that asks for prose, as opposed to a short fact. */
 export const PROSE = /\b(why|describe|tell us|tell me|explain|what (excites|interests|motivates|draws|attracts)|how (do|would|did|have) you|share|walk us through|in your own words|proud|challenge|accomplish|passion|interested in|about yourself)\b/;
 
@@ -16,7 +16,7 @@ export const PROSE = /\b(why|describe|tell us|tell me|explain|what (excites|inte
 export function isOpenEnded(q: PendingQuestion): boolean {
   if ((q.type !== "text" && q.type !== "textarea") || q.options.length > 0) return false;
   const label = q.text.toLowerCase();
-  if (NEVER_DRAFT.test(label)) return false;
+  if (/\byears? of experience\b/.test(label) || NEVER_DRAFT.test(label)) return false;
   return q.type === "textarea" || PROSE.test(label);
 }
 

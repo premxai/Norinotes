@@ -308,3 +308,15 @@ describe("descriptive requirements: the phrase evidence path", () => {
     expect(estimated.fit).toBeLessThan(0.8);
   });
 });
+
+it("separates role tenure from explicit overlapping skill months and rejects negated production", () => {
+  const requirement = req({ text: "3 years of production Python", years: 3 });
+  const role = point({ skills: ["python"], revision: 1, text: "Used Python in a lab, not in production" });
+  const score = (points: EvidencePoint[]) => scoreRequirement(requirement, points, undefined, { now: NOW });
+  expect(score([role]).proof).toMatchObject({ status: "contradicted", months: 0 });
+  const timed = (startDate: string, endDate: string) => point({ ...role, text: "Used Python in production",
+    periods: { python: { startDate, endDate, precision: "month", basis: "confirmed" } } });
+  expect(score([timed("2023-01", "2023-09"), timed("2023-06", "2023-12")]).proof)
+    .toMatchObject({ status: "unknown", months: 12, missing: ["3-year minimum"] });
+  expect(score([timed("2022-01", "2024-12")]).proof).toMatchObject({ status: "supported", months: 36 });
+});

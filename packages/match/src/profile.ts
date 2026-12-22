@@ -1,4 +1,5 @@
-import { and, asc, careerPointEmbeddings, careerPoints, verifiedFact, eq, lanes, profiles, type Db } from "@norinote/db";
+import { skillPeriod, type SkillPeriod } from "@norinote/shared";
+import { and, asc, approvedEvidence, evidenceState, eq, lanes, profiles, type Db } from "@norinote/db";
 import { companyKey, readMatchingPreferences, normalizeCountry, parseWorkAuthMap, readSkipCompanies, type CountryAuth } from "@norinote/shared";
 import { canonicalSkills, type SkillMap, DEFAULT_SKILL_MAP } from "./skills.js";
 import type { LaneLike } from "./lanes.js";
@@ -71,6 +72,11 @@ function allowedCountriesUncached(profile: Pick<MatchProfile, "location" | "lane
 // ---- career points ----------------------------------------------------------------------------------------------------
 
 export type EvidencePoint = {
+  revision?: number;
+  claimId?: string | null;
+  source?: string;
+  periods?: Record<string, SkillPeriod>;
+  quote?: string | null;
   id: string;
   kind: string;
   title: string;
@@ -86,6 +92,7 @@ export type EvidencePoint = {
 };
 
 export type MatchProfile = {
+  evidenceVersion?: number;
   userId: string;
   location: string | null;
   workAuth: WorkAuth;
@@ -149,13 +156,15 @@ export function experienceYearsOf(points: readonly EvidencePoint[], now: Date): 
 export async function loadMatchProfile(db: Db, userId: string, now: Date, skills: SkillMap = DEFAULT_SKILL_MAP): Promise<MatchProfile> {
   const [profile] = await db.select().from(profiles).where(eq(profiles.userId, userId));
   const laneRows = await db.select().from(lanes).where(and(eq(lanes.userId, userId), eq(lanes.enabled, true))).orderBy(asc(lanes.createdAt));
-  const pointRows = await db
-    .select({ p: careerPoints, embedding: careerPointEmbeddings.embedding })
-    .from(careerPoints)
-    .leftJoin(careerPointEmbeddings, eq(careerPointEmbeddings.careerPointId, careerPoints.id))
-    .where(and(verifiedFact, eq(careerPoints.userId, userId)));
+  const state = await evidenceState(db, userId);
+  const pointRows = await approvedEvidence(db, userId);
   const points: EvidencePoint[] = pointRows.map(({ p, embedding }) => ({
     id: p.id, kind: p.kind, title: p.title, org: p.org, startDate: p.startDate, endDate: p.endDate, text: p.text,
+    revision: p.revision, claimId: p.claimId ?? p.id, source: p.source, quote: p.sourceQuote,
+    periods: Object.fromEntries(p.skills.flatMap((name) => {
+      const period = skillPeriod(p, name);
+      return period ? [[canonicalSkills([name], skills)[0]!, period]] : [];
+    })),
     skills: canonicalSkills(p.skills, skills), scope: p.scope, metrics: p.metrics, embedding: embedding ?? null,
   }));
   const remote = profile?.preferences.remote;
@@ -171,7 +180,8 @@ export async function loadMatchProfile(db: Db, userId: string, now: Date, skills
     workAuth: parseWorkAuth(profile?.workAuth, profile?.location),
     lanes: laneRows.map((l) => ({ id: l.id, name: l.name, titles: l.titles, locations: l.locations, remote: l.remote, minFit: l.minFit, enabled: true })),
     experienceYears: experienceYearsOf(points, now),
-    resumeText: profile?.resumeText ?? null,
+    evidenceVersion: state.version,
+    resumeText: state.corrected ? null : profile?.resumeText ?? null,
     skipCompanies,
     points,
   };

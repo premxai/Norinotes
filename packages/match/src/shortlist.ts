@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { SQL } from "drizzle-orm";
 import { AiUnavailableError, complete, embed } from "@norinote/ai";
 import {
-  and, applications, asc, careerPointEmbeddings, careerPoints, verifiedFact, companies, cosineDistance, desc, eq, freshJobSql, inArray, isNotNull, isNull, jobEmbeddings, jobSpecs, jobs, lanes,
+  and, evidenceState, applications, asc, careerPointEmbeddings, careerPoints, verifiedFact, companies, cosineDistance, desc, eq, freshJobSql, inArray, isNotNull, isNull, jobEmbeddings, jobSpecs, jobs, lanes,
   MAX_JOB_AGE_HOURS, notInArray, or, shortlist, sql, type Db,
 } from "@norinote/db";
 import { profileEmbedding } from "@norinote/graph";
@@ -309,13 +309,13 @@ export type ShortlistRow = Routing & Pick<ShortlistCandidate, "jobId" | "fit" | 
  * Insert rows as `new`, or refresh the fit, fit map and reasons of a row that is still `new`. A dismissed or applied row is
  * never touched, so a rebuild cannot bring back what the user already dealt with. Returns how many rows were written.
  */
-export async function saveShortlistRows(db: Db, userId: string, rows: readonly ShortlistRow[]): Promise<number> {
+export async function saveShortlistRows(db: Db, userId: string, rows: readonly ShortlistRow[], evidenceVersion = 0): Promise<number> {
   if (rows.length === 0) return 0;
   const saved = await db.insert(shortlist)
-    .values(rows.map((r) => ({ userId, jobId: r.jobId, fit: r.fit, fitMap: r.fitMap, reasons: r.reasons, lane: r.lane, laneReason: r.laneReason, flags: r.flags, status: "new" as const })))
+    .values(rows.map((r) => ({ userId, evidenceVersion, jobId: r.jobId, fit: r.fit, fitMap: r.fitMap, reasons: r.reasons, lane: r.lane, laneReason: r.laneReason, flags: r.flags, status: "new" as const })))
     .onConflictDoUpdate({
       target: [shortlist.userId, shortlist.jobId],
-      set: { fit: sql`excluded.fit`, fitMap: sql`excluded.fit_map`, reasons: sql`excluded.reasons`,
+      set: { evidenceVersion, fit: sql`excluded.fit`, fitMap: sql`excluded.fit_map`, reasons: sql`excluded.reasons`,
         lane: sql`excluded.lane`, laneReason: sql`excluded.lane_reason`, flags: sql`excluded.flags` },
       setWhere: eq(shortlist.status, "new"),
     })
@@ -328,14 +328,14 @@ export async function saveShortlistRows(db: Db, userId: string, rows: readonly S
  * refreshed. Rows on Today, and rows the person dismissed or applied to, stay exactly as they are - a softened score
  * never touches the main list, and a dismissed maybe stays dismissed.
  */
-export async function saveMaybeRows(db: Db, userId: string, rows: readonly MaybeRow[]): Promise<number> {
+export async function saveMaybeRows(db: Db, userId: string, rows: readonly MaybeRow[], evidenceVersion = 0): Promise<number> {
   if (rows.length === 0) return 0;
   const picked = [...rows].sort((a, b) => b.fit - a.fit).slice(0, MAYBE_LIMIT);
   const saved = await db.insert(shortlist)
-    .values(picked.map((r) => ({ userId, jobId: r.jobId, fit: r.fit, fitMap: r.fitMap, reasons: r.reasons, lane: r.lane, laneReason: r.laneReason, flags: r.flags, status: "maybe" as const })))
+    .values(picked.map((r) => ({ userId, evidenceVersion, jobId: r.jobId, fit: r.fit, fitMap: r.fitMap, reasons: r.reasons, lane: r.lane, laneReason: r.laneReason, flags: r.flags, status: "maybe" as const })))
     .onConflictDoUpdate({
       target: [shortlist.userId, shortlist.jobId],
-      set: { fit: sql`excluded.fit`, fitMap: sql`excluded.fit_map`, reasons: sql`excluded.reasons`,
+      set: { evidenceVersion, fit: sql`excluded.fit`, fitMap: sql`excluded.fit_map`, reasons: sql`excluded.reasons`,
         lane: sql`excluded.lane`, laneReason: sql`excluded.lane_reason`, flags: sql`excluded.flags` },
       setWhere: eq(shortlist.status, "maybe"),
     })
@@ -530,7 +530,8 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
     const assessment = maybe ? null : assessJob({
       ...job, postedAt: job.recency ?? null, fit: item.fit, fitMap: item.fitMap, spec, heuristicSpec: heuristic,
     }, gateProfile, APPLY_POLICIES.balanced, opts.now);
-    item.laneReason = assessment?.hardNo ?? (pay === "unknown" ? "Unlisted salary" : ghostRepost ? "Reposted job"
+    const unproven = item.fitMap.some((e) => e.mustHave && e.proof && e.proof.status !== "supported");
+    item.laneReason = assessment?.hardNo ?? (unproven ? "Confirm missing career evidence" : pay === "unknown" ? "Unlisted salary" : ghostRepost ? "Reposted job"
       : maybe ? "Second look" : atsTier === 2 ? "Portal review" : item.fit < 0.8 ? "Below auto threshold"
       : assessment?.group !== "strong" ? assessment?.reasons[0] ?? "Needs review" : null);
     item.lane = assessment?.hardNo ? "hidden" : item.laneReason ? "review" : "auto";
@@ -610,9 +611,12 @@ async function fitAndSave(db: Db, profile: MatchProfile, candidates: CandidateJo
   if (opts.explain) await explainTop(db, profile, top, opts.explain.top ?? 3);
 
   // A job back above the lane floor leaves the maybe queue first, so the save below refreshes it where it is.
-  await promoteMaybeRows(db, profile.userId, top.map((i) => i.jobId));
-  stats.saved = await saveShortlistRows(db, profile.userId, [...top, ...hidden]);
-  stats.maybes = await saveMaybeRows(db, profile.userId, r.maybes);
+  await db.transaction(async (tx) => {
+    const { version } = await evidenceState(tx, profile.userId, profile.evidenceVersion);
+    await promoteMaybeRows(tx, profile.userId, top.map((i) => i.jobId));
+    stats.saved = await saveShortlistRows(tx, profile.userId, [...top, ...hidden], version);
+    stats.maybes = await saveMaybeRows(tx, profile.userId, r.maybes, version);
+  });
   stats.items = [...top, ...hidden].map(({ jobId, fit, fitMap, reasons, similarity, confidence, rankScore }) => ({ jobId, fit, fitMap, reasons, similarity, confidence, rankScore }));
   return stats;
 }
@@ -655,9 +659,9 @@ export async function buildShortlist(db: Db, userId: string, opts: BuildShortlis
     : sql`EXISTS (SELECT 1 FROM ${lanes} WHERE ${lanes.userId} = ${userId} AND ${lanes.enabled} AND ${engine ? locationFitsSql() : laneFitsSql()})`;
   const fitsUser = and(openAndFreshSql(opts.now), laneFilter, engine, notActedOnSql(userId));
 
-  const vectorCandidates = async (): Promise<CandidateJob[]> => {
-    if (!opts.profileEmbedding) return [];
-    const distance = cosineDistance(jobEmbeddings.embedding, opts.profileEmbedding);
+  const vectorCandidates = async (vector: number[] | null): Promise<CandidateJob[]> => {
+    if (!vector) return [];
+    const distance = cosineDistance(jobEmbeddings.embedding, vector);
     const rows = await db
       .select({
         jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, ...safetyColumns, distance,
@@ -672,13 +676,23 @@ export async function buildShortlist(db: Db, userId: string, opts: BuildShortlis
     return rows.map(({ distance, ...r }) => ({ ...r, similarity: 1 - Number(distance) }));
   };
   const maxRows = opts.limit ?? 20;
-  const [dense, keywords, fallback] = await Promise.all([
-    vectorCandidates(), keywordCandidates(db, profile, fitsUser, opts, limit), lexicalCandidates(db, profile, fitsUser, opts, limit),
-  ]);
-  const lexical = new Map([...keywords, ...fallback].map((r) => [r.jobId, r]));
-  const pool = fuseRanks(dense, [...lexical.values()].slice(0, limit))
-    .filter((c) => fitsLanesExactly(profile.lanes, c, !!engine));
-  const candidates = pool.slice(0, FIT_PAGE);
+  const retrieve = async (target: MatchProfile, options: BuildShortlistOptions) => {
+    const [dense, keywords, fallback] = await Promise.all([
+      vectorCandidates(options.profileEmbedding), keywordCandidates(db, target, fitsUser, options, limit),
+      lexicalCandidates(db, target, fitsUser, options, limit),
+    ]);
+    const lexical = new Map([...keywords, ...fallback].map((r) => [r.jobId, r]));
+    return fuseRanks(dense, [...lexical.values()].slice(0, limit))
+      .filter((c) => fitsLanesExactly(profile.lanes, c, !!engine));
+  };
+  const original = profile.points.filter((p) => !p.source || p.source === "resume" || p.source === "user");
+  const expanded = await retrieve(profile, opts);
+  const baseline = original.length && original.length < profile.points.length
+    ? await retrieve({ ...profile, points: original }, {
+      ...opts, profileEmbedding: opts.profileEmbedding && await profileEmbedding(db, userId, opts.now, true),
+    }) : [];
+  const pool = [...new Map([...baseline, ...expanded].map((c) => [c.jobId, c])).values()];
+  const candidates = pool.slice(0, baseline.length ? baseline.length + FIT_PAGE : FIT_PAGE);
   const base = await scoreCandidates(db, profile, candidates, opts);
   while (base.scored.filter((row) => row.lane !== "hidden").length < maxRows && candidates.length < pool.length) {
     const page = pool.slice(candidates.length, candidates.length + FIT_PAGE);
@@ -719,13 +733,14 @@ export async function buildShortlist(db: Db, userId: string, opts: BuildShortlis
   for (const w of widenedItems) w.reasons = [...w.reasons, widenedReason(w.widenedBy)];
 
   // A job back above the lane floor leaves the maybe queue first, so the save below refreshes it where it stands.
-  await promoteMaybeRows(db, userId, items.map((i) => i.jobId));
   const hidden = base.scored.filter((row) => row.lane === "hidden").slice(0, maxRows - all.length);
   await db.transaction(async (tx) => {
+    const { version } = await evidenceState(tx, userId, profile.evidenceVersion);
+    await promoteMaybeRows(tx, userId, items.map((i) => i.jobId));
     await tx.delete(shortlist).where(and(eq(shortlist.userId, userId), inArray(shortlist.status, ["new", "maybe"]),
       eq(shortlist.laneReason, "Awaiting a fresh match with verified facts")));
-    stats.saved = await saveShortlistRows(tx, userId, [...all, ...hidden]);
-    stats.maybes = await saveMaybeRows(tx, userId, base.maybes);
+    stats.saved = await saveShortlistRows(tx, userId, [...all, ...hidden], version);
+    stats.maybes = await saveMaybeRows(tx, userId, base.maybes, version);
   });
   const kept = [...all, ...hidden, ...base.maybes].map((i) => i.jobId);
   await removeStaleWidened(db, userId, all.map((i) => i.jobId));

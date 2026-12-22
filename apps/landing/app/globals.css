@@ -24,7 +24,7 @@
   --color-danger-tint: #fbeae6; /* the form error box (auth spec section 5), the Rejected and Didn't go through chips (4b) */
   --color-peach-tint: #fbe7dc; /* the Interview chip (dashboard 4b spec section 3) */
   /* The career graph's dots (dashboard 4c spec section 3.2), each over 3:1 on surface in both themes. */
-  --color-graph-project: #3f6e9e;
+  --color-graph-project: #b21663;
   --color-graph-result: #c2653b;
   --color-graph-cert: #7a5aa6;
   --color-accent-tint: #e6efe8; /* the "From your resume" tag (onboarding spec section 5) */
@@ -324,8 +324,8 @@ dialog.sheet[open] > * {
   --color-success-tint: #ecfdf5;
   --color-danger: #dc2626;
   --color-danger-tint: #fef2f2;
-  --color-graph-project: #3b82f6;
-  --color-graph-result: #d97706;
+  --color-graph-project: #be185d;
+  --color-graph-result: #976600;
   --color-graph-cert: #7c3aed;
   font-size: 14px;
   line-height: 1.5;
@@ -358,8 +358,8 @@ dialog.sheet[open] > * {
     --color-success-tint: #064e3b;
     --color-danger: #f87171;
     --color-danger-tint: #2c1317;
-    --color-graph-project: #60a5fa;
-    --color-graph-result: #f59e0b;
+    --color-graph-project: #f472b6;
+    --color-graph-result: #fde047;
     --color-graph-cert: #a78bfa;
     color-scheme: dark;
   }
@@ -389,8 +389,8 @@ dialog.sheet[open] > * {
   --color-success-tint: #064e3b;
   --color-danger: #f87171;
   --color-danger-tint: #2c1317;
-  --color-graph-project: #60a5fa;
-  --color-graph-result: #f59e0b;
+  --color-graph-project: #f472b6;
+  --color-graph-result: #fde047;
   --color-graph-cert: #a78bfa;
   color-scheme: dark;
 }

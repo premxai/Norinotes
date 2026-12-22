@@ -1,5 +1,5 @@
-import { and, asc, careerPoints, verifiedFact, eq, type Db } from "@norinote/db";
-import type { CareerPoint } from "@norinote/shared";
+import { and, approvedEvidence, careerPoints, verifiedFact, eq, type Db } from "@norinote/db";
+import { skillPeriod, type CareerPoint } from "@norinote/shared";
 import { normalizeSkills, skillParents } from "./skills.js";
 import { refreshEdges } from "./edges.js";
 import { toCareerPoint } from "./store.js";
@@ -44,15 +44,20 @@ export function summarizeSkills(points: CareerPoint[], now = new Date()): SkillS
     const start = p.startDate ? monthIndex(p.startDate, "start") : null;
     const end = p.endDate ? monthIndex(p.endDate, "end") : start !== null ? nowIdx : null;
     // A licence's dates are when it was issued and expires, not time spent using its skills (an AWS certificate is not years of AWS).
-    const interval: [number, number] | null = p.kind !== "certification" && start !== null && end !== null && end >= start ? [start, Math.min(end, nowIdx)] : null;
+    const legacy: [number, number] | null = p.kind !== "certification" && start !== null && end !== null && end >= start ? [start, Math.min(end, nowIdx)] : null;
     for (const name of p.skills) {
+      const period = skillPeriod(p, name);
+      const from = period && monthIndex(period.startDate, "start");
+      const to = period?.endDate ? monthIndex(period.endDate, "end") : nowIdx;
+      const interval: [number, number] | null = from !== null && to !== null && from <= Math.min(to, nowIdx)
+        ? [from, Math.min(to, nowIdx)] : p.revision ? null : legacy;
       const k = name.toLowerCase();
       const e = by.get(k) ?? { name, intervals: [], ids: [], last: null, current: false };
       if (!e.ids.includes(p.id)) e.ids.push(p.id);
       if (interval) {
         e.intervals.push(interval);
         e.last = Math.max(e.last ?? -Infinity, interval[1]);
-        if (!p.endDate) e.current = true;
+        if (period ? !period.endDate : !p.endDate) e.current = true;
       }
       by.set(k, e);
     }
@@ -71,8 +76,8 @@ export function summarizeSkills(points: CareerPoint[], now = new Date()): SkillS
 
 /** The user's career points (newest first) and a skills summary for the graph view. */
 export async function getGraph(db: Db, userId: string, now = new Date()): Promise<Graph> {
-  const rows = await db.select().from(careerPoints).where(and(verifiedFact, eq(careerPoints.userId, userId))).orderBy(asc(careerPoints.createdAt));
-  const points = rows.map(toCareerPoint).sort((a, b) => (b.endDate ?? "9999").localeCompare(a.endDate ?? "9999") || (b.startDate ?? "").localeCompare(a.startDate ?? ""));
+  const rows = await approvedEvidence(db, userId);
+  const points = rows.map(({ p, supports }) => ({ ...toCareerPoint(p), supports })).sort((a, b) => (b.endDate ?? "9999").localeCompare(a.endDate ?? "9999") || (b.startDate ?? "").localeCompare(a.startDate ?? ""));
   return { points, skills: summarizeSkills(points, now) };
 }
 
@@ -80,6 +85,7 @@ const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** What can change on a point. Dates are `YYYY` or `YYYY-MM`, null for none (an open end date means current). */
 export type CareerPointPatch = {
+  periods?: CareerPoint["periods"];
   title?: string;
   org?: string | null;
   text?: string;
@@ -103,7 +109,10 @@ export async function updateCareerPoint(db: Db, userId: string, id: string, patc
   const set = patchValues(row, patch);
   if (Object.keys(set).length === 0) return toCareerPoint(row);
   return db.transaction(async (tx) => {
-    const [updated] = await tx.update(careerPoints).set(set).where(and(verifiedFact, eq(careerPoints.id, id), eq(careerPoints.userId, userId))).returning();
+    const [updated] = await tx.update(careerPoints).set({
+      ...set, corrected: [...new Set([...row.corrected, ...Object.keys(set)])],
+      disputed: row.disputed.filter((key) => !(key in set)),
+    }).where(and(eq(careerPoints.revision, row.revision), verifiedFact, eq(careerPoints.id, id), eq(careerPoints.userId, userId))).returning();
     if (!updated) return null;
     await refreshEdges(tx, [updated]);
     return toCareerPoint(updated);
@@ -115,6 +124,13 @@ export function patchValues(row: typeof careerPoints.$inferSelect, patch: Career
   if (patch.title !== undefined) set.title = patch.title;
   if (patch.org !== undefined) set.org = patch.org || null;
   if (patch.skills !== undefined) set.skills = normalizeSkills(patch.skills);
+  if (patch.periods || patch.skills) {
+    const skills = set.skills ?? row.skills;
+    set.periods = (patch.periods ?? row.periods).filter((period) => skills.includes(period.skill));
+    if (set.periods.some((period) => period.endDate && period.endDate < period.startDate)) {
+      throw new CareerPointPatchError("Skill use ends before it starts");
+    }
+  }
   if (patch.startDate !== undefined) set.startDate = patch.startDate;
   if (patch.endDate !== undefined) set.endDate = patch.endDate;
   if (patch.text !== undefined && patch.text !== row.text) {

@@ -11,6 +11,8 @@ export type GraphNode = {
   endDate: string | null;
   /** Readable: "your resume", "a fact you added", "GitHub", "your website". Null for skills. */
   source: string | null;
+  supports?: CareerPoint["supports"];
+  periods?: CareerPoint["periods"];
   sourceQuote: string | null;
   /** Where the fact came from, structured: the resume line, the repo, the page. Null for skills. */
   origin: { kind: NonNullable<CareerPoint["source"]>; ref: string | null; label: string | null } | null;
@@ -75,6 +77,7 @@ export function buildGraphView(points: CareerPoint[], skills: SkillSummary[]): {
       startDate: p.startDate,
       endDate: p.endDate,
       source: SOURCE_TEXT[p.source ?? "resume"] ?? "your resume",
+      supports: p.supports, periods: p.periods,
       sourceQuote: p.sourceQuote,
       origin: originOf(p),
     });

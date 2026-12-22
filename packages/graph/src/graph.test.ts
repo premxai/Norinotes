@@ -454,8 +454,8 @@ describe("getGraph, deleteCareerPoint", () => {
     const g = await getGraph(t.db, userId, new Date("2026-01-15T00:00:00Z"));
     expect(g.points[0]!.endDate).toBeNull();
     const k8s = g.skills.find((s) => s.skill === "Kubernetes")!;
-    expect(k8s).toMatchObject({ lastUsed: "2026-01", current: true, parents: ["Container Orchestration", "DevOps"] });
-    expect(k8s.years).toBe(5.1); // Jan 2021 to Jan 2026 inclusive: 61 months
+    expect(k8s).toMatchObject({ lastUsed: null, current: false, parents: ["Container Orchestration", "DevOps"] });
+    expect(k8s.years).toBe(0); // A role is context, not a dated skill assertion.
     expect(k8s.points.length).toBeGreaterThanOrEqual(2); // role, achievement and the skills list
     expect(g.skills.find((s) => s.skill === "Docker")).toMatchObject({ years: 0, lastUsed: null, current: false });
   });

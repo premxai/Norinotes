@@ -1,5 +1,6 @@
+import { stageFacts } from "@norinote/graph";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { careerEdges, careerPoints, eq } from "@norinote/db";
+import { approvedEvidence, evidenceState, careerEdges, careerPoints, eq } from "@norinote/db";
 import JSZip from "jszip";
 import { loadMatchProfile } from "@norinote/match";
 import { makeApi, type Api } from "./testkit.js";
@@ -52,7 +53,9 @@ describe("career graph sources", () => {
     const refresh = await api.call("POST", `/api/graph/sources/${gh.id}/refresh`, { cookie });
     expect(refresh.json.source.status).toBe("pending");
 
-    await api.db.insert(careerPoints).values({ userId, kind: "project", title: "norinote-cli", text: "CLI", source: "github", sourceRef: "https://github.com/ada-l/norinote-cli", graphSourceId: gh.id });
+    const [imported] = await api.db.insert(careerPoints).values({ userId, kind: "project", title: "norinote-cli", text: "CLI", source: "github", sourceRef: "https://github.com/ada-l/norinote-cli", graphSourceId: gh.id }).returning();
+    expect(imported!.reviewStatus).toBe("pending_review");
+    await api.call("POST", "/api/graph/review", { cookie, body: { decisions: [{ id: imported!.id, action: "approve" }] } });
     const graph = (await api.call("GET", "/api/graph", { cookie })).json;
     const node = graph.nodes.find((n: { label: string }) => n.label === "norinote-cli");
     expect(node).toMatchObject({ source: "GitHub", origin: { kind: "github", ref: "https://github.com/ada-l/norinote-cli", label: "ada-l/norinote-cli" } });
@@ -124,8 +127,8 @@ it("isolates imports until atomic owner review; preserves decisions and provenan
   expect((await review([approve])).status).toBe(409);
   zip.file("Positions.csv", 'Company Name,Title,Started On,Finished On,Description\n"Acme, Inc",Engineer,Jan 2021,Dec 2022,Updated description\nBeta,Intern,2019,2020,Changed text');
   form.set("file", new Blob([await zip.generateAsync({ type: "arraybuffer" })]), "Archive.zip");
-  expect((await upload()).json.source.factsAdded).toBe(0);
-  expect(await pending()).toEqual([]);
+  expect((await upload()).json.source.factsAdded).toBe(1);
+  expect((await pending()).map((p) => p.title)).toEqual(["Intern"]);
   zip.file("Positions.csv", 'Company Name,Title,Started On,Finished On,Description\n"Acme, Inc",Engineer,Jan 2021,Dec 2023,Different term');
   form.set("file", new Blob([await zip.generateAsync({ type: "arraybuffer" })]), "Archive.zip");
   expect((await upload()).json.source.factsAdded).toBe(1);
@@ -133,7 +136,7 @@ it("isolates imports until atomic owner review; preserves decisions and provenan
   expect((await profile()).points.map((p) => p.title).sort()).toEqual(["Engineer", "Redis"]);
   const edges = () => api.db.select().from(careerEdges).where(eq(careerEdges.userId, user.id));
   expect(await edges()).toEqual(expect.arrayContaining([
-    expect.objectContaining({ toPointId: role.id, provenance: "linkedin", depth: "primary", months: 24 }),
+    expect.objectContaining({ toPointId: role.id, provenance: "linkedin", depth: "primary", months: null }),
     expect.objectContaining({ toPointId: role.id, depth: "mention", months: null }),
   ]));
   const [saved] = await api.db.select().from(careerPoints).where(eq(careerPoints.id, role.id));
@@ -168,4 +171,44 @@ it("preserves corrected LinkedIn roles through approved closure and reopening", 
   expect(await ends()).toEqual([null]);
   const [role] = await api.db.select().from(careerPoints).where(eq(careerPoints.id, id));
   expect(role).toMatchObject({ title: "Senior Engineer", skills: ["Go", "SQL"], reviewStatus: "verified" });
+});
+
+it("versions approvals, keeps independent supports, and prevents stale refresh or cross-owner reads", async () => {
+  const { user, cookie: session } = await api.signup("versions@example.test");
+  const first = (await add("site", "https://portfolio.example.org", session)).json.source.id;
+  const second = (await add("github", "fixture-user", session)).json.source.id;
+  const facts = (text: string) => [{ ref: "fixture", draft: { kind: "project" as const, title: "Atlas",
+    org: null, startDate: null, endDate: null, text, skills: ["Rust"], sourceQuote: text, scope: {}, metrics: [] } }];
+  const now = new Date();
+  const read = () => approvedEvidence(api.db, user.id);
+  const state = () => evidenceState(api.db, user.id);
+  const before = await state();
+  const original = facts("Built Atlas with Rust");
+  for (const id of [first, second]) await stageFacts(api.db, id, original, now);
+  expect(await read()).toEqual([]);
+  expect(await state()).toEqual(before);
+  const cards = async () => (await api.call("GET", "/api/graph/review", { cookie: session })).json.points as { id: string }[];
+  const approve = async () => api.call("POST", "/api/graph/review", { cookie: session,
+    body: { decisions: (await cards()).map(({ id }) => ({ id, action: "approve" })) } });
+  expect((await approve()).json.verified).toBe(2);
+  const claims = await read();
+  expect(claims).toHaveLength(1);
+  expect(claims[0]!.supports).toHaveLength(2);
+  const path = "/api/graph/nodes/" + claims[0]!.p.id + "/history";
+  expect((await api.call("GET", path, { cookie })).json.revisions).toEqual([]);
+  expect((await api.call("GET", path, { cookie: session })).json.revisions).toHaveLength(2);
+  const verified = await state();
+  await stageFacts(api.db, first, original, now);
+  await stageFacts(api.db, second, [], now, { incomplete: true });
+  expect(await state()).toEqual(verified);
+  await stageFacts(api.db, second, [], now);
+  expect((await read())[0]!.supports).toHaveLength(1);
+  await expect(evidenceState(api.db, user.id, verified.version)).rejects.toThrow(/changed/);
+  await stageFacts(api.db, first, facts("Built Atlas with Rust for a lab"), now);
+  expect(await cards()).toHaveLength(1);
+  expect((await approve()).json.verified).toBe(1);
+  expect((await read())[0]!.p.text).toContain("lab");
+  await api.call("DELETE", "/api/graph/sources/" + first, { cookie: session });
+  await expect(stageFacts(api.db, first, original, now)).rejects.toThrow(/not available/);
+  expect(await read()).toEqual([]);
 });

@@ -64,7 +64,10 @@ export type Profile = {
 };
 
 /** One node of the career graph (`buildGraphView` in apps/api). Skills carry `years`, `current` and `lastUsed`. */
+export type ReviewPoint = { id: string; source: string; sourceRef: string | null; title: string; text: string; skills: string[]; sourceQuote: string | null; replaces: string | null; org: string | null; startDate: string | null; endDate: string | null };
 export type GraphNode = {
+  supports?: { id: string; source: string; revision: number; sourceRef: string | null; sourceQuote: string | null }[];
+  periods?: NodePatch["periods"];
   id: string;
   type: string;
   label: string;
@@ -79,9 +82,9 @@ export type GraphNode = {
 };
 export type GraphEdge = { id: string; src: string; dst: string; type: string };
 /** A source the person named for their graph (`GET /api/graph/sources`). LinkedIn links are kept, never read. */
-export type GraphSource = { id: string; kind: "github" | "site" | "linkedin" | "linkedin_export" | "linkedin_api" | "portfolio_firecrawl" | "web_exa" | "orcid"; value: string; status: "pending" | "reading" | "done" | "failed"; error: string | null; factsAdded: number; lastReadAt: string | null; createdAt: string };
+export type GraphSource = { incomplete?: boolean; id: string; kind: "github" | "site" | "linkedin" | "linkedin_export" | "linkedin_api" | "portfolio_firecrawl" | "web_exa" | "orcid"; value: string; status: "pending" | "reading" | "done" | "failed"; error: string | null; factsAdded: number; lastReadAt: string | null; createdAt: string };
 /** `PATCH /api/graph/nodes/:id`: any of these; null clears `org` or a date (`endDate: null` is "still doing it"). */
-export type NodePatch = { title?: string; org?: string | null; statement?: string; skills?: string[]; startDate?: string | null; endDate?: string | null };
+export type NodePatch = { periods?: { skill: string; startDate: string; endDate: string | null }[]; title?: string; org?: string | null; statement?: string; skills?: string[]; startDate?: string | null; endDate?: string | null };
 
 /** What reading a resume returns (`IngestResult`). */
 export type Ingest = {
@@ -758,6 +761,15 @@ export const api = {
   addFact: (text: string) => call<{ nodesCreated: number; note: string | null }>("/graph/facts", { json: { text } }),
   editNode: (id: string, patch: NodePatch) => call<{ node: GraphNode }>(`/graph/nodes/${encodeURIComponent(id)}`, { method: "PATCH", json: patch }),
   removeNode: (id: string) => call<{ ok: true }>(`/graph/nodes/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  uploadLinkedIn: (file: File) => {
+    const form = new FormData();
+    form.append("file", file);
+    return call<{ source: GraphSource }>("/graph/linkedin-export", { form });
+  },
+  pointHistory: (id: string) => call<{ revisions: { revision: number; actor: string; recordedAt: string; text: string; decision: string }[] }>(`/graph/nodes/${encodeURIComponent(id)}/history`),
+  reviewPoints: () => call<{ points: ReviewPoint[] }>("/graph/review"),
+  decidePoint: (id: string, action: "approve" | "reject" | "edit", patch?: NodePatch) =>
+    call<{ verified: number }>("/graph/review", { json: { decisions: [{ id, action, patch }] } }),
   graphSources: () => call<{ sources: GraphSource[] }>("/graph/sources"),
   addGraphSource: (kind: GraphSource["kind"], value: string) => call<{ source: GraphSource }>("/graph/sources", { json: { kind, value } }),
   refreshGraphSource: (id: string) => call<{ source: GraphSource }>(`/graph/sources/${encodeURIComponent(id)}/refresh`, { json: {} }),

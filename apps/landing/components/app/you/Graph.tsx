@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { api, type GraphEdge, type GraphNode, type GraphSource } from "@/lib/api";
+import { api, type GraphEdge, type GraphNode, type ReviewPoint, type GraphSource } from "@/lib/api";
 import {
   CheckIcon,
   EditIcon,
@@ -35,8 +35,24 @@ function formatDates(n: GraphNode) {
   return n.startDate === n.endDate ? n.startDate! : `${n.startDate} – ${n.endDate}`;
 }
 
+function History({ id }: { id: string }) {
+  const [lines, setLines] = useState<string[]>([]);
+  return <details onToggle={async (event) => {
+    if (!event.currentTarget.open) return;
+    const result = await api.pointHistory(id);
+    setLines(result.ok ? result.data.revisions.map((r) =>
+      `v${r.revision} · ${r.actor} · ${r.decision} · ${new Date(r.recordedAt).toLocaleDateString()}: ${r.text}`) : [result.error]);
+  }}>
+    <summary>Revision history</summary>
+    {lines.map((line) => <p key={line} className="my-2">{line}</p>)}
+  </details>;
+}
+
 export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
   const [graph, setGraph] = useState<{ nodes: GraphNode[]; edges: GraphEdge[] } | null>(null);
+  const [pending, setPending] = useState<ReviewPoint[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [periods, setPeriods] = useState<NonNullable<GraphNode["periods"]>>([]);
   const [sources, setSources] = useState<GraphSource[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<"visual" | "list">("visual");
@@ -56,7 +72,8 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
   const [sourceVal, setSourceVal] = useState("");
 
   const loadAll = useCallback(async (initial = false) => {
-    const [g, s] = await Promise.all([api.graph(), api.graphSources()]);
+    const [g, s, review] = await Promise.all([api.graph(), api.graphSources(), api.reviewPoints()]);
+    setPending(review.ok ? review.data.points : []);
     if (!g.ok) {
       setError(g.error);
       return;
@@ -70,6 +87,22 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
   useEffect(() => {
     void Promise.resolve().then(() => loadAll(true));
   }, [loadAll]);
+
+  useEffect(() => {
+    if (!sources.some((s) => s.status === "pending" || s.status === "reading")) return;
+    const timer = setTimeout(() => void loadAll(), 4000);
+    return () => clearTimeout(timer);
+  }, [sources, loadAll]);
+
+  async function decide(point: ReviewPoint, statement: string | null) {
+    setBusy(true);
+    const result = statement === null ? await api.decidePoint(point.id, "reject")
+      : statement === point.text ? await api.decidePoint(point.id, "approve")
+      : await api.decidePoint(point.id, "edit", { statement });
+    setStatusMsg(result.ok ? (result.data.verified ? "Evidence approved." : "Suggestion rejected.") : result.error);
+    await loadAll();
+    setBusy(false);
+  }
 
   const nodes = graph?.nodes ?? [];
   const edges = graph?.edges ?? [];
@@ -142,7 +175,7 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
     const r = await api.editNode(selectedNode.id, {
       title: resumeResult ? (statement.length <= 200 ? statement : "Achievement") : editDraft.title.trim() || titleOf(selectedNode),
       org: editDraft.org.trim() || null,
-      statement,
+      statement, periods: periods.filter((p) => p.startDate),
     });
     if (!r.ok) return setStatusMsg(r.error);
     setEditing(false);
@@ -238,6 +271,30 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
           </button>
         </div>
       </div>
+
+      {pending.length > 0 && (
+        <section aria-label="Evidence inbox" className="rounded-[10px] border border-line bg-surface p-4 text-sm">
+          <h2 className="font-semibold">Review evidence ({pending.length})</h2>
+          <p className="text-ink-2">Only approved facts can be used for matches, resumes and applications.</p>
+          <div className="mt-3 grid gap-3 tablet:grid-cols-2">
+            {pending.map((p) => (
+              <form key={p.id} className="min-w-0 space-y-2 rounded-lg border border-line bg-bg p-3 wrap-anywhere"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void decide(p, String(new FormData(event.currentTarget).get("statement")).trim());
+                }}>
+                <p className="text-xs text-ink-2">{p.replaces ? "Changed · " : ""}{p.source} · {p.sourceRef}</p>
+                <strong>{[p.title, p.org, p.startDate, p.endDate].filter(Boolean).join(" · ")}</strong>
+                {p.sourceQuote && <blockquote className="border-l-2 border-line pl-2 text-ink-2">{p.sourceQuote}</blockquote>}
+                <textarea aria-label="Fact to approve" name="statement" required={!!p.text} defaultValue={p.text} className="w-full rounded border border-line bg-surface p-2" />
+                <p>{p.skills.join(" · ")}</p>
+                <button disabled={busy} className="rounded bg-accent px-3 py-1 text-on-accent">Approve</button>
+                <button disabled={busy} type="button" className="px-3 py-1 text-danger" onClick={() => void decide(p, null)}>Reject</button>
+              </form>
+            ))}
+          </div>
+        </section>
+      )}
 
       {/* Quick Add Fact Bar + Filter Bar */}
       <div className="flex flex-col gap-2.5 rounded-[10px] border border-line bg-surface p-3">
@@ -367,19 +424,39 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
               Connect
             </button>
           </div>
+          <label className="block text-sm">
+            Upload a LinkedIn export for review (PDF or ZIP)
+            <input type="file" accept=".pdf,.zip" className="block max-w-full py-2" onChange={async (event) => {
+              const file = event.target.files?.[0];
+              event.target.value = "";
+              if (!file) return;
+              const result = await api.uploadLinkedIn(file);
+              if (!result.ok) return setStatusMsg(result.error);
+              await loadAll();
+            }} />
+          </label>
           <div className="grid grid-cols-1 gap-2 tablet:grid-cols-3">
             {sources.map((s) => (
               <div key={s.id} className="flex items-center justify-between gap-2 rounded-[8px] border border-line bg-bg px-3 py-2">
                 <div className="min-w-0">
                   <p className="truncate text-[13px] font-medium text-ink">{s.value}</p>
                   <p className="text-[12px] text-ink-2">
-                    {s.kind.toUpperCase()} · {s.factsAdded > 0 ? `${s.factsAdded} facts` : s.status}
+                    {s.incomplete && "Partial scan · "}{s.kind.toUpperCase()} · {s.factsAdded > 0 ? `${s.factsAdded} facts` : s.status}
                   </p>
                 </div>
                 <button
                   type="button"
+                  hidden={["linkedin", "linkedin_export"].includes(s.kind)}
+                  aria-label="Refresh source"
                   onClick={async () => {
-                    await api.removeGraphSource(s.id);
+                    const result = await api.refreshGraphSource(s.id);
+                    if (!result.ok) return setStatusMsg(result.error);
+                    await loadAll();
+                  }}><RefreshIcon size={14} /></button>
+                <button type="button"
+                  onClick={async () => {
+                    const result = await api.removeGraphSource(s.id);
+                    if (!result.ok) return setStatusMsg(result.error);
                     await loadAll();
                   }}
                   aria-label="Remove source"
@@ -460,6 +537,7 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
                     <button
                       type="button"
                       onClick={() => {
+                        setPeriods(selectedNode.periods ?? []);
                         setEditDraft({
                           title: titleOf(selectedNode),
                           org: selectedNode.props.org ?? "",
@@ -484,6 +562,11 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
                 )}
               </div>
 
+              {!!selectedNode.supports?.length && <details className="text-xs wrap-anywhere">
+                <summary>Sources ({selectedNode.supports.length})</summary>
+                {selectedNode.supports.map((s) => <div key={s.id + s.revision} className="my-2">{s.source} · Revision {s.revision} · {s.sourceRef} {s.sourceQuote}
+                  <History id={s.id} /></div>)}
+              </details>}
               {editing ? (
                 <div className="flex flex-col gap-2.5">
                   {!resumeResult && <input
@@ -500,6 +583,17 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
                     className="h-8 rounded-[6px] border border-line bg-bg px-2.5 text-[13px] text-ink"
                     placeholder="Organization"
                   />
+                  {selectedNode.props.skills?.map((skill) => {
+                    const period = periods.find((p) => p.skill === skill);
+                    return <fieldset key={skill} className="text-xs">
+                      <legend>{skill} use · leave end blank if current</legend>
+                      {(["startDate", "endDate"] as const).map((field) => <input key={field} type="month" aria-label={skill + " " + field}
+                        className="w-1/2 bg-bg" value={period?.[field] ?? ""} onChange={(event) => {
+                          const next = { skill, startDate: "", endDate: null, ...period, [field]: event.target.value || (field === "startDate" ? "" : null) };
+                          setPeriods([...periods.filter((p) => p.skill !== skill), next]);
+                        }} />)}
+                    </fieldset>;
+                  })}
                   <textarea
                     rows={4}
                     value={editDraft.statement}

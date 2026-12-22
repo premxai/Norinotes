@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { careerPointEmbeddings, careerPoints, verifiedFact, and, eq, inArray, sql, type Db } from "@norinote/db";
+import { approvedEvidence, careerPointEmbeddings, careerPoints, verifiedFact, and, eq, inArray, sql, type Db } from "@norinote/db";
 import { embed, embeddingModel } from "@norinote/ai";
 import { cleanForEmbedding } from "@norinote/shared";
 import { metricsOf } from "./store.js";
@@ -32,17 +32,19 @@ export async function embedCareerPoints(db: Db, userId: string, ids?: string[]):
   const rows = await db
     .select({ point: careerPoints, model: careerPointEmbeddings.model, contentHash: careerPointEmbeddings.contentHash })
     .from(careerPoints)
-    .leftJoin(careerPointEmbeddings, eq(careerPointEmbeddings.careerPointId, careerPoints.id))
-    .where(and(verifiedFact, eq(careerPoints.userId, userId), ids ? inArray(careerPoints.id, ids) : undefined));
+    .leftJoin(careerPointEmbeddings, and(eq(careerPointEmbeddings.userId, careerPoints.userId),
+      eq(careerPointEmbeddings.revision, careerPoints.revision), eq(careerPointEmbeddings.careerPointId, careerPoints.id)))
+    .where(and(verifiedFact, sql`cardinality(${careerPoints.disputed}) = 0`, eq(careerPoints.userId, userId), ids ? inArray(careerPoints.id, ids) : undefined));
   const stale = rows.filter((r) => !isFresh(r.point, r));
   for (let i = 0; i < stale.length; i += BATCH) {
     const batch = stale.slice(i, i + BATCH);
     const vectors = await embed(batch.map((r) => embeddingText(r.point)), { userId, db });
     await db.insert(careerPointEmbeddings)
-      .values(batch.map((r, k) => ({ careerPointId: r.point.id, userId, embedding: vectors[k]!, model: embeddingModel(), contentHash: hashOf(embeddingText(r.point)) })))
+      .values(batch.map((r, k) => ({ careerPointId: r.point.id, revision: r.point.revision, userId, embedding: vectors[k]!, model: embeddingModel(), contentHash: hashOf(embeddingText(r.point)) })))
       .onConflictDoUpdate({
         target: careerPointEmbeddings.careerPointId,
-        set: { embedding: sql`excluded.embedding`, model: sql`excluded.model`, contentHash: sql`excluded.content_hash`, createdAt: sql`now()` },
+        setWhere: sql`${careerPointEmbeddings.revision} <= excluded.revision`,
+        set: { revision: sql`excluded.revision`, embedding: sql`excluded.embedding`, model: sql`excluded.model`, contentHash: sql`excluded.content_hash`, createdAt: sql`now()` },
       });
   }
   return { embedded: stale.length, skipped: rows.length - stale.length };
@@ -76,14 +78,9 @@ export function pointWeight(p: Pick<Row, "kind" | "startDate" | "endDate" | "tex
  * The vector a user is matched with: a weighted mean of the embeddings of their most recent and most substantial points,
  * scaled to unit length. Null when the user has no embedded points.
  */
-export async function profileEmbedding(db: Db, userId: string, now = new Date()): Promise<number[] | null> {
-  const rows = await db
-    .select({ point: careerPoints, vector: careerPointEmbeddings.embedding })
-    .from(careerPoints)
-    .innerJoin(careerPointEmbeddings, eq(careerPointEmbeddings.careerPointId, careerPoints.id))
-    .where(and(verifiedFact, eq(careerPoints.userId, userId)));
-  const weighted = rows
-    .map((r) => ({ w: pointWeight(r.point, now), v: r.vector }))
+export async function profileEmbedding(db: Db, userId: string, now = new Date(), baselineOnly = false): Promise<number[] | null> {
+  const rows = await approvedEvidence(db, userId);
+  const weighted = rows.filter((r) => !baselineOnly || r.supports.some((s) => s.source === "resume" || s.source === "user")).flatMap(({ p, embedding }) => embedding ? [{ w: pointWeight(p, now), v: embedding }] : [])
     .sort((a, b) => b.w - a.w)
     .slice(0, TOP_POINTS);
   const total = weighted.reduce((s, x) => s + x.w, 0);

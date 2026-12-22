@@ -15,11 +15,11 @@ function csvPoint(kind: DraftPoint["kind"], row: Record<string, string>): DraftP
   const title = row["Title"] || row["Degree Name"] || row["Name"] || row["School Name"];
   if (!title) return null;
   const org = row["Company Name"] || row["School Name"] || row["Authority"] || null;
-  const text = (row["Description"] || row["Notes"] || title).slice(0, 2000);
+  const text = row["Description"] || row["Notes"] || title;
   return {
     kind, title: title.slice(0, 200), org, text, sourceQuote: text,
     startDate: normalizeDate(row["Started On"] || row["Start Date"]), endDate: normalizeDate(row["Finished On"] || row["End Date"]),
-    skills: kind === "skill" ? normalizeSkills([title]) : findSkills(text), scope: {}, metrics: extractMetrics(text),
+    skills: kind === "skill" ? normalizeSkills([title]) : text === title ? [] : findSkills(text), scope: {}, metrics: extractMetrics(text),
   };
 }
 
@@ -32,7 +32,7 @@ export async function linkedinExport(bytes: Uint8Array): Promise<ImportedFact[]>
       if (draft.kind !== "role") return { ref, draft };
       // The parser falls back to the employer/date header when there are no bullets.
       const statement = draft.text === draft.sourceQuote ? draft.title : draft.text;
-      return { ref, draft: { ...draft, text: statement, sourceQuote: statement, skills: findSkills(draft.title + " " + statement) } };
+      return { ref, draft: { ...draft, text: statement, sourceQuote: statement, skills: statement === draft.title ? [] : findSkills(statement) } };
     });
   }
   const archive = await JSZip.loadAsync(bytes);

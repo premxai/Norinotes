@@ -111,7 +111,8 @@ export function resumeRoutes(ctx: Ctx): Hono<AppEnv> {
     }
     const [row] = await db.select({ resume: resumes }).from(resumes)
       .innerJoin(applications, eq(applications.id, resumes.applicationId))
-      .where(and(eq(resumes.id, id), eq(applications.userId, c.get("user").id))).limit(1);
+      .where(and(eq(resumes.id, id), eq(applications.userId, c.get("user").id),
+        sql`(${applications.submittedAt} is not null or ${resumes.evidenceVersion} = (select evidence_version from users where id = ${applications.userId}))`)).limit(1);
     if (!row) throw notFound("Resume not found");
     if (!pdf) return c.json(toResume(row.resume));
     const stored = row.resume.pdfPath;

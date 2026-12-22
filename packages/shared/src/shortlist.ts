@@ -29,6 +29,11 @@ export const FitMapEntry = z.object({
   /** 0 to 1. */
   score: z.number().min(0).max(1),
   careerPointIds: z.array(z.string()),
+  proof: z.object({
+    status: z.enum(["supported", "related", "unknown", "contradicted"]),
+    months: z.number(), missing: z.array(z.string()), revision: z.number().optional(),
+    claimId: z.string().nullable().optional(), excerpt: z.string().nullable().optional(),
+  }).optional(),
   source: RequirementSource.optional(),
 });
 export type FitMapEntry = z.infer<typeof FitMapEntry>;

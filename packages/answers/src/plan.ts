@@ -1,3 +1,4 @@
+import { evidenceState } from "@norinote/db";
 /**
  * The answer plan for one application form, built before the click. Cheapest source first, and never an invented answer:
  *
@@ -367,7 +368,7 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
   const remember = (f: PlanField, value: string) => {
     if (isChoice(f)) return;
     const specific = new RegExp(`\\b${ctx.job.company.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "i").test(`${value} ${f.label}`);
-    saves.push(saveAnswer(db, input.userId, specific ? `${f.label} [${ctx.job.company}]` : f.label, value, "model").catch(() => null));
+    saves.push(saveAnswer(db, input.userId, specific ? `${f.label} [${ctx.job.company}]` : f.label, value, "model", ctx.version).catch(() => null));
   };
 
   // 4: one small-model call for the short unknowns.
@@ -411,6 +412,7 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
           // A choice is the model's word alone: only a fact it quotes, and the skill the question names, can carry it.
           const why = pickProblem(f, r.evidence, facts);
           if (why) { unresolved(f, slot, why); continue; }
+          if (/\byears?\b/i.test(f.label)) { unresolved(f, slot, "Confirm your years of experience"); continue; }
           set(f, slot, { status: "ready", value: isMulti(f) ? [...new Set(picked)].join(MULTI_SEPARATOR) : picked[0]!, source: "model" });
           continue;
         }
@@ -480,6 +482,7 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
   }
   const pending = ordered.filter((e) => e.status === "pending").map((e) => toPending(fields.find((f) => f.key === e.key)!));
   timings.totalMs = Date.now() - t0;
+  await evidenceState(db, input.userId, ctx.version);
   return { entries: ordered, answers, pending, learned, usage, timings };
 }
 

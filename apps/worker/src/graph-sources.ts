@@ -1,7 +1,8 @@
+import { createHash } from "node:crypto";
 /** Read only explicitly configured sources. Only review can promote a suggestion to evidence. */
 import { exa, githubGraph, linkedInApi, portfolio, publications } from "./graph-providers.js";
 import { AiUnavailableError, BudgetExceededError } from "@norinote/ai";
-import { eq, graphSources, sql, systemLlmUsage, users, type Db } from "@norinote/db";
+import { and, eq, graphSources, sql, systemLlmUsage, users, type Db } from "@norinote/db";
 import { draftsFromText, stageFacts, normalizeSkills, type ImportedFact, type DraftPoint } from "@norinote/graph";
 import { USER_AGENT, htmlToText, safeFetch, type HostLookup } from "@norinote/ingest";
 
@@ -18,22 +19,20 @@ type Repo = {
   fork: boolean; archived: boolean; created_at?: string; pushed_at?: string;
 };
 
-const month = (iso: string | undefined) => (iso && /^\d{4}-\d{2}/.test(iso) ? iso.slice(0, 7) : null);
+
 
 /** A repo worth a card: the person's own (not a fork), not archived, and saying something (a description, a language or topics). */
-export function repoDrafts(repos: Repo[], now: Date): DraftPoint[] {
-  const recent = now.getTime() - 180 * 86_400_000;
+export function repoDrafts(repos: Repo[], _now: Date): DraftPoint[] {
+
   return repos
     .filter((r) => !r.fork && !r.archived && (r.description || r.language || r.topics?.length))
     .slice(0, MAX_REPOS)
     .map((r): DraftPoint => {
-      const pushed = r.pushed_at ? Date.parse(r.pushed_at) : NaN;
-      const text = (r.description ?? "").trim().slice(0, 500);
+
+      const text = (r.description ?? "").trim();
       return {
         kind: "project", title: r.name.slice(0, 200), org: null,
-        startDate: month(r.created_at),
-        // Pushed in the last six months: still going. Otherwise it ended at its last push.
-        endDate: Number.isFinite(pushed) && pushed >= recent ? null : month(r.pushed_at),
+        startDate: null, endDate: null,
         text, skills: normalizeSkills([r.language ?? "", ...(r.topics ?? [])].filter(Boolean)), scope: {}, metrics: [],
         // The person's own words on GitHub, so the card quotes them.
         sourceQuote: text || null,
@@ -105,7 +104,12 @@ export async function readGraphSource(db: Db, sourceId: string, deps: SourceRead
     await db.update(graphSources).set({ status: "done", error: null, lastReadAt: now() }).where(eq(graphSources.id, src.id));
     return { userId: src.userId, status: "done", factsAdded: 0 };
   }
-  await db.update(graphSources).set({ status: "reading", error: null }).where(eq(graphSources.id, src.id));
+  const [reading] = await db.update(graphSources).set({ status: "reading", error: null,
+    generation: sql`${graphSources.generation} + 1`,
+  }).where(and(eq(graphSources.id, src.id), eq(graphSources.generation, src.generation))).returning();
+  if (!reading) return null;
+  const active = and(eq(graphSources.id, src.id), eq(graphSources.generation, reading.generation));
+  let fingerprint: string | undefined;
   try {
     const read = deps.fetch ?? fetch;
     const providers: Record<string, string> = {
@@ -145,12 +149,18 @@ export async function readGraphSource(db: Db, sourceId: string, deps: SourceRead
       case "portfolio_firecrawl": facts = await portfolio(db, src.userId, read, src.value); break;
       case "site": {
         const text = await readSite(src.value, deps);
-        const drafts = await draftsFromText(db, src.userId, text);
+        fingerprint = createHash("sha256").update(text).digest("hex");
+        if (src.fingerprint === fingerprint) {
+          await db.update(graphSources).set({ status: "done", lastReadAt: now(), factsAdded: 0 }).where(active);
+          return { userId: src.userId, status: "done", factsAdded: 0 };
+        }
+        const drafts = await draftsFromText(db, src.userId, text.replace(/[\w.+-]+@[\w.-]+\.[a-z]{2,}/gi, "[email]"));
         facts = drafts.map((draft) => ({ draft, ref: src.value }));
         break;
       }
     }
-    const saved = await stageFacts(db, src.id, facts, now());
+    const saved = await stageFacts(db, src.id, facts, now(), { generation: reading.generation, fingerprint,
+      incomplete: src.kind === "github" && facts.filter((f) => f.draft.kind === "project").length >= MAX_REPOS });
     return { userId: src.userId, status: "done", factsAdded: saved.factsAdded };
   } catch (err) {
     const error = err instanceof BudgetExceededError ? "Today's AI allowance is used up. Try again tomorrow."
@@ -158,7 +168,7 @@ export async function readGraphSource(db: Db, sourceId: string, deps: SourceRead
       : src.kind === "site" || (src.kind === "github" && !process.env.GITHUB_GRAPH_TOKEN)
         ? (err instanceof Error ? err.message : String(err)).slice(0, 300)
         : "Could not read this provider. Check the source and provider configuration.";
-    await db.update(graphSources).set({ status: "failed", error, lastReadAt: now() }).where(eq(graphSources.id, src.id));
+    await db.update(graphSources).set({ status: "failed", error, incomplete: true, lastReadAt: now() }).where(active);
     return { userId: src.userId, status: "failed", factsAdded: 0, error };
   }
 }

@@ -167,6 +167,7 @@ export function buildRequirements(spec: JobSpec | null, fitMap: readonly FitMapE
 }
 
 export type BuildEvidenceInput = {
+  requireDirectSupport?: boolean;
   spec: JobSpec | null;
   fitMap: readonly FitMapEntry[];
   points: readonly CareerPoint[];
@@ -208,9 +209,15 @@ export function buildEvidence(input: BuildEvidenceInput): EvidenceIndex {
       }
       const ws = wordShare(words, text);
       if (ws.matched >= 2 && ws.share >= 0.5) { support.push({ pointId: p.id, via: "words", score: 0.35 + 0.45 * ws.share, terms: [] }); continue; }
-      if (fitIds.includes(p.id)) { support.push({ pointId: p.id, via: "fitmap", score: fit!.score, terms: [] }); continue; }
+      if (!input.requireDirectSupport) {
+        if (fitIds.includes(p.id)) { support.push({ pointId: p.id, via: "fitmap", score: fit!.score, terms: [] }); continue; }
+        const sim = input.similarity?.(r.text, p.id);
+        if (sim != null && sim >= SEMANTIC_MIN) support.push({ pointId: p.id, via: "semantic", score: Math.min(0.85, sim), terms: [] });
+        continue;
+      }
+      if (fitIds.includes(p.id)) related.add(p.id);
       const sim = input.similarity?.(r.text, p.id);
-      if (sim != null && sim >= SEMANTIC_MIN) support.push({ pointId: p.id, via: "semantic", score: Math.min(0.85, sim), terms: [] });
+      if (sim != null && sim >= SEMANTIC_MIN) related.add(p.id);
     }
     support.sort((a, b) => b.score - a.score);
     const lacked = r.terms.map((t) => t.key).filter((k) => !supportedTerms.has(k));

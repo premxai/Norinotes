@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { and, asc, careerPoints, verifiedFact, eq, graphSources, inArray, sql } from "@norinote/db";
+import { and, asc, evidenceRevisions, claimKey, careerPoints, verifiedFact, eq, graphSources, inArray, sql } from "@norinote/db";
 import { isPrivateAddress } from "@norinote/ingest";
-import { addFact, CareerPointPatchError, deleteCareerPoint, findSkills, getGraph, importIdentity, linkedinExport, patchValues, refreshEdges, stageFacts, summarizeSkills, updateCareerPoint } from "@norinote/graph";
+import { addFact, CareerPointPatchError, deleteCareerPoint, changes, getGraph, linkedinExport, patchValues, refreshEdges, stageFacts, summarizeSkills, updateCareerPoint } from "@norinote/graph";
 import { BudgetExceededError } from "@norinote/ai";
 import { GraphSourceKind } from "@norinote/shared";
 import { JOBS } from "@norinote/queue";
@@ -16,7 +16,9 @@ const Fact = z.object({ text: z.string().trim().min(3, "Tell us a bit more").max
 
 const Month = z.string().trim().regex(/^\d{4}(-(0[1-9]|1[0-2]))?$/, "Use a year, or a year and month like 2024-05");
 /** An edit to one card: only the fields sent change. `statement` is the card's text. */
+const ExactMonth = z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/);
 const NodePatch = z.object({
+  periods: z.array(z.object({ skill: z.string().max(60), startDate: ExactMonth, endDate: ExactMonth.nullable() })).max(50).optional(),
   title: z.string().trim().min(1, "A card needs a title").max(200).optional(),
   org: z.string().trim().max(200).nullable().optional(),
   statement: z.string().trim().max(2000).optional(),
@@ -80,7 +82,7 @@ const Review = z.object({
 });
 
 const sourceView = (s: typeof graphSources.$inferSelect) => ({
-  id: s.id, kind: s.kind, value: s.value, status: s.status, error: s.error, factsAdded: s.factsAdded,
+  id: s.id, kind: s.kind, value: s.value, status: s.status, error: s.error, factsAdded: s.factsAdded, incomplete: s.incomplete,
   lastReadAt: s.lastReadAt ? s.lastReadAt.toISOString() : null, createdAt: s.createdAt.toISOString(),
 });
 
@@ -95,6 +97,14 @@ export function graphRoutes(ctx: Ctx): Hono<AppEnv> {
   });
 
   const pending = (userId: string) => and(eq(careerPoints.userId, userId), eq(careerPoints.reviewStatus, "pending_review"));
+  r.get("/nodes/:id/history", auth, async (c) => {
+    const revisions = await db.select().from(evidenceRevisions).where(and(
+      eq(evidenceRevisions.userId, c.get("user").id), eq(evidenceRevisions.pointId, uuidParam(c)),
+    )).orderBy(asc(evidenceRevisions.revision));
+    return c.json({ revisions: revisions.map(({ revision, actor, decision, recordedAt, snapshot }) =>
+      ({ revision, actor, decision, recordedAt, text: snapshot.text })) });
+  });
+
   r.get("/review", auth, async (c) => {
     const points = await db.select().from(careerPoints).where(pending(c.get("user").id)).orderBy(asc(careerPoints.createdAt));
     return c.json({ points });
@@ -112,42 +122,35 @@ export function graphRoutes(ctx: Ctx): Hono<AppEnv> {
       const approved = [];
       for (const decision of decisions) {
         const point = rows.find((row) => row.id === decision.id)!;
-        let target = point;
-        if (decision.action !== "reject" && point.kind === "role" && point.graphSourceId && point.startDate
-          && (point.source === "linkedin_export" || point.source === "linkedin_api")) {
-          // A change between current and ended updates the verified term, not its user-corrected fields.
-          const roles = await tx.select().from(careerPoints).where(and(
-            verifiedFact, eq(careerPoints.userId, userId), eq(careerPoints.graphSourceId, point.graphSourceId),
-            eq(careerPoints.kind, "role"),
-          )).orderBy(asc(careerPoints.id)).for("update");
-          const matches = roles.filter((role) => Boolean(role.endDate) !== Boolean(point.endDate)
-            && role.externalId === importIdentity(point.source, point.sourceRef ?? "", { ...point, endDate: role.endDate }));
-          if (matches.length === 1) target = matches[0]!;
+        if (decision.action === "reject") {
+          await tx.update(careerPoints).set({ reviewStatus: "rejected", text: "", title: "Rejected",
+            sourceQuote: null, skills: [], scope: {}, metrics: {}, org: null, startDate: null, endDate: null,
+          }).where(eq(careerPoints.id, point.id));
+          continue;
         }
+        const [target] = point.replaces ? await tx.select().from(careerPoints).where(and(verifiedFact,
+          eq(careerPoints.userId, userId), eq(careerPoints.graphSourceId, point.graphSourceId!),
+          eq(careerPoints.id, point.replaces))).for("update") : [point];
+        if (!target) throw new HttpError(409, "The original fact has changed");
         const { statement, ...rest } = decision.action === "edit" ? decision.patch : {};
+        const edit = { ...rest, ...(statement !== undefined ? { text: statement } : {}) };
+        const delta = point.replaces ? Object.fromEntries(changes(target, point).map((k) => [k, point[k]])) : {};
         let patch;
         try {
-          const refresh = target !== point;
-          const prefix = point.sourceRef === "Profile.pdf" ? point.title + " " : "";
-          const originalSkills = refresh ? findSkills(prefix + (target.sourceQuote ?? "")) : [];
-          const unchangedSkills = refresh && originalSkills.length === target.skills.length
-            && originalSkills.every((skill) => target.skills.includes(skill));
-          patch = decision.action === "reject" ? {} : patchValues(target, {
-            ...(refresh ? { endDate: point.endDate } : {}),
-            ...(unchangedSkills ? { skills: point.skills } : {}),
-            ...rest,
-            text: statement ?? (refresh && target.text === target.sourceQuote ? point.text : undefined),
-          });
+          patch = patchValues(target, { ...delta, ...edit });
         } catch (err) {
           if (err instanceof CareerPointPatchError) throw new HttpError(400, err.message);
           throw err;
         }
-        if (target !== point) await tx.delete(careerPoints).where(eq(careerPoints.id, point.id));
+        const next = { ...target, ...patch };
+        const supports = await tx.select().from(careerPoints).where(and(verifiedFact, eq(careerPoints.userId, userId),
+          eq(careerPoints.kind, point.kind), eq(careerPoints.title, next.title)));
+        const equivalent = supports.find((p) => p.id !== target.id && !p.disputed.length && claimKey(p) === claimKey(next));
+        if (point.replaces) await tx.delete(careerPoints).where(eq(careerPoints.id, point.id));
         const [saved] = await tx.update(careerPoints).set({
-          ...patch,
-          ...(target !== point ? { sourceQuote: point.sourceQuote } : {}),
-          externalId: point.externalId ?? importIdentity(point.source, point.sourceRef ?? "", point),
-          reviewStatus: decision.action === "reject" ? "rejected" : "verified",
+          ...patch, disputed: [], corrected: [...new Set([...target.corrected, ...Object.keys(edit)])],
+          claimId: equivalent?.claimId ?? equivalent?.id ?? target.claimId, sourceQuote: point.sourceQuote,
+          sourceVersion: point.sourceVersion, reviewStatus: "verified",
         }).where(and(eq(careerPoints.userId, userId), eq(careerPoints.id, target.id))).returning();
         if (saved?.reviewStatus !== "verified") continue;
         approved.push(saved);
@@ -155,7 +158,7 @@ export function graphRoutes(ctx: Ctx): Hono<AppEnv> {
       await refreshEdges(tx, approved, ctx.now());
       return approved.length;
     });
-    await enqueueSoft(ctx, JOBS.matchUser, { userId, reason: "graph" });
+    if (verified) await enqueueSoft(ctx, JOBS.matchUser, { userId, reason: "graph" });
     return c.json({ verified, rejected: decisions.length - verified });
   });
 
@@ -272,7 +275,7 @@ export function graphRoutes(ctx: Ctx): Hono<AppEnv> {
     const [row] = await db.select().from(graphSources).where(and(eq(graphSources.id, uuidParam(c)), eq(graphSources.userId, user.id))).limit(1);
     if (!row) throw notFound("Source not found");
     if (row.kind === "linkedin" || row.kind === "linkedin_export") return c.json({ source: sourceView(row) });
-    const [updated] = await db.update(graphSources).set({ status: "pending", error: null }).where(eq(graphSources.id, row.id)).returning();
+    const [updated] = await db.update(graphSources).set({ status: "pending", error: null, generation: sql`${graphSources.generation} + 1` }).where(eq(graphSources.id, row.id)).returning();
     await enqueueSoft(ctx, JOBS.graphReadSource, { sourceId: row.id }, { dedupeKey: `graph-source:${row.id}`, dedupeSeconds: 30 });
     return c.json({ source: sourceView(updated!) });
   });

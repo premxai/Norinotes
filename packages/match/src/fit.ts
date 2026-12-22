@@ -405,7 +405,7 @@ const where = (p: EvidencePoint) => `${p.title}${p.org ? ` at ${p.org}` : ""}`;
 
 export type ScoreRequirementOptions = { now: Date; skills?: SkillMap };
 
-export type RequirementScore = { score: number; best: PointMatch | null; yearsOfEvidence: number };
+export type RequirementScore = { proof?: FitMapEntry["proof"]; score: number; best: PointMatch | null; yearsOfEvidence: number };
 
 /** Strength of the best evidence for one requirement (0 when there is none). */
 export function scoreRequirement(req: Requirement, points: readonly EvidencePoint[], vector: number[] | undefined, opts: ScoreRequirementOptions): RequirementScore {
@@ -432,12 +432,36 @@ export function scoreRequirement(req: Requirement, points: readonly EvidencePoin
   }
   if (!best) return { score: 0, best: null, yearsOfEvidence: 0 };
 
-  const intervals = relevant.map((m) => pointInterval(m.point, opts.now)).filter((i): i is [number, number] => i !== null);
-  const statedYears = relevant.map((m) => Number(m.point.scope.years ?? m.point.metrics.years)).filter((n) => Number.isFinite(n) && n > 0);
+  const versioned = points.some((p) => p.revision !== undefined);
+  const timed = versioned && req.skills.length > 0;
+  const intervals = relevant.flatMap((m) => {
+    if (m.point.kind === "certification") return [];
+    const period = timed ? (m.via === "exact" && m.viaSkill ? m.point.periods?.[m.viaSkill] : null) : m.point;
+    const interval = period && pointInterval(period, opts.now);
+    return interval && interval[0] <= interval[1] ? [interval] : [];
+  });
+  const statedYears = timed ? [] : relevant.map((m) => Number(m.point.scope.years ?? m.point.metrics.years)).filter((n) => Number.isFinite(n) && n > 0);
   const yearsOfEvidence = Math.max(unionYears(intervals), ...statedYears, 0);
+  const missing: string[] = [];
+  const source = best.point;
+  const indirect = best.via === "semantic" || best.via === "related" || source.kind === "resume";
+  const production = /\bproduction\b/i.test(req.text);
+  const contradicted = production && /\b(?:not|no|never|non)[ -]+(?:in )?production\b/i.test(source.text);
+  if (production && (contradicted || !/\bproduction\b/i.test(source.text))) missing.push("production use");
+  if (req.years && yearsOfEvidence + 1e-6 < req.years) missing.push(req.years + "-year minimum");
+  if (indirect || (timed && best.via !== "exact")) missing.push("direct evidence");
+  const proof: FitMapEntry["proof"] = {
+    status: contradicted ? "contradicted" : indirect ? "related" : missing.length ? "unknown" : "supported",
+    months: Math.round(yearsOfEvidence * 12), missing, claimId: source.claimId,
+    revision: source.revision, excerpt: source.kind === "resume" ? null : source.text || source.quote,
+  };
   // Licences and certifications found by their words have no length to measure.
-  const depth = req.years != null && req.years > 0 && best.via !== "words" && best.point.kind !== "certification" ? 0.55 + 0.45 * Math.min(1, yearsOfEvidence / req.years) : 1;
-  return { score: clamp(bestStrength * depth), best, yearsOfEvidence };
+  // Keep discovery calibration stable until the explicit-period ranking experiment is enabled.
+  const discoveryYears = timed && process.env.CAREER_TIME_RANKING !== "true"
+    ? unionYears(relevant.map((m) => pointInterval(m.point, opts.now)).filter((i): i is [number, number] => i !== null))
+    : yearsOfEvidence;
+  const depth = req.years != null && req.years > 0 && best.via !== "words" && best.point.kind !== "certification" ? 0.55 + 0.45 * Math.min(1, discoveryYears / req.years) : 1;
+  return { score: clamp(bestStrength * depth), best, yearsOfEvidence, ...(versioned ? { proof } : {}) };
 }
 
 function noteFor(req: Requirement, s: RequirementScore): string {
@@ -631,7 +655,12 @@ function combineFit(args: ScoreFitArgs, scores: { req: Requirement; s: Requireme
       tenureLifted++;
       note = `${note} Second look: your dated ${round(functionYears, 1)} years in this kind of role cover the posting's own ${req.years}-year minimum.`;
     }
+    if (s.proof && s.proof.status !== "supported") {
+      note += " " + s.proof.months + " supported months. Confirm: " + s.proof.missing.join(", ") + ".";
+      if (req.mustHave && process.env.CAREER_TIME_RANKING === "true") cov = Math.min(cov, 0.4);
+    }
     const entry: FitMapItem = {
+      proof: s.proof,
       requirement: req.text,
       mustHave: req.mustHave,
       score: round(s.score),
@@ -723,7 +752,7 @@ function reasonsFor(fitMap: readonly FitMapItem[], args: ScoreFitArgs, simScore:
   const reasons: string[] = [];
   const pointById = new Map(args.points.map((p) => [p.id, p]));
   const strong = fitMap
-    .filter((e) => e.score >= 0.6 && e.careerPointIds[0])
+    .filter((e) => e.score >= 0.6 && (!e.proof || e.proof.status === "supported") && e.careerPointIds[0])
     .sort((a, b) => b.weight * b.score - a.weight * a.score)
     .slice(0, 2);
   for (const e of strong) {
