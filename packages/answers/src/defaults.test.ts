@@ -49,6 +49,13 @@ describe("profile defaults", () => {
     expect(answer(false)).toBe("No");
     expect(answer(null)).toBeNull();
     expect(answer(true)).toBe("Yes");
+    const qualified = q("2", "Are you authorized to work without any kind of employer support?", "boolean");
+    expect(defaultAnswer(qualified, { ...facts, workAuth: { US: { authorized: true, needsSponsorship: true } } }, ctx)).toBe("No");
+  });
+
+  it.each([false, null])("answers negated support needs independently of authorization (%s)", (authorized) => {
+    const question = q("1", "Do you not need employer support to obtain a work permit?", "boolean");
+    expect(defaultAnswer(question, { ...facts, workAuth: { US: { authorized, needsSponsorship: false } } }, ctx)).toBe("Yes");
   });
 
   it("does not mistake a permit without restrictions for working without support", () => {

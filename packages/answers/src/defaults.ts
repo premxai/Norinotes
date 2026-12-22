@@ -197,12 +197,14 @@ const AUTH = /(authori[sz]ed|authori[sz]ation|eligible|legally|right|permitted|l
 const EMPLOYER_HELP = /\b((employer|company)('s)? (support|assistance|help)|(support|assistance|help) from ((your|the|an|our) (employer|company)|us))\b/;
 
 /** Employer help with a work permit is sponsorship, not evidence of current authorization. */
-export function employerSupport(label: string): "required" | "without" | null {
+export function employerSupport(label: string): "required" | "not_required" | "without" | null {
   const help = EMPLOYER_HELP.exec(label);
   if (!help) return null;
   if (!AUTH.test(label) && !/\b(employment authori[sz]ation|permission to work|immigration|visa|legally work)\b/.test(label)) return null;
   const before = label.slice(0, help.index);
-  if (/\b(without (needing |requiring )?|not (need|require) |no need for )(any |future )*$/.test(before)) return "without";
+  const qualifier = before.replace(/\b(any |future |kind of |form of |type of )+$/, "");
+  if (/\b(not (need|require)|no need for) $/.test(qualifier)) return "not_required";
+  if (/\bwithout (needing |requiring )?$/.test(qualifier)) return "without";
   return /\b(need|require|required|requiring|seek)\b/.test(label) ? "required" : null;
 }
 /** A question about citizenship or permanent residence ("Are you a US citizen?", "... or green card holder?", "a U.S. person?"). */
@@ -261,7 +263,7 @@ export function defaultAnswer(q: PendingQuestion, facts: Facts, ctx: { jobCountr
       if (a?.authorized == null) return null;
       return yesNo(q, a.authorized && !needs);
     }
-    if (support) return yesNo(q, needs);
+    if (support) return yesNo(q, support === "required" ? needs : !needs);
     // "Are you able to work without sponsorship?" asks the opposite way round.
     const inverted = /without (any )?(future |visa |employer |company )*sponsorship|not (require|need) (visa |employer )?sponsorship|able to work (in|without)/.test(label);
     return yesNo(q, inverted ? !needs : needs);
