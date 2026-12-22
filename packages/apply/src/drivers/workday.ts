@@ -18,7 +18,7 @@ import type { Page } from "playwright";
 import { runScript, ERRORS_SCRIPT, PASSWORD_SCRIPT } from "../dom.js";
 import { fillFields, type FillOutcome } from "../fill.js";
 import { detectCaptcha, discoverFields, findSubmitButton, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "../form.js";
-import { BLOCKED_RE, BOT_CHECK_RE, CAPTCHA_REASON, BLOCKED_REASON, declineCookies, submitFlow } from "../flow.js";
+import { BLOCKED_RE, CAPTCHA_REASON, BLOCKED_REASON, declineCookies, submitFlow } from "../flow.js";
 import type { Driver, DriverContext, FillResult, SubmitResult } from "../types.js";
 import { accountWall } from "../account-wall.js";
 import { parseHttpUrl } from "./util.js";
@@ -283,7 +283,7 @@ async function accessBlock(page: Page, ctx?: DriverContext, status?: number): Pr
   const text = String(await page.evaluate("document.body?.innerText ?? ''").catch(() => "")).trim();
   const short = text.length < 2000 ? text : "";
   // Workday returns a bare “Security Check” heading with HTTP 429 and a Turnstile frame.
-  if (BOT_CHECK_RE.test(title) || BOT_CHECK_RE.test(short) || await detectCaptcha(page)) {
+  if (await detectCaptcha(page)) {
     if (await ctx?.handoff?.("captcha")) return accessBlock(page);
     return "captcha";
   }

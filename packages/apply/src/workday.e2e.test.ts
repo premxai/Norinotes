@@ -185,6 +185,8 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
         expect(await detectCaptcha(page)).toBe(host.startsWith("acme.") || host.startsWith("wd5.") ? "text:workday security check" : null);
       }
       await page.goto("https://acme.wd1.myworkdayjobs.com");
+      await page.setContent("<h1>Verifying you are human</h1>");
+      expect(await detectCaptcha(page)).toBe("text:bot check");
       await page.setContent("<p>Do you have a security check clearance?</p>");
       expect(await detectCaptcha(page)).toBeNull();
     });
