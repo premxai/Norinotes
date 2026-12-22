@@ -70,7 +70,7 @@ export async function stageFacts(db: Db, sourceId: string, facts: ImportedFact[]
       if (current) {
         const disputed = changes(current, draft);
         if (!disputed.length) {
-          if (!current.itemKey) await tx.update(careerPoints).set({ itemKey: key, sourceVersion: version, disputed: [] })
+          if (current.disputed.length) await tx.update(careerPoints).set({ disputed: [] })
             .where(eq(careerPoints.id, current.id));
           continue;
         }

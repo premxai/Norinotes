@@ -154,12 +154,16 @@ it("preserves corrected LinkedIn roles through approved closure and reopening", 
     const form = new FormData();
     form.set("file", new Blob([await zip.generateAsync({ type: "arraybuffer" })]), "Archive.zip");
     await api.call("POST", "/api/graph/linkedin-export", { cookie, form });
-    return (await api.call("GET", "/api/graph/review", { cookie })).json.points[0].id;
+    return (await api.call("GET", "/api/graph/review", { cookie })).json.points[0]?.id;
   }
   const approve = (id: string) => api.call("POST", "/api/graph/review", { cookie, body: { decisions: [{ id, action: "approve" }] } });
   const ends = async () => (await loadMatchProfile(api.db, user.id, new Date())).points.map((p) => p.endDate);
   const id = await upload("");
   await approve(id);
+  await api.db.update(careerPoints).set({ itemKey: null, sourceVersion: null }).where(eq(careerPoints.id, id));
+  const before = await evidenceState(api.db, user.id);
+  expect(await upload("")).toBeUndefined();
+  expect(await evidenceState(api.db, user.id)).toEqual(before);
   await api.call("PATCH", "/api/graph/nodes/" + id, { cookie, body: { title: "Senior Engineer", skills: ["Go", "SQL"] } });
   const ended = await upload("Dec 2023", "Led a team of 6 building Redis services");
   expect(await ends()).toEqual([null]);
