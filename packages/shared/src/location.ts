@@ -219,6 +219,7 @@ function parseLocationUncached(raw: string | null | undefined, remoteFlag: boole
     text = strip(text, name);
   }
   // Resolve these before the standalone country alias "America".
+  text = text.replace(/\bnorth\s*(?:and\s+|[/,]\s*)?(?:latin|south|central) america\b/g, "north america latam");
   text = text.replace(/\b(?:latin|south|central)[ -]+america\b/g, "latam");
   for (const name of COUNTRY_NAMES) {
     if (!has(text, name)) continue;
