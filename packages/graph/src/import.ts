@@ -36,6 +36,7 @@ export async function stageFacts(db: Db, sourceId: string, facts: ImportedFact[]
     const existing = await tx.select().from(careerPoints).where(and(eq(careerPoints.graphSourceId, src.id),
       eq(careerPoints.userId, src.userId), isNull(careerPoints.derivedFrom))).orderBy(careerPoints.id).for("update");
     const seen = new Set<string>();
+    const observed = new Set<string>();
     const limit = src.kind.startsWith("linkedin") ? 40 : src.kind === "site" || src.kind === "portfolio_firecrawl" ? 8 : 200;
     let incomplete = Boolean(scan.incomplete || facts.length > limit);
     let added = 0;
@@ -52,7 +53,11 @@ export async function stageFacts(db: Db, sourceId: string, facts: ImportedFact[]
       const version = digest([draft.title, draft.org, draft.text, draft.skills, draft.startDate, draft.endDate, draft.sourceQuote]);
       if (seen.has(key)) continue;
       seen.add(key);
-      const same = existing.filter((p) => p.itemKey === key || (!p.itemKey && p.externalId === identity));
+      const legacy = importIdentity(src.kind, ref, draft);
+      const same = existing.filter((p) => p.itemKey === key || (!p.itemKey &&
+        (p.externalId === identity || p.externalId === legacy ||
+          (p.sourceRef === ref && importIdentity(src.kind, ref, p) === legacy))));
+      for (const point of same) observed.add(point.id);
       const current = same.find((p) => p.reviewStatus === "verified");
       const pending = same.find((p) => p.reviewStatus === "pending_review");
       if (pending?.sourceVersion === version) continue;
@@ -64,7 +69,11 @@ export async function stageFacts(db: Db, sourceId: string, facts: ImportedFact[]
       if (same.some((p) => p.reviewStatus === "rejected" && (p.sourceVersion === version || !p.sourceVersion))) continue;
       if (current) {
         const disputed = changes(current, draft);
-        if (!disputed.length) continue;
+        if (!disputed.length) {
+          if (!current.itemKey) await tx.update(careerPoints).set({ itemKey: key, sourceVersion: version, disputed: [] })
+            .where(eq(careerPoints.id, current.id));
+          continue;
+        }
         await tx.update(careerPoints).set({ disputed }).where(eq(careerPoints.id, current.id));
       }
       const inserted = await tx.insert(careerPoints).values({
@@ -76,7 +85,7 @@ export async function stageFacts(db: Db, sourceId: string, facts: ImportedFact[]
     }
     if (!incomplete) {
       for (const p of existing) {
-        if (!p.itemKey || seen.has(p.itemKey)) continue;
+        if (observed.has(p.id)) continue;
         if (p.reviewStatus === "verified" && !p.disputed.includes("removed")) {
           await tx.update(careerPoints).set({ disputed: ["removed"] }).where(eq(careerPoints.id, p.id));
         } else if (p.reviewStatus === "pending_review") {
