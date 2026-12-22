@@ -171,14 +171,15 @@ function achievementQuote(p: ModelPointT, lines: { raw: string; normalized: stri
   const original = squash(p.source_quote);
   const exact = candidates.find(({ raw }) => squash(raw) === original);
   if (exact) return exact.raw;
-  const verbatim = candidates.filter(({ raw }) => squash(raw).includes(original));
-  const matches = verbatim.length ? verbatim : candidates;
+  // A partial quote's spelling is weaker evidence than the task it qualifies.
+  const statement = normalizeResult(p.text);
+  const specific = statement && statement !== quote ? candidates.filter(({ normalized }) => normalized.includes(statement)) : [];
+  const contextual = specific.length ? specific : candidates;
+  const verbatim = contextual.filter(({ raw }) => squash(raw).includes(original));
+  const matches = verbatim.length ? verbatim : contextual;
   // Identical evidence can recur across employers; the draft key includes org and dates.
   if (matches.length && matches.every((line) => line.normalized === matches[0]!.normalized)) return matches[0]!.raw;
-  if (matches.length > 1) {
-    const specific = matches.filter(({ normalized }) => normalized.includes(normalizeResult(p.text)));
-    return specific.length === 1 ? specific[0]!.raw : null;
-  }
+  if (matches.length > 1) return null;
   if (!achievementText(p.source_quote)) return null;
   // A paraphrase must agree on every number and have a unique best source.
   const numbers = quote.match(/\d+(?:[.,]\d+)*/g) ?? [];
@@ -199,7 +200,7 @@ function achievementQuote(p: ModelPointT, lines: { raw: string; normalized: stri
 /** Model output to drafts: quotes verified, skills canonical, dates normalised, duplicates dropped. */
 export function draftsFromModel(out: z.infer<typeof ResumeGraphSchema>, resumeText: string): DraftPoint[] {
   const fullSquashed = squash(resumeText);
-  const results = achievementLines(resumeText).map((raw) => ({ raw, normalized: normalizeResult(raw), tokens: tokens(raw) }));
+  const results = achievementLines(resumeText).filter(achievementText).map((raw) => ({ raw, normalized: normalizeResult(raw), tokens: tokens(raw) }));
   const lines = resumeText.split("\n").map((l) => l.trim()).filter(Boolean).map((raw) => ({ raw, tokens: tokens(raw) }));
   const groups: [PointKind, ModelPointT[]][] = [
     ["role", out.roles], ["project", out.projects], ["achievement", out.achievements], ["education", out.education],

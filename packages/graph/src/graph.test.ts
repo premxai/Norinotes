@@ -57,6 +57,14 @@ const goodModelOutput = {
 };
 
 describe("buildCareerPoints", () => {
+  it("prefers task context to the spelling of a shared rate fragment", () => {
+    const result = "Treated 30 patients/day";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Care", text: "Treated 30 patients per day", source_quote: "30 patients per day" }),
+    ] }), "• 30 patients per day\n• Scheduled 30 patients per day\n• " + result);
+    expect(drafts).toMatchObject([{ text: result }]);
+  });
+
   it("scores paraphrased rates using the original words on both sides", () => {
     const result = "Treated 30 patients per day";
     const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
