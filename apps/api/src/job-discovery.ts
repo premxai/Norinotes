@@ -44,7 +44,7 @@ function roleSearch(titles: string[], points: MatchProfile["points"]) {
 }
 
 const nationwide = (location: string | null) =>
-  !(location ?? "").replace(/\b(?:remote|fully|anywhere|usa?|united states(?: of america)?|work from home|wfh|nationwide)\b/gi, "").match(/[a-z]/i);
+  !(location ?? "").replace(/\bU\.S\.(?:A\.)?/gi, "US").replace(/\b(?:remote|fully|anywhere|usa?|united states(?: of america)?|work from home|wfh|nationwide)\b/gi, "").match(/[a-z]/i);
 
 // A part-week office schedule is hybrid even on feeds with only a remote boolean.
 function officeSchedule(text: string) {

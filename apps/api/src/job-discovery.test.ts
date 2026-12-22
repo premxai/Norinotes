@@ -92,3 +92,10 @@ it("distinguishes part-week and full-week office schedules from feed flags", asy
   await seed("Office", { remote: true, location: "Austin, TX", description: "You must be onsite 5 days per week." });
   expect(await list("&remote=true")).toMatchObject([{ job: { id: hybrid.id } }]);
 });
+
+it("accepts nationwide U.S. labels without losing named regional restrictions", async () => {
+  const { seed, list } = await setup("Echo");
+  const match = await seed("National", { location: "Remote - U.S." });
+  await seed("Regional", { location: "Remote - U.S. (California)" });
+  expect(await list()).toMatchObject([{ job: { id: match.id } }]);
+});
