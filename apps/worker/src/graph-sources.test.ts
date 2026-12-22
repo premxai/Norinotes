@@ -241,7 +241,7 @@ it("links a changed legacy project to the approved correction without touching u
   const ref = "Projects.csv";
   const draft = { kind: "project" as const, title: "Atlas", org: null, startDate: null, endDate: null,
     text: "Built Atlas", skills: [], sourceQuote: "Built Atlas", scope: {}, metrics: [] };
-  const [original] = await t.db.insert(careerPoints).values({ ...draft, source: src.kind,
+  const [original] = await t.db.insert(careerPoints).values({ ...draft, metrics: {}, source: src.kind,
     userId: src.userId, graphSourceId: src.id, sourceRef: ref, externalId: importIdentity(src.kind, ref, draft) }).returning();
   const [saved] = await t.db.update(careerPoints).set({ reviewStatus: "verified", title: "Atlas Lab",
     corrected: ["title"] }).where(eq(careerPoints.id, original!.id)).returning();
