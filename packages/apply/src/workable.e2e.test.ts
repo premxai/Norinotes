@@ -13,9 +13,15 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createBrowserPool, workableDriver, type BrowserPool, type DriverContext } from "./index.js";
+import { CONFIRM_RE } from "./dom.js";
 import { manualUploadReason } from "./form.js";
 import { parseJobUrl, schemaFieldsFromDom } from "./schema.js";
 import { chromiumInstalled, startFormServer, type FormServer } from "./test-helpers.js";
+
+it("does not mistake conditional instructions for a receipt", () => {
+  expect("If we have received your application, you will get an email.").not.toMatch(CONFIRM_RE);
+  expect("Confirmation\nWe’ve received your application.").toMatch(CONFIRM_RE);
+});
 
 describe("Workable routing", () => {
   it.each(["/acme/j/ABC123", "/j/ABC123"])("recognises a posting and its direct application URL: %s", (path) => {

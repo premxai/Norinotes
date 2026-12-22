@@ -427,7 +427,7 @@ export const CAPTCHA_SCRIPT = String.raw`function () {
   return null;
 }`;
 
-export const CONFIRM_RE = /thank you|thanks for applying|application (has been |was )?(submitted|received)|we([’']ve| have) received your application/i;
+export const CONFIRM_RE = /thank you|thanks for applying|application (has been |was )?(submitted|received)|(?:^|[.!?]\s+|\n\s*)we([’']ve| have) received your application\b/i;
 
 /** Smallest visible block that reads like a confirmation message, or null. */
 export const CONFIRMATION_SCRIPT = String.raw`function () {
