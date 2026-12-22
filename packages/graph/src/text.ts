@@ -112,6 +112,9 @@ export function extractMetrics(line: string): Metric[] {
     if (["years", "year", "yrs", "yr", "months", "month", "th", "st", "nd", "rd", "of", "and", "the", "to", "or"].includes(unit)) continue;
     push({ value: num(m[1]!) * (MULT[(m[2] ?? "").toLowerCase()] ?? 1), unit, measures });
   }
+  for (const m of line.matchAll(/(?<![\w.$])(\d+(?:\.\d+)?)(milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|hours?|hrs?|h|days?|weeks?|wks?)\b/gi)) {
+    push({ value: Number(m[1]), unit: m[2]!.toLowerCase(), measures });
+  }
   return out.slice(0, 4);
 }
 
