@@ -372,7 +372,7 @@ export async function clearSubmitClick(db: Db, applicationId: string, opts: { no
         resumeId: null, approvedAt: null, pendingQuestions: [], answers: {},
         answersBeforeGraphReview: sql`coalesce(${applications.answersBeforeGraphReview}, '{}'::jsonb) || ${applications.answers}`,
       } : {}),
-      receipt: { ...(stale ? {} : rest), clickClearedAt: now.toISOString() }, updatedAt: now,
+      receipt: { ...(stale ? { needsUser: rest.needsUser } : rest), clickClearedAt: now.toISOString() }, updatedAt: now,
     }).where(and(eq(applications.id, applicationId), eq(applications.status, row.status))).returning();
   });
   if (!updated) return { ok: false, reason: "status changed concurrently", application: await loadApplication(db, applicationId) };
