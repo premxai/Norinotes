@@ -111,6 +111,22 @@ describe.skipIf(!run)("Workable boards, replayed locally", () => {
     expect(result.fill.files).toEqual([{ label: "Resume/CV", path: resumePath }]);
   }, TIMEOUT);
 
+  it.each([true, false])("never puts a resume into a photo-only form (required: %s)", async (required) => {
+    const { ctx } = ctxFor("avatar", { Photo: "@resume" }, { applyUrl: boardUrl });
+    const result = (await pool.run("wk-avatar", async (page) => {
+      await page.route(boardUrl, (route) => route.fulfill({ contentType: "text/html", body: `
+        <dialog open><form data-ui="application-form">
+          <label>Email<input type="email" required></label>
+          <label>Choose file<input id="avatar" type="file" data-ui="avatar" ${required ? "required" : ""}></label>
+          <button type="button" onclick="document.querySelector('#avatar').click()">Upload photo</button>
+        </form></dialog>` }));
+      return workableDriver.fill(page, ctx);
+    })).value;
+    expect(result.files).toEqual([]);
+    expect(result.status).toBe(required ? "needs_user" : "filled");
+    expect(result.pending.map((p) => p.text)).toEqual(required ? ["Photo"] : []);
+  }, TIMEOUT);
+
   it("does not treat the board search as an application if opening the modal leads to sign-in", async () => {
     const { ctx } = ctxFor("signin", {}, { applyUrl: boardUrl });
     const result = (await pool.run("wk-board-login", async (page) => {

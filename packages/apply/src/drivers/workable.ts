@@ -94,7 +94,10 @@ export async function workableFields(page: Page, fields: DiscoveredField[]): Pro
   const headings = await runScript<(string | null)[]>(page, FILE_SECTION_SCRIPT, files.map((f) => f.selector)).catch(() => []);
   for (const [i, f] of files.entries()) {
     const h = headings[i];
-    if (h) f.label = h === "Photo" ? h : "Resume/CV";
+    if (h === "Photo") {
+      f.label = h;
+      f.manualUpload = true;
+    } else if (h) f.label = "Resume/CV";
   }
   return fields;
 }

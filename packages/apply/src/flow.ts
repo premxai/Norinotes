@@ -333,7 +333,7 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
   const { filled, files } = all;
   let pending: PendingQuestion[] = dedupePending(all.pending);
 
-  if (!files.length && ctx.resumePdfPath && (await attachResumeFallback(page, ctx))) {
+  if (!files.length && ctx.resumePdfPath && !fields.some((f) => f.manualUpload) && (await attachResumeFallback(page, ctx))) {
     files.push({ label: "Resume/CV", path: ctx.resumePdfPath });
     filled.push({ label: "Resume/CV", value: path.basename(ctx.resumePdfPath), kind: "file" });
     pending = pending.filter((p) => !(p.type === "file" && /resume|cv/i.test(p.text)));

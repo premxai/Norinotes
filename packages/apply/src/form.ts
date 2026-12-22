@@ -27,6 +27,8 @@ export type DiscoveredField = FormField & {
   widget?: "text" | "native-select" | "combobox" | "radio-label" | "checkbox-label" | "checkbox" | "yesno" | "file" | "location" | "phone-country" | "date"
     | "button-select" | "prompt";
   multiple?: boolean;
+  /** The adapter identified an upload that cannot take a resume or a prepared answer. */
+  manualUpload?: boolean;
 };
 
 /** Selectors tried, in order, as the form root before falling back to form heuristics. */
