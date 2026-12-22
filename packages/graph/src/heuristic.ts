@@ -226,8 +226,11 @@ const uniqMetrics = (ms: Metric[]) => {
   return ms.filter((m) => { const k = `${m.value}|${m.unit}|${m.measures}`; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 8);
 };
 
+// Preserve non-metric terms such as 5G/LTE even if they resemble rates.
+const keepDescription = (line: string) => !!achievementText(line) || !extractMetrics(line).length;
+
 function entryToPoints(kind: "role" | "project", b: Block): DraftPoint[] {
-  const bullets = b.bullets.filter(achievementText);
+  const bullets = b.bullets.filter(keepDescription);
   const text = bullets.map((x) => `• ${x}`).join("\n");
   const all = `${b.header.title} ${text}`;
   const scope: Record<string, unknown> = {};
@@ -271,7 +274,7 @@ function parseProjects(lines: string[]): DraftPoint[] {
   const done = () => {
     if (!cur) return;
     const header = parseHeader([cur.raw]);
-    const bullets = cur.bullets.filter(achievementText);
+    const bullets = cur.bullets.filter(keepDescription);
     const text = bullets.map((x) => `• ${x}`).join("\n");
     const name = clean(stripEdges(cur.raw.replace(DATE_RANGE, " ").split(/\s[|—–-]\s|:\s/)[0] ?? cur.name)) || cur.name;
     const year = normalizeDate(/\b(?:19|20)\d{2}\b/.exec(cur.raw)?.[0]);

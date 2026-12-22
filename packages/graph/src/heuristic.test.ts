@@ -4,6 +4,11 @@ import { SAMPLE_RESUME } from "./testkit.js";
 import { extractMetrics, extractScope, normalizeDate, sectionOf } from "./text.js";
 
 describe("heuristicPoints", () => {
+  it("keeps technology names that resemble rates in role descriptions", () => {
+    const points = heuristicPoints("Experience\nAnalyst at Acme\n• 5G/LTE\n• 4h/week");
+    expect(points[0]?.text).toBe("• 5G/LTE");
+  });
+
   it("keeps compact hourly rates in wrapped bullets and edited results", () => {
     const points = heuristicPoints("Experience\nAnalyst at Acme\n• Automated\nDeveloper onboarding flow (2h per hire)\n• Audited 5 accounts\n• 4h/week\n• 2 hours per hire");
     expect(points[0]?.metrics.map((m) => m.value)).toEqual([2, 5]);
