@@ -57,6 +57,14 @@ const goodModelOutput = {
 };
 
 describe("buildCareerPoints", () => {
+  it("prefers the original rate wording when equivalent alternatives exist", () => {
+    const result = "Treated 30 patients per day";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Patient care", source_quote: result }),
+    ] }), "• Treated 30 patients/day\n• " + result);
+    expect(drafts).toMatchObject([{ sourceQuote: "• " + result }]);
+  });
+
   it("resolves equivalent rate notation to the complete original statement", () => {
     const result = "Treated 30 patients/day";
     const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [

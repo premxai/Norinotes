@@ -161,13 +161,18 @@ const normalizeResult = (s: string) => squash(s).replace(/\s+per\s+|\s*\/\s*/g, 
 function achievementQuote(p: ModelPointT, lines: { raw: string; normalized: string; tokens: Set<string> }[]): string | null {
   const quote = normalizeResult(p.source_quote);
   if (!quote) return null;
-  const matches = lines.filter(({ normalized }) => {
+  const candidates = lines.filter(({ normalized }) => {
     const at = normalized.indexOf(quote);
     if (at < 0) return false;
     // "10 hours" cannot verify against "110 hours".
     return !(at > 0 && /\d/.test(normalized[at - 1]!) && /^\d/.test(quote))
       && !(/\d$/.test(quote) && /\d/.test(normalized[at + quote.length] ?? ""));
   });
+  const original = squash(p.source_quote);
+  const exact = candidates.find(({ raw }) => squash(raw) === original);
+  if (exact) return exact.raw;
+  const verbatim = candidates.filter(({ raw }) => squash(raw).includes(original));
+  const matches = verbatim.length ? verbatim : candidates;
   // Identical evidence can recur across employers; the draft key includes org and dates.
   if (matches.length && matches.every((line) => line.normalized === matches[0]!.normalized)) return matches[0]!.raw;
   if (matches.length > 1) {
