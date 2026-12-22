@@ -1,7 +1,7 @@
 import { and, applications, companies, cosineDistance, desc, eq, inArray, isNull, jobs, jobEmbeddings, jobSpecs, shortlist, sql, type Db } from "@norinote/db";
 import {
   adjacentTitles, deriveTemporaryLane, findSkillsInText, loadMatchProfile, locationFits, meanVector, needsUsCitizenshipOrClearance,
-  notDismissedRoleSql, roleFamilyOf, SPEC_VERSION, targetFamilyOf, titleMatches, type JobLike, type MatchProfile, type RoleFamily,
+  notDismissedRoleSql, roleFamilyOf, significantTitleWords, SPEC_VERSION, targetFamilyOf, titleMatches, type JobLike, type MatchProfile, type RoleFamily,
 } from "@norinote/match";
 import { isSkippedCompany } from "@norinote/shared";
 import type { SQL } from "drizzle-orm";
@@ -35,14 +35,15 @@ const TECHNICAL_CONTEXT = /\b(?:software|backend|full[- ]?stack|product engineer
 function roleSearch(target: string, points: MatchProfile["points"]) {
   const targets = [target, ...adjacentTitles(target)];
   const { family } = roleFamilyOf(target);
-  const ai = targetFamilyOf(target) === "ai_ml" || /\bartificial intelligence engineer\b/i.test(target);
+  const targetWords = significantTitleWords(target).join(" ");
+  const ai = family === "software_engineering" && (targetFamilyOf(target) === "ai_ml" || /\bartificial intelligence engineer\b/i.test(target));
   const duties = ai ? AI_DUTIES : DUTIES[family];
 
   // A company's boilerplate and even its embedding can describe a different team.
   // Check the job's own function before using either as evidence of role meaning.
   function route(title: string) {
     const role = roleFamilyOf(title);
-    if (title.toLowerCase() === target.toLowerCase()) return "title";
+    if (significantTitleWords(title).join(" ") === targetWords) return "title";
     if (ai) {
       const head = title.split(/[,;|(]|\s[-–—]\s/, 1)[0]!;
       if (OTHER_FUNCTION.test(head)) return null;

@@ -191,3 +191,9 @@ it("groups duplicate postings without hiding distinct openings sharing a generic
   expect((await api.call("POST", "/api/shortlist/" + newer.id + "/dismiss", { cookie, body: {} })).status).toBe(200);
   expect(await list("&group=false")).toMatchObject([{ job: { id: older.id } }]);
 });
+
+it("keeps seniority variants of explicit AI targets outside engineering", async () => {
+  const { seed, list } = await setup("Analytical", ["AI Data Analyst"]);
+  const job = await seed("Data", { title: "Senior AI Data Analyst" });
+  expect(await list()).toMatchObject([{ job: { id: job.id } }]);
+});
