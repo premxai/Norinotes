@@ -36,6 +36,8 @@ for (const ats of boards) test(ats + " synthetic apply, pause, resume and receip
   assert.equal(observe("needs_user"), "answer_in_nori");
   assert.deepEqual(run("Active runs"), []);
   assert.equal(observe("ready_to_finish"), "finish_in_nori");
+  assert.equal(observe("applying", { handoff: { kind: "captcha" } }), "live_in_nori");
+  assert.equal(run("Active runs").length, 1);
   assert.equal(observe("awaiting_code"), "verify_in_nori");
   assert.equal(run("Active runs").length, 1);
   assert.equal(observe("applying"), "poll");

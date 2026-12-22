@@ -27,14 +27,14 @@ function observe({ application: app, job }, { applicationId, ats }, store) {
   const confirmed = app.status === "submitted" && !!app.submittedAt && clicked && r.submitted === true
     && r.dryRun === false && typeof r.confirmationText === "string" && !!r.confirmationText.trim();
   const next = {
-    queued: "poll", preparing: "poll", applying: "poll",
+    queued: "poll", preparing: "poll", applying: r.handoff ? "live_in_nori" : "poll",
     prepared: r.dryRun === true ? "dry_run" : app.sendsOnItsOwn === true ? "poll" : "approve_in_nori",
     needs_user: "answer_in_nori", ready_to_finish: "finish_in_nori", awaiting_code: "verify_in_nori",
     failed: clicked ? "check_receipt" : "failed", submitted: confirmed ? "confirmed" : "check_receipt",
   }[app.status];
   const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0;
   const latest = store.latest ??= {};
-  const polls = ["poll", "verify_in_nori"].includes(next) ? (latest[applicationId]?.polls ?? 0) + 1 : 0;
+  const polls = ["poll", "verify_in_nori", "live_in_nori", "finish_in_nori"].includes(next) ? (latest[applicationId]?.polls ?? 0) + 1 : 0;
   const row = { applicationId, ats, status: app.status, next: polls >= 30 ? "check_in_nori" : next, polls,
     resumeSelected: !!app.resumeId, answers: Object.keys(app.answers ?? {}).length, pending: count(app.pendingQuestions?.length),
     approved: !!app.approvedAt, fields: count(r.totals?.fields), files: count(r.totals?.files), clicked, confirmed };
