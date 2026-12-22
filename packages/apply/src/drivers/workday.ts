@@ -455,7 +455,7 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
       ctx.onEvent("revealed_fields", `${revealed.length} follow-up field(s) appeared`, { labels: revealed.map((f) => f.label) });
       fields = revealed;
     }
-    const pending = all.pending.filter((p) => !all.filled.some((x) => x.label === p.text));
+    const pending = all.pending.filter((p) => p.type === "file" || !all.filled.some((x) => x.label === p.text));
     if (pending.length) {
       all.pending = pending;
       const n = pending.length;
@@ -486,6 +486,7 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
       ctx.onEvent("stuck", "The Workday wizard did not move on", undefined, "warn");
       break;
     }
+    ctx.uploadChecks?.clear();
   }
 
   if (await detectCaptcha(page)) return needs("captcha", CAPTCHA_REASON);

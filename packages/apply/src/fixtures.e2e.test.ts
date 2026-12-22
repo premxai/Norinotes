@@ -53,6 +53,69 @@ describe.skipIf(!run)("saved real forms, replayed locally", () => {
     return { ctx, events };
   }
 
+  it.each([
+    [ashbyDriver, "blocked"], [leverDriver, "blocked"], [greenhouseDriver, "blocked"],
+    [ashbyDriver, "unconfirmed"], [ashbyDriver, "chooser-error"], [ashbyDriver, "chooser-success"],
+    [ashbyDriver, "success"], [ashbyDriver, "late-error"],
+  ] as const)("%s verifies the upload, not selection: %s", async (driver, outcome) => {
+    const { ctx, events } = ctxFor("upload", {});
+    const chooser = outcome.startsWith("chooser");
+    const success = outcome.endsWith("success");
+    let transfers = 0;
+    await pool.run("upload", async (page) => {
+      await page.route(ctx.applyUrl, route => route.fulfill({ contentType: "text/html", body: `
+        <form id="application-form" class="ashby-application-form-container">
+          <label>Email<input name="_systemfield_email" type="email"></label>
+          <p>Resume: Test_Applicant_Resume.pdf</p>
+          <div data-field-path="_systemfield_resume">
+            <label for="_systemfield_resume">Resume</label>
+            <div class="ashby-application-form-input-file">
+              ${chooser ? "" : '<input type="file" id="_systemfield_resume">'}
+              <button type="button" id="attach">Attach</button>
+              <div class="_file_test"><span id="chip"></span><span id="state"></span></div>
+            </div>
+          </div>
+          <button type="submit" onclick="event.preventDefault();this.dataset.clicked=1">Submit application</button>
+        </form>
+        <script>
+          const input = document.querySelector('input[type=file]') || document.createElement('input');
+          input.type = 'file';
+          attach.onclick = () => { attach.dataset.clicked = 1; input.click(); };
+          input.onchange = async () => {
+            const file = input.files[0];
+            chip.textContent = file.name;
+            if ("${outcome}" === "unconfirmed") return;
+            state.className = "_loadingIcon_test";
+            state.textContent = "Uploading";
+            const response = await fetch('/upload', { method: 'POST', body: file });
+            state.className = "_icon_test";
+            state.textContent = response.ok ? "✓" : "There was an error uploading your file";
+          };
+          if ("${outcome}" === "late-error") document.querySelector('input[type=email]').oninput =
+            () => state.textContent = "Upload failed";
+        </script>` }));
+      await page.route("**/upload", async route => {
+        transfers++;
+        expect(route.request().postDataBuffer()?.toString()).toContain("%PDF");
+        await route.fulfill({ status: success || outcome === "late-error" ? 200 : 403 });
+      });
+      const fill = await driver.fill(page, ctx);
+      expect(transfers).toBe(outcome === "unconfirmed" ? 0 : 1);
+      expect(await page.locator("[type=submit][data-clicked]").count()).toBe(0);
+      expect(await page.locator("#attach[data-clicked]").count()).toBe(chooser ? 1 : 0);
+      expect(events.some(e => e.step === "field_filled" && e.data?.kind === "file")).toBe(success);
+      if (success) {
+        expect(fill.status).toBe("filled");
+        expect(fill.files).toHaveLength(1);
+      } else {
+        expect(fill.status).toBe("needs_user");
+        expect(fill.files).toEqual([]);
+        expect(fill.fields.some(f => f.kind === "file")).toBe(false);
+        expect(events.some(e => e.step === "field_error")).toBe(true);
+      }
+    });
+  });
+
   it("never types an internal decline marker into a required disclosure text box", async () => {
     const { ctx } = ctxFor("orientation", {});
     await pool.run("orientation", async (page) => {
@@ -130,6 +193,7 @@ describe.skipIf(!run)("saved real forms, replayed locally", () => {
       "field:790b5934-74f5-46f5-897a-675b7f37f2f3": "No", "field:e01a85db-feaa-42b3-a9ad-69b1dcbbab3f": "Yes", "field:_systemfield_resume": "@resume",
     });
     const fill = (await pool.run("ashby", (page) => ashbyDriver.fill(page, ctx))).value;
+    expect(fill.files).toHaveLength(1);
     const by = (re: RegExp) => fill.fields.find((f) => re.test(f.label));
     expect(by(/sponsor/i)).toMatchObject({ value: "No" });
     expect(by(/^location$/i)?.value).toMatch(/San Francisco/);

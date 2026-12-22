@@ -545,7 +545,41 @@ export const VALIDATION_SCRIPT = String.raw`function (sels) {
   return out;
 }`;
 
-/** Text of the block around a field (the filename chip of an upload, the chosen value of a combobox). Arg: selector. */
+/** Keep the field wrapper across input replacement. Never use the native FileList or form-wide filename text as a receipt. */
+export const UPLOAD_STATE_SCRIPT = String.raw`function ({ selector, id, name }) {
+  ${HELPERS}
+  var block;
+  if (selector) {
+    var el = document.querySelector(selector);
+    if (!el) throw new Error('upload control disappeared');
+    block = el.closest('[data-field-path], .application-question, .field, .field-wrapper, .form-group, .form-field, [data-automation-id^=formField-], .file-upload, .resume, li') || el.parentElement;
+    if (block.querySelectorAll('input[type=file]').length > 1) block = el.parentElement;
+    block.setAttribute('data-norinote-upload', id);
+  } else {
+    block = document.querySelector('[data-norinote-upload="' + id + '"]');
+  }
+  if (!block || !visible(block)) return 'missing';
+  var text = clean(block.innerText);
+  function shown(sel) { return Array.from(block.querySelectorAll(sel)).some(visible); }
+  if (block.querySelector('input[type=file][aria-invalid=true]') ||
+      shown('.resume-upload-failure, .resume-upload-oversize, [data-upload-status=failed]') ||
+      Array.from(block.querySelectorAll('[class*=error i], [id$=-error], .invalid-feedback, [role=alert]')).some(function (e) {
+        return visible(e) && clean(e.innerText) && !/^(success|uploaded successfully)/i.test(clean(e.innerText));
+      }) ||
+      /\b(failed|failure|error|rejected|could not|couldn.t|unable to|too large|unsupported|try again|not uploaded)\b/i.test(text)) return 'failed';
+  if (shown('[aria-busy=true], progress, [role=progressbar], [class*=loadingIcon], .resume-upload-working') ||
+      /\b(uploading|analyzing|processing|in progress|pending)\b/i.test(text)) return 'waiting';
+  if (shown('.resume-upload-success')) return 'confirmed';
+  if (!text.includes(name)) return 'waiting';
+  if (!block.querySelector('input[type=file]') && shown('button[aria-label*="remove" i], .remove-attachment')) return 'confirmed';
+  // Ashby renders the name while transferring, then replaces the loading icon with the file icon.
+  if (shown('.ashby-application-form-input-file [class*="_file_"] [class*="_icon_"]') ||
+      shown('[data-upload-status=success], .upload-success, .file-upload-success') ||
+      /\b(uploaded successfully|successfully uploaded|upload (complete|successful|succeeded))\b/i.test(text)) return 'confirmed';
+  return 'waiting';
+}`;
+
+/** Text of the block around a field (the chosen value of a combobox). Arg: selector. */
 export const FIELD_BLOCK_TEXT_SCRIPT = String.raw`function (sel) {
   ${HELPERS}
   var el = document.querySelector(sel);

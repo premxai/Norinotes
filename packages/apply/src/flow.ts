@@ -9,7 +9,7 @@
 import path from "node:path";
 import type { Page, Response } from "playwright";
 import type { DriverContext, FillResult, PendingQuestion, SubmitResult } from "./types.js";
-import { fillFields, type FillOutcome } from "./fill.js";
+import { confirmUpload, fillFields, type FillOutcome } from "./fill.js";
 import { detectCaptcha, discoverFields, findSubmitButton, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "./form.js";
 import {
   runScript, CONFIRMATION_SCRIPT, CODE_INPUTS_SCRIPT, ERRORS_SCRIPT, PASSWORD_SCRIPT, FORM_VISIBLE_SCRIPT, EMAIL_CODE_SCRIPT,
@@ -168,15 +168,20 @@ async function revealForm(page: Page, ctx: DriverContext, preferred: string[]): 
 }
 
 /** Upload the resume through an "Attach" button + file chooser when no file input was found. */
-async function attachResumeFallback(page: Page, ctx: DriverContext): Promise<boolean> {
+async function attachResumeFallback(page: Page, ctx: DriverContext): Promise<boolean | null> {
   const attach = page.locator("[data-norinote-form]").getByRole("button", { name: /attach|upload/i }).first();
-  if (!(await attach.isVisible().catch(() => false))) return false;
+  if (!(await attach.isVisible().catch(() => false))) return null;
   try {
-    const [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 5000 }), attach.click()]);
-    await chooser.setFiles(ctx.resumePdfPath);
+    await attach.evaluate((el) => (el as unknown as { setAttribute(key: string, value: string): void }).setAttribute("data-norinote-attach", ""));
+    const upload = await confirmUpload(page, "[data-norinote-attach]", ctx.resumePdfPath, async () => {
+      const [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 5000 }), attach.click()]);
+      await chooser.setFiles(ctx.resumePdfPath);
+    });
+    ctx.uploadChecks?.set("[data-norinote-attach]", upload.confirmed);
     ctx.onEvent("field_filled", "Attached resume through file chooser", { label: "Resume/CV", kind: "file" });
     return true;
   } catch {
+    ctx.onEvent("field_error", "The site did not confirm the resume upload", { label: "Resume/CV", kind: "file" }, "warn");
     return false;
   }
 }
@@ -312,6 +317,7 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
     const before = new Set(fields.map((f) => f.selector));
     ctx.onEvent("next_page", `Going to page ${pageNo} of the form`);
     await next.click({ timeout: 4000 });
+    ctx.uploadChecks?.clear();
     await page.waitForFunction(`document.querySelectorAll(${JSON.stringify(FIELD_SEL)}).length > 0`, undefined, { timeout: 8000 }).catch(() => {});
     fields = await discoverFields(page, preferred);
     if (opts.enrich) fields = await opts.enrich(page, fields);
@@ -323,12 +329,19 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
   timings.choicesMs = all.timings.choicesMs;
   timings.validateMs = all.timings.validateMs;
   const { filled, files } = all;
-  let pending: PendingQuestion[] = dedupePending(all.pending);
+  const pending: PendingQuestion[] = dedupePending(all.pending);
 
-  if (!files.length && ctx.resumePdfPath && (await attachResumeFallback(page, ctx))) {
+  if (pending.some((p) => p.type === "file") && all.unresolved.length) {
+    return needsUser("other", "The site did not confirm the file upload.", { fields: filled, files, pending });
+  }
+  const attachment = !files.length && ctx.resumePdfPath && !pending.some((p) => p.type === "file")
+    ? await attachResumeFallback(page, ctx) : null;
+  if (attachment === false) {
+    return needsUser("other", "The site did not confirm the resume upload.", { fields: filled, files, pending });
+  }
+  if (attachment) {
     files.push({ label: "Resume/CV", path: ctx.resumePdfPath });
     filled.push({ label: "Resume/CV", value: path.basename(ctx.resumePdfPath), kind: "file" });
-    pending = pending.filter((p) => !(p.type === "file" && /resume|cv/i.test(p.text)));
   }
   timings.readyMs = Date.now() - started;
   ctx.onEvent("timing", `Form ready in ${(timings.readyMs / 1000).toFixed(1)} s`, { ...timings, fields: filled.length });

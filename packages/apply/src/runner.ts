@@ -397,6 +397,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     }
   };
   const ctx: DriverContext = {
+    uploadChecks: new Map(),
     preserved,
     ...(driverName === "workday" ? account : {}),
     applicationId: id,
@@ -497,11 +498,20 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     outcome = run.value;
     artifacts = run.artifacts;
     async function onPage(page: Parameters<Parameters<BrowserPool["run"]>[1]>[0], handle: Parameters<Parameters<BrowserPool["run"]>[1]>[1]): Promise<BrowserOutcome> {
+      const recheckUploads = async (fill: FillResult): Promise<FillResult> => {
+        for (const check of ctx.uploadChecks!.values()) {
+          if (!await check()) return {
+            ...fill, status: "needs_user", fields: fill.fields.filter(f => f.kind !== "file"), files: [],
+            needsUser: { kind: "other", reason: "The site no longer confirms the file upload." },
+          };
+        }
+        return fill;
+      };
       const runFallback = async (handler: UnknownFormHandler): Promise<BrowserOutcome> => {
         const fallbackCtx = { ...ctx, ...account };
-        const fill = managed && useStagehand
+        const fill = await recheckUploads(managed && useStagehand
           ? await driver.fill(page, { ...fallbackCtx, managedForm: handler })
-          : await handler.handle(page, fallbackCtx);
+          : await handler.handle(page, fallbackCtx));
         // Only the built-in managed handler can authorize submission, never an injected fallback.
         const submit = useStagehand && fill.status === "filled" && !fill.pending.length && submitAllowed(ctx)
           ? await submitFlow(page, ctx, { name: driverName }) : undefined;
@@ -531,9 +541,11 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
         if (!fields.length) throw new ControlStopped();
         const rest = await fillFields(root, ctx, fields, ctx.strategyHints);
         if (rest.pending.length) return { driverName, fill: { ...fill, status: "needs_user", pending: rest.pending,
+          ...(rest.pending.some(p => p.type === "file") ? { fields: fill.fields.filter(f => f.kind !== "file"), files: [] } : {}),
           needsUser: { kind: "questions", reason: "A required answer is still missing." } } };
       }
-      if (!driver || !submitAllowed(ctx)) return { fill, screenshotPath, driverName } satisfies BrowserOutcome;
+      fill = await recheckUploads(fill);
+      if (fill.status !== "filled" || !driver || !submitAllowed(ctx)) return { fill, screenshotPath, driverName } satisfies BrowserOutcome;
       const submit = await driver.submit(page, ctx);
       if (submit.needsUser?.kind === "blocked") {
         fill = { ...fill, fields: handoffFields(fill.fields, preserved, corrections) };

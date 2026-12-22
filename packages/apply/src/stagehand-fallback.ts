@@ -167,18 +167,17 @@ async function fillPlanned(db: Db, page: Page, ctx: DriverContext, fields: Disco
   return result;
 }
 
-async function unanswered(page: Page, required: DiscoveredField[], resumeName: string) {
-  const missing = await runScript<boolean[]>(page, `function ({ selectors, resumeName }) {
+async function unanswered(page: Page, required: DiscoveredField[]) {
+  const missing = await runScript<boolean[]>(page, `function ({ selectors }) {
     return selectors.map(selector => {
       const group = Array.from(document.querySelectorAll(selector)), el = group[0];
-      if (el?.type === "file") {
-        return !el.files.length && !el.closest("[data-norinote-form]")?.innerText.includes(resumeName);
-      }
+      // FileList only proves selection. The filler and pre-submit checks verify the site's receipt.
+      if (el?.type === "file") return !el.closest("[data-norinote-upload]") || el.matches("[aria-invalid=true]");
       if (!el || group.some(e => e.matches(":invalid,[aria-invalid=true]"))) return true;
       if (el.matches("input[type=checkbox],input[type=radio]")) return !group.some(e => e.checked);
       return el.matches("select,textarea,input:not([role=combobox])") && !el.value.trim();
     });
-  }`, { selectors: required.map(f => f.selector), resumeName });
+  }`, { selectors: required.map(f => f.selector) });
   return required.filter((_, i) => missing[i]).map(pendingFromField);
 }
 
@@ -298,7 +297,7 @@ export function stagehandFallback(db: Db, company: string, ats = "unknown", opts
           if (required.some(privateField)) return park("account");
           const revealed = required.filter(f => !seen.has(identity(f)));
           if (!revealed.length) {
-            pending.push(...await unanswered(page, required, resumeName));
+            pending.push(...await unanswered(page, required));
             break;
           }
           if (round === 3) {
@@ -327,6 +326,7 @@ export function stagehandFallback(db: Db, company: string, ats = "unknown", opts
         const before = schemaFieldsFromDom(await discoverFields(page));
         const layout = formFingerprint(ats, companyToken, before);
         await next.and(page.locator('button[type="button"],input[type="button"]')).click({ timeout: 4000 });
+        ctx.uploadChecks?.clear();
         const deadline = Date.now() + 6000;
         await page.waitForTimeout(opts.settleMs ?? 500);
         while (sameOrigin() && Date.now() < deadline) {
