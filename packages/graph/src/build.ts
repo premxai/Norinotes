@@ -182,7 +182,7 @@ function achievementQuote(p: ModelPointT, lines: { raw: string; normalized: stri
   if (!achievementText(p.source_quote)) return null;
   // A paraphrase must agree on every number and have a unique best source.
   const numbers = quote.match(/\d+(?:[.,]\d+)*/g) ?? [];
-  const words = tokens(quote);
+  const words = tokens(original);
   if (!words.size) return null;
   let best: string | null = null;
   let score = 0;
