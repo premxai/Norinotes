@@ -49,6 +49,9 @@ for (const ats of boards) test(ats + " synthetic apply, pause, resume and receip
   assert.equal(observe("applying"), "poll");
   assert.equal(observe("submitted", { markedSent: true }, { submittedAt: "now" }), "marked_sent");
   const receipt = { submitted: true, submitClicked: true, dryRun: false };
+  for (const held of ["captchaHeld", "awaitingCode", "codeMissing"]) {
+    assert.equal(observe("failed", { submitClicked: true, [held]: true }), "failed");
+  }
   assert.equal(observe("failed", receipt), "check_receipt");
   assert.equal(observe("submitted", receipt, { submittedAt: "now" }), "check_receipt");
   assert.equal(observe("submitted", { ...receipt, confirmationText: "do-not-store" }, { submittedAt: "now" }), "confirmed");

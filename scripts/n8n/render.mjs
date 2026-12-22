@@ -27,14 +27,14 @@ function observe({ application: app, job }, { applicationId, ats }, store) {
   const confirmed = app.status === "submitted" && !!app.submittedAt && (clicked || r.extensionConfirmed === true) && r.submitted === true
     && r.dryRun === false && typeof r.confirmationText === "string" && !!r.confirmationText.trim();
   const blocked = r.needsUser?.kind === "blocked";
-  const uncertain = clicked && !blocked && !r.awaitingCode && !r.codeMissing && !r.captchaHeld;
+  const uncertain = clicked && r.awaitingCode !== true && r.codeMissing !== true && r.captchaHeld !== true;
   const manual = ["ashby", "workday"].includes(ats) ? "chrome_in_nori" : "manual_in_nori";
   const next = {
     queued: "poll", preparing: "poll", applying: r.handoff ? "live_in_nori" : "poll",
     prepared: r.dryRun === true ? "dry_run" : app.sendsOnItsOwn === true ? "poll" : "approve_in_nori",
-    needs_user: uncertain ? "check_receipt" : app.pendingQuestions?.length ? "answer_in_nori" : manual,
+    needs_user: uncertain && !blocked ? "check_receipt" : app.pendingQuestions?.length ? "answer_in_nori" : manual,
     ready_to_finish: "finish_in_nori", awaiting_code: "verify_in_nori",
-    failed: clicked ? "check_receipt" : "failed", submitted: confirmed ? "confirmed" : r.markedSent === true ? "marked_sent" : "check_receipt",
+    failed: uncertain ? "check_receipt" : "failed", submitted: confirmed ? "confirmed" : r.markedSent === true ? "marked_sent" : "check_receipt",
   }[app.status];
   const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0;
   const latest = store.latest ??= {};
