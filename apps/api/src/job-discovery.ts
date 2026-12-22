@@ -33,7 +33,7 @@ const AI_SPECIALISTS = /^(?:head of|intern[, -]+|research intern[, -]+)\s*(?:mac
 
 // Some functions have an engineering suffix or no family in the shared classifier.
 // Look only at the role, not its team ("Software Engineer, Marketing").
-const OTHER_FUNCTION = /\b(?:investigat(?:or|ions?)|enforcement|economist|analyst|success manager|delivery lead|marketing|supplier quality|hardware|manufacturing|account engineer|network engineer|data cent(?:er|re)|facilities|support|corporate infrastructure)\b/i;
+const OTHER_FUNCTION = /\b(?:investigat(?:or|ions?)|enforcement|economist|analyst|success manager|delivery lead|marketing|supplier quality|hardware|manufacturing|account engineer|network engineer|data cent(?:er|re) (?:systems? )?engineer|facilities|support|corporate infrastructure)\b/i;
 const TECHNICAL_CONTEXT = /\b(?:software|backend|full[- ]?stack|product engineer|founding engineer|data|machine learning|ml|ai|inference|agents?|platform|research|modeling|distributed systems)\b/i;
 
 function roleSearch(target: string, points: MatchProfile["points"]) {
