@@ -46,9 +46,20 @@ function roleSearch(titles: string[], points: MatchProfile["points"]) {
 const nationwide = (location: string | null) =>
   !(location ?? "").replace(/\b(?:remote|fully|anywhere|usa?|united states(?: of america)?|work from home|wfh|nationwide)\b/gi, "").match(/[a-z]/i);
 
+// A part-week office schedule is hybrid even on feeds with only a remote boolean.
+function officeSchedule(text: string) {
+  const office = String.raw`(?:on[- ]?site|in[- ]person|in[- ](?:the |our )?(?:[a-z]+ )?office)`;
+  const days = String.raw`(one|two|three|four|five|[1-5]) days?(?: (?:per|a|each) week|/week| weekly)?`;
+  const schedule = text.match(new RegExp(String.raw`\b(?:${days} ${office}|${office} (?:for )?${days})\b`, "i"));
+  if (!schedule) return;
+  return /^(?:5|five)$/i.test(schedule[1] ?? schedule[2]!) ? "onsite" : "hybrid";
+}
+
 function workplace(job: JobLike, description: string, mode: string | null) {
   const label = job.title + " " + (job.location ?? "");
   if (/\b(?:fully|100%) (?:on[- ]?site|in[- ]office)|\b(?:on[- ]?site|in[- ]office) only\b/i.test(description)) return "onsite";
+  const schedule = officeSchedule(description);
+  if (schedule) return schedule;
   if (/\bhybrid\b/i.test(label) || /\bhybrid (?:work|role|position|schedule|model|arrangement)|\b(?:location|workplace|work mode|role is):? (?:a )?hybrid\b/i.test(description)) return "hybrid";
   if (/\bon[- ]?site\b/i.test(label) || /\b(?:this (?:role|position) is|workplace:|location:) (?:an? )?on[- ]?site\b/i.test(description)) return "onsite";
   if (mode && mode !== "unknown") return mode;

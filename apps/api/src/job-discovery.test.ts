@@ -85,3 +85,10 @@ it("looks past unrelated pages before limiting", async () => {
   `);
   expect(await list("&limit=1")).toMatchObject([{ job: { id: match.id } }]);
 });
+
+it("distinguishes part-week and full-week office schedules from feed flags", async () => {
+  const { seed, list } = await setup("Delta");
+  const hybrid = await seed("Local", { remote: false, location: "Austin, TX", description: "You will work three days a week in the office." });
+  await seed("Office", { remote: true, location: "Austin, TX", description: "You must be onsite 5 days per week." });
+  expect(await list("&remote=true")).toMatchObject([{ job: { id: hybrid.id } }]);
+});
