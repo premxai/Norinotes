@@ -1,4 +1,4 @@
-import { and, approvedEvidence, careerPoints, verifiedFact, eq, type Db } from "@norinote/db";
+import { and, inArray, approvedEvidence, careerPoints, verifiedFact, eq, type Db } from "@norinote/db";
 import { skillPeriod, type CareerPoint } from "@norinote/shared";
 import { normalizeSkills, skillParents } from "./skills.js";
 import { refreshEdges } from "./edges.js";
@@ -160,6 +160,13 @@ export function patchValues(row: typeof careerPoints.$inferSelect, patch: Career
 /** Deletes one of the user's points (its embedding goes with it). False when it was not theirs or does not exist. */
 export async function deleteCareerPoint(db: Db, userId: string, id: string): Promise<boolean> {
   if (!UUID.test(id)) return false;
-  const gone = await db.delete(careerPoints).where(and(verifiedFact, eq(careerPoints.id, id), eq(careerPoints.userId, userId))).returning({ id: careerPoints.id });
-  return gone.length > 0;
+  return db.transaction(async (tx) => {
+    await tx.select({ id: careerPoints.id }).from(careerPoints)
+      .where(and(verifiedFact, eq(careerPoints.userId, userId))).orderBy(careerPoints.id).for("update");
+    const claim = (await approvedEvidence(tx, userId)).find((row) => row.supports.some((s) => s.id === id));
+    const ids = claim?.supports.map((s) => s.id) ?? [id];
+    const gone = await tx.delete(careerPoints).where(and(verifiedFact, inArray(careerPoints.id, ids),
+      eq(careerPoints.userId, userId))).returning({ id: careerPoints.id });
+    return gone.length > 0;
+  });
 }
