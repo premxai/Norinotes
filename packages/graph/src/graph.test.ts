@@ -57,6 +57,14 @@ const goodModelOutput = {
 };
 
 describe("buildCareerPoints", () => {
+  it("preserves number formatting when grounding partial compact durations", () => {
+    const result = "Reduced latency to 1,500ms";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Latency", text: "1,500", source_quote: "1,500" }),
+    ] }), "• Updated cache in 1500ms\n• " + result);
+    expect(drafts).toMatchObject([{ text: result }]);
+  });
+
   it.each(["1,500ms", "1.500ms", "500.2ms", "500,000ms"])("does not match a 500 quote inside %s", (duration) => {
     const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
       pt({ title: "Latency", text: "500", source_quote: "500" }),

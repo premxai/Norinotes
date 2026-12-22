@@ -155,11 +155,12 @@ function groundCertification(d: DraftPoint, fullSquashed: string, resumeText: st
   return { ...d, org, startDate: stated(d.startDate), endDate: stated(d.endDate) };
 }
 
+const durationSuffix = /(\d)(?=(?:milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|hours?|hrs?|h|days?|weeks?|wks?)\b)/g;
 const normalizeResult = (s: string) => squash(s)
   .replace(/[.!;]+$/, "")
   .replace(/(\d),(?=\d{3}(?!\d))/g, "$1")
   .replace(/\s+per\s+|\s*\/\s*/g, "/")
-  .replace(/(\d)(?=(?:milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|hours?|hrs?|h|days?|weeks?|wks?)\b)/g, "$1 ");
+  .replace(durationSuffix, "$1 ");
 
 function containsResult(line: string, phrase: string): boolean {
   if (!phrase) return false;
@@ -187,7 +188,10 @@ function achievementQuote(p: ModelPointT, lines: { raw: string; normalized: stri
   const specific = statement && statement !== quote ? candidates.filter(({ normalized }) => containsResult(normalized, statement)) : [];
   if (isolated.has(quote) && !specific.length) return null;
   const contextual = specific.length ? specific : candidates;
-  const verbatim = contextual.filter(({ raw }) => containsResult(squash(raw), original));
+  const verbatim = contextual.filter(({ raw }) => {
+    const line = squash(raw);
+    return containsResult(/\d$/.test(original) ? line.replace(durationSuffix, "$1 ") : line, original);
+  });
   const matches = verbatim.length ? verbatim : contextual;
   // Identical evidence can recur across employers; the draft key includes org and dates.
   if (matches.length && matches.every((line) => line.normalized === matches[0]!.normalized)) return matches[0]!.raw;
