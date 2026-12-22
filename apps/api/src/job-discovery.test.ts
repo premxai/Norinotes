@@ -187,9 +187,14 @@ it("groups duplicate postings without hiding distinct openings sharing a generic
   await seed("Science", { title: "Research Scientist, Life Sciences", description: "Study biology." });
   expect((await list("&sort=new")).map(({ job }) => job.id)).toEqual([newer.id, older.id]);
   expect(await list("&group=false")).toHaveLength(3);
+  const city = await seed("City", { title, description: "Train models in Austin", location: "Austin, TX (Hybrid)" });
+  await api.db.update(jobs).set({ companyId: older.companyId }).where(eq(jobs.id, city.id));
+  await seedShortlist(api.db, userId, city.id, 0.8);
   await seedShortlist(api.db, userId, older.id, 0.7);
   expect((await api.call("POST", "/api/shortlist/" + newer.id + "/dismiss", { cookie, body: {} })).status).toBe(200);
   expect(await list("&group=false")).toMatchObject([{ job: { id: older.id } }]);
+  expect(await api.db.select({ status: shortlist.status }).from(shortlist).where(eq(shortlist.jobId, city.id)))
+    .toEqual([{ status: "dismissed" }]);
 });
 
 it("keeps seniority variants of explicit AI targets outside engineering", async () => {

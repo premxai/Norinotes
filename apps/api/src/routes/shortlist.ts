@@ -178,12 +178,12 @@ export async function dismissShortlistJob(ctx: Ctx, userId: string, jobId: strin
   if (done.length > 0) {
     // Dismissing a role dismisses its postings in other cities too, so the same role does not come straight back.
     const role = { id: jobs.id, title: jobs.title, company: companies.name };
-    const [job] = await db.select({ ...role, description: jobs.descriptionText }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, jobId)).limit(1);
+    const [job] = await db.select({ ...role, description: jobs.descriptionText, location: jobs.location }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, jobId)).limit(1);
     if (job) {
       const siblings = await db.select(role).from(shortlist).innerJoin(jobs, eq(jobs.id, shortlist.jobId))
         .innerJoin(companies, eq(companies.id, jobs.companyId))
         .where(and(eq(shortlist.userId, userId), inArray(shortlist.status, ["new", "maybe"]), isNull(jobs.closedAt),
-          sql`btrim(${jobs.descriptionText}) = btrim(${job.description})`));
+          sql`(${jobs.location} IS DISTINCT FROM ${job.location} OR btrim(${jobs.descriptionText}) = btrim(${job.description}))`));
       const key = roleKey(job.company, job.title);
       const ids = siblings.filter((s) => roleKey(s.company, s.title) === key).map((s) => s.id);
       if (ids.length) {
