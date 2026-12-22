@@ -234,3 +234,10 @@ it("does not route DC offices to Washington state", async () => {
   await seed("Capital", { location: "DC Office (Hybrid)", remote: false });
   expect(await list()).toHaveLength(0);
 });
+
+it("preserves LA as Louisiana unless it names an office", async () => {
+  const { seed, list } = await setup("Bayou", ["Backend Engineer"], ["Louisiana"]);
+  await seed("State", { location: "LA", remote: false, description: "Hybrid role." });
+  await seed("Office", { location: "LA Office (Hybrid)", remote: false });
+  expect((await list()).map(({ job }) => job.location)).toEqual(["LA"]);
+});

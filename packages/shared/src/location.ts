@@ -326,6 +326,7 @@ export function normalizeOfficeLocation(location: string | null | undefined) {
     const place = part.toLowerCase().replace(/\./g, "")
       .replace(/\b(?:office|headquarters|hq|hybrid|on[- ]?site|remote)\b/g, "")
       .replace(/[(),\s–—-]+/g, " ").trim();
+    if (place === "la" && !/\b(?:office|headquarters|hq)\b/i.test(part)) return part;
     return OFFICE_PLACES.get(place) ?? part;
   }) ?? null;
 }
