@@ -169,6 +169,14 @@ describe("grounding checks", () => {
 });
 
 describe("planForm", () => {
+  it("uses the generated PDF for Rippling's required Résumé instead of asking for a file", async () => {
+    const { userId } = await seedUser(t.db, "plan-rippling");
+    const { jobId } = await seedJob(t.db, "plan-rippling");
+    const plan = await planForm(t.db, { userId, jobId, noModel: true, fields: [f("r-sum", "Résumé", "file")] });
+    expect(plan.answers).toEqual({ "field:r-sum": "@resume" });
+    expect(plan.pending).toEqual([]);
+  });
+
   it("fills profile slots without a model, and leaves unknown required questions pending with field ids", async () => {
     const { userId } = await seedUser(t.db, "plan-nomodel");
     const { jobId } = await seedJob(t.db, "plan-nomodel");
