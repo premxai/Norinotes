@@ -317,7 +317,7 @@ export function placeAllowed(place: ParsedLocation, allowed: ReadonlySet<string>
 // Expand complete place labels only, not a substring of a foreign address.
 // Keep the feed label for display, workplace detection and scoring.
 const OFFICE_PLACES = new Map([
-  ["sf", "San Francisco, CA"], ["nyc", "New York, NY"], ["la", "Los Angeles, CA"], ["dc", "Washington, DC"],
+  ["sf", "San Francisco, CA"], ["nyc", "New York, NY"], ["la", "Los Angeles, CA"], ["dc", "District of Columbia"],
   ["alpharetta", "Alpharetta, GA"], ["wenatchee", "Wenatchee, WA"],
 ]);
 

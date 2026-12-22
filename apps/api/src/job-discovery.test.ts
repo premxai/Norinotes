@@ -228,3 +228,9 @@ it("recognizes U.S. office labels without treating foreign or unknown places as 
   expect((await list()).map(({ job }) => job.location).sort()).toEqual(domestic.sort());
   expect((await list("&remote=true")).map(({ job }) => job.location).sort()).toEqual(["Hybrid - NYC Office", "S.F. HQ (Hybrid)"]);
 });
+
+it("does not route DC offices to Washington state", async () => {
+  const { seed, list } = await setup("Capital", ["Backend Engineer"], ["Washington"]);
+  await seed("Capital", { location: "DC Office (Hybrid)", remote: false });
+  expect(await list()).toHaveLength(0);
+});
