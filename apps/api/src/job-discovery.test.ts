@@ -111,6 +111,11 @@ it("lets people dismiss an unscored adjacent pick without exposing a placeholder
   expect(await list()).toEqual([]);
   expect((await api.call("GET", "/api/jobs/" + pick.id, { cookie })).json.match).toBeNull();
   expect((await api.call("GET", "/api/jobs?view=new&q=Foxtrot", { cookie })).json).toMatchObject([{ match: null }, { match: null }]);
+  const [newer] = await api.db.insert(jobs).values({
+    ...pick, id: undefined, postedAt: new Date(), externalId: "newer", dedupeKey: "newer", location: "Austin, TX",
+  }).returning();
+  const grouped = await api.call("GET", "/api/jobs?view=new&q=Foxtrot&sort=best&group=true", { cookie });
+  expect(grouped.json[0]).toMatchObject({ job: { id: newer!.id }, match: null });
 });
 
 it("does not turn optional attendance into a hybrid location requirement", async () => {

@@ -135,12 +135,15 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
   }
   if (minScore) stored.push(sql`${shortlist.fit} >= ${minScore}`);
 
+  // Keep the indexed Picks order where dismissed rows are already excluded.
+  const sortFit = p.view === "best" ? shortlist.fit
+    : sql`case when ${shortlist.laneReason} = ${UNSCORED_DISMISSAL} then null else ${shortlist.fit} end`;
   const order = bookmarks
     ? [desc(jobBookmarks.createdAt), jobs.id]
     : applied
     ? [desc(applications.createdAt), jobs.id]
     : p.sort === "best"
-    ? [sql`${shortlist.fit} desc nulls last`, sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt}) desc`, jobs.id]
+    ? [sql`${sortFit} desc nulls last`, sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt}) desc`, jobs.id]
     : [desc(sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`), jobs.id];
 
   const needFullText = p.clearance === "hide";
