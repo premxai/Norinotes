@@ -107,6 +107,7 @@ const CITIES: Record<string, { country: string; state?: string }> = {
   toronto: { country: "CA" }, vancouver: { country: "CA" }, montreal: { country: "CA" }, ottawa: { country: "CA" }, calgary: { country: "CA" },
   waterloo: { country: "CA" }, kitchener: { country: "CA" }, "british columbia": { country: "CA" }, quebec: { country: "CA" }, alberta: { country: "CA" },
   berlin: { country: "DE" }, munich: { country: "DE" }, hamburg: { country: "DE" }, frankfurt: { country: "DE" }, hannover: { country: "DE" }, stuttgart: { country: "DE" }, dusseldorf: { country: "DE" }, cologne: { country: "DE" }, paris: { country: "FR" },
+  marseille: { country: "FR" }, milan: { country: "IT" },
   amsterdam: { country: "NL" }, dublin: { country: "IE" }, zurich: { country: "CH" }, geneva: { country: "CH" }, madrid: { country: "ES" },
   barcelona: { country: "ES" }, lisbon: { country: "PT" }, warsaw: { country: "PL" }, krakow: { country: "PL" }, prague: { country: "CZ" },
   stockholm: { country: "SE" }, copenhagen: { country: "DK" }, oslo: { country: "NO" }, helsinki: { country: "FI" }, vienna: { country: "AT" },

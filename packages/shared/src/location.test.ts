@@ -16,10 +16,11 @@ describe("isUsPlace", () => {
     }
     for (const abroad of [
       "London, United Kingdom", "Bengaluru, India", "Remote - Philippines", "Europe Remote - Parking", "EMEA", "Berlin, Germany", "Toronto, Canada",
-      "Tel Aviv - IL", "Berlin, DE", "Bangalore, IN", "Toronto, CA", "Buenos Aires, AR", "Kitchener-Waterloo, ON", "Hannover", "Nicosia",
+      "Tel Aviv - IL", "Berlin, DE", "Bangalore, IN", "Toronto, CA", "Buenos Aires, AR", "Kitchener-Waterloo, ON", "Hannover", "Nicosia", "Marseille", "Milan",
     ]) {
       expect(isUsPlace(abroad, false), abroad).toBe(false);
     }
+    expect(isUsPlace("Milan, MI")).toBe(true);
     expect(isUsPlace("Toronto, CA | San Francisco, CA", false)).toBe(true);
     expect(parseLocation("Tel Aviv - IL")).toMatchObject({ countries: ["IL"], states: [] });
     const mixed = parseLocation("Toronto, CA | San Francisco, CA");

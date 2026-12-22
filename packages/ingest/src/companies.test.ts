@@ -27,6 +27,18 @@ describe("seedCompanies", () => {
     expect(await t.db.select().from(companies)).toHaveLength(BOARD_REGISTRY.length);
   });
 
+  it("schedules the engineering feeds directly, even with Cribl's retired Greenhouse board", async () => {
+    await t.db.insert(companies).values({ name: "Cribl", atsType: "greenhouse", atsToken: "cribl", status: "dead" });
+    await seedCompanies(t.db);
+    const due = await nextBoards(t.db, { now, limit: BOARD_REGISTRY.length, perHostLimit: BOARD_REGISTRY.length });
+    for (const token of ["cribl", "factory", "happyrobot.ai", "langchain", "plaid", "uipath"]) {
+      expect(due).toContainEqual(expect.objectContaining({ token, atsType: "ashby", host: "api.ashbyhq.com" }));
+    }
+    for (const token of ["block", "figureai"]) {
+      expect(due).toContainEqual(expect.objectContaining({ token, atsType: "greenhouse", host: "boards-api.greenhouse.io" }));
+    }
+  });
+
   it("holds no SmartRecruiters boards, and an old SmartRecruiters row is never due (robots.txt disallows it)", async () => {
     expect(BOARD_REGISTRY.filter((b) => b.atsType === "smartrecruiters")).toEqual([]);
     await seedCompanies(t.db);
