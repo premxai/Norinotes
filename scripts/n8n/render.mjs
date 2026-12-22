@@ -34,7 +34,7 @@ function observe({ application: app, job }, { applicationId, ats }, store) {
     prepared: r.dryRun === true ? "dry_run" : app.sendsOnItsOwn === true ? "poll" : "approve_in_nori",
     needs_user: uncertain ? "check_receipt" : app.pendingQuestions?.length ? "answer_in_nori" : manual,
     ready_to_finish: "finish_in_nori", awaiting_code: "verify_in_nori",
-    failed: clicked ? "check_receipt" : "failed", submitted: confirmed ? "confirmed" : "check_receipt",
+    failed: clicked ? "check_receipt" : "failed", submitted: confirmed ? "confirmed" : r.markedSent === true ? "marked_sent" : "check_receipt",
   }[app.status];
   const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0;
   const latest = store.latest ??= {};

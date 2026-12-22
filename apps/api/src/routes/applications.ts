@@ -319,6 +319,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const app = await ownedApplication(db, c.get("user").id, uuidParam(c));
     const res = await markSent(db, app.id, { now: ctx.now() });
     if (!res.ok || !res.application) throw new HttpError(409, "Could not mark this application as sent", res.ok ? "application not found" : res.reason);
+    notifyApplyObserver(ctx, app.userId, app.id);
     return c.json({ ok: true, status: res.application.status });
   });
 
@@ -326,6 +327,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const app = await ownedApplication(db, c.get("user").id, uuidParam(c));
     const res = await clearSubmitClick(db, app.id, { now: ctx.now() });
     if (!res.ok || !res.application) throw new HttpError(409, "Could not clear the submit mark", res.ok ? "application not found" : res.reason);
+    notifyApplyObserver(ctx, app.userId, app.id);
     return c.json({ ok: true, status: res.application.status });
   });
 
@@ -344,6 +346,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     if (app.status === "failed") return c.json({ ok: true, status: app.status });
     const res = await transitionApplication(db, app.id, "failed", { from: app.status, error: CANCELLED, message: CANCELLED, by: "user" });
     if (!res.ok) throw new HttpError(409, "Could not cancel this application", res.reason);
+    notifyApplyObserver(ctx, app.userId, app.id);
     return c.json({ ok: true, status: res.application.status });
   });
 

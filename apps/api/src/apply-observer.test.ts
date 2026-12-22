@@ -32,6 +32,16 @@ it("notifies only the configured owner after Apply and resume; failure cannot bl
     expect(res.json.resumed).toBe(true);
     await vi.waitFor(() => expect(hook).toHaveBeenCalledTimes(2));
     expect(hook.mock.calls[1]![1]?.body).toBe(JSON.stringify({ applicationId: paused.id, ats: "greenhouse" }));
+
+    for (const action of ["marked-sent", "not-sent", "cancel"]) {
+      const row = await seedApplication(api.db, user.id, (await seedJob(api.db)).job.id, {
+        status: "needs_user", receipt: { submitClicked: action !== "cancel" },
+      });
+      const before = hook.mock.calls.length;
+      expect((await api.call("POST", `/api/applications/${row.id}/${action}`, { cookie })).status).toBe(200);
+      await vi.waitFor(() => expect(hook).toHaveBeenCalledTimes(before + 1));
+      expect(hook.mock.calls[before]![1]?.body).toBe(JSON.stringify({ applicationId: row.id, ats: "greenhouse" }));
+    }
   } finally {
     await api.close();
   }
