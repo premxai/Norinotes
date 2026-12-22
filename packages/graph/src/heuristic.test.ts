@@ -5,7 +5,8 @@ import { extractMetrics, extractScope, normalizeDate, sectionOf } from "./text.j
 
 describe("heuristicPoints", () => {
   it("keeps compact hourly rates in wrapped bullets and edited results", () => {
-    const points = heuristicPoints("Experience\nAnalyst at Acme\n• Automated\nDeveloper onboarding flow (2h per hire)\n• Audited 5 accounts");
+    const points = heuristicPoints("Experience\nAnalyst at Acme\n• Automated\nDeveloper onboarding flow (2h per hire)\n• Audited 5 accounts\n• 4h/week\n• 2 hours per hire");
+    expect(points[0]?.metrics.map((m) => m.value)).toEqual([2, 5]);
     expect(points.filter((p) => p.kind === "achievement")).toMatchObject([
       { org: "Acme", metrics: [{ value: 2, unit: "h" }] },
       { org: "Acme", text: "Audited 5 accounts" },

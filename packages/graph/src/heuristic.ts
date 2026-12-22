@@ -140,7 +140,8 @@ export function achievementLines(resume: string): string[] {
 export function achievementText(quote: string): string | null {
   const text = clean(BULLET.exec(quote)?.[1] ?? quote);
   // A standalone quantity has no attributable result.
-  return /^(?:in |by |within )?[$€£]?\d[\d,.]*\s*(?:%|x|×|[a-z]+)?[.!]?$/i.test(text) ? null : text;
+  const quantity = text.replace(/(?:\s*\/\s*|\s+per\s+)[a-z]+[.!]?$/i, "");
+  return /^(?:in |by |within )?[$€£]?\d[\d,.]*\s*(?:%|x|×|[a-z]+)?[.!]?$/i.test(quantity) ? null : text;
 }
 
 /**
