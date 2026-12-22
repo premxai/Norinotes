@@ -7,7 +7,7 @@
  * opportunity slots use the profile's choice, else the form's own "decline to self-identify" option.
  */
 import type { CareerPoint, PendingQuestion } from "@norinote/shared";
-import { CITIZENSHIP_QUESTION, countryCode, defaultAnswer, type Facts } from "./defaults.js";
+import { CITIZENSHIP_QUESTION, countryCode, defaultAnswer, employerSupport, type Facts } from "./defaults.js";
 import { isNo, isYes, matchOption, normalizeQuestion } from "./text.js";
 
 export const SLOTS = [
@@ -86,7 +86,7 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   [/\b(resume|cv|résumé|curriculum vitae)\b/, "resume", (f) => f.type === "file"],
   [/^(resume|cv)\b.*\b(text|paste)|paste (your )?(resume|cv)/, "resume_text"],
   [/\bsponsor|sponorship|\bvisa\b|h-?1b|file an? (petition|application) .{0,40}immigration|employment[\s-]+based immigration/, "sponsorship"],
-  [/authori[sz]ed to work|work authori[sz]ation|legally (authori[sz]ed|eligible|able|permitted)|eligible to work|right to work|work permit|employment eligibility|legal(ly)? (right|entitled) to work|work authori[sz]ed/, "work_auth"],
+  [/authori[sz](ed|ation) to work|work authori[sz]ation|legally (authori[sz]ed|eligible|able|permitted)|eligible to work|right to work|work permit|employment eligibility|legal(ly)? (right|entitled) to work|work authori[sz]ed/, "work_auth"],
   [/^(are|is) you (a |an )?[a-z .]{0,30}(citizen|permanent resident|green card holder|u\.? ?s\.? person)\b/, "work_auth", isChoiceLike],
   // Consenting to a background check is an attestation, not an answer about the person's record.
   [/\b(consent|agree|authori[sz]e|acknowledge)\b.{0,60}\bbackground (check|screen)|\bbackground (check|screen).{0,60}\b(consent|authori[sz]ation|disclosure)\b/, "consent", (f) => f.type === "checkbox" || f.type === "boolean" || f.options.length <= 3],
@@ -151,6 +151,7 @@ export function classifySlot(f: SlotField): Slot {
     if (/^gdpr_|consent_given/.test(k)) return "consent";
   }
   const label = lc(f.label).replace(/\*/g, "").trim();
+  if ((isChoiceLike(f) || /^(will|do|would|are|can)\b/.test(label)) && employerSupport(label)) return "sponsorship";
   for (const [re, slot, guard] of LABEL_RULES) if (re.test(label) && (!guard || guard(f))) return slot;
   const ac = lc(f.autocomplete);
   if (ac && ac !== "off" && ac !== "on" && AUTOCOMPLETE_SLOTS[ac]) return AUTOCOMPLETE_SLOTS[ac]!;
@@ -406,4 +407,3 @@ const LEGAL_WHAT: Record<string, string> = {
 
 /** Normalised label used for recipe lookups and the answer bank. */
 export const labelKey = (label: string): string => normalizeQuestion(label.replace(/\*/g, ""));
-

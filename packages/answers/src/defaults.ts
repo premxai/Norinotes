@@ -193,7 +193,16 @@ function salaryAnswer(q: PendingQuestion, label: string, facts: Facts): string |
 const HEAR = /(hear|heard|learn(ed)?|find|found) (out )?about (us|this|the|our)|how did you (find|hear|learn|discover|come across)|where did you (first )?(hear|find|see|learn)|referral source|source of (this )?application/;
 const SALARY = /salary|compensation|pay (expectation|range|requirement)|desired (pay|rate)|expected (pay|rate)|rate expectation/;
 const START = /start date|when (can|could|would) you (start|begin|join)|earliest (possible )?(start|date|availab)|available to start|availability (to start|date)|when would be your availability|how soon .{0,25}(start|begin|join)/;
-const AUTH = /(authori[sz]ed|eligible|legally|right|permitted|legal right) to work|work authori[sz]ation|work permit|employment eligibility/;
+const AUTH = /(authori[sz]ed|authori[sz]ation|eligible|legally|right|permitted|legal right) to work|work authori[sz]ation|work permit|employment eligibility/;
+const EMPLOYER_HELP = /\b((employer|company)('s)? (support|assistance|help)|(support|assistance|help) from ((your|the|an|our) (employer|company)|us))\b/;
+
+/** Employer help with a work permit is sponsorship, not evidence of current authorization. */
+export function employerSupport(label: string): "required" | "without" | null {
+  if (!EMPLOYER_HELP.test(label)) return null;
+  if (!AUTH.test(label) && !/\b(employment authori[sz]ation|permission to work|immigration|visa|legally work)\b/.test(label)) return null;
+  if (/\b(without|not (need|require)|no need for)\b/.test(label)) return "without";
+  return /\b(need|require|required|requiring|seek)\b/.test(label) ? "required" : null;
+}
 /** A question about citizenship or permanent residence ("Are you a US citizen?", "... or green card holder?", "a U.S. person?"). */
 export const CITIZENSHIP_QUESTION = /\bcitizen|permanent resident|green card|\bu\.? ?s\.? persons?\b/;
 const EEO = /\b(gender|sex|race|racial|ethnicity|ethnic|hispanic|latino|latina|latinx|veteran(?:status)?|disability|disabled|sexual orientation|lgbtq|transgender)\b/;
@@ -230,7 +239,8 @@ export function defaultAnswer(q: PendingQuestion, facts: Facts, ctx: { jobCountr
   }
 
   const target = countryIn(q.text) ?? ctx.jobCountry ?? countryCode(facts.country) ?? countryCode(str(facts.workAuth.country));
-  if (CITIZENSHIP_QUESTION.test(label) && !AUTH.test(label) && !/sponsor/.test(label)) {
+  const support = employerSupport(label);
+  if (CITIZENSHIP_QUESTION.test(label) && !AUTH.test(label) && !support && !/sponsor/.test(label)) {
     // Only the citizenship and permanent residence the profile states; being authorised to work says neither.
     const a = target ? parseWorkAuthMap(facts.workAuth, countryCode(facts.country) ?? "US")[target] : undefined;
     if (!a) return null;
@@ -241,11 +251,11 @@ export function defaultAnswer(q: PendingQuestion, facts: Facts, ctx: { jobCountr
     const holds = residentAsked ? a.permanentResident : a.citizen;
     return holds === null ? null : yesNo(q, holds);
   }
-  if (/sponsor/.test(label)) {
+  if (support || /sponsor/.test(label)) {
     const a = authFor(facts, target);
-    if (!a) return null;
-    const needs = a.needsSponsorship ?? (a.authorized === true ? false : null);
-    if (needs === null) return null;
+    const needs = a?.needsSponsorship;
+    if (needs == null) return null;
+    if (support) return yesNo(q, support === "without" ? !needs : needs);
     // "Are you able to work without sponsorship?" asks the opposite way round.
     const inverted = /without (any )?(future |visa |employer |company )*sponsorship|not (require|need) (visa |employer )?sponsorship|able to work (in|without)/.test(label);
     return yesNo(q, inverted ? !needs : needs);

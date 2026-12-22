@@ -83,6 +83,8 @@ describe("field classification and labels", () => {
     expect(c("First Name")).toBe("first_name");
     expect(c("Resume/CV")).toBe("resume");
     expect(c("Will you require visa sponsorship?")).toBe("sponsorship");
+    expect(c("Will you need employer support to obtain a work permit?")).toBe("sponsorship");
+    expect(c("Are you authorized to work without employer support?")).toBe("custom");
     expect(c("Are you legally authorized to work in the United States?")).toBe("work_auth");
     expect(c("Location (City)")).toBe("location");
     expect(c("Gender")).toBe("gender");

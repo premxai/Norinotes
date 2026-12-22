@@ -169,6 +169,31 @@ describe("grounding checks", () => {
 });
 
 describe("planForm", () => {
+  it.each([
+    { authorized: true, needsSponsorship: false, permit: "Yes", support: "No" },
+    { authorized: null, needsSponsorship: true, permit: null, support: "Yes" },
+    { authorized: true, needsSponsorship: null, permit: "Yes", support: null },
+  ])("keeps work permits and employer support separate: %o", async ({ authorized, needsSponsorship, permit, support }) => {
+    const tag = `plan-support-${needsSponsorship}`;
+    const { userId } = await seedUser(t.db, tag, { workAuth: { US: { authorized, needsSponsorship } } });
+    const { jobId } = await seedJob(t.db, tag);
+    const yn = (key: string, label: string) => f(key, label, "select", ["Yes", "No"]);
+    const plan = await planForm(t.db, { userId, jobId, noModel: true, fields: [
+      yn("q1", "Will you require employer support to obtain or maintain authorization to work in that country? e.g. (work permit)"),
+      yn("q2", "Do you need assistance from your employer to renew your work permit?"),
+      yn("q3", "Will you need company assistance with work authorisation?"),
+      yn("q4", "Will you require sponsorship?"),
+      yn("q5", "Do you hold a valid work permit?"),
+      yn("q6", "Are you legally authorized to work in the US?"),
+    ] });
+    for (const key of ["q1", "q2", "q3", "q4", "q5", "q6"]) {
+      const slot = ["q5", "q6"].includes(key) ? "work_auth" : "sponsorship";
+      const answer = slot === "work_auth" ? permit : support;
+      expect(plan.entries.find((e) => e.key === key)).toMatchObject({ slot, status: answer ? "ready" : "pending" });
+      expect(plan.answers[`field:${key}`]).toBe(answer ?? undefined);
+    }
+  });
+
   it("fills profile slots without a model, and leaves unknown required questions pending with field ids", async () => {
     const { userId } = await seedUser(t.db, "plan-nomodel");
     const { jobId } = await seedJob(t.db, "plan-nomodel");
