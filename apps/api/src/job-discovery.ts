@@ -50,12 +50,18 @@ const nationwide = (location: string | null) =>
   !(location ?? "").replace(/\bU\.S\.(?:A\.)?/gi, "US").replace(/\b(?:remote|fully|anywhere|usa?|united states(?: of america)?|work from home|wfh|nationwide)\b/gi, "").match(/[a-z]/i);
 
 // A part-week office schedule is hybrid even on feeds with only a remote boolean.
+const office = String.raw`(?:on[- ]?site|in[- ]person|in[- ](?:the |our )?(?:[a-z]+ )?office)`;
+const days = String.raw`(one|two|three|four|five|[1-5]) days?(?: (?:per|a|each) week|/week| weekly)?`;
+const attendance = new RegExp(String.raw`\b(?:${days} ${office}|${office} (?:for )?${days})\b`, "i");
+
 function officeSchedule(text: string) {
-  const office = String.raw`(?:on[- ]?site|in[- ]person|in[- ](?:the |our )?(?:[a-z]+ )?office)`;
-  const days = String.raw`(one|two|three|four|five|[1-5]) days?(?: (?:per|a|each) week|/week| weekly)?`;
-  const schedule = text.match(new RegExp(String.raw`\b(?:${days} ${office}|${office} (?:for )?${days})\b`, "i"));
-  if (!schedule) return;
-  return /^(?:5|five)$/i.test(schedule[1] ?? schedule[2]!) ? "onsite" : "hybrid";
+  if (!attendance.test(text)) return;
+  for (const clause of text.split(/[.!?;\n]|\b(?:but|however)\b/i)) {
+    const schedule = clause.match(attendance);
+    if (!schedule) continue;
+    if (/\b(?:optional(?:ly)?|voluntary|may|can|welcome to|choose to|option to|not required|not mandatory|no obligation)\b/i.test(clause)) continue;
+    return /^(?:5|five)$/i.test(schedule[1] ?? schedule[2]!) ? "onsite" : "hybrid";
+  }
 }
 
 function workplace(job: JobLike, description: string, mode: string | null) {

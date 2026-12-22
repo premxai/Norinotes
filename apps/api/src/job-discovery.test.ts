@@ -112,3 +112,11 @@ it("lets people dismiss an unscored adjacent pick without exposing a placeholder
   expect((await api.call("GET", "/api/jobs/" + pick.id, { cookie })).json.match).toBeNull();
   expect((await api.call("GET", "/api/jobs?view=new&q=Foxtrot", { cookie })).json).toMatchObject([{ match: null }, { match: null }]);
 });
+
+it("does not turn optional attendance into a hybrid location requirement", async () => {
+  const { seed, list } = await setup("Gamma");
+  await seed("Optional", { description: "Remote. You may work two days a week in the office." });
+  await seed("Choice", { description: "Working onsite 3 days per week is optional." });
+  await seed("Required", { description: "Remote interviews are optional. You must work onsite 3 days per week." });
+  expect((await list()).map((r) => r.job.companyName).sort()).toEqual(["Gamma Choice", "Gamma Optional"]);
+});
