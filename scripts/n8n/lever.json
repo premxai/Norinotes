@@ -1,0 +1,174 @@
+{
+  "name": "Nori Apply - lever",
+  "active": false,
+  "nodes": [
+    {
+      "id": "nori-apply-lever-0",
+      "name": "Apply or resume in Nori",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "parameters": {
+        "path": "nori-apply-lever",
+        "httpMethod": "POST",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "responseData": "firstEntryJson"
+      },
+      "webhookId": "nori-apply-lever"
+    },
+    {
+      "id": "nori-apply-lever-1",
+      "name": "Every minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -240,
+        220
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "nori-apply-lever-2",
+      "name": "Active runs",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        0,
+        220
+      ],
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "jsCode": "return (function refresh(store) {\n  const recent = store.latest ?? {};\n  return Object.values(recent).filter(row => row.polls > 0 && row.polls < 30)\n    .map(({ applicationId, ats }) => ({ json: { body: { applicationId, ats } } }));\n})($getWorkflowStaticData('global'));"
+      }
+    },
+    {
+      "id": "nori-apply-lever-3",
+      "name": "Validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        260,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return (function validate($json, allowed) {\n  const body = $json.body;\n  if (!body || Object.keys(body).length !== 2 || !allowed.includes(body.ats)\n    || typeof body.applicationId !== \"string\" || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(body.applicationId)) {\n    throw new Error(\"Expected applicationId (UUID) and supported ats only\");\n  }\n  return { json: { applicationId: body.applicationId.toLowerCase(), ats: body.ats } };\n})($json, [\"lever\"]);"
+      }
+    },
+    {
+      "id": "nori-apply-lever-4",
+      "name": "Read Nori runner",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        520,
+        0
+      ],
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.norinote.xyz/api/applications/{{ $json.applicationId }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "timeout": 15000
+        }
+      }
+    },
+    {
+      "id": "nori-apply-lever-5",
+      "name": "Verify and persist redacted status",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        780,
+        0
+      ],
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "jsCode": "return (function observe({ application: app, job }, { applicationId, ats }, store) {\n  const statuses = [\"queued\", \"preparing\", \"prepared\", \"applying\", \"needs_user\", \"ready_to_finish\", \"awaiting_code\", \"failed\", \"submitted\"];\n  if (job?.atsType !== ats || app?.id !== applicationId || !statuses.includes(app.status)) throw new Error(\"Unexpected application\");\n  const r = app.receipt ?? {};\n  const clicked = r.submitClicked === true;\n  const confirmed = app.status === \"submitted\" && !!app.submittedAt && (clicked || r.extensionConfirmed === true) && r.submitted === true\n    && r.dryRun === false && typeof r.confirmationText === \"string\" && !!r.confirmationText.trim();\n  const blocked = r.needsUser?.kind === \"blocked\";\n  const uncertain = clicked && !blocked && !r.awaitingCode && !r.codeMissing && !r.captchaHeld;\n  const manual = [\"ashby\", \"workday\"].includes(ats) ? \"chrome_in_nori\" : \"manual_in_nori\";\n  const next = {\n    queued: \"poll\", preparing: \"poll\", applying: r.handoff ? \"live_in_nori\" : \"poll\",\n    prepared: r.dryRun === true ? \"dry_run\" : app.sendsOnItsOwn === true ? \"poll\" : \"approve_in_nori\",\n    needs_user: uncertain ? \"check_receipt\" : app.pendingQuestions?.length ? \"answer_in_nori\" : manual,\n    ready_to_finish: \"finish_in_nori\", awaiting_code: \"verify_in_nori\",\n    failed: clicked ? \"check_receipt\" : \"failed\", submitted: confirmed ? \"confirmed\" : \"check_receipt\",\n  }[app.status];\n  const count = n => Number.isSafeInteger(n) && n >= 0 ? n : 0;\n  const latest = store.latest ??= {};\n  const watching = [\"poll\", \"verify_in_nori\", \"live_in_nori\", \"finish_in_nori\"].includes(next);\n  const polls = watching ? (latest[applicationId]?.next === next ? latest[applicationId].polls + 1 : 1) : 0;\n  const row = { applicationId, ats, status: app.status, next: polls >= 30 ? \"check_in_nori\" : next, polls,\n    resumeSelected: !!app.resumeId, answers: Object.keys(app.answers ?? {}).length, pending: count(app.pendingQuestions?.length),\n    approved: !!app.approvedAt, fields: count(r.totals?.fields), files: count(r.totals?.files), clicked, confirmed };\n  delete latest[applicationId];\n  latest[applicationId] = row;\n  if (Object.keys(latest).length > 100) delete latest[Object.keys(latest)[0]];\n  store.trace = [...(store.trace ?? []), { ...row, at: new Date().toISOString() }].slice(-250);\n  return { json: row };\n})($json, $('Validate').item.json, $getWorkflowStaticData('global'));"
+      }
+    }
+  ],
+  "connections": {
+    "Apply or resume in Nori": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every minute": {
+      "main": [
+        [
+          {
+            "node": "Active runs",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Active runs": {
+      "main": [
+        [
+          {
+            "node": "Validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate": {
+      "main": [
+        [
+          {
+            "node": "Read Nori runner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read Nori runner": {
+      "main": [
+        [
+          {
+            "node": "Verify and persist redacted status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveExecutionProgress": false,
+    "saveManualExecutions": false
+  }
+}

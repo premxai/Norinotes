@@ -21,6 +21,7 @@ export type ApiConfig = {
   /** Domain of the per-user inbound addresses. Undefined in production until INBOUND_EMAIL_DOMAIN is set. */
   inboundEmailDomain: string | undefined;
   inboundWebhookSecret: string | undefined;
+  applyObserver?: { userId: string; url: string; secret: string };
   artifactsDir: string;
   /** ALLOW_REAL_SUBMIT === "true". Without it applications are dry runs. */
   allowRealSubmit: boolean;
@@ -48,7 +49,11 @@ const clean = (v: string | undefined): string | undefined => v?.trim() || undefi
 export function loadConfig(env: Record<string, string | undefined> = process.env): ApiConfig {
   const production = env.NODE_ENV === "production";
   const port = Number.parseInt(env.PORT ?? "", 10);
+  const url = clean(env.N8N_APPLY_WEBHOOK_URL);
+  const secret = clean(env.N8N_APPLY_WEBHOOK_SECRET);
+  const userId = clean(env.N8N_APPLY_USER_ID);
   return {
+    ...(url && secret && userId ? { applyObserver: { url, secret, userId } } : {}),
     port: Number.isInteger(port) && port > 0 ? port : 4000,
     production,
     webUrl: (clean(env.WEB_URL) ?? "http://localhost:3400").replace(/\/+$/, ""),

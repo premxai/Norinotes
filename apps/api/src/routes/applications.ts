@@ -1,3 +1,4 @@
+import { notifyApplyObserver } from "../apply-observer.js";
 import { bundle, complete, Completion } from "./autofill.js";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -242,6 +243,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     }
     const res = await startApplication(ctx, userId, jobId);
     const app = send ? await sendApplication(ctx, userId, res.application) : res.application;
+    notifyApplyObserver(ctx, app.userId, app.id);
     return c.json(toApplication(app, artifacts, { batchRunning: await batchRunning(db, app) }), res.created ? 201 : 200);
   });
 
@@ -254,6 +256,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const res = await approveApplication(ctx, app, body.answers);
     if (!res.ok && res.cap) throw new HttpError(429, "Today's limit is used up", `Your limit is ${res.cap.cap} applications a day. Raise it in You, or send this one tomorrow.`);
     if (!res.ok) throw new HttpError(409, "This application is not ready to submit", res.reason);
+    if (res.started) notifyApplyObserver(ctx, app.userId, app.id);
     return c.json({ ok: true, status: res.status, started: res.started });
   });
 
@@ -261,7 +264,9 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const user = c.get("user");
     const app = await ownedApplication(db, user.id, uuidParam(c));
     const { answers } = await parseBody(c, Answer);
-    return c.json(await answerApplication(ctx, user.id, app, answers));
+    const result = await answerApplication(ctx, user.id, app, answers);
+    if (result.resumed) notifyApplyObserver(ctx, app.userId, app.id);
+    return c.json(result);
   });
 
   r.get("/:id/autofill-bundle", auth, async (c) => {
@@ -273,6 +278,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
   r.post("/:id/extension-complete", auth, async (c) => {
     const app = await ownedApplication(db, c.get("user").id, uuidParam(c));
     await complete(ctx, app, await parseBody(c, Completion));
+    notifyApplyObserver(ctx, app.userId, app.id);
     return c.json({ ok: true, status: "submitted" });
   });
 
@@ -303,6 +309,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
       meta: { typed: true, trusted: true }, receivedAt: at,
     });
     await db.insert(runEvents).values({ applicationId: app.id, step: "code_typed", message: "You typed the verification code", ts: at });
+    notifyApplyObserver(ctx, app.userId, app.id);
     return c.json({ ok: true });
   });
 
@@ -364,6 +371,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const applicationIds = rows.map((r) => r.id);
     await enqueueRequired(ctx, JOBS.applyFinish, { userId: user.id, applicationIds }, { dedupeKey: `finish:${user.id}`, dedupeSeconds: 30 });
     for (const id of applicationIds) await logEvent(db, id, "finish_requested", "Finish pressed: Nori opens it in the live view");
+    for (const id of applicationIds) notifyApplyObserver(ctx, user.id, id);
     return c.json({ ok: true, applicationIds });
   });
 
@@ -401,7 +409,10 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const app = await ownedApplication(db, c.get("user").id, uuidParam(c));
     const res = await retryApplication(db, app.id);
     if (!res.ok) throw new HttpError(409, "Nothing to retry on this application", res.reason);
-    if (!res.noop) await queueFor(res.application);
+    if (!res.noop) {
+      await queueFor(res.application);
+      notifyApplyObserver(ctx, app.userId, app.id);
+    }
     return c.json({ ok: true, status: res.application.status });
   });
 

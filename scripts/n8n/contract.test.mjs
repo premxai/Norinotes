@@ -15,7 +15,8 @@ test("multiple accounts can activate distinct webhook routes", () => {
 });
 
 for (const ats of boards) test(ats + " synthetic apply, pause, resume and receipt", () => {
-  const { nodes } = render(ats);
+  const { nodes } = file(ats);
+  assert.deepEqual(file(ats), render(ats));
   const store = {};
   const params = name => nodes.find(n => n.name === name).parameters;
   const input = { applicationId, ats };
@@ -33,7 +34,12 @@ for (const ats of boards) test(ats + " synthetic apply, pause, resume and receip
   assert.deepEqual(run("Active runs"), [{ json: { body: input } }]);
   assert.equal(observe("prepared"), "approve_in_nori");
   assert.equal(observe("prepared", { dryRun: true }), "dry_run");
-  assert.equal(observe("needs_user"), "answer_in_nori");
+  assert.equal(observe("needs_user", {}, { pendingQuestions: [{}] }), "answer_in_nori");
+  assert.equal(observe("needs_user", { submitClicked: true }), "check_receipt");
+  for (const submitClicked of [true, false]) {
+    assert.equal(observe("needs_user", { submitClicked, needsUser: { kind: "blocked" } }),
+      ["ashby", "workday"].includes(ats) ? "chrome_in_nori" : "manual_in_nori");
+  }
   assert.deepEqual(run("Active runs"), []);
   assert.equal(observe("ready_to_finish"), "finish_in_nori");
   assert.equal(observe("applying", { handoff: { kind: "captcha" } }), "live_in_nori");
@@ -45,6 +51,7 @@ for (const ats of boards) test(ats + " synthetic apply, pause, resume and receip
   assert.equal(observe("failed", receipt), "check_receipt");
   assert.equal(observe("submitted", receipt, { submittedAt: "now" }), "check_receipt");
   assert.equal(observe("submitted", { ...receipt, confirmationText: "do-not-store" }, { submittedAt: "now" }), "confirmed");
+  assert.equal(observe("submitted", { ...receipt, submitClicked: false, extensionConfirmed: true, confirmationText: "do-not-store" }, { submittedAt: "now" }), "confirmed");
   assert.ok(!JSON.stringify(store).includes("do-not-store"));
   assert.deepEqual(run("Active runs"), []);
 });
