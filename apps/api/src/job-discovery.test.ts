@@ -140,6 +140,10 @@ it("keeps AI neighbors without required skills but rejects unrelated jobs even w
     "Software Engineer, Finance", "Data Engineer", "Software Engineer, Marketing", "AI Operations Engineer",
     "Senior Software Engineer, AI Security", "Staff Software Engineer, Platform Security", "Staff Software Engineer, Security",
     "Google AI Solutions Architect (Pre-Sales)", "Android Software Engineer",
+    "Senior Backend Developer", "Full-Stack Engineer", "Platform Engineer", "Site Reliability Engineer",
+    "Infrastructure Engineer", "Founding Engineer", "MLOps Engineer", "Senior Data Scientist",
+    "Cloud Engineer", "DevOps Engineer", "Inference Engineer", "Computer Vision Engineer",
+    "Intern, Machine Learning & AI", "Head of Machine Learning - Perception",
   ];
   for (const title of adjacent) await seed(title, { title, description: "Join us." });
   const description = "Our team builds AI systems with Python and Docker.";
@@ -151,6 +155,8 @@ it("keeps AI neighbors without required skills but rejects unrelated jobs even w
     "Senior Supplier Quality Engineer", "Senior Financial Analyst, FP&A", "Product Manager, Applied AI",
     "Marketing Systems Engineer", "Technical Insider Risk Investigator", "Economist, Atlas Benchmarks", "Applied AI Delivery Lead",
     "Technical Support Engineer", "Operations Manager", "AI Operations Manager", "Product Support Specialist",
+    "Senior Data Center Engineer", "Marketing Platform Engineer", "Full Stack Analyst, Marketing",
+    "Sales Manager, Cloud Engineer Team", "AI Support Engineer", "Corporate Infrastructure Engineer",
   ]) {
     const job = await seed(title, { title, description });
     rejected.push(job.id);

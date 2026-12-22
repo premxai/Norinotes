@@ -27,9 +27,13 @@ function coreSkills(points: MatchProfile["points"]) {
 const AI_DUTIES = /\b(?:build|develop|design|deploy|train|fine[- ]?tun|evaluat|optimiz|implement|serv|scal)\w*\b[^.!?\n]{0,75}\b(?:machine learning|deep learning|neural networks?|language models?|ml models?|llms?|inference|ai (?:systems?|agents?|models?|applications?)|rag pipelines?|recommendation systems?)\b/i;
 const AI_ROLES = /\b(?:forward[- ]deployed (?:software )?engineer|member of (?:the )?technical staff|research (?:engineer|scientist)|applied scientist|applied ai(?=$|[,(:])|(?:ml|machine learning|ai|llm|nlp|artificial intelligence) (?:[a-z]+ ){0,2}(?:engineer|researcher|scientist|architect|developer|intern))\b/i;
 
+// Match engineering roles, not a team name after a nontechnical job title.
+const AI_NEIGHBORS = /\b(?:(?:back[- ]?end|full[- ]?stack|platform|cloud|infrastructure|devops|mlops|site reliability|distributed systems|inference|computer vision|deep learning|genai|generative ai|founding|software development) (?:engineer|developer)|data scientist|sre|swe)\b/i;
+const AI_SPECIALISTS = /^(?:head of|intern[, -]+|research intern[, -]+)\s*(?:machine learning|artificial intelligence|ai|ml)(?=$|[,(:]|\s+[-–—&])/i;
+
 // Some functions have an engineering suffix or no family in the shared classifier.
 // Look only at the role, not its team ("Software Engineer, Marketing").
-const OTHER_FUNCTION = /\b(?:investigat(?:or|ions?)|enforcement|economist|analyst|success manager|delivery lead|marketing|supplier quality|hardware|manufacturing|account engineer|network engineer)\b/i;
+const OTHER_FUNCTION = /\b(?:investigat(?:or|ions?)|enforcement|economist|analyst|success manager|delivery lead|marketing|supplier quality|hardware|manufacturing|account engineer|network engineer|data cent(?:er|re)|facilities|support|corporate infrastructure)\b/i;
 const TECHNICAL_CONTEXT = /\b(?:software|backend|full[- ]?stack|product engineer|founding engineer|data|machine learning|ml|ai|inference|agents?|platform|research|modeling|distributed systems)\b/i;
 
 function roleSearch(target: string, points: MatchProfile["points"]) {
@@ -48,6 +52,7 @@ function roleSearch(target: string, points: MatchProfile["points"]) {
     if (ai) {
       const head = title.split(/[,;|(]|\s[-–—]\s/, 1)[0]!;
       if (OTHER_FUNCTION.test(head)) return null;
+      if (AI_SPECIALISTS.test(title)) return "title";
       // Explicit technical roles outrank broad labels like customer success
       // (AI Solutions Architect) or security (Software Engineer, AI Security).
       if (/\b(?:ai|ml|machine learning) (?:operations engineer|solutions? architect)\b/i.test(head)) return "title";
@@ -55,6 +60,7 @@ function roleSearch(target: string, points: MatchProfile["points"]) {
       if (/\b(?:research|applied) scientist\b/i.test(head) && /\b(?:life sciences?|biology|chemistry|clinical|medical|medicine|materials science)\b/i.test(title)) return "duties";
       if (AI_ROLES.test(head) || titleMatches("Software Engineer", head)) return "title";
       if (role.subfamily && ["quality", "enterprise", "security", "mobile", "frontend"].includes(role.subfamily)) return null;
+      if (AI_NEIGHBORS.test(head)) return "title";
     }
     if (targets.some((t) => titleMatches(t, title))) return "title";
     if (targetFamily === "data" && targetFamilyOf(title) === "data") return "description";
