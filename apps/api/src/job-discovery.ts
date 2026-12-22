@@ -64,7 +64,7 @@ function roleSearch(target: string, points: MatchProfile["points"]) {
       if (AI_ROLES.test(head) || titleMatches("Software Engineer", head)) return "title";
       if (role.subfamily && ["quality", "enterprise", "security", "mobile", "frontend"].includes(role.subfamily)) return null;
       // Client/endpoint platforms often manage employee devices, not software services.
-      if (/\b(?:client|endpoint) platform engineer\b/i.test(head)) return "duties";
+      if (/\b(?:client|endpoint) platform engineer\b/i.test(head)) return "client";
       if (AI_NEIGHBORS.test(head) || SOFTWARE_INFRASTRUCTURE.test(head)) return "title";
     }
     if (targets.some((t) => titleMatches(t, title))) return "title";
@@ -83,10 +83,10 @@ function roleSearch(target: string, points: MatchProfile["points"]) {
       if (!cache.has(title)) cache.set(title, route(title));
       return cache.get(title);
     },
-    descriptionFits(text: string) {
+    descriptionFits(text: string, title: string) {
       // Require role context in addition to distinct skills, not a list of tools alone.
       const prose = text.toLowerCase().replace(/\s+/g, " ");
-      return duties?.test(prose) || (!ai && targets.some((t) => prose.includes(t.toLowerCase())));
+      return (cache.get(title) === "client" && DUTIES.software_engineering?.test(prose)) || duties?.test(prose) || (!ai && targets.some((t) => prose.includes(t.toLowerCase())));
     },
   };
 }
@@ -177,7 +177,7 @@ export async function discoverJobs(db: Db, userId: string, now: Date, filters: S
         if (mode !== "remote" && !locationFits(search.lane, local)) return false;
         if (titles.includes(search)) return true;
         strongSkills ??= findSkillsInText(detail.text).filter((s) => skills.has(s)).length >= 2;
-        return strongSkills && (search.descriptionFits(detail.text) ||
+        return strongSkills && (search.descriptionFits(detail.text, job.title) ||
           (search.route(job.title) === "description" && detail.meaning[searches.indexOf(search)]));
       });
       if (!eligible || (options.clearance === "hide" && needsUsCitizenshipOrClearance({ title: job.title, descriptionText: detail.text }))) continue;

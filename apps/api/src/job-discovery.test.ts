@@ -148,6 +148,7 @@ it("keeps AI neighbors without required skills but rejects unrelated jobs even w
   for (const title of adjacent) await seed(title, { title, description: "Join us." });
   const description = "Our team builds AI systems with Python and Docker.";
   await seed("Unusual", { title: "Inference Wrangler", description });
+  await seed("Client", { title: "Endpoint Platform Engineer", description: "Build client software using Python and Docker." });
   await seed("DeviceFleet", { title: "Client Platform Engineer", description: "Manage employee Macs using Python and Docker." });
   await seed("Generic", { title: "Planning Lead", description: "Build financial models with Python and Docker." });
   const rejected: string[] = [];
@@ -164,7 +165,7 @@ it("keeps AI neighbors without required skills but rejects unrelated jobs even w
     await api.db.insert(jobEmbeddings).values({ jobId: job.id, embedding, model: "synthetic" });
     await api.db.insert(jobSpecs).values({ jobId: job.id, version: SPEC_VERSION, model: "heuristic", spec: heuristicSpec(job) });
   }
-  const expected = [...adjacent, "Inference Wrangler"].sort();
+  const expected = [...adjacent, "Inference Wrangler", "Endpoint Platform Engineer"].sort();
   expect((await list()).map(({ job }) => job.title).sort()).toEqual(expected);
   await api.db.update(jobSpecs).set({
     model: "synthetic-ai", spec: sql`jsonb_set(${jobSpecs.spec}, '{roleFamily}', '"software_engineering"')`,
