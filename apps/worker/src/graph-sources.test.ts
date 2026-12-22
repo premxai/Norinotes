@@ -258,3 +258,15 @@ it("links a changed legacy project to the approved correction without touching u
     expect.objectContaining({ reviewStatus: "pending_review", replaces: original!.id }),
   ]));
 });
+
+it("supersedes a legacy pending term on a partial LinkedIn refresh", async () => {
+  const src = await source("linkedin_export", "LinkedIn export");
+  const ref = "Positions.csv";
+  const draft = { kind: "role" as const, title: "Engineer", org: "Atlas", startDate: "2021-01", endDate: null,
+    text: "Built Atlas", skills: [], sourceQuote: "Built Atlas", scope: {}, metrics: [] };
+  await t.db.insert(careerPoints).values({ ...draft, metrics: {}, source: src.kind,
+    userId: src.userId, graphSourceId: src.id, sourceRef: ref, externalId: importIdentity(src.kind, ref, draft) });
+  await stageFacts(t.db, src.id, [{ ref, draft: { ...draft, endDate: "2023-12" } }], NOW, { incomplete: true });
+  expect(await t.db.select().from(careerPoints).where(eq(careerPoints.graphSourceId, src.id)))
+    .toEqual([expect.objectContaining({ endDate: "2023-12", reviewStatus: "pending_review" })]);
+});

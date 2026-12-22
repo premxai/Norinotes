@@ -57,6 +57,14 @@ export async function stageFacts(db: Db, sourceId: string, facts: ImportedFact[]
       const same = existing.filter((p) => p.itemKey === key || (!p.itemKey &&
         (p.externalId === identity || p.externalId === legacy ||
           (!p.externalId && p.sourceRef === ref && importIdentity(src.kind, ref, p) === legacy))));
+      // Partial scans retain absent items, but must supersede older suggestions for a term we did see.
+      if (draft.kind === "role") {
+        for (const p of existing) {
+          if (!p.itemKey && p.reviewStatus === "pending_review" && p.kind === draft.kind &&
+              p.sourceRef === ref && p.title === draft.title && p.org === draft.org && p.startDate === draft.startDate &&
+              !same.includes(p)) same.push(p);
+        }
+      }
       // Prefer exact legacy identities. A changed archive may extend one previously approved term.
       if ((draft.kind === "role" || draft.kind === "project") && !same.some((p) => p.reviewStatus === "verified")) {
         const candidates = existing.filter((p) => !p.itemKey && p.reviewStatus === "verified" &&
@@ -67,9 +75,12 @@ export async function stageFacts(db: Db, sourceId: string, facts: ImportedFact[]
       }
       for (const point of same) observed.add(point.id);
       const current = same.find((p) => p.reviewStatus === "verified");
-      const pending = same.find((p) => p.reviewStatus === "pending_review");
-      if (pending?.sourceVersion === version) continue;
-      if (pending) await tx.delete(careerPoints).where(eq(careerPoints.id, pending.id));
+      const pending = same.filter((p) => p.reviewStatus === "pending_review");
+      const unchanged = pending.find((p) => p.sourceVersion === version);
+      for (const prior of pending) {
+        if (prior !== unchanged) await tx.delete(careerPoints).where(eq(careerPoints.id, prior.id));
+      }
+      if (unchanged) continue;
       if (current?.sourceVersion === version) {
         if (current.disputed.length) await tx.update(careerPoints).set({ disputed: [] }).where(eq(careerPoints.id, current.id));
         continue;
