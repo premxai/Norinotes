@@ -274,7 +274,7 @@ export const DISCOVER_SCRIPT = String.raw`function (preferred) {
       if (wrapper && wrapper !== root && !visible(wrapper)) return;
     } else if (kind === 'radio' || kind === 'checkbox') {
       var lab = el.labels && el.labels[0];
-      if (!visible(el) && !(lab && visible(lab))) return;
+      if (!visible(el) && !visible(lab) && !(kind === 'radio' && visible(el.closest('[role=radio]')))) return;
     } else if (!visible(el) || el.closest('[aria-hidden="true"]')) {
       return;
     }

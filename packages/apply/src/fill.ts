@@ -313,8 +313,8 @@ async function choiceGroup(page: Page, f: DiscoveredField, value: string): Promi
     const input = all.nth(i);
     if (!(await input.isChecked().catch(() => false))) {
       const id = await input.getAttribute("id").catch(() => null);
-      const forLabel = id ? page.locator(`label[for=${JSON.stringify(id)}]`) : input.locator("xpath=ancestor::label[1]");
-      const lab = input.locator("xpath=ancestor::label[1]").or(forLabel).first();
+      const wrapper = input.locator("xpath=ancestor::*[self::label or @role='radio'][1]");
+      const lab = id ? wrapper.or(page.locator(`label[for=${JSON.stringify(id)}]`)).first() : wrapper;
       const clicked = (await lab.isVisible().catch(() => false)) && (await lab.click({ timeout: 3000 }).then(() => true, () => false));
       if (!clicked || !(await input.isChecked().catch(() => false))) await input.setChecked(true, { force: true, timeout: 3000 });
     }

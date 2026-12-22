@@ -785,3 +785,7 @@ a:focus {
   }
   
 }
+
+/* Dynamic widget styles missing from the saved stylesheet. */
+[role="radio"] input[type="radio"] { display: none; }
+.css-18yxg8r::after { content: "*"; }

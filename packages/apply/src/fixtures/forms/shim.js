@@ -81,6 +81,8 @@
     var t = e.target;
     if (t && t.matches && t.matches("input[role=combobox], [role=combobox]")) { show(t); return; }
     if (menu && !menu.contains(t)) close();
+    var radio = t.closest('[role="radio"]')?.querySelector('input[type="radio"][aria-hidden="true"]');
+    if (radio) { radio.checked = true; return; }
     var btn = t && t.closest ? t.closest("[data-field-path] button") : null;
     if (btn && /^(yes|no)$/i.test(clean(btn.textContent))) {
       e.preventDefault();
