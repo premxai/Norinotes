@@ -141,7 +141,7 @@ it("keeps AI neighbors without required skills but rejects unrelated jobs even w
     "Senior Software Engineer, AI Security", "Staff Software Engineer, Platform Security", "Staff Software Engineer, Security",
     "Google AI Solutions Architect (Pre-Sales)", "Android Software Engineer", "Data Center Software Engineer",
     "Senior Backend Developer", "Full-Stack Engineer", "Platform Engineer", "Site Reliability Engineer",
-    "Infrastructure Engineer", "Founding Engineer", "MLOps Engineer", "Senior Data Scientist",
+    "Infrastructure Engineer", "Kubernetes Infrastructure Engineer", "Founding Engineer", "MLOps Engineer", "Senior Data Scientist",
     "Cloud Engineer", "DevOps Engineer", "Inference Engineer", "Computer Vision Engineer",
     "Intern, Machine Learning & AI", "Head of Machine Learning - Perception",
   ];

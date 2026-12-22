@@ -29,7 +29,7 @@ const AI_ROLES = /\b(?:forward[- ]deployed (?:software )?engineer|member of (?:t
 
 // Match engineering roles, not a team name after a nontechnical job title.
 const AI_NEIGHBORS = /\b(?:(?:back[- ]?end|full[- ]?stack|platform|cloud|devops|mlops|site reliability|distributed systems|inference|computer vision|deep learning|genai|generative ai|founding|software development) (?:engineer|developer)|data scientist|sre|swe)\b/i;
-const SOFTWARE_INFRASTRUCTURE = /^(?:(?:sr\.?|jr\.?|senior|junior|staff|principal|lead|founding|cloud|linux|software|compute|data|ai|ml|machine learning) )*infrastructure (?:engineer|developer)\b/i;
+const SOFTWARE_INFRASTRUCTURE = /^(?:(?:sr\.?|jr\.?|senior|junior|staff|principal|lead|founding|cloud|kubernetes|k8s|docker|aws|azure|gcp|oracle cloud|distributed systems|linux|software|compute|data|ai|ml|machine learning) )*infrastructure (?:engineer|developer)\b/i;
 const AI_SPECIALISTS = /^(?:head of|intern[, -]+|research intern[, -]+)\s*(?:machine learning|artificial intelligence|ai|ml)(?=$|[,(:]|\s+[-–—&])/i;
 
 // Some functions have an engineering suffix or no family in the shared classifier.
