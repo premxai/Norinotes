@@ -197,3 +197,14 @@ it("keeps seniority variants of explicit AI targets outside engineering", async 
   const job = await seed("Data", { title: "Senior AI Data Analyst" });
   expect(await list()).toMatchObject([{ job: { id: job.id } }]);
 });
+
+it("matches adjacent data work across the analytics and engineering classifications", async () => {
+  const { seed, list, userId } = await setup("Dashboards", ["Data Analyst"]);
+  await api.db.insert(careerPoints).values({
+    userId, kind: "role", title: "Data Analyst", text: "Built dashboards", skills: ["Python", "PostgreSQL"],
+  });
+  const title = "Analytics Engineer";
+  const match = await seed("Data", { title, description: "Build dashboards using Python and PostgreSQL." });
+  await seed("Other", { title, description: "Maintain Python and PostgreSQL services." });
+  expect(await list()).toMatchObject([{ job: { id: match.id } }]);
+});

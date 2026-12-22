@@ -36,7 +36,8 @@ function roleSearch(target: string, points: MatchProfile["points"]) {
   const targets = [target, ...adjacentTitles(target)];
   const { family } = roleFamilyOf(target);
   const targetWords = significantTitleWords(target).join(" ");
-  const ai = family === "software_engineering" && (targetFamilyOf(target) === "ai_ml" || /\bartificial intelligence engineer\b/i.test(target));
+  const targetFamily = targetFamilyOf(target);
+  const ai = family === "software_engineering" && (targetFamily === "ai_ml" || /\bartificial intelligence engineer\b/i.test(target));
   const duties = ai ? AI_DUTIES : DUTIES[family];
 
   // A company's boilerplate and even its embedding can describe a different team.
@@ -56,6 +57,7 @@ function roleSearch(target: string, points: MatchProfile["points"]) {
       if (role.subfamily && ["quality", "enterprise", "security", "mobile", "frontend"].includes(role.subfamily)) return null;
     }
     if (targets.some((t) => titleMatches(t, title))) return "title";
+    if (targetFamily === "data" && targetFamilyOf(title) === "data") return "description";
     if (family !== "unknown" && role.family !== family && role.family !== "unknown" && !(ai && role.specialty === "science")) return null;
     return ai && !TECHNICAL_CONTEXT.test(title) ? "duties" : "description";
   }
