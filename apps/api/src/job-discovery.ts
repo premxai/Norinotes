@@ -50,6 +50,7 @@ function roleSearch(target: string, points: MatchProfile["points"]) {
       // (AI Solutions Architect) or security (Software Engineer, AI Security).
       if (/\b(?:ai|ml|machine learning) (?:operations engineer|solutions? architect)\b/i.test(head)) return "title";
       if (role.family !== "software_engineering" && role.family !== "unknown" && role.specialty !== "science") return null;
+      if (/\b(?:research|applied) scientist\b/i.test(head) && /\b(?:life sciences?|biology|chemistry|clinical|medical|medicine|materials science)\b/i.test(title)) return "duties";
       if (AI_ROLES.test(head) || titleMatches("Software Engineer", head)) return "title";
       if (role.subfamily && ["quality", "enterprise", "security", "mobile", "frontend"].includes(role.subfamily)) return null;
     }
@@ -160,9 +161,12 @@ export async function discoverJobs(db: Db, userId: string, now: Date, filters: S
           (search.route(job.title) === "description" && detail.meaning[searches.indexOf(search)]));
       });
       if (!eligible || (options.clearance === "hide" && needsUsCitizenshipOrClearance({ title: job.title, descriptionText: detail.text }))) continue;
-      const key = job.companyId + "|" + job.title.trim().toLowerCase();
-      if (options.group && groups.has(key)) continue;
-      groups.add(key);
+      if (options.group) {
+        // Generic titles can cover distinct openings at the very same employer.
+        const key = job.companyId + "|" + job.title.trim().toLowerCase() + "|" + detail.text.trim();
+        if (groups.has(key)) continue;
+        groups.add(key);
+      }
       ids.add(job.id);
       if (ids.size === options.limit) break;
     }

@@ -165,7 +165,7 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
       if (picked.size >= p.limit) break;
       if (isSkippedCompany(skip, row.companyName)) continue;
       if (needFullText && needsUsCitizenshipOrClearance({ title: row.title, descriptionText: row.descriptionText })) continue;
-      const key = p.group ? `${row.companyId}|${row.title.trim().toLowerCase()}` : row.id;
+      const key = p.group && !discovery ? `${row.companyId}|${row.title.trim().toLowerCase()}` : row.id;
       if (!picked.has(key)) picked.set(key, row);
     }
   }

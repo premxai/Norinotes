@@ -176,3 +176,15 @@ it("checks each target independently when a lane spans different professions", a
   await seed("SEO", { title: "SEO Manager", description });
   expect((await list()).map(({ job }) => job.title).sort()).toEqual(["Forward Deployed Engineer", "Senior Financial Analyst, FP&A"]);
 });
+
+it("groups duplicate postings without hiding distinct openings sharing a generic title", async () => {
+  const { seed, list } = await setup("Distinct", ["AI Engineer"]);
+  const title = "Member of Technical Staff";
+  const older = await seed("Lab", { title, description: "Build agents", hoursAgo: 3 });
+  const duplicate = await seed("Copy", { title, description: "Train models", hoursAgo: 2 });
+  const newer = await seed("Other", { title, description: "Train models", hoursAgo: 1 });
+  await api.db.update(jobs).set({ companyId: older.companyId }).where(inArray(jobs.id, [duplicate.id, newer.id]));
+  await seed("Science", { title: "Research Scientist, Life Sciences", description: "Study biology." });
+  expect((await list("&sort=new")).map(({ job }) => job.id)).toEqual([newer.id, older.id]);
+  expect(await list("&group=false")).toHaveLength(3);
+});
