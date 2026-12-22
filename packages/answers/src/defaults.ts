@@ -205,7 +205,8 @@ export function employerSupport(label: string): "required" | "not_required" | "w
   const qualifier = before.replace(/\b(any |future |kind of |form of |type of )+$/, "");
   if (/\b(not (need|require)|no need for) $/.test(qualifier)) {
     // "Are you authorized to work and do not need support?" requires both facts.
-    return AUTH.test(before) ? "without" : "not_required";
+    const [firstClause, secondClause] = before.split(/\band\b/, 2);
+    return secondClause && AUTH.test(firstClause!) ? "without" : "not_required";
   }
   if (/\bwithout (needing |requiring )?$/.test(qualifier)) return "without";
   return /\b(need|require|required|requiring|seek)\b/.test(label) ? "required" : null;

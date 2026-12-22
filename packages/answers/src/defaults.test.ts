@@ -56,6 +56,8 @@ describe("profile defaults", () => {
   it.each([false, null])("answers negated support needs independently of authorization (%s)", (authorized) => {
     const question = q("1", "Do you not need employer support to obtain a work permit?", "boolean");
     expect(defaultAnswer(question, { ...facts, workAuth: { US: { authorized, needsSponsorship: false } } }, ctx)).toBe("Yes");
+    const prefixed = q("3", "To obtain a US work permit, do you not require employer support?", "boolean");
+    expect(defaultAnswer(prefixed, { ...facts, workAuth: { US: { authorized, needsSponsorship: false } } }, ctx)).toBe("Yes");
     const combined = q("2", "Are you authorized to work and do not require employer support?", "boolean");
     expect(defaultAnswer(combined, { ...facts, workAuth: { US: { authorized, needsSponsorship: false } } }, ctx)).toBe(authorized === null ? null : "No");
   });
