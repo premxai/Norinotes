@@ -46,7 +46,7 @@ export type DriverContext = {
   preserved?: Set<string>;
   formRoot?: Page;
   /** Recheck the current step's uploads after screenshots or a pause, before submission. */
-  uploadChecks?: Map<string, { path: string; confirmed: () => Promise<boolean> }>;
+  uploadChecks?: Map<string, { path: string; confirmed: (previousStep?: boolean) => Promise<boolean> }>;
   managedForm?: UnknownFormHandler;
   tenantAccount?: ReturnType<typeof tenantAccount>;
   waitForVerification?: AwaitVerification;

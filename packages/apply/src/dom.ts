@@ -546,7 +546,7 @@ export const VALIDATION_SCRIPT = String.raw`function (sels) {
 }`;
 
 /** Keep the field wrapper across input replacement. Never use the native FileList or form-wide filename text as a receipt. */
-export const UPLOAD_STATE_SCRIPT = String.raw`function ({ selector, id, name }) {
+export const UPLOAD_STATE_SCRIPT = String.raw`function ({ selector, id, name, previousStep }) {
   function clean(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
   // Other fields can scroll a confirmed upload far above the viewport.
   function visible(e) { return e.getClientRects().length && getComputedStyle(e).visibility !== 'hidden'; }
@@ -560,7 +560,7 @@ export const UPLOAD_STATE_SCRIPT = String.raw`function ({ selector, id, name }) 
   } else {
     block = document.querySelector('[data-norinote-upload="' + id + '"]');
   }
-  if (!block || !visible(block)) return 'missing';
+  if (!block || (!previousStep && !visible(block))) return 'missing';
   var input = block.querySelector('input[type=file]');
   // Losing a selection after confirmation invalidates it. Some widgets reset during upload instead.
   if (input && input.getAttribute('data-norinote-selected') === id && input.files[0]?.name !== name) return 'failed';

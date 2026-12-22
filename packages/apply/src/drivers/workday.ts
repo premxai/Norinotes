@@ -475,7 +475,10 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
     if (control === "cancel") return needs("other", "You stopped the live view.");
     if (control === "resume") {
       const current = await readWorkdayStep(page);
-      if (step.index && current.index > step.index) ctx.uploadChecks.clear();
+      if (step.index && current.index > step.index) {
+        if (!await uploadsConfirmed(ctx, true)) return uploadBlocked(done());
+        ctx.uploadChecks.clear();
+      }
       pageNo--;
       continue;
     }

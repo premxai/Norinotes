@@ -38,9 +38,9 @@ export function appendReceipts(all: FillOutcome, out: FillOutcome) {
   }
 }
 
-export async function uploadsConfirmed(ctx: DriverContext): Promise<boolean> {
+export async function uploadsConfirmed(ctx: DriverContext, previousStep = false): Promise<boolean> {
   for (const check of ctx.uploadChecks?.values() ?? []) {
-    if (!await check.confirmed()) return false;
+    if (!await check.confirmed(previousStep)) return false;
   }
   return true;
 }
@@ -219,7 +219,7 @@ async function until(check: () => Promise<boolean>, capMs: number, stepMs = 80):
 export async function confirmUpload(page: Page, selector: string, file: string, select: () => Promise<void>) {
   const id = randomUUID();
   const name = path.basename(file);
-  const read = (selector?: string) => runScript<string>(page, UPLOAD_STATE_SCRIPT, { selector, id, name });
+  const read = (selector?: string, previousStep = false) => runScript<string>(page, UPLOAD_STATE_SCRIPT, { selector, id, name, previousStep });
   const before = await read(selector);
   await select();
   let fresh = before !== "confirmed";
@@ -232,7 +232,7 @@ export async function confirmUpload(page: Page, selector: string, file: string, 
   }, 8000, 150);
   if (failed) throw new Error("the site rejected the upload");
   if (!done) throw new Error("the site did not confirm the upload");
-  return { path: file, confirmed: async () => (await read().catch(() => null)) === "confirmed" };
+  return { path: file, confirmed: async (previousStep = false) => (await read(undefined, previousStep).catch(() => null)) === "confirmed" };
 }
 
 function uploadFile(page: Page, f: DiscoveredField, file: string) {
