@@ -436,8 +436,9 @@ export const CONFIRMATION_SCRIPT = String.raw`function () {
   var best = null;
   Array.prototype.slice.call(document.querySelectorAll('h1,h2,h3,h4,p,div,section,span,main')).forEach(function (el) {
     if (!visible(el)) return;
-    var t = clean(el.innerText);
-    if (!t || !re.test(t) || t.length > 1500) return;
+    var raw = el.innerText;
+    var t = clean(raw);
+    if (!t || t.length > 1500 || !(re.test(t) || re.test(raw))) return;
     if (!best || t.length < best.length) best = t;
   });
   return best ? best.slice(0, 500) : null;

@@ -240,7 +240,7 @@ describe.skipIf(!run)("Workable boards, replayed locally", () => {
         await page.evaluate(`window.addEventListener("click", e => {
           e.preventDefault();
           e.stopImmediatePropagation();
-          document.body.innerHTML = "<h2>We have received your application.</h2>";
+          document.body.innerHTML = "<h2>Confirmation<br>We have received your application.</h2>";
         }, true)`);
       } else if (outcome !== "receipt") {
         await page.evaluate(`window.addEventListener("click", e => {
@@ -255,7 +255,7 @@ describe.skipIf(!run)("Workable boards, replayed locally", () => {
     expect(out.fill.status).toBe("filled");
     expect(clicks).toBe(1);
     if (outcome === "received") {
-      expect(out.submit).toMatchObject({ status: "submitted", confirmationText: "We have received your application." });
+      expect(out.submit).toMatchObject({ status: "submitted", confirmationText: "Confirmation We have received your application." });
       return;
     }
     if (outcome !== "receipt") {
