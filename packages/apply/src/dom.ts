@@ -563,7 +563,7 @@ export const UPLOAD_STATE_SCRIPT = String.raw`function ({ selector, id, name }) 
   if (!block || !visible(block)) return 'missing';
   var input = block.querySelector('input[type=file]');
   // Losing a selection after confirmation invalidates it. Some widgets reset during upload instead.
-  if (input && input.getAttribute('data-norinote-selected') === id && !input.files.length) return 'failed';
+  if (input && input.getAttribute('data-norinote-selected') === id && input.files[0]?.name !== name) return 'failed';
   function confirmed() {
     if (!selector && input && input.files.length) input.setAttribute('data-norinote-selected', id);
     return 'confirmed';

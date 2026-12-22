@@ -177,7 +177,7 @@ async function attachResumeFallback(page: Page, ctx: DriverContext): Promise<boo
       const [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 5000 }), attach.click()]);
       await chooser.setFiles(ctx.resumePdfPath);
     });
-    ctx.uploadChecks?.set("[data-norinote-attach]", upload.confirmed);
+    ctx.uploadChecks?.set("[data-norinote-attach]", upload);
     ctx.onEvent("field_filled", "Attached resume through file chooser", { label: "Resume/CV", kind: "file" });
     return true;
   } catch {

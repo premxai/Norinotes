@@ -28,7 +28,7 @@ export type FillTimings = { filesMs: number; textMs: number; choicesMs: number; 
 
 export async function uploadsConfirmed(ctx: DriverContext): Promise<boolean> {
   for (const check of ctx.uploadChecks?.values() ?? []) {
-    if (!await check()) return false;
+    if (!await check.confirmed()) return false;
   }
   return true;
 }
@@ -220,7 +220,7 @@ export async function confirmUpload(page: Page, selector: string, file: string, 
   }, 8000, 150);
   if (failed) throw new Error("the site rejected the upload");
   if (!done) throw new Error("the site did not confirm the upload");
-  return { name, confirmed: async () => (await read().catch(() => null)) === "confirmed" };
+  return { path: file, confirmed: async () => (await read().catch(() => null)) === "confirmed" };
 }
 
 function uploadFile(page: Page, f: DiscoveredField, file: string) {
@@ -671,11 +671,16 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
 
   const uploadFailure = (): FillOutcome => ({ filled, pending: [], files: [], strategies, unresolved, healed, timings, uploadFailed: true });
   // 1. Files. Defer reporting until validation: other fields can trigger a late rejection.
+  ctx.uploadChecks ??= new Map();
   const uploads: { r: Resolved; upload: Awaited<ReturnType<typeof uploadFile>> }[] = [];
   let t = Date.now();
   for (const r of todo.filter((x) => x.field.kind === "file")) {
     try {
-      uploads.push({ r, upload: await uploadFile(page, r.field, r.value) });
+      // A live edit can restart filling on the same page. Reuse only our own still-confirmed transfer.
+      const prior = ctx.uploadChecks.get(r.field.selector);
+      const upload = prior?.path === r.value && await prior.confirmed() ? prior : await uploadFile(page, r.field, r.value);
+      ctx.uploadChecks.set(r.field.selector, upload);
+      uploads.push({ r, upload });
     } catch (err) { fail(r, err); return uploadFailure(); }
   }
   timings.filesMs = Date.now() - t;
@@ -762,9 +767,8 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
       fail(r, new Error("the upload no longer reads back"));
       return uploadFailure();
     }
-    ctx.uploadChecks?.set(r.field.selector, upload.confirmed);
     files.push({ label: r.field.label, path: r.value });
-    record(r, upload.name, "file");
+    record(r, path.basename(upload.path), "file");
   }
   // A pending menu question needs its options for the person to answer: read them now (only for those).
   for (const p of pending) {

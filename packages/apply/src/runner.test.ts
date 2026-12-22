@@ -360,7 +360,7 @@ describe("applying", () => {
 
   it("parks before submit and removes a revoked upload from the receipt", async () => {
     const { driver, calls } = fakeDriver({ fill(ctx) {
-      ctx.uploadChecks!.set("#resume", async () => false);
+      ctx.uploadChecks!.set("#resume", { path: ctx.resumePdfPath, confirmed: async () => false });
       return filled();
     } });
     const { app, d } = await prepared(deps({ driver }));

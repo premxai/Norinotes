@@ -135,6 +135,25 @@ describe.skipIf(!run)("saved real forms, replayed locally", () => {
     });
   });
 
+  it("reuses an untouched confirmed upload when live edits resume", async () => {
+    let checkpoints = 0;
+    const { ctx } = ctxFor("resume", {}, { checkpoint: async () => ++checkpoints === 2 ? "resume" : undefined });
+    await pool.run("resume", async (page) => {
+      await page.route(ctx.applyUrl, route => route.fulfill({ contentType: "text/html", body: `
+        <form class="ashby-application-form-container">
+          <label>Email<input name="_systemfield_email" type="email"></label>
+          <div class="field"><label>Resume<input type="file" id="_systemfield_resume"
+            onchange="chip.textContent='Upload complete: '+this.files[0].name; chip.dataset.count++"></label>
+            <span id="chip" data-count="0"></span></div>
+          <button type="submit">Submit application</button>
+        </form>` }));
+      const fill = await ashbyDriver.fill(page, ctx);
+      expect(fill.status).toBe("filled");
+      expect(fill.files).toHaveLength(1);
+      expect(await page.locator("#chip").getAttribute("data-count")).toBe("1");
+    });
+  });
+
   it("never types an internal decline marker into a required disclosure text box", async () => {
     const { ctx } = ctxFor("orientation", {});
     await pool.run("orientation", async (page) => {
