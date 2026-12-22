@@ -111,6 +111,7 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
   );
 
   const selectedNode = selectedId ? (byId.get(selectedId) ?? null) : null;
+  const resumeResult = selectedNode?.type === "metric" && selectedNode.origin?.kind === "resume";
   const connectedNodes = useMemo(() => {
     if (!selectedNode) return [];
     const ids = neighborsOf(selectedNode.id);
@@ -136,10 +137,12 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
 
   async function saveNodeEdit() {
     if (!selectedNode) return;
+    const statement = editDraft.statement.trim();
+    if (resumeResult && !statement) return setStatusMsg("Enter the complete result.");
     const r = await api.editNode(selectedNode.id, {
-      title: editDraft.title.trim() || titleOf(selectedNode),
+      title: resumeResult ? (statement.length <= 200 ? statement : "Achievement") : editDraft.title.trim() || titleOf(selectedNode),
       org: editDraft.org.trim() || null,
-      statement: editDraft.statement.trim(),
+      statement,
     });
     if (!r.ok) return setStatusMsg(r.error);
     setEditing(false);
@@ -423,10 +426,10 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="size-2 rounded-full" style={{ background: meta.color }} />
-                      <span className="truncate text-[15px] font-medium text-ink">{titleOf(n)}</span>
+                      <span className={`text-[15px] font-medium text-ink ${n.type === "metric" ? "wrap-anywhere" : "truncate"}`}>{titleOf(n)}</span>
                     </div>
                     {n.props.org && <p className="mt-0.5 text-[12px] text-ink-2">{n.props.org} · {formatDates(n)}</p>}
-                    {n.props.statement && <p className="mt-1 line-clamp-2 text-[13px] text-ink-2">{n.props.statement}</p>}
+                    {n.props.statement && n.props.statement !== titleOf(n) && <p className="mt-1 line-clamp-2 text-[13px] text-ink-2">{n.props.statement}</p>}
                   </div>
                   <span className="rounded-full bg-bg px-2 py-0.5 text-[12px] font-medium text-ink-2">{meta.one}</span>
                 </button>
@@ -483,13 +486,13 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
 
               {editing ? (
                 <div className="flex flex-col gap-2.5">
-                  <input
+                  {!resumeResult && <input
                     type="text"
                     value={editDraft.title}
                     onChange={(e) => setEditDraft((d) => ({ ...d, title: e.target.value }))}
                     className="h-8 rounded-[6px] border border-line bg-bg px-2.5 text-[13px] text-ink"
                     placeholder="Title"
-                  />
+                  />}
                   <input
                     type="text"
                     value={editDraft.org}
@@ -524,7 +527,7 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
               ) : (
                 <>
                   <div>
-                    <h2 className="text-[15px] font-semibold tracking-[-0.015em] text-ink">{titleOf(selectedNode)}</h2>
+                    <h2 className="text-[15px] font-semibold tracking-[-0.015em] wrap-anywhere text-ink">{titleOf(selectedNode)}</h2>
                     {(selectedNode.props.org || formatDates(selectedNode)) && (
                       <p className="mt-0.5 text-[13px] text-ink-2">
                         {[selectedNode.props.org, formatDates(selectedNode)].filter(Boolean).join(" · ")}
@@ -537,7 +540,7 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
                     )}
                   </div>
 
-                  {selectedNode.props.statement && (
+                  {selectedNode.props.statement && selectedNode.props.statement !== titleOf(selectedNode) && (
                     <div className="rounded-[8px] border border-line bg-bg p-3 text-[13px] leading-relaxed text-ink">
                       {selectedNode.props.statement}
                     </div>
@@ -547,9 +550,16 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
                     <div className="flex items-center justify-between text-[12px] text-ink-2">
                       <span>Verified source</span>
                       <span className="font-mono text-ink">
-                        {selectedNode.origin.label ?? (selectedNode.origin.kind === "user" ? "Added by you" : selectedNode.origin.kind)}
+                        {resumeResult ? "Resume" :
+                          selectedNode.origin.label ?? (selectedNode.origin.kind === "user" ? "Added by you" : selectedNode.origin.kind)}
                       </span>
                     </div>
+                  )}
+                  {resumeResult && selectedNode.sourceQuote && (
+                    <details className="text-[12px] wrap-anywhere text-ink-2">
+                      <summary className="cursor-pointer">Original resume text</summary>
+                      {selectedNode.sourceQuote}
+                    </details>
                   )}
                 </>
               )}

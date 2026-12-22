@@ -56,6 +56,21 @@ const goodModelOutput = {
 };
 
 describe("buildCareerPoints", () => {
+  it("grounds a metric-only model reply in the complete wrapped bullet", async () => {
+    const fragment = "10 hours";
+    const result = "Completed the payroll migration in 10 hours";
+    const metric = { value: 10, unit: "hours", measures: "duration" };
+    script({ resume: () => ({ ...empty, achievements: [
+      pt({ title: fragment, text: fragment, source_quote: fragment, metrics: [metric] }),
+      pt({ title: fragment, text: "Completed the payroll migration", source_quote: result }),
+    ] }) });
+    const resume = "Experience\nEngineer | Example Labs | 2021 - Present\n• Completed the payroll migration\nin 10 hours\n• Built a dashboard in 110 hours";
+    const r = await buildCareerPoints(t.db, await newUser(), resume);
+    expect(r.source).toBe("model");
+    expect(r.points).toMatchObject([{ title: result, text: result, sourceQuote: "• " + result }]);
+    expect(metricsOf(r.points[0]!)).toEqual([{ ...metric, measures: result }]);
+  });
+
   it("stores the model's points with canonical skills, normalised dates, scope, metrics and embeddings", async () => {
     const provider = script({ resume: () => goodModelOutput });
     const userId = await newUser();
@@ -63,7 +78,8 @@ describe("buildCareerPoints", () => {
 
     expect(r.source).toBe("model");
     expect(r.contact).toMatchObject({ fullName: "Priya Raman", email: "priya.raman@example.com" });
-    expect(r.points.map((p) => p.title)).toEqual(["Senior Software Engineer", "Cut cloud spend", "Kubernetes migration", "B.S. Computer Science", "Infrastructure"]);
+    expect(r.points.map((p) => p.title)).toEqual(["Senior Software Engineer", "Reduced cloud spend by $120K per year",
+      "Led a team of 5 engineers migrating 40 microservices to k8s, cutting deploy time by 60%", "B.S. Computer Science", "Infrastructure"]);
 
     const role = r.points[0]!;
     expect(role).toMatchObject({ kind: "role", org: "Acme Cloud", startDate: "2021-01", endDate: null });

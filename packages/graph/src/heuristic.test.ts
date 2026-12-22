@@ -4,6 +4,18 @@ import { SAMPLE_RESUME } from "./testkit.js";
 import { extractMetrics, extractScope, normalizeDate, sectionOf } from "./text.js";
 
 describe("heuristicPoints", () => {
+  it("keeps long wrapped results distinct even when their durations match", () => {
+    const first = "Completed the payroll migration for the international accounting department including archived invoices and reconciliation records in 10 hours";
+    const second = "Validated customer balances in 10 hours";
+    const parsed = heuristicPoints(`Experience\nEngineer | Acme | 2021 - Present\n• ${first.replace("in 10", "\nin 10")}\n• ${second}\n• 10 hours`);
+    const results = parsed.filter((p) => p.kind === "achievement");
+    expect(results.map((p) => p.title)).toEqual([first, second]);
+    expect(results.map((p) => p.metrics[0]?.measures)).toEqual([first, second]);
+    const role = parsed.find((p) => p.kind === "role")!;
+    expect(role.metrics.map((m) => m.measures)).toEqual([first, second]);
+    expect(role.text).toBe(`• ${first}\n• ${second}`);
+  });
+
   const points = heuristicPoints(SAMPLE_RESUME);
   const find = (kind: string, title: string) => points.find((p) => p.kind === kind && p.title.startsWith(title));
 

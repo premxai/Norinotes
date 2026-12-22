@@ -98,19 +98,19 @@ const num = (s: string) => Number(s.replace(/,/g, ""));
 /** The numbers in one resume line, each with the words around it as "what it measures". Percentages, money, multiples and counts. */
 export function extractMetrics(line: string): Metric[] {
   const out: Metric[] = [];
-  const clip = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 120);
+  const measures = line.replace(/\s+/g, " ").trim();
   const seen = new Set<string>();
   const push = (m: Metric) => { const k = `${m.value}${m.unit}`; if (!seen.has(k)) { seen.add(k); out.push(m); } };
-  for (const m of line.matchAll(/(\d+(?:\.\d+)?)\s?%/g)) push({ value: Number(m[1]), unit: "%", measures: clip(line) });
+  for (const m of line.matchAll(/(\d+(?:\.\d+)?)\s?%/g)) push({ value: Number(m[1]), unit: "%", measures });
   for (const m of line.matchAll(/\$\s?(\d[\d,]*(?:\.\d+)?)\s?(k|mm|m|b|million|billion|thousand)?\b/gi)) {
-    push({ value: num(m[1]!) * (MULT[(m[2] ?? "").toLowerCase()] ?? 1), unit: "USD", measures: clip(line) });
+    push({ value: num(m[1]!) * (MULT[(m[2] ?? "").toLowerCase()] ?? 1), unit: "USD", measures });
   }
-  for (const m of line.matchAll(/(?<![\w.])(\d+(?:\.\d+)?)\s?[x×](?![A-Za-z0-9])/gi)) push({ value: Number(m[1]), unit: "x", measures: clip(line) });
+  for (const m of line.matchAll(/(?<![\w.])(\d+(?:\.\d+)?)\s?[x×](?![A-Za-z0-9])/gi)) push({ value: Number(m[1]), unit: "x", measures });
   for (const m of line.matchAll(/(?<![\w.$])(\d[\d,]*(?:\.\d+)?)\s?(k|m|b)?\+?\s+([A-Za-z][A-Za-z-]*)/gi)) {
     const unit = m[3]!.toLowerCase();
     if (/^(?:19|20)\d{2}$/.test(m[1]!) && !m[2]) continue;
     if (["years", "year", "yrs", "yr", "months", "month", "th", "st", "nd", "rd", "of", "and", "the", "to", "or"].includes(unit)) continue;
-    push({ value: num(m[1]!) * (MULT[(m[2] ?? "").toLowerCase()] ?? 1), unit, measures: clip(line) });
+    push({ value: num(m[1]!) * (MULT[(m[2] ?? "").toLowerCase()] ?? 1), unit, measures });
   }
   return out.slice(0, 4);
 }

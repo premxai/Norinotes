@@ -5,7 +5,7 @@ import type { CareerPoint } from "@norinote/shared";
 import { catalogCertifications, certificationIds, issuersIn } from "./certifications.js";
 import { parseContact, type Contact } from "./contact.js";
 import { embedCareerPoints } from "./embeddings.js";
-import { certificationSections, heuristicPoints, type DraftPoint, type PointKind } from "./heuristic.js";
+import { achievementLines, achievementText, certificationSections, heuristicPoints, type DraftPoint, type PointKind } from "./heuristic.js";
 import { findSkills, normalizeSkills } from "./skills.js";
 import { insertUserPoints, replaceResumePoints } from "./store.js";
 import { extractMetrics, extractScope, normalizeDate, type Metric } from "./text.js";
@@ -52,7 +52,7 @@ export const RESUME_SYSTEM = `You turn a resume into a career graph for a job-ma
 Groups:
 - roles: each job or internship held (title, employer, dates). text = what they did, in the resume's own words, condensed.
 - projects: named projects (personal, open source, academic, or inside a job).
-- achievements: single bullets that state a concrete result (a number, a launch, an award). One per bullet.
+- achievements: one per complete result bullet. Copy the whole bullet into text and source_quote, including wrapped lines. Keep the action, object and all metrics together ("Completed the payroll migration in 10 hours", never "10 hours").
 - education: degrees and the schools that granted them. Not licences or certifications.
 - certifications: every licence, professional certification and clinical card the resume states: RN, LPN or NP licences (with the state), BLS, ACLS, PALS, TNCC, CPR, PMP, CPA, CFA, AWS, Google Cloud or Azure certifications, CKA, CKAD, Security+, CISSP, Scrum or CSM, SHRM, Six Sigma, and the like. One point per credential, also when several share a line ("BLS; ACLS; PALS" is three points). A job title is not a licence: list "Registered Nurse" here only where the resume gives it as a licence or credential.
 - skills: skill lists, one point per category line ("Languages: ..."). title = the category.
@@ -155,9 +155,30 @@ function groundCertification(d: DraftPoint, fullSquashed: string, resumeText: st
   return { ...d, org, startDate: stated(d.startDate), endDate: stated(d.endDate) };
 }
 
+/** A verified substring like "10 hours" is not evidence on its own. Never guess between repeated numbers. */
+function achievementQuote(p: ModelPointT, lines: { raw: string; normalized: string; tokens: Set<string> }[]): string | null {
+  const quote = squash(p.source_quote);
+  if (!quote) return null;
+  const matches = lines.filter(({ normalized }) => {
+    const at = normalized.indexOf(quote);
+    if (at < 0) return false;
+    // "10 hours" cannot verify against "110 hours".
+    return !(at > 0 && /\d/.test(normalized[at - 1]!) && /^\d/.test(quote))
+      && !(/\d$/.test(quote) && /\d/.test(normalized[at + quote.length] ?? ""));
+  });
+  if (matches.length === 1) return matches[0]!.raw;
+  if (matches.length > 1) {
+    const specific = matches.filter(({ normalized }) => normalized.includes(squash(p.text)));
+    return specific.length === 1 ? specific[0]!.raw : null;
+  }
+  if (!achievementText(p.source_quote)) return null;
+  return verifiedQuote(p.source_quote, "", lines);
+}
+
 /** Model output to drafts: quotes verified, skills canonical, dates normalised, duplicates dropped. */
 export function draftsFromModel(out: z.infer<typeof ResumeGraphSchema>, resumeText: string): DraftPoint[] {
   const fullSquashed = squash(resumeText);
+  const results = achievementLines(resumeText).map((raw) => ({ raw, normalized: squash(raw), tokens: tokens(raw) }));
   const lines = resumeText.split("\n").map((l) => l.trim()).filter(Boolean).map((raw) => ({ raw, tokens: tokens(raw) }));
   const groups: [PointKind, ModelPointT[]][] = [
     ["role", out.roles], ["project", out.projects], ["achievement", out.achievements], ["education", out.education],
@@ -167,12 +188,19 @@ export function draftsFromModel(out: z.infer<typeof ResumeGraphSchema>, resumeTe
   const drafts: DraftPoint[] = [];
   for (const [kind, list] of groups) {
     for (const p of list) {
-      const quote = verifiedQuote(p.source_quote, fullSquashed, lines);
+      const quote = kind === "achievement" ? achievementQuote(p, results) : verifiedQuote(p.source_quote, fullSquashed, lines);
       if (!quote) continue;
       const made = toDraft(kind, p, quote);
       if (!made) continue;
       const d = kind === "certification" ? groundCertification(made, fullSquashed, resumeText) : made;
-      const key = `${kind}|${squash(d.title)}|${squash(d.org ?? "")}|${d.startDate ?? ""}`;
+      if (kind === "achievement") {
+        const text = achievementText(quote);
+        if (!text) continue;
+        d.text = text;
+        d.title = text.length <= 200 ? text : "Achievement";
+        d.metrics = (d.metrics.length ? d.metrics : extractMetrics(text)).map((m) => ({ ...m, measures: text }));
+      }
+      const key = `${kind}|${squash(kind === "achievement" ? d.text : d.title)}|${squash(d.org ?? "")}|${d.startDate ?? ""}`;
       if (seen.has(key)) continue;
       seen.add(key);
       drafts.push(d);

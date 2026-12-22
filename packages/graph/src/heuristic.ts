@@ -117,6 +117,30 @@ function looksLikeHeader(line: string): boolean {
 
 type Block = { header: Header; bullets: string[]; quotes: string[] };
 
+/** Keep wrapped bullets intact when locating a model's partial source quote. */
+export function achievementLines(resume: string): string[] {
+  const lines: string[] = [];
+  let inBullet = false;
+  for (const raw of resume.split("\n")) {
+    const line = raw.trim();
+    const bullet = BULLET.test(line);
+    if (!line || sectionOf(line) || CONTACT_LINE.test(line)) { inBullet = false; continue; }
+    if (inBullet && !bullet && !looksLikeHeader(line)) {
+      lines[lines.length - 1] += " " + line;
+    } else {
+      lines.push(line);
+      inBullet = bullet;
+    }
+  }
+  return lines;
+}
+
+export function achievementText(quote: string): string | null {
+  const text = clean(BULLET.exec(quote)?.[1] ?? quote);
+  // A standalone quantity has no attributable result.
+  return /^(?:in |by |within )?[$€£]?\d[\d,.]*\s*(?:%|x|×|[a-z]+)?[.!]?$/i.test(text) ? null : text;
+}
+
 /**
  * Flat ATS exports keep every entry on one line ("Principal Engineer | Acme | Mar 2021 - Present | did things; Senior
  * Engineer | ..."). A line with two or more date ranges is cut where a new "Title | Org | date" header begins.
@@ -196,14 +220,15 @@ function parseEntries(lines: string[]): Block[] {
 
 const uniqMetrics = (ms: Metric[]) => {
   const seen = new Set<string>();
-  return ms.filter((m) => { const k = `${m.value}${m.unit}`; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 8);
+  return ms.filter((m) => { const k = `${m.value}|${m.unit}|${m.measures}`; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 8);
 };
 
 function entryToPoints(kind: "role" | "project", b: Block): DraftPoint[] {
-  const text = b.bullets.map((x) => `• ${x}`).join("\n");
+  const bullets = b.bullets.filter(achievementText);
+  const text = bullets.map((x) => `• ${x}`).join("\n");
   const all = `${b.header.title} ${text}`;
   const scope: Record<string, unknown> = {};
-  for (const bullet of b.bullets) for (const [k, v] of Object.entries(extractScope(bullet))) if (!(k in scope)) scope[k] = v;
+  for (const bullet of bullets) for (const [k, v] of Object.entries(extractScope(bullet))) if (!(k in scope)) scope[k] = v;
   const points: DraftPoint[] = [{
     kind,
     title: b.header.title,
@@ -213,16 +238,16 @@ function entryToPoints(kind: "role" | "project", b: Block): DraftPoint[] {
     text: text || b.header.raw,
     skills: findSkills(all),
     scope,
-    metrics: uniqMetrics(b.bullets.flatMap(extractMetrics)),
+    metrics: uniqMetrics(bullets.flatMap(extractMetrics)),
     sourceQuote: b.header.raw,
   }];
   // A bullet with a number is worth its own point: "cut p95 latency 40%" is what a recruiter reads.
   b.bullets.forEach((bullet, i) => {
     const metrics = extractMetrics(bullet);
-    if (!metrics.length) return;
+    if (!metrics.length || !achievementText(bullet)) return;
     points.push({
       kind: "achievement",
-      title: bullet.length > 80 ? `${bullet.slice(0, 77).trimEnd()}...` : bullet,
+      title: bullet.length <= 200 ? bullet : "Achievement",
       org: b.header.org,
       startDate: b.header.start,
       endDate: b.header.end,
@@ -243,12 +268,13 @@ function parseProjects(lines: string[]): DraftPoint[] {
   const done = () => {
     if (!cur) return;
     const header = parseHeader([cur.raw]);
-    const text = cur.bullets.map((x) => `• ${x}`).join("\n");
+    const bullets = cur.bullets.filter(achievementText);
+    const text = bullets.map((x) => `• ${x}`).join("\n");
     const name = clean(stripEdges(cur.raw.replace(DATE_RANGE, " ").split(/\s[|—–-]\s|:\s/)[0] ?? cur.name)) || cur.name;
     const year = normalizeDate(/\b(?:19|20)\d{2}\b/.exec(cur.raw)?.[0]);
     out.push({
       kind: "project", title: name, org: null, startDate: header.start ?? year, endDate: header.start ? (header.lone ? year : header.end) : year, text: text || cur.raw,
-      skills: findSkills(`${cur.raw} ${text}`), scope: {}, metrics: uniqMetrics(cur.bullets.flatMap(extractMetrics)), sourceQuote: cur.raw,
+      skills: findSkills(`${cur.raw} ${text}`), scope: {}, metrics: uniqMetrics(bullets.flatMap(extractMetrics)), sourceQuote: cur.raw,
     });
     cur = null;
   };

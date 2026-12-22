@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fakeEmbedding } from "@norinote/ai";
+import { embeddingText, heuristicPoints } from "@norinote/graph";
 import { buildRequirements, recencyFactor, scoreFit, scoreRequirement, similarityToRelevance, type Requirement } from "./fit.js";
 import type { EvidencePoint } from "./profile.js";
 import { NOW, baseSpec } from "./test-helpers.js";
@@ -10,6 +11,18 @@ const point = (over: Partial<EvidencePoint> = {}): EvidencePoint => ({
   ...over,
 });
 const req = (over: Partial<Requirement> = {}): Requirement => ({ text: "Python", mustHave: true, weight: 1, skills: ["python"], years: null, ...over });
+
+it("scores the task from the complete achievement, not another task with the same duration", () => {
+  const result = "Completed the payroll migration in 10 hours";
+  const points = heuristicPoints(`Experience\nEngineer | Acme | 2021 - Present\n• Audited invoices in 10 hours\n• ${result}`)
+    .filter((p) => p.kind === "achievement")
+    .map((p) => point({ ...p, metrics: { items: p.metrics } }));
+  const task = req({ text: "payroll migration", skills: [], keyPhrase: "payroll migration" });
+  const match = scoreRequirement(task, points, undefined, { now: NOW });
+  expect(match.best?.point.text).toBe(result);
+  expect(embeddingText(match.best!.point)).toContain(result);
+  expect(scoreRequirement(task, points.slice(0, 1), undefined, { now: NOW }).score).toBe(0);
+});
 
 describe("buildRequirements", () => {
   it.each([
