@@ -112,8 +112,9 @@ export function extractMetrics(line: string): Metric[] {
     if (["years", "year", "yrs", "yr", "months", "month", "th", "st", "nd", "rd", "of", "and", "the", "to", "or"].includes(unit)) continue;
     push({ value: num(m[1]!) * (MULT[(m[2] ?? "").toLowerCase()] ?? 1), unit, measures });
   }
-  // A bare "s" is ambiguous with decades and terms such as Lean 5S.
-  for (const m of line.matchAll(/(?<![\w.,$])(\d+(?:,\d{3})*(?:\.\d+)?)(milliseconds?|ms|seconds?|secs?|minutes?|mins?|hours?|hrs?|h|days?|weeks?|wks?)\b/gi)) {
+  for (const m of line.matchAll(/(?<![\w.,$])(\d+(?:,\d{3})*(?:\.\d+)?)(milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|hours?|hrs?|h|days?|weeks?|wks?)\b/gi)) {
+    // Exclude Lean 5S and decades, but keep compact seconds like 5s.
+    if (m[2] === "S" || (m[2] === "s" && /^(?:19|20)\d0$/.test(m[1]!))) continue;
     push({ value: num(m[1]!), unit: m[2]!.toLowerCase(), measures });
   }
   return out.slice(0, 4);

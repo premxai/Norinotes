@@ -13,7 +13,7 @@ describe("heuristicPoints", () => {
     expect(extractMetrics("Reduced latency by 1,200ms")).toMatchObject([{ value: 1200, unit: "ms" }]);
   });
 
-  it.each(["10hrs", "10h", "30min", "1.5hours"])("keeps wrapped compact durations (%s) under the same role", (duration) => {
+  it.each(["10hrs", "10h", "30min", "1.5hours", "5s"])("keeps wrapped compact durations (%s) under the same role", (duration) => {
     const points = heuristicPoints(`Experience\nAnalyst at Acme\n• Onboarded\nPlatform Engineering in ${duration}\n• Audited 5 accounts`);
     expect(points.filter((p) => p.kind === "role")).toHaveLength(1);
     expect(points.filter((p) => p.kind === "achievement")).toMatchObject([
