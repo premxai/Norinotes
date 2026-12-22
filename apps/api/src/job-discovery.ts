@@ -60,6 +60,8 @@ function roleSearch(target: string, points: MatchProfile["points"]) {
       if (/\b(?:research|applied) scientist\b/i.test(head) && /\b(?:life sciences?|biology|chemistry|clinical|medical|medicine|materials science)\b/i.test(title)) return "duties";
       if (AI_ROLES.test(head) || titleMatches("Software Engineer", head)) return "title";
       if (role.subfamily && ["quality", "enterprise", "security", "mobile", "frontend"].includes(role.subfamily)) return null;
+      // Client/endpoint platforms often manage employee devices, not software services.
+      if (/\b(?:client|endpoint) platform engineer\b/i.test(head)) return "duties";
       if (AI_NEIGHBORS.test(head)) return "title";
     }
     if (targets.some((t) => titleMatches(t, title))) return "title";
