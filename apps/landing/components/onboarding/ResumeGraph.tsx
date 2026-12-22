@@ -153,7 +153,7 @@ export function ResumeGraph({ contact, reduced, busy, onContinue, onReplace }: {
             </select>
             <div aria-live="polite" className="wrap-anywhere text-ink-2">
               {selected.props.statement && <p>{selected.props.statement}</p>}
-              {selected.source && <p>From {selected.source}{quote && `: ${quote}`}</p>}
+              {selected.source && <p>From {selected.source}{quote && selected.type !== "metric" && `: ${quote}`}</p>}
               {!!related?.length && <p>Connected to: {related.join(", ")}</p>}
             </div>
           </div>

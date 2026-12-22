@@ -109,13 +109,40 @@ function parseHeader(rawLines: string[]): Header {
   return { title, org: org ? clean(org) : null, start, end, lone, raw: rawLines.join(" ") };
 }
 
-function looksLikeHeader(line: string): boolean {
+function looksLikeHeader(line: string, previous?: string): boolean {
   if (DATE_RANGE.test(line)) return true;
   if (line.length <= 90 && !/[.;]$/.test(line) && (SEP_RE.test(line) || (/\s(?:at|@)\s/.test(line) && TITLE_RE.test(line)))) return true;
+  // Explicit employer/date boundaries win, but a team name can continue a wrapped result.
+  if (previous && (/\b(?:for|with|to|by|across|from|in|of|and|the)$/i.test(previous) || extractMetrics(line).length)) return false;
   return line.length <= 60 && /^[A-Z]/.test(line) && TITLE_RE.test(line) && !/[.;,]$/.test(line);
 }
 
 type Block = { header: Header; bullets: string[]; quotes: string[] };
+
+/** Keep wrapped bullets intact when locating a model's partial source quote. */
+export function achievementLines(resume: string): string[] {
+  const lines: string[] = [];
+  let inBullet = false;
+  for (const raw of resume.split("\n")) {
+    const line = raw.trim();
+    const bullet = BULLET.test(line);
+    if (!line || sectionOf(line) || CONTACT_LINE.test(line)) { inBullet = false; continue; }
+    if (inBullet && !bullet && !looksLikeHeader(line, lines.at(-1))) {
+      lines[lines.length - 1] += " " + line;
+    } else {
+      lines.push(line);
+      inBullet = bullet;
+    }
+  }
+  return lines;
+}
+
+export function achievementText(quote: string): string | null {
+  const text = clean(BULLET.exec(quote)?.[1] ?? quote);
+  // A standalone quantity has no attributable result.
+  const quantity = text.replace(/(?:\s*\/\s*|\s+per\s+)[a-z]+[.!]?$/i, "");
+  return /^(?:in |by |within )?[$€£]?\d[\d,.]*\s*(?:%|x|×|[a-z]+)?[.!]?$/i.test(quantity) ? null : text;
+}
 
 /**
  * Flat ATS exports keep every entry on one line ("Principal Engineer | Acme | Mar 2021 - Present | did things; Senior
@@ -169,7 +196,7 @@ function parseEntries(lines: string[]): Block[] {
         continue;
       }
       const hasRange = DATE_RANGE.test(line);
-      if (cur && hasLast && !pending.length && !looksLikeHeader(line)) {
+      if (cur && hasLast && !pending.length && !looksLikeHeader(line, cur.bullets.at(-1))) {
         const last = cur.bullets.length - 1;
         cur.bullets[last] = clean(`${cur.bullets[last]} ${line}`);
         cur.quotes[last] = `${cur.quotes[last]} ${line}`.trim();
@@ -196,14 +223,18 @@ function parseEntries(lines: string[]): Block[] {
 
 const uniqMetrics = (ms: Metric[]) => {
   const seen = new Set<string>();
-  return ms.filter((m) => { const k = `${m.value}${m.unit}`; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 8);
+  return ms.filter((m) => { const k = `${m.value}|${m.unit}|${m.measures}`; if (seen.has(k)) return false; seen.add(k); return true; }).slice(0, 8);
 };
 
+// Preserve non-metric terms such as 5G/LTE even if they resemble rates.
+const keepDescription = (line: string) => !!achievementText(line) || !extractMetrics(line).length;
+
 function entryToPoints(kind: "role" | "project", b: Block): DraftPoint[] {
-  const text = b.bullets.map((x) => `• ${x}`).join("\n");
+  const bullets = b.bullets.filter(keepDescription);
+  const text = bullets.map((x) => `• ${x}`).join("\n");
   const all = `${b.header.title} ${text}`;
   const scope: Record<string, unknown> = {};
-  for (const bullet of b.bullets) for (const [k, v] of Object.entries(extractScope(bullet))) if (!(k in scope)) scope[k] = v;
+  for (const bullet of bullets) for (const [k, v] of Object.entries(extractScope(bullet))) if (!(k in scope)) scope[k] = v;
   const points: DraftPoint[] = [{
     kind,
     title: b.header.title,
@@ -213,16 +244,16 @@ function entryToPoints(kind: "role" | "project", b: Block): DraftPoint[] {
     text: text || b.header.raw,
     skills: findSkills(all),
     scope,
-    metrics: uniqMetrics(b.bullets.flatMap(extractMetrics)),
+    metrics: uniqMetrics(bullets.flatMap(extractMetrics)),
     sourceQuote: b.header.raw,
   }];
   // A bullet with a number is worth its own point: "cut p95 latency 40%" is what a recruiter reads.
   b.bullets.forEach((bullet, i) => {
     const metrics = extractMetrics(bullet);
-    if (!metrics.length) return;
+    if (!metrics.length || !achievementText(bullet)) return;
     points.push({
       kind: "achievement",
-      title: bullet.length > 80 ? `${bullet.slice(0, 77).trimEnd()}...` : bullet,
+      title: bullet.length <= 200 ? bullet : "Achievement",
       org: b.header.org,
       startDate: b.header.start,
       endDate: b.header.end,
@@ -243,12 +274,13 @@ function parseProjects(lines: string[]): DraftPoint[] {
   const done = () => {
     if (!cur) return;
     const header = parseHeader([cur.raw]);
-    const text = cur.bullets.map((x) => `• ${x}`).join("\n");
+    const bullets = cur.bullets.filter(keepDescription);
+    const text = bullets.map((x) => `• ${x}`).join("\n");
     const name = clean(stripEdges(cur.raw.replace(DATE_RANGE, " ").split(/\s[|—–-]\s|:\s/)[0] ?? cur.name)) || cur.name;
     const year = normalizeDate(/\b(?:19|20)\d{2}\b/.exec(cur.raw)?.[0]);
     out.push({
       kind: "project", title: name, org: null, startDate: header.start ?? year, endDate: header.start ? (header.lone ? year : header.end) : year, text: text || cur.raw,
-      skills: findSkills(`${cur.raw} ${text}`), scope: {}, metrics: uniqMetrics(cur.bullets.flatMap(extractMetrics)), sourceQuote: cur.raw,
+      skills: findSkills(`${cur.raw} ${text}`), scope: {}, metrics: uniqMetrics(bullets.flatMap(extractMetrics)), sourceQuote: cur.raw,
     });
     cur = null;
   };

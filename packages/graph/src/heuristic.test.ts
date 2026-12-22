@@ -4,6 +4,68 @@ import { SAMPLE_RESUME } from "./testkit.js";
 import { extractMetrics, extractScope, normalizeDate, sectionOf } from "./text.js";
 
 describe("heuristicPoints", () => {
+  it("keeps technology names that resemble rates in role descriptions", () => {
+    const points = heuristicPoints("Experience\nAnalyst at Acme\n• 5G/LTE\n• 4h/week");
+    expect(points[0]?.text).toBe("• 5G/LTE");
+  });
+
+  it("keeps compact hourly rates in wrapped bullets and edited results", () => {
+    const points = heuristicPoints("Experience\nAnalyst at Acme\n• Automated\nDeveloper onboarding flow (2h per hire)\n• Audited 5 accounts\n• 4h/week\n• 2 hours per hire");
+    expect(points[0]?.metrics.map((m) => m.value)).toEqual([2, 5]);
+    expect(points.filter((p) => p.kind === "achievement")).toMatchObject([
+      { org: "Acme", metrics: [{ value: 2, unit: "h" }] },
+      { org: "Acme", text: "Audited 5 accounts" },
+    ]);
+    expect(extractMetrics("Automated reporting, saving 4h/week")).toMatchObject([{ value: 4, unit: "h" }]);
+  });
+
+  it("does not turn 5S or decades into quantified results", () => {
+    expect(extractMetrics("Introduced Lean 5S in the 1990s")).toEqual([]);
+    expect(extractMetrics("Taught Lean 5s and tested iPhone 6s")).toEqual([]);
+    expect(extractMetrics("Reduced latency from 6s to 5s").map((m) => m.value)).toEqual([6, 5]);
+    expect(extractMetrics("Reduced startup by 5sec")).toMatchObject([{ value: 5, unit: "sec" }]);
+  });
+
+  it("keeps thousands separators in compact durations", () => {
+    expect(extractMetrics("Reduced latency by 1,200ms")).toMatchObject([{ value: 1200, unit: "ms" }]);
+    expect(extractMetrics("Recorded 80ms,120ms").map((m) => m.value)).toEqual([80, 120]);
+  });
+
+  it.each(["10hrs", "10h", "30min", "1.5hours", "5s"])("keeps wrapped compact durations (%s) under the same role", (duration) => {
+    const points = heuristicPoints(`Experience\nAnalyst at Acme\n• Onboarded\nPlatform Engineering in ${duration}\n• Audited 5 accounts`);
+    expect(points.filter((p) => p.kind === "role")).toHaveLength(1);
+    expect(points.filter((p) => p.kind === "achievement")).toMatchObject([
+      { text: `Onboarded Platform Engineering in ${duration}`, org: "Acme" },
+      { text: "Audited 5 accounts", org: "Acme" },
+    ]);
+  });
+
+  it("keeps later results under the real job after a wrapped team and region count", () => {
+    const points = heuristicPoints("Experience\nAnalyst at Acme\n• Supported\nPlatform Engineering across 12 regions\n• Audited 5 accounts");
+    expect(points.filter((p) => p.kind === "role")).toHaveLength(1);
+    expect(points.filter((p) => p.kind === "achievement")).toMatchObject([
+      { text: "Supported Platform Engineering across 12 regions", org: "Acme" },
+      { text: "Audited 5 accounts", org: "Acme" },
+    ]);
+  });
+
+  it("starts a new role at a numeric employer after a bullet", () => {
+    const points = heuristicPoints("Experience\nAnalyst at Acme\n• Built dashboards\nProduct Manager at 10x Genomics\n• Launched 3 products");
+    expect(points.find((p) => p.text === "Launched 3 products")?.org).toBe("10x Genomics");
+  });
+
+  it("keeps long wrapped results distinct even when their durations match", () => {
+    const first = "Completed the payroll migration for the international accounting department including archived invoices and reconciliation records in 10 hours";
+    const second = "Validated customer balances in 10 hours";
+    const parsed = heuristicPoints(`Experience\nEngineer | Acme | 2021 - Present\n• ${first.replace("in 10", "\nin 10")}\n• ${second}\n• 10 hours`);
+    const results = parsed.filter((p) => p.kind === "achievement");
+    expect(results.map((p) => p.title)).toEqual([first, second]);
+    expect(results.map((p) => p.metrics[0]?.measures)).toEqual([first, second]);
+    const role = parsed.find((p) => p.kind === "role")!;
+    expect(role.metrics.map((m) => m.measures)).toEqual([first, second]);
+    expect(role.text).toBe(`• ${first}\n• ${second}`);
+  });
+
   const points = heuristicPoints(SAMPLE_RESUME);
   const find = (kind: string, title: string) => points.find((p) => p.kind === kind && p.title.startsWith(title));
 

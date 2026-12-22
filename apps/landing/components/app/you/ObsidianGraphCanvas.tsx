@@ -26,7 +26,7 @@ export const GRAPH_KINDS: KindMeta[] = [
 export const GRAPH_KIND_MAP = new Map(GRAPH_KINDS.map((k) => [k.kind, k]));
 export const kindOfNode = (n: GraphNode): GraphKind =>
   GRAPH_KIND_MAP.has(n.type as GraphKind) ? (n.type as GraphKind) : "project";
-export const titleOfNode = (n: GraphNode) => n.props.title ?? n.label;
+export const titleOfNode = (n: GraphNode) => n.type === "metric" ? n.label : n.props.title ?? n.label;
 
 export interface ObsidianGraphHandle {
   flyTo: (nodeId: string) => void;
@@ -129,6 +129,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
   const [forces, setForces] = useState<ForceSettings>(DEFAULT_FORCES);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [zoomPct, setZoomPct] = useState(100);
+  const [hoverResult, setHoverResult] = useState<string | null>(null);
   const [cursorStyle, setCursorStyle] = useState<"grab" | "grabbing" | "pointer">("grab");
 
   // Mutable simulation & camera state (kept in refs for 60fps zero-re-render physics)
@@ -719,7 +720,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
           if (finalAlpha < 0.04) continue;
 
           const r = n.baseR * scale;
-          const shortLabel = n.label.length > 26 ? `${n.label.slice(0, 24)}…` : n.label;
+          const shortLabel = n.label.length <= 26 ? n.label : n.kind === "metric" ? "Result" : `${n.label.slice(0, 24)}…`;
           const ty = n.y + r + 5;
           if (embedded) {
             const half = ctx.measureText(shortLabel).width / 2 + 3;
@@ -849,6 +850,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
     const nextHover = hit?.id ?? null;
     if (hoverIdRef.current !== nextHover) {
       hoverIdRef.current = nextHover;
+      setHoverResult(hit?.kind === "metric" ? hit.label : null);
       setCursorStyle(nextHover ? "pointer" : "grab");
     }
   };
@@ -877,6 +879,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
   };
 
   const onPointerLeave = () => {
+    setHoverResult(null);
     if (!dragRef.current) {
       hoverIdRef.current = null;
       setCursorStyle("grab");
@@ -1061,6 +1064,11 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
       )}
 
       {/* 60fps Retina Force-Directed Canvas */}
+      {hoverResult && (
+        <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10 rounded-row border border-line bg-surface p-3 text-sm wrap-anywhere text-ink">
+          {hoverResult}
+        </div>
+      )}
       <canvas
         ref={canvasRef}
         onPointerDown={onPointerDown}

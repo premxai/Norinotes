@@ -5,7 +5,7 @@ import type { CareerPoint } from "@norinote/shared";
 import { catalogCertifications, certificationIds, issuersIn } from "./certifications.js";
 import { parseContact, type Contact } from "./contact.js";
 import { embedCareerPoints } from "./embeddings.js";
-import { certificationSections, heuristicPoints, type DraftPoint, type PointKind } from "./heuristic.js";
+import { achievementLines, achievementText, certificationSections, heuristicPoints, type DraftPoint, type PointKind } from "./heuristic.js";
 import { findSkills, normalizeSkills } from "./skills.js";
 import { insertUserPoints, replaceResumePoints } from "./store.js";
 import { extractMetrics, extractScope, normalizeDate, type Metric } from "./text.js";
@@ -52,7 +52,7 @@ export const RESUME_SYSTEM = `You turn a resume into a career graph for a job-ma
 Groups:
 - roles: each job or internship held (title, employer, dates). text = what they did, in the resume's own words, condensed.
 - projects: named projects (personal, open source, academic, or inside a job).
-- achievements: single bullets that state a concrete result (a number, a launch, an award). One per bullet.
+- achievements: one per complete result bullet. Copy the whole bullet into text and source_quote, including wrapped lines. Keep the action, object and all metrics together ("Completed the payroll migration in 10 hours", never "10 hours").
 - education: degrees and the schools that granted them. Not licences or certifications.
 - certifications: every licence, professional certification and clinical card the resume states: RN, LPN or NP licences (with the state), BLS, ACLS, PALS, TNCC, CPR, PMP, CPA, CFA, AWS, Google Cloud or Azure certifications, CKA, CKAD, Security+, CISSP, Scrum or CSM, SHRM, Six Sigma, and the like. One point per credential, also when several share a line ("BLS; ACLS; PALS" is three points). A job title is not a licence: list "Registered Nurse" here only where the resume gives it as a licence or credential.
 - skills: skill lists, one point per category line ("Languages: ..."). title = the category.
@@ -155,9 +155,70 @@ function groundCertification(d: DraftPoint, fullSquashed: string, resumeText: st
   return { ...d, org, startDate: stated(d.startDate), endDate: stated(d.endDate) };
 }
 
+const durationSuffix = /(\d)(?=(?:milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|hours?|hrs?|h|days?|weeks?|wks?)\b)/g;
+const normalizeResult = (s: string) => squash(s)
+  .replace(/[.!;]+$/, "")
+  .replace(/(\d),(?=\d{3}(?!\d))/g, "$1")
+  .replace(/\s+per\s+|\s*\/\s*/g, "/")
+  .replace(durationSuffix, "$1 ");
+
+function containsResult(line: string, phrase: string): boolean {
+  if (!phrase) return false;
+  for (let at = line.indexOf(phrase); at >= 0; at = line.indexOf(phrase, at + 1)) {
+    const end = at + phrase.length;
+    if (/^\d/.test(phrase) && /\d[.,]$/.test(line.slice(Math.max(0, at - 2), at))) continue;
+    if (/\d$/.test(phrase) && /^[.,]\d/.test(line.slice(end, end + 2))) continue;
+    if (at && /\w/.test(line[at - 1]!) && /^\w/.test(phrase)) continue;
+    if (/\w$/.test(phrase) && /\w/.test(line[at + phrase.length] ?? "")) continue;
+    return true;
+  }
+  return false;
+}
+
+/** A verified substring like "10 hours" is not evidence on its own. Never guess between repeated numbers. */
+function achievementQuote(p: ModelPointT, lines: { raw: string; normalized: string; tokens: Set<string> }[], isolated: Set<string>): string | null {
+  const quote = normalizeResult(p.source_quote);
+  if (!quote) return null;
+  const candidates = lines.filter(({ normalized }) => containsResult(normalized, quote));
+  const original = squash(p.source_quote);
+  const exact = candidates.find(({ raw }) => squash(raw) === original);
+  if (exact) return exact.raw;
+  // A partial quote's spelling is weaker evidence than the task it qualifies.
+  const statement = normalizeResult(p.text);
+  const specific = statement && statement !== quote ? candidates.filter(({ normalized }) => containsResult(normalized, statement)) : [];
+  if (isolated.has(quote) && !specific.length) return null;
+  const contextual = specific.length ? specific : candidates;
+  const verbatim = contextual.filter(({ raw }) => {
+    const line = squash(raw);
+    return containsResult(/\d$/.test(original) ? line.replace(durationSuffix, "$1 ") : line, original);
+  });
+  const matches = verbatim.length ? verbatim : contextual;
+  // Identical evidence can recur across employers; the draft key includes org and dates.
+  if (matches.length && matches.every((line) => line.normalized === matches[0]!.normalized)) return matches[0]!.raw;
+  if (matches.length > 1) return null;
+  if (!achievementText(p.source_quote)) return null;
+  // A paraphrase must agree on every number and have a unique best source.
+  const numbers = quote.match(/\d+(?:[.,]\d+)*/g) ?? [];
+  const words = tokens(original);
+  if (!words.size) return null;
+  let best: string | null = null;
+  let score = 0;
+  for (const line of lines) {
+    const stated: string[] = line.normalized.match(/\d+(?:[.,]\d+)*/g) ?? [];
+    if (!numbers.every((n) => stated.includes(n))) continue;
+    const hits = [...words].filter((w) => line.tokens.has(w)).length;
+    if (hits > score) { score = hits; best = line.raw; }
+    else if (hits === score && line.raw !== best) best = null;
+  }
+  return score / words.size >= 0.6 ? best : null;
+}
+
 /** Model output to drafts: quotes verified, skills canonical, dates normalised, duplicates dropped. */
 export function draftsFromModel(out: z.infer<typeof ResumeGraphSchema>, resumeText: string): DraftPoint[] {
   const fullSquashed = squash(resumeText);
+  const evidence = achievementLines(resumeText);
+  const isolated = new Set(evidence.filter((raw) => !achievementText(raw)).map((raw) => normalizeResult(raw).replace(/^[-–—*]\s+/, "")));
+  const results = evidence.filter(achievementText).map((raw) => ({ raw, normalized: normalizeResult(raw), tokens: tokens(raw) }));
   const lines = resumeText.split("\n").map((l) => l.trim()).filter(Boolean).map((raw) => ({ raw, tokens: tokens(raw) }));
   const groups: [PointKind, ModelPointT[]][] = [
     ["role", out.roles], ["project", out.projects], ["achievement", out.achievements], ["education", out.education],
@@ -167,12 +228,22 @@ export function draftsFromModel(out: z.infer<typeof ResumeGraphSchema>, resumeTe
   const drafts: DraftPoint[] = [];
   for (const [kind, list] of groups) {
     for (const p of list) {
-      const quote = verifiedQuote(p.source_quote, fullSquashed, lines);
+      const quote = kind === "achievement" ? achievementQuote(p, results, isolated) : verifiedQuote(p.source_quote, fullSquashed, lines);
       if (!quote) continue;
       const made = toDraft(kind, p, quote);
       if (!made) continue;
       const d = kind === "certification" ? groundCertification(made, fullSquashed, resumeText) : made;
-      const key = `${kind}|${squash(d.title)}|${squash(d.org ?? "")}|${d.startDate ?? ""}`;
+      if (kind === "achievement") {
+        const text = achievementText(quote);
+        if (!text) continue;
+        d.text = text;
+        d.title = text.length <= 200 ? text : "Achievement";
+        const extracted = extractMetrics(text);
+        const values = new Set([...extracted.map((m) => m.value), ...(text.replace(/,/g, "").match(/\d+(?:\.\d+)?/g) ?? []).map(Number)]);
+        const supported = d.metrics.filter((m) => values.has(m.value));
+        d.metrics = supported.length ? supported.map((m) => ({ ...m, measures: text })) : extracted;
+      }
+      const key = `${kind}|${squash(kind === "achievement" ? d.text : d.title)}|${squash(d.org ?? "")}|${d.startDate ?? ""}`;
       if (seen.has(key)) continue;
       seen.add(key);
       drafts.push(d);

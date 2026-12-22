@@ -98,19 +98,30 @@ const num = (s: string) => Number(s.replace(/,/g, ""));
 /** The numbers in one resume line, each with the words around it as "what it measures". Percentages, money, multiples and counts. */
 export function extractMetrics(line: string): Metric[] {
   const out: Metric[] = [];
-  const clip = (s: string) => s.replace(/\s+/g, " ").trim().slice(0, 120);
+  const measures = line.replace(/\s+/g, " ").trim();
   const seen = new Set<string>();
   const push = (m: Metric) => { const k = `${m.value}${m.unit}`; if (!seen.has(k)) { seen.add(k); out.push(m); } };
-  for (const m of line.matchAll(/(\d+(?:\.\d+)?)\s?%/g)) push({ value: Number(m[1]), unit: "%", measures: clip(line) });
+  for (const m of line.matchAll(/(\d+(?:\.\d+)?)\s?%/g)) push({ value: Number(m[1]), unit: "%", measures });
   for (const m of line.matchAll(/\$\s?(\d[\d,]*(?:\.\d+)?)\s?(k|mm|m|b|million|billion|thousand)?\b/gi)) {
-    push({ value: num(m[1]!) * (MULT[(m[2] ?? "").toLowerCase()] ?? 1), unit: "USD", measures: clip(line) });
+    push({ value: num(m[1]!) * (MULT[(m[2] ?? "").toLowerCase()] ?? 1), unit: "USD", measures });
   }
-  for (const m of line.matchAll(/(?<![\w.])(\d+(?:\.\d+)?)\s?[x×](?![A-Za-z0-9])/gi)) push({ value: Number(m[1]), unit: "x", measures: clip(line) });
-  for (const m of line.matchAll(/(?<![\w.$])(\d[\d,]*(?:\.\d+)?)\s?(k|m|b)?\+?\s+([A-Za-z][A-Za-z-]*)/gi)) {
+  for (const m of line.matchAll(/(?<![\w.])(\d+(?:\.\d+)?)\s?[x×](?![A-Za-z0-9])/gi)) push({ value: Number(m[1]), unit: "x", measures });
+  for (const m of line.matchAll(/(?<![\w.$])(\d[\d,]*(?:\.\d+)?)\s?(thousand|million|billion|k|m|b)?\+?\s+([A-Za-z][A-Za-z-]*)/gi)) {
     const unit = m[3]!.toLowerCase();
     if (/^(?:19|20)\d{2}$/.test(m[1]!) && !m[2]) continue;
     if (["years", "year", "yrs", "yr", "months", "month", "th", "st", "nd", "rd", "of", "and", "the", "to", "or"].includes(unit)) continue;
-    push({ value: num(m[1]!) * (MULT[(m[2] ?? "").toLowerCase()] ?? 1), unit, measures: clip(line) });
+    push({ value: num(m[1]!) * (MULT[(m[2] ?? "").toLowerCase()] ?? 1), unit, measures });
+  }
+  for (const m of line.matchAll(/(?<![\w.$]|\d,)(\d+(?:,\d{3})*(?:\.\d+)?)(milliseconds?|ms|seconds?|secs?|s|minutes?|mins?|hours?|hrs?|h|days?|weeks?|wks?)\b/gi)) {
+    // A trailing s also occurs in product names, methods and decades.
+    if (m[2]!.toLowerCase() === "s") {
+      const before = line.slice(0, m.index);
+      const after = line.slice(m.index + m[0].length);
+      if (m[2] === "S" || /^(?:19|20)\d0$/.test(m[1]!)) continue;
+      if (!/\b(?:in|within|under|over|by|from|to|below|above|after|before|took|saved|saving|latency|time|duration|runtime|timeout|averaged?)\s*[:=<>~]?\s*$/i.test(before)
+        && !/^\s*(?:\/|per\b)/i.test(after)) continue;
+    }
+    push({ value: num(m[1]!), unit: m[2]!.toLowerCase(), measures });
   }
   return out.slice(0, 4);
 }

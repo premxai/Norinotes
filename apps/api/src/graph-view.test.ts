@@ -7,6 +7,16 @@ const point = (o: Partial<CareerPoint> & Pick<CareerPoint, "id" | "kind" | "titl
 });
 
 describe("buildGraphView", () => {
+  it("labels older metric-only results with their full resume evidence without replacing corrections", () => {
+    const result = "Completed the payroll migration in 10 hours";
+    const p = point({ id: "a", kind: "achievement", title: "10 hours", text: "10 hours", sourceQuote: "• " + result });
+    const corrected = "Completed the payroll migration in 12 hours";
+    expect(buildGraphView([p, { ...p, id: "b", text: corrected }], []).nodes).toMatchObject([
+      { label: result, props: { statement: result } },
+      { label: corrected, props: { statement: corrected } },
+    ]);
+  });
+
   it("shows certification points as their own nodes, linked to their skills", () => {
     const rn = point({
       id: "c1", kind: "certification", title: "Registered Nurse (RN), Minnesota", org: "Minnesota Board of Nursing",

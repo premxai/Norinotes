@@ -60,12 +60,16 @@ export function buildGraphView(points: CareerPoint[], skills: SkillSummary[]): {
     const type = NODE_TYPE[p.kind];
     for (const s of p.skills) used.add(s.toLowerCase());
     if (!type) continue;
+    // Older resume results may have a metric-only title or a shortened statement.
+    const result = type === "metric" && (p.source ?? "resume") === "resume";
+    const quote = p.sourceQuote?.replace(/^\s*(?:[•·●▪■◦‣▸►○∙]|[-–—*]\s)\s*/, "").trim();
+    const statement = result && quote && quote.includes(p.text.trim()) ? quote : p.text;
     nodes.push({
       id: p.id,
       type,
-      label: p.org && p.kind === "role" ? `${p.title} at ${p.org}` : p.title,
+      label: result && statement ? statement : p.org && p.kind === "role" ? `${p.title} at ${p.org}` : p.title,
       props: {
-        title: p.title, ...(p.org ? { org: p.org } : {}), ...(p.text ? { statement: p.text } : {}), skills: p.skills,
+        title: p.title, ...(p.org ? { org: p.org } : {}), ...(statement ? { statement } : {}), skills: p.skills,
         ...(Object.keys(p.scope).length ? { scope: p.scope } : {}),
       },
       startDate: p.startDate,

@@ -6,6 +6,7 @@ import {
   addFact, buildCareerPoints, deleteCareerPoint, embedCareerPoints, embeddingTag, getGraph, metricsOf, pointSource, profileEmbedding, summarizeSkills,
 } from "./index.js";
 import { SAMPLE_RESUME } from "./testkit.js";
+import { draftsFromModel, ResumeGraphSchema } from "./build.js";
 
 let t: TestDb;
 let n = 0;
@@ -56,6 +57,136 @@ const goodModelOutput = {
 };
 
 describe("buildCareerPoints", () => {
+  it("preserves number formatting when grounding partial compact durations", () => {
+    const result = "Reduced latency to 1,500ms";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Latency", text: "1,500", source_quote: "1,500" }),
+    ] }), "• Updated cache in 1500ms\n• " + result);
+    expect(drafts).toMatchObject([{ text: result }]);
+  });
+
+  it.each(["1,500ms", "1.500ms", "500.2ms", "500,000ms"])("does not match a 500 quote inside %s", (duration) => {
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Latency", text: "500", source_quote: "500" }),
+    ] }), "• Reduced latency to " + duration);
+    expect(drafts).toEqual([]);
+  });
+
+  it("supports a numeric quote from a compact duration without matching a larger number", () => {
+    const result = "Reduced latency to 10ms";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Latency", text: result, source_quote: "10" }),
+    ] }), "• Updated cache in 110ms\n• " + result);
+    expect(drafts).toMatchObject([{ text: result }]);
+  });
+
+  it("accepts a final period added to a task when the duration also appears alone", () => {
+    const result = "Completed payroll migration in 10 hours";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Migration", text: result + ".", source_quote: "10 hours" }),
+    ] }), "• 10 hours\n• " + result);
+    expect(drafts).toMatchObject([{ text: result }]);
+  });
+
+  it("does not match approved inside preapproved", () => {
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Approval", text: "Approved", source_quote: "30 claims per day" }),
+    ] }), "• Preapproved 30 claims/day\n• Approved 30 claims per day");
+    expect(drafts).toMatchObject([{ text: "Approved 30 claims per day" }]);
+  });
+
+  it("does not assign an isolated duration to the only other task mentioning it", () => {
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Migration", text: "Migrated payroll in 10 hours", org: "Acme", source_quote: "10 hours" }),
+    ] }), "Analyst at Acme\n• 10 hours\nAnalyst at Beta\n• Audited invoices in 10 hours");
+    expect(drafts).toEqual([]);
+  });
+
+  it("prefers task context to the spelling of a shared rate fragment", () => {
+    const result = "Treated 30 patients/day";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Care", text: "Treated 30 patients per day", source_quote: "30 patients per day" }),
+    ] }), "• 30 patients per day\n• Scheduled 30 patients per day\n• " + result);
+    expect(drafts).toMatchObject([{ text: result }]);
+  });
+
+  it("scores paraphrased rates using the original words on both sides", () => {
+    const result = "Treated 30 patients per day";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Patient care", source_quote: "Served 30 clients per day" }),
+    ] }), "• " + result);
+    expect(drafts).toMatchObject([{ text: result }]);
+  });
+
+  it("prefers the original rate wording when equivalent alternatives exist", () => {
+    const result = "Treated 30 patients per day";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Patient care", source_quote: result }),
+    ] }), "• Treated 30 patients/day\n• " + result);
+    expect(drafts).toMatchObject([{ sourceQuote: "• " + result }]);
+  });
+
+  it("resolves equivalent rate notation to the complete original statement", () => {
+    const result = "Treated 30 patients/day";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Patient care", source_quote: "30 patients per day" }),
+    ] }), "• " + result);
+    expect(drafts).toMatchObject([{ text: result, sourceQuote: "• " + result }]);
+  });
+
+  it("keeps counts at their stated scale", () => {
+    const result = "Supported 1.2 million users";
+    const metric = { value: 1_200_000, unit: "users", measures: result };
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Support", source_quote: result, metrics: [metric] }),
+    ] }), result);
+    expect(drafts[0]?.metrics).toEqual([metric]);
+  });
+
+  it("keeps a wrapped team name with the action on the previous line", () => {
+    const result = "Completed payroll migration for Platform Engineering in 10 hours";
+    const resume = "Experience\nEngineer | Acme | 2021 - Present\n• Completed payroll migration for\nPlatform Engineering in 10 hours";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Migration", source_quote: result, text: result }),
+    ] }), resume);
+    expect(drafts).toMatchObject([{ text: result, sourceQuote: "• " + result }]);
+  });
+
+  it("keeps the same result at different employers", () => {
+    const result = "Completed payroll migration in 10 hours";
+    const employers = ["Acme", "Beta"];
+    const resume = employers.map((org) => `Engineer | ${org}\n• ${result}`).join("\n");
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: employers.map((org) =>
+      pt({ org, title: "Migration", source_quote: result, text: result })) }), resume);
+    expect(drafts.map((d) => d.org)).toEqual(employers);
+  });
+
+  it("grounds paraphrases by duration and rejects ambiguous evidence", () => {
+    const resume = "• Completed payroll migration in 15 hours\n• Completed invoice migration in 10 hours";
+    const parse = (source_quote: string) => draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Migration", source_quote, metrics: [{ value: 15, unit: "hours", measures: "duration" }] }),
+    ] }), resume);
+    expect(parse("Completed a migration in 10 hours")).toMatchObject([
+      { text: "Completed invoice migration in 10 hours", metrics: [{ value: 10 }] },
+    ]);
+    expect(parse("Completed a migration")).toEqual([]);
+  });
+
+  it("grounds a metric-only model reply in the complete wrapped bullet", async () => {
+    const fragment = "10 hours";
+    const result = "Completed the payroll migration in 10 hours";
+    const metric = { value: 10, unit: "hours", measures: "duration" };
+    script({ resume: () => ({ ...empty, achievements: [
+      pt({ title: fragment, text: fragment, source_quote: fragment, metrics: [metric] }),
+      pt({ title: fragment, text: "Completed the payroll migration", source_quote: result }),
+    ] }) });
+    const resume = "Experience\nEngineer | Example Labs | 2021 - Present\n• Completed the payroll migration\nin 10 hours\n• Built a dashboard in 110 hours";
+    const r = await buildCareerPoints(t.db, await newUser(), resume);
+    expect(r.source).toBe("model");
+    expect(r.points).toMatchObject([{ title: result, text: result, sourceQuote: "• " + result }]);
+    expect(metricsOf(r.points[0]!)).toEqual([{ ...metric, measures: result }]);
+  });
+
   it("stores the model's points with canonical skills, normalised dates, scope, metrics and embeddings", async () => {
     const provider = script({ resume: () => goodModelOutput });
     const userId = await newUser();
@@ -63,7 +194,8 @@ describe("buildCareerPoints", () => {
 
     expect(r.source).toBe("model");
     expect(r.contact).toMatchObject({ fullName: "Priya Raman", email: "priya.raman@example.com" });
-    expect(r.points.map((p) => p.title)).toEqual(["Senior Software Engineer", "Cut cloud spend", "Kubernetes migration", "B.S. Computer Science", "Infrastructure"]);
+    expect(r.points.map((p) => p.title)).toEqual(["Senior Software Engineer", "Reduced cloud spend by $120K per year",
+      "Led a team of 5 engineers migrating 40 microservices to k8s, cutting deploy time by 60%", "B.S. Computer Science", "Infrastructure"]);
 
     const role = r.points[0]!;
     expect(role).toMatchObject({ kind: "role", org: "Acme Cloud", startDate: "2021-01", endDate: null });
