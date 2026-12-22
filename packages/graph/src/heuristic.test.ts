@@ -4,6 +4,11 @@ import { SAMPLE_RESUME } from "./testkit.js";
 import { extractMetrics, extractScope, normalizeDate, sectionOf } from "./text.js";
 
 describe("heuristicPoints", () => {
+  it("does not turn 5S or decades into quantified results", () => {
+    expect(extractMetrics("Introduced Lean 5S in the 1990s")).toEqual([]);
+    expect(extractMetrics("Reduced startup by 5sec")).toMatchObject([{ value: 5, unit: "sec" }]);
+  });
+
   it("keeps thousands separators in compact durations", () => {
     expect(extractMetrics("Reduced latency by 1,200ms")).toMatchObject([{ value: 1200, unit: "ms" }]);
   });
