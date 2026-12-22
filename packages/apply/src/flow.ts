@@ -12,7 +12,7 @@ import type { DriverContext, FillResult, PendingQuestion, SubmitResult } from ".
 import { fillFields, type FillOutcome } from "./fill.js";
 import { detectCaptcha, discoverFields, findSubmitButton, manualUploadReason, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "./form.js";
 import {
-  runScript, CONFIRMATION_SCRIPT, CODE_INPUTS_SCRIPT, ERRORS_SCRIPT, PASSWORD_SCRIPT, FORM_VISIBLE_SCRIPT, EMAIL_CODE_SCRIPT,
+  runScript, CONFIRM_RE, CONFIRMATION_SCRIPT, CODE_INPUTS_SCRIPT, ERRORS_SCRIPT, PASSWORD_SCRIPT, FORM_VISIBLE_SCRIPT, EMAIL_CODE_SCRIPT,
 } from "./dom.js";
 
 export type FlowOptions = {
@@ -39,7 +39,6 @@ export type FlowOptions = {
 const NAV_TIMEOUT = 30_000;
 const FIRST_FIELD_TIMEOUT = 15_000;
 const PAGE_CAP = 5;
-const CONFIRM_RE = /thank you|thanks for applying|application (has been |was )?(submitted|received)|we('ve| have) received your application/i;
 /**
  * A bot check that waits for a human (Cloudflare Turnstile's "Performing security verification", "Just a moment..."). The
  * person can pass it in Nori's live view; Nori never solves or gets around it.

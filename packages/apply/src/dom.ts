@@ -427,10 +427,12 @@ export const CAPTCHA_SCRIPT = String.raw`function () {
   return null;
 }`;
 
+export const CONFIRM_RE = /thank you|thanks for applying|application (has been |was )?(submitted|received)|we([’']ve| have) received your application/i;
+
 /** Smallest visible block that reads like a confirmation message, or null. */
 export const CONFIRMATION_SCRIPT = String.raw`function () {
   ${HELPERS}
-  var re = /thank you|thanks for applying|application (has been |was )?(submitted|received)/i;
+  var re = ${CONFIRM_RE};
   var best = null;
   Array.prototype.slice.call(document.querySelectorAll('h1,h2,h3,h4,p,div,section,span,main')).forEach(function (el) {
     if (!visible(el)) return;

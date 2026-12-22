@@ -223,14 +223,20 @@ describe.skipIf(!run)("Workable boards, replayed locally", () => {
     expect(fill.fields.some((f) => /salary/i.test(f.label))).toBe(false);
   }, TIMEOUT);
 
-  it.each(["receipt", "disabled without a receipt"])("local submit clicks once: %s", async (outcome) => {
+  it.each(["receipt", "received", "disabled without a receipt"])("local submit clicks once: %s", async (outcome) => {
     process.env.ALLOW_REAL_SUBMIT = "true";
     const before = server.submits;
     let clicks = 0;
     const { ctx, events } = ctxFor("workable-berry-street-4782C909", { "field:resume": "@resume" }, { dryRun: false, recordSubmitClick: async () => { clicks++; } });
     const out = (await pool.run("wk-submit", async (page) => {
       const fill = await workableDriver.fill(page, ctx);
-      if (outcome !== "receipt") {
+      if (outcome === "received") {
+        await page.evaluate(`window.addEventListener("click", e => {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          document.body.innerHTML = "<h2>We have received your application.</h2>";
+        }, true)`);
+      } else if (outcome !== "receipt") {
         await page.evaluate(`window.addEventListener("click", e => {
           e.preventDefault();
           e.stopImmediatePropagation();
@@ -242,6 +248,10 @@ describe.skipIf(!run)("Workable boards, replayed locally", () => {
     })).value;
     expect(out.fill.status).toBe("filled");
     expect(clicks).toBe(1);
+    if (outcome === "received") {
+      expect(out.submit).toMatchObject({ status: "submitted", confirmationText: "We have received your application." });
+      return;
+    }
     if (outcome !== "receipt") {
       expect(out.submit).toMatchObject({ status: "needs_user", submitClicked: true, needsUser: { kind: "other" } });
       expect(events.some(e => e.step === "submit_unconfirmed")).toBe(true);
