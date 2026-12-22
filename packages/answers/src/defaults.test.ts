@@ -60,6 +60,8 @@ describe("profile defaults", () => {
     expect(defaultAnswer(prefixed, { ...facts, workAuth: { US: { authorized, needsSponsorship: false } } }, ctx)).toBe("Yes");
     const combined = q("2", "Are you authorized to work and do not require employer support?", "boolean");
     expect(defaultAnswer(combined, { ...facts, workAuth: { US: { authorized, needsSponsorship: false } } }, ctx)).toBe(authorized === null ? null : "No");
+    const withNoNeed = q("4", "Are you authorized to work with no need for employer support?", "boolean");
+    expect(defaultAnswer(withNoNeed, { ...facts, workAuth: { US: { authorized, needsSponsorship: false } } }, ctx)).toBe(authorized === null ? null : "No");
   });
 
   it("does not mistake a permit without restrictions for working without support", () => {
