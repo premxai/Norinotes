@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, expect, it } from "vitest";
 import {
-  careerPointEmbeddings, careerPoints, EMBEDDING_DIMENSIONS, eq, jobEmbeddings, jobs, MAX_JOB_AGE_HOURS,
+  careerPointEmbeddings, careerPoints, EMBEDDING_DIMENSIONS, eq, inArray, jobEmbeddings, jobs, jobSpecs, MAX_JOB_AGE_HOURS,
   profiles, savedJobs, shortlist, sql,
 } from "@norinote/db";
+import { heuristicSpec, SPEC_VERSION } from "@norinote/match";
 import { makeApi, seedJob, seedShortlist, type Api } from "./testkit.js";
 import type { JobListItem } from "./jobs-query.js";
 
@@ -10,9 +11,9 @@ let api: Api;
 beforeAll(async () => { api = await makeApi(); });
 afterAll(() => api.close());
 
-async function setup(name: string) {
+async function setup(name: string, titles = ["Backend Engineer"]) {
   const { cookie, user } = await api.signup(name + "@example.test");
-  const lane = { name: "Backend", titles: ["Backend Engineer"], locations: ["Austin, TX"], remote: true, enabled: true, minFit: 1 };
+  const lane = { name: "Backend", titles, locations: ["Austin, TX"], remote: true, enabled: true, minFit: 1 };
   expect((await api.call("PUT", "/api/lanes", { cookie, body: [lane] })).status).toBe(200);
   await api.db.update(profiles).set({ preferences: { salaryMin: 300000, remote: "only" } }).where(eq(profiles.userId, user.id));
   const list = async (extra = "") => {
@@ -124,4 +125,50 @@ it("does not turn optional attendance into a hybrid location requirement", async
   await seed("Choice", { description: "Working onsite 3 days per week is optional." });
   await seed("Required", { description: "Remote interviews are optional. You must work onsite 3 days per week." });
   expect((await list()).map((r) => r.job.companyName).sort()).toEqual(["Gamma Choice", "Gamma Optional"]);
+});
+
+it("keeps AI neighbors without required skills but rejects unrelated jobs even with identical embeddings and skills", async () => {
+  const { seed, list, userId } = await setup("Inference", ["AI Engineer"]);
+  const [point] = await api.db.insert(careerPoints).values({
+    userId, kind: "role", title: "AI Engineer", text: "Built inference services", skills: ["Python", "Docker"],
+  }).returning();
+  const embedding = Array.from({ length: EMBEDDING_DIMENSIONS }, (_, i) => Number(i === 0));
+  await api.db.insert(careerPointEmbeddings).values({ userId, careerPointId: point!.id, embedding, model: "synthetic" });
+  const adjacent = [
+    "AI Engineer", "Applied AI Architect, Enterprise", "ML Engineer", "Machine Learning Engineer",
+    "Research Engineer", "Research Scientist", "Forward Deployed Engineer", "Member of Technical Staff",
+    "Software Engineer, Finance", "Data Engineer",
+  ];
+  for (const title of adjacent) await seed(title, { title, description: "Join us." });
+  const description = "Our team builds AI systems with Python and Docker.";
+  await seed("Unusual", { title: "Inference Wrangler", description });
+  await seed("Generic", { title: "Planning Lead", description: "Build financial models with Python and Docker." });
+  const rejected: string[] = [];
+  for (const title of [
+    "Finance & Strategy Compute, Non-Accelerator", "Sr. SEO & AEO Manager", "People Data & Insights Analyst",
+    "Senior Supplier Quality Engineer", "Senior Financial Analyst, FP&A", "Product Manager, Applied AI",
+  ]) {
+    const job = await seed(title, { title, description });
+    rejected.push(job.id);
+    await api.db.insert(jobEmbeddings).values({ jobId: job.id, embedding, model: "synthetic" });
+    await api.db.insert(jobSpecs).values({ jobId: job.id, version: SPEC_VERSION, model: "heuristic", spec: heuristicSpec(job) });
+  }
+  const expected = [...adjacent, "Inference Wrangler"].sort();
+  expect((await list()).map(({ job }) => job.title).sort()).toEqual(expected);
+  await api.db.update(jobSpecs).set({
+    model: "synthetic-ai", spec: sql`jsonb_set(${jobSpecs.spec}, '{roleFamily}', '"software_engineering"')`,
+  }).where(inArray(jobSpecs.jobId, rejected));
+  expect((await list()).map(({ job }) => job.title).sort()).toEqual(expected);
+});
+
+it("checks each target independently when a lane spans different professions", async () => {
+  const { seed, list, userId } = await setup("Mixed", ["AI Engineer", "Financial Analyst"]);
+  await api.db.insert(careerPoints).values({
+    userId, kind: "role", title: "AI Engineer", text: "Built inference services", skills: ["Python", "Docker"],
+  });
+  const description = "Build AI systems with Python and Docker.";
+  await seed("Finance", { title: "Senior Financial Analyst, FP&A", description });
+  await seed("Engineering", { title: "Forward Deployed Engineer", description });
+  await seed("SEO", { title: "SEO Manager", description });
+  expect((await list()).map(({ job }) => job.title).sort()).toEqual(["Forward Deployed Engineer", "Senior Financial Analyst, FP&A"]);
 });
