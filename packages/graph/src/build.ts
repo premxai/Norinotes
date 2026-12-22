@@ -180,7 +180,7 @@ function achievementQuote(p: ModelPointT, lines: { raw: string; normalized: stri
   let best: string | null = null;
   let score = 0;
   for (const line of lines) {
-    const stated = line.normalized.match(/\d+(?:[.,]\d+)*/g) ?? [];
+    const stated: string[] = line.normalized.match(/\d+(?:[.,]\d+)*/g) ?? [];
     if (!numbers.every((n) => stated.includes(n))) continue;
     const hits = [...words].filter((w) => line.tokens.has(w)).length;
     if (hits > score) { score = hits; best = line.raw; }
