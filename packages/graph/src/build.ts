@@ -157,26 +157,30 @@ function groundCertification(d: DraftPoint, fullSquashed: string, resumeText: st
 
 const normalizeResult = (s: string) => squash(s).replace(/\s+per\s+|\s*\/\s*/g, "/");
 
+function containsResult(line: string, phrase: string): boolean {
+  if (!phrase) return false;
+  for (let at = line.indexOf(phrase); at >= 0; at = line.indexOf(phrase, at + 1)) {
+    if (at && /\w/.test(line[at - 1]!) && /^\w/.test(phrase)) continue;
+    if (/\w$/.test(phrase) && /\w/.test(line[at + phrase.length] ?? "")) continue;
+    return true;
+  }
+  return false;
+}
+
 /** A verified substring like "10 hours" is not evidence on its own. Never guess between repeated numbers. */
 function achievementQuote(p: ModelPointT, lines: { raw: string; normalized: string; tokens: Set<string> }[], isolated: Set<string>): string | null {
   const quote = normalizeResult(p.source_quote);
   if (!quote) return null;
-  const candidates = lines.filter(({ normalized }) => {
-    const at = normalized.indexOf(quote);
-    if (at < 0) return false;
-    // "10 hours" cannot verify against "110 hours".
-    return !(at > 0 && /\d/.test(normalized[at - 1]!) && /^\d/.test(quote))
-      && !(/\d$/.test(quote) && /\d/.test(normalized[at + quote.length] ?? ""));
-  });
+  const candidates = lines.filter(({ normalized }) => containsResult(normalized, quote));
   const original = squash(p.source_quote);
   const exact = candidates.find(({ raw }) => squash(raw) === original);
   if (exact) return exact.raw;
   // A partial quote's spelling is weaker evidence than the task it qualifies.
   const statement = normalizeResult(p.text);
-  const specific = statement && statement !== quote ? candidates.filter(({ normalized }) => normalized.includes(statement)) : [];
+  const specific = statement && statement !== quote ? candidates.filter(({ normalized }) => containsResult(normalized, statement)) : [];
   if (isolated.has(quote) && !specific.length) return null;
   const contextual = specific.length ? specific : candidates;
-  const verbatim = contextual.filter(({ raw }) => squash(raw).includes(original));
+  const verbatim = contextual.filter(({ raw }) => containsResult(squash(raw), original));
   const matches = verbatim.length ? verbatim : contextual;
   // Identical evidence can recur across employers; the draft key includes org and dates.
   if (matches.length && matches.every((line) => line.normalized === matches[0]!.normalized)) return matches[0]!.raw;

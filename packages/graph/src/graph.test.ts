@@ -57,6 +57,13 @@ const goodModelOutput = {
 };
 
 describe("buildCareerPoints", () => {
+  it("does not match approved inside preapproved", () => {
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Approval", text: "Approved", source_quote: "30 claims per day" }),
+    ] }), "• Preapproved 30 claims/day\n• Approved 30 claims per day");
+    expect(drafts).toMatchObject([{ text: "Approved 30 claims per day" }]);
+  });
+
   it("does not assign an isolated duration to the only other task mentioning it", () => {
     const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
       pt({ title: "Migration", text: "Migrated payroll in 10 hours", org: "Acme", source_quote: "10 hours" }),
