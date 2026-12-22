@@ -205,7 +205,7 @@ export function employerSupport(label: string): "required" | "not_required" | "w
   const qualifier = before.replace(/\b(any |future |kind of |form of |type of )+$/, "");
   if (/\b(not (need|require)|no need for) $/.test(qualifier)) {
     // "Are you authorized to work and do not need support?" requires both facts.
-    const eligible = /\b(authori[sz]ed|eligible|permitted|able|entitled) to work\b|\bcan you (legally )?work\b/;
+    const eligible = /\b(are you|you are|will you be) (currently |legally |already )*(authori[sz]ed|eligible|permitted|able|entitled) to work\b|\bcan you (legally )?work\b/;
     const holdsPermit = /\b(have|hold|possess) (a |the |an |valid |current |legal )*(work permit|work authori[sz]ation|(authori[sz]ation|right) to work)\b/;
     return eligible.test(before) || holdsPermit.test(before) ? "without" : "not_required";
   }

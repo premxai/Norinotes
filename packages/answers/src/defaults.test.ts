@@ -58,6 +58,8 @@ describe("profile defaults", () => {
     expect(defaultAnswer(question, { ...facts, workAuth: { US: { authorized, needsSponsorship: false } } }, ctx)).toBe("Yes");
     const prefixed = q("3", "To obtain a US work permit, do you not require employer support?", "boolean");
     expect(defaultAnswer(prefixed, { ...facts, workAuth: { US: { authorized, needsSponsorship: false } } }, ctx)).toBe("Yes");
+    const goal = q("6", "To become authorized to work, do you not need employer support?", "boolean");
+    expect(defaultAnswer(goal, { ...facts, workAuth: { US: { authorized, needsSponsorship: false } } }, ctx)).toBe("Yes");
     const application = q("5", "Can you confirm that your work permit application does not require employer support?", "boolean");
     expect(defaultAnswer(application, { ...facts, workAuth: { US: { authorized, needsSponsorship: false } } }, ctx)).toBe("Yes");
     const combined = q("2", "Are you authorized to work and do not require employer support?", "boolean");
