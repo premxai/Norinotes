@@ -157,7 +157,7 @@ it("keeps AI neighbors without required skills but rejects unrelated jobs even w
     "Marketing Systems Engineer", "Technical Insider Risk Investigator", "Economist, Atlas Benchmarks", "Applied AI Delivery Lead",
     "Technical Support Engineer", "Operations Manager", "AI Operations Manager", "Product Support Specialist",
     "Senior Data Center Engineer", "Marketing Platform Engineer", "Full Stack Analyst, Marketing",
-    "Sales Manager, Cloud Engineer Team", "AI Support Engineer", "Intern, AI - Product Management", "Corporate Infrastructure Engineer",
+    "Sales Manager, Cloud Engineer Team", "AI Support Engineer", "Intern, AI - Product Management", "Corporate Infrastructure Engineer", "Energy Infrastructure Engineer",
   ]) {
     const job = await seed(title, { title, description });
     rejected.push(job.id);

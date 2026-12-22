@@ -28,12 +28,13 @@ const AI_DUTIES = /\b(?:build|develop|design|deploy|train|fine[- ]?tun|evaluat|o
 const AI_ROLES = /\b(?:forward[- ]deployed (?:software )?engineer|member of (?:the )?technical staff|research (?:engineer|scientist)|applied scientist|applied ai(?=$|[,(:])|(?:ml|machine learning|ai|llm|nlp|artificial intelligence) (?:[a-z]+ ){0,2}(?:engineer|researcher|scientist|architect|developer|intern))\b/i;
 
 // Match engineering roles, not a team name after a nontechnical job title.
-const AI_NEIGHBORS = /\b(?:(?:back[- ]?end|full[- ]?stack|platform|cloud|infrastructure|devops|mlops|site reliability|distributed systems|inference|computer vision|deep learning|genai|generative ai|founding|software development) (?:engineer|developer)|data scientist|sre|swe)\b/i;
+const AI_NEIGHBORS = /\b(?:(?:back[- ]?end|full[- ]?stack|platform|cloud|devops|mlops|site reliability|distributed systems|inference|computer vision|deep learning|genai|generative ai|founding|software development) (?:engineer|developer)|data scientist|sre|swe)\b/i;
+const SOFTWARE_INFRASTRUCTURE = /^(?:(?:sr\.?|jr\.?|senior|junior|staff|principal|lead|founding|cloud|linux|software|compute|data|ai|ml|machine learning) )*infrastructure (?:engineer|developer)\b/i;
 const AI_SPECIALISTS = /^(?:head of|intern[, -]+|research intern[, -]+)\s*(?:machine learning|artificial intelligence|ai|ml)(?=$|[,(:]|\s+[-–—&])/i;
 
 // Some functions have an engineering suffix or no family in the shared classifier.
 // Look only at the role, not its team ("Software Engineer, Marketing").
-const OTHER_FUNCTION = /\b(?:investigat(?:or|ions?)|enforcement|economist|analyst|success manager|delivery lead|marketing|supplier quality|hardware|manufacturing|account engineer|network engineer|data cent(?:er|re) (?:systems? )?engineer|facilities|support|corporate infrastructure)\b/i;
+const OTHER_FUNCTION = /\b(?:investigat(?:or|ions?)|enforcement|economist|analyst|success manager|delivery lead|marketing|supplier quality|hardware|manufacturing|account engineer|network engineer|data cent(?:er|re) (?:systems? )?engineer|facilities|support|(?:corporate|energy|civil|transportation|electrical|physical) infrastructure)\b/i;
 const TECHNICAL_CONTEXT = /\b(?:software|backend|full[- ]?stack|product engineer|founding engineer|data|machine learning|ml|ai|inference|agents?|platform|research|modeling|distributed systems)\b/i;
 
 function roleSearch(target: string, points: MatchProfile["points"]) {
@@ -64,7 +65,7 @@ function roleSearch(target: string, points: MatchProfile["points"]) {
       if (role.subfamily && ["quality", "enterprise", "security", "mobile", "frontend"].includes(role.subfamily)) return null;
       // Client/endpoint platforms often manage employee devices, not software services.
       if (/\b(?:client|endpoint) platform engineer\b/i.test(head)) return "duties";
-      if (AI_NEIGHBORS.test(head)) return "title";
+      if (AI_NEIGHBORS.test(head) || SOFTWARE_INFRASTRUCTURE.test(head)) return "title";
     }
     if (targets.some((t) => titleMatches(t, title))) return "title";
     if (targetFamily === "data" && targetFamilyOf(title) === "data") return "description";
