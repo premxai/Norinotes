@@ -57,6 +57,14 @@ const goodModelOutput = {
 };
 
 describe("buildCareerPoints", () => {
+  it("resolves equivalent rate notation to the complete original statement", () => {
+    const result = "Treated 30 patients/day";
+    const drafts = draftsFromModel(ResumeGraphSchema.parse({ ...empty, achievements: [
+      pt({ title: "Patient care", source_quote: "30 patients per day" }),
+    ] }), "• " + result);
+    expect(drafts).toMatchObject([{ text: result, sourceQuote: "• " + result }]);
+  });
+
   it("keeps counts at their stated scale", () => {
     const result = "Supported 1.2 million users";
     const metric = { value: 1_200_000, unit: "users", measures: result };

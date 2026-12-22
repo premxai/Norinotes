@@ -155,9 +155,11 @@ function groundCertification(d: DraftPoint, fullSquashed: string, resumeText: st
   return { ...d, org, startDate: stated(d.startDate), endDate: stated(d.endDate) };
 }
 
+const normalizeResult = (s: string) => squash(s).replace(/\s+per\s+|\s*\/\s*/g, "/");
+
 /** A verified substring like "10 hours" is not evidence on its own. Never guess between repeated numbers. */
 function achievementQuote(p: ModelPointT, lines: { raw: string; normalized: string; tokens: Set<string> }[]): string | null {
-  const quote = squash(p.source_quote);
+  const quote = normalizeResult(p.source_quote);
   if (!quote) return null;
   const matches = lines.filter(({ normalized }) => {
     const at = normalized.indexOf(quote);
@@ -169,7 +171,7 @@ function achievementQuote(p: ModelPointT, lines: { raw: string; normalized: stri
   // Identical evidence can recur across employers; the draft key includes org and dates.
   if (matches.length && matches.every((line) => line.normalized === matches[0]!.normalized)) return matches[0]!.raw;
   if (matches.length > 1) {
-    const specific = matches.filter(({ normalized }) => normalized.includes(squash(p.text)));
+    const specific = matches.filter(({ normalized }) => normalized.includes(normalizeResult(p.text)));
     return specific.length === 1 ? specific[0]!.raw : null;
   }
   if (!achievementText(p.source_quote)) return null;
@@ -192,7 +194,7 @@ function achievementQuote(p: ModelPointT, lines: { raw: string; normalized: stri
 /** Model output to drafts: quotes verified, skills canonical, dates normalised, duplicates dropped. */
 export function draftsFromModel(out: z.infer<typeof ResumeGraphSchema>, resumeText: string): DraftPoint[] {
   const fullSquashed = squash(resumeText);
-  const results = achievementLines(resumeText).map((raw) => ({ raw, normalized: squash(raw), tokens: tokens(raw) }));
+  const results = achievementLines(resumeText).map((raw) => ({ raw, normalized: normalizeResult(raw), tokens: tokens(raw) }));
   const lines = resumeText.split("\n").map((l) => l.trim()).filter(Boolean).map((raw) => ({ raw, tokens: tokens(raw) }));
   const groups: [PointKind, ModelPointT[]][] = [
     ["role", out.roles], ["project", out.projects], ["achievement", out.achievements], ["education", out.education],
