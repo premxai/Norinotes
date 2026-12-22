@@ -124,7 +124,7 @@ describe.skipIf(!run)("saved real forms, replayed locally", () => {
         <form class="ashby-application-form-container">
           <label>Email<input name="_systemfield_email" type="email" oninput="followup.hidden=false"></label>
           <div class="field"><label>Resume<input type="file" id="_systemfield_resume"
-            onchange="chip.textContent='Upload complete: '+this.files[0].name"></label><span id="chip"></span></div>
+            onchange="chip.textContent='Upload complete: '+this.files[0].name"></label> <span id="chip"></span></div>
           <label id="followup" hidden>First name<input name="first" oninput="chip.textContent='Upload failed'"></label>
           <button type="button" onclick="this.dataset.clicked=1">Next</button>
         </form>` }));

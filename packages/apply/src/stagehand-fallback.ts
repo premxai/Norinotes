@@ -240,6 +240,7 @@ export function stagehandFallback(db: Db, company: string, ats = "unknown", opts
   const handle: UnknownFormHandler["handle"] = async (page, ctx) => {
     const start = Date.now();
     ctx.uploadChecks ??= new Map();
+    ctx.uploadChecks.clear();
     const fields: FillResult["fields"] = [], files: FillResult["files"] = [], pending: FillResult["pending"] = [];
     const park = (kind: NeedsUserKind = "unsupported", reason = "Open this application to finish it yourself."): FillResult => ({
       status: "needs_user", formUrl: null, fields, files, pending, needsUser: { kind, reason }, durationMs: Date.now() - start,
