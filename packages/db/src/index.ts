@@ -3,6 +3,6 @@ export { connect, migrate, getDb, getHandle, closeDb, openPglite, poolOptions, q
 export type { Db, DbHandle } from "./client.js";
 export { loadDotEnv } from "./env.js";
 export { createNotifyChannel, type NotifyChannel } from "./notify.js";
-export { MAX_JOB_AGE_HOURS, freshJobSql, isFreshJob } from "./fresh.js";
+export { MAX_JOB_AGE_HOURS, DISCOVERY_AGE_HOURS, discoveryJobSql, freshJobSql, isFreshJob } from "./fresh.js";
 export { and, asc, cosineDistance, desc, eq, gt, gte, inArray, isNull, isNotNull, lt, lte, ne, notInArray, or, sql } from "drizzle-orm";
 export * from "./evidence.js";

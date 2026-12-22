@@ -1,8 +1,9 @@
 import { sql, type SQL } from "drizzle-orm";
 import { companies, jobs } from "./schema.js";
 
-/** The oldest job anyone is shown or matched: posted in the last 7 days. The one place the window is set. */
+/** Matching, ranking and automatic applications stay on the standard window. */
 export const MAX_JOB_AGE_HOURS = 7 * 24;
+export const DISCOVERY_AGE_HOURS = 14 * 24;
 const HOUR_MS = 3_600_000;
 
 /**
@@ -17,13 +18,29 @@ export function freshJobSql(now: Date, hours: number = MAX_JOB_AGE_HOURS): SQL {
   return sql`(${jobs.us} AND (${jobs.originalPostedAt} IS NULL OR ${jobs.originalPostedAt} >= ${since}::timestamptz) AND coalesce(${jobs.postedAt}, ${jobs.firstSeenAt}) >= ${since}::timestamptz AND (${jobs.postedAt} >= ${since}::timestamptz OR (${jobs.postedAt} IS NULL AND ${jobs.firstSeenAt} >= ${since}::timestamptz AND ${jobs.firstSeenAt} > ${companies.firstReadAt})))`;
 }
 
+/** Only dated listings still present on a recent read get a second week in discovery. */
+export function discoveryJobSql(now: Date, hours = DISCOVERY_AGE_HOURS): SQL {
+  if (hours <= MAX_JOB_AGE_HOURS) return freshJobSql(now, hours);
+  const since = new Date(now.getTime() - Math.min(hours, DISCOVERY_AGE_HOURS) * HOUR_MS).toISOString();
+  const confirmed = new Date(now.getTime() - 24 * HOUR_MS).toISOString();
+  return sql`(coalesce(${jobs.postedAt}, ${jobs.firstSeenAt}) >= ${since}::timestamptz AND (
+    ${freshJobSql(now)} OR (
+      ${jobs.us} AND ${jobs.postedAt} IS NOT NULL
+      AND (${jobs.originalPostedAt} IS NULL OR ${jobs.originalPostedAt} >= ${since}::timestamptz)
+      AND ${jobs.closedAt} IS NULL AND ${jobs.missingReads} = 0
+      AND ${jobs.lastSeenAt} >= ${confirmed}::timestamptz
+    )
+  ))`;
+}
+
 /**
- * `freshJobSql` for one job in memory, for code that decides before a row is written (the collector stores jobs that are
+ * Freshness on a positive board read, for code that decides before a row is written (the collector stores jobs that are
  * not fresh without their description). `firstReadAt` null means this read is the board's first.
  */
 export function isFreshJob(job: { postedAt: Date | null; firstSeenAt: Date; firstReadAt: Date | null; us: boolean }, now: Date, hours: number = MAX_JOB_AGE_HOURS): boolean {
   if (!job.us) return false;
-  const since = now.getTime() - Math.min(hours, MAX_JOB_AGE_HOURS) * HOUR_MS;
+  const cap = job.postedAt ? DISCOVERY_AGE_HOURS : MAX_JOB_AGE_HOURS;
+  const since = now.getTime() - Math.min(hours, cap) * HOUR_MS;
   if (job.postedAt) return job.postedAt.getTime() >= since;
   return job.firstSeenAt.getTime() >= since && job.firstReadAt !== null && job.firstSeenAt.getTime() > job.firstReadAt.getTime();
 }

@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, applications, careerPoints, verifiedFact, companies, desc, eq, freshJobSql, inArray, isNull, jobs, profiles, shortlist, sql } from "@norinote/db";
+import { and, applications, careerPoints, verifiedFact, companies, desc, eq, discoveryJobSql, freshJobSql, inArray, isNull, jobs, profiles, shortlist, sql } from "@norinote/db";
 import { z } from "zod";
 import { SkipReason, companyKey, isSkippedCompany, readSkipCompanies } from "@norinote/shared";
 import {
@@ -158,7 +158,7 @@ export async function dismissShortlistJob(ctx: Ctx, userId: string, jobId: strin
   // Preview scores are never written by GET. Recheck eligibility and persist only the explicit dismissal.
   const [preview] = before.length ? [] : await previewMatches(db, userId, now, and(eq(jobs.id, jobId), engineJobSql(ctx.config.engineAts)));
   const [discovered] = before.length || preview ? [] : await discoverJobs(db, userId, now,
-    and(eq(jobs.id, jobId), eq(companies.blocked, false), isNull(jobs.closedAt), freshJobSql(now), engineJobSql(ctx.config.engineAts)),
+    and(eq(jobs.id, jobId), eq(companies.blocked, false), isNull(jobs.closedAt), discoveryJobSql(now), engineJobSql(ctx.config.engineAts)),
     { group: false, limit: 1, clearance: "show" });
   const candidate = preview ?? (discovered ? { jobId, fit: 0, lane: "hidden" as const, laneReason: UNSCORED_DISMISSAL } : null);
   const dismissal = { status: "dismissed" as const, dismissedAt: now, skipReason: reason };
