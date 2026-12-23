@@ -30,10 +30,19 @@ Prem approved releasing these together. Any that fails its review or the final t
 A trial merge in this order onto `main` had no conflicts. To repeat it locally:
 
 ```
-git fetch origin && git switch -c release-check origin/main
-for n in 171 175 176 177 178 179 180 182 187; do git fetch origin pull/$n/head && git merge --no-edit FETCH_HEAD || break; done
-npm install && ALLOW_REAL_SUBMIT=false node scripts/gate.mjs
+bash -e <<'EOF'
+git fetch origin
+git switch -c release-check origin/main
+for n in 171 175 176 177 178 179 180 182 187; do
+  git fetch origin pull/$n/head
+  git merge --no-edit FETCH_HEAD
+done
+npm install
+ALLOW_REAL_SUBMIT=false node scripts/gate.mjs
+EOF
 ```
+
+It stops at the first failure, so the gate only runs when all nine are merged.
 
 If it passes, merge the PRs, run the gate on the resulting `main` commit, note the current Fly image versions for rollback, then deploy the API and the worker ([docs/deploy.md](../deploy.md)). Vercel publishes the site from `main` as soon as it changes. Afterwards check https://api.norinote.xyz/api/health, https://api.norinote.xyz/api/health/ai, worker activity and the changed pages.
 
