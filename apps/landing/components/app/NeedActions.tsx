@@ -10,7 +10,7 @@ export function NeedActions({ item }: { item: NeedsItem }) {
     <div className="flex flex-wrap items-center gap-2">
       {finish && (
         <button type="button" disabled={browser.busy} className={primary} onClick={() => void browser.finish([item.applicationId])}>
-          Finish in Live Browser
+          {browser.activeFinish && browser.activeFinish !== item.applicationId ? "Resume other application first" : "Finish in Live Browser"}
         </button>
       )}
       <Link

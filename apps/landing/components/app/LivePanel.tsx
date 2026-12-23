@@ -412,7 +412,7 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
           </p>
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => void browser.finish([a.id])} disabled={busy || browser.busy} className={BTN_PRIMARY}>
-              {browser.busy ? "Opening…" : "Finish"}
+              {browser.busy ? "Opening…" : browser.activeFinish && browser.activeFinish !== a.id ? "Resume other application first" : "Finish"}
             </button>
             {safeHref(detail.job.applyUrl) && (
               <a href={safeHref(detail.job.applyUrl)!} target="_blank" rel="noopener noreferrer" className={BTN_OUTLINE}>

@@ -519,6 +519,8 @@ async function controls(browser) {
   const needs = NEEDS();
   needs[0].status = "needs_user";
   needs[1].status = "ready_to_finish";
+  needs.push({ ...needs[1], applicationId: "a9", jobId: "j-a9", title: "Second handoff" });
+  apps[8].app.status = "ready_to_finish";
   apps[7].app.status = "ready_to_finish";
   apps.push({ app: base("draft", "prepared"), job: job("draft", "Designer", "Paper", null) });
   apps[2].resume = { ...RESUME("a3"), id: "12345678-1234-1234-1234-123456789abc" };
@@ -552,11 +554,13 @@ async function controls(browser) {
     await page.getByText("Batch stopped.").waitFor();
     await button("Apply for me").click();
     await page.getByText(/Started batch with 3/).waitFor();
-    check(W, "Only the ready handoff offers Finish", await button("Finish in Live Browser").count() === 1, null);
-    await button("Finish in Live Browser").click();
+    check(W, "Only the ready handoff offers Finish", await button("Finish in Live Browser").count() === 2, null);
+    await button("Finish in Live Browser").first().click();
     await page.getByText("Starting a fresh browser…").waitFor();
     check(W, "Finish opens the selected job in Side Browser", JSON.parse(calls.find((c) => c.key.endsWith("/finish")).body).ids.join() === "a8", null);
     await button("Collapse Side Browser").click();
+    await button("Resume other application first").waitFor();
+    check(W, "Only the active handoff still offers Finish", await button("Finish in Live Browser").count() === 1, null);
     await page.getByRole("link", { name: "Review & answer questions" }).click();
     await page.getByLabel("Yes", { exact: true }).check();
     await button("Send answers").click();
