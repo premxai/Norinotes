@@ -84,7 +84,7 @@ const linkStore = {
   },
   read() {
     const fresh = takeParam("token", { remove: true });
-    if (fresh !== null || linkToken === undefined) linkToken = fresh;
+    if (fresh !== null || linkToken === undefined) linkToken = fresh || null;
     linkSubs.forEach((fn) => fn());
   },
 };

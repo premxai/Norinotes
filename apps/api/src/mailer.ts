@@ -40,8 +40,11 @@ export function createConsoleMailer(opts: { production?: boolean; log?: (line: s
   const log = opts.log ?? ((line) => console.log(line));
   return {
     async send(mail) {
-      if (opts.production) log(`[mail] not delivered (no mail provider configured): to=${mail.to} subject="${mail.subject}"`);
-      else log(`[mail] not sent (console mailer): to=${mail.to} subject="${mail.subject}"\n${mail.text}`);
+      if (opts.production) {
+        log(`[mail] not delivered (no mail provider configured): to=${mail.to} subject="${mail.subject}"`);
+        throw new Error("No mail provider configured");
+      }
+      log(`[mail] not sent (console mailer): to=${mail.to} subject="${mail.subject}"\n${mail.text}`);
     },
   };
 }
