@@ -643,7 +643,7 @@ export const api = {
     if (next) u.searchParams.set("next", next);
     return u.toString();
   },
-  signup: (email: string, password: string) => call<{ user: User }>("/auth/signup", { json: { email, password } }),
+  signup: (email: string, password: string) => call<{ user: User; verificationSent?: boolean }>("/auth/signup", { json: { email, password } }),
   login: (email: string, password: string) => call<{ user: User }>("/auth/login", { json: { email, password } }),
   forgot: (email: string) => call<{ ok: true }>("/auth/forgot-password", { json: { email } }),
   reset: (token: string, password: string) => call<{ ok: true }>("/auth/reset-password", { json: { token, password } }),

@@ -6,6 +6,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { api, type ApplicationRow, type ShortlistEntry } from "@/lib/api";
 import { inputRequest, isMoving } from "@/lib/app-state";
 import { isDevPreview, setDevPreview } from "@/lib/dev-preview";
+import { SignOutButton } from "./SignOutButton";
 import { setTheme, useTheme } from "@/lib/theme";
 import { usePolling } from "@/lib/use-polling";
 import {
@@ -113,12 +114,10 @@ function ThemeToggle({ compact }: { compact: boolean }) {
 function AccountCard({
   name,
   email,
-  onSignOut,
   compact,
 }: {
   name: string;
   email: string;
-  onSignOut: () => void;
   compact: boolean;
 }) {
   const [open, setOpen] = useState(false);
@@ -179,16 +178,9 @@ function AccountCard({
             <SettingsIcon size={14} className="text-ink-2" />
             Account & settings
           </Link>
-          <button
-            type="button"
-            onClick={() => {
-              setOpen(false);
-              onSignOut();
-            }}
+          <SignOutButton
             className="mt-0.5 flex w-full items-center gap-2 rounded-[6px] px-2.5 py-1.5 text-left text-[13px] text-danger hover:bg-danger-tint"
-          >
-            Sign out
-          </button>
+          />
         </div>
       )}
     </div>
@@ -294,15 +286,6 @@ export function AppShell({ children }: { children: ReactNode }) {
   const needsCount = (applications.data?.map((r) => r.application) ?? activity.data ?? []).filter(inputRequest).length;
   const replyCount =
     inbox.data?.filter((m) => m.kind === "interview" || m.kind === "recruiter_reply" || m.kind === "offer").length ?? 0;
-  async function signOut() {
-    if (previewMode) {
-      setDevPreview(false);
-      router.push("/");
-      return;
-    }
-    await api.logout();
-    router.push("/");
-  }
 
   const browser = useSideBrowser(() => setPanel(null), applications.refresh, browserOpen, setBrowserOpen);
   const count = (showList ? applications.data?.map((r) => r.application) : activity.data)?.filter(
@@ -453,7 +436,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="mt-auto flex flex-col gap-2 border-t border-line pt-2.5">
         <ThemeToggle compact={isCompact} />
 
-        <AccountCard name={name} email={email} onSignOut={signOut} compact={isCompact} />
+        <AccountCard name={name} email={email} compact={isCompact} />
 
         {previewMode && !isCompact && (
           <div className="flex items-center justify-between rounded-[6px] bg-info-tint px-2 py-1 text-[12px] text-info">

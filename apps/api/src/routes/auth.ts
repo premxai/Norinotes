@@ -39,12 +39,14 @@ export function deviceName(ua: string | null): string {
   return browser ?? os ?? "Unknown device";
 }
 
-async function sendVerification(ctx: Ctx, userId: string, to: string): Promise<void> {
+async function sendVerification(ctx: Ctx, userId: string, to: string): Promise<boolean> {
   try {
     const token = await issueToken(ctx, userId, "email_verification", 3 * 24 * HOUR);
     await ctx.mailer.send({ to, ...verificationEmail(`${ctx.config.landingUrl ?? ctx.config.webUrl}/verify-email?token=${encodeURIComponent(token)}`) });
+    return true;
   } catch (err) {
     ctx.log(`[api] could not send verification email: ${err instanceof Error ? err.message : String(err)}`);
+    return false;
   }
 }
 
@@ -70,8 +72,8 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
     await db.insert(profiles).values({ userId: created.id, contact: body.name ? { name: body.name } : {} }).onConflictDoNothing();
     const token = await createSession(ctx, created.id, c.req.header("user-agent"));
     setSessionCookie(ctx, c, token);
-    await sendVerification(ctx, created.id, created.email);
-    return c.json({ user: userView({ id: created.id, email: created.email, emailVerifiedAt: null, createdAt: created.createdAt }, body.name ?? null) }, 201);
+    const verificationSent = await sendVerification(ctx, created.id, created.email);
+    return c.json({ verificationSent, user: userView({ id: created.id, email: created.email, emailVerifiedAt: null, createdAt: created.createdAt }, body.name ?? null) }, 201);
   });
 
   r.post("/login", async (c) => {
@@ -265,8 +267,8 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
   r.post("/resend-verification", auth, async (c) => {
     const user = c.get("user");
     if (user.emailVerifiedAt) return c.json({ ok: true, verified: true });
-    enforce(ctx.limiter, `password:email:${user.email}`, 3, HOUR, "Too many requests. Try again in an hour.");
-    await sendVerification(ctx, user.id, user.email);
+    enforce(ctx.limiter, `verification:email:${user.email}`, 3, HOUR, "Too many requests. Try again in an hour.");
+    if (!(await sendVerification(ctx, user.id, user.email))) throw new HttpError(503, "Couldn’t send the confirmation email. Please try again later.");
     return c.json({ ok: true, verified: false });
   });
 

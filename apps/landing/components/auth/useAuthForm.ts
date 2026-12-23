@@ -75,25 +75,18 @@ export function useQueryParam(name: string) {
  * The one-time token in an email link (?token=…). It's read once after hydration and taken out of the address bar at
  * once (auth spec section 9), so it isn't left in history or passed on. A later visit with a new link replaces it.
  */
-let linkToken: string | null | undefined;
-const linkSubs = new Set<() => void>();
-const linkStore = {
-  subscribe(fn: () => void) {
-    linkSubs.add(fn);
-    return () => void linkSubs.delete(fn);
-  },
-  read() {
-    const fresh = takeParam("token", { remove: true });
-    if (fresh !== null || linkToken === undefined) linkToken = fresh;
-    linkSubs.forEach((fn) => fn());
-  },
-};
-
-/** undefined until read, then the token, or null when the link had none. */
 export function useLinkToken() {
-  const token = useSyncExternalStore(linkStore.subscribe, () => linkToken, () => undefined);
-  useEffect(() => linkStore.read(), []);
-  return token;
+  const [store] = useState(() => {
+    let token: string | null | undefined;
+    return {
+      subscribe() {
+        if (token === undefined) token = takeParam("token", { remove: true }) || null;
+        return () => {};
+      },
+      snapshot: () => token,
+    };
+  });
+  return useSyncExternalStore(store.subscribe, store.snapshot, () => undefined);
 }
 
 /** Sign-in and sign-up send someone who's already signed in on to where signing in would take them. */

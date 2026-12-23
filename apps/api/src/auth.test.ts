@@ -72,6 +72,23 @@ describe("signup, session, logout, login", () => {
 });
 
 describe("email verification and password reset", () => {
+  it("keeps the account but reports verification mail failures and preserves password recovery", async () => {
+    const fresh = await makeApi({ mailer: { send: async () => { throw new Error("Provider unavailable"); } } });
+    try {
+      const email = "delivery@example.test";
+      const signup = await fresh.call("POST", "/api/auth/signup", { body: { email, password: "test-password" } });
+      expect(signup.status).toBe(201);
+      expect(signup.json.verificationSent).toBe(false);
+      const cookie = cookieOf(signup.headers)!;
+      const resend = () => fresh.call("POST", "/api/auth/resend-verification", { cookie, body: {} });
+      for (let i = 0; i < 3; i++) expect((await resend()).status).toBe(503);
+      expect((await resend()).status).toBe(429);
+      expect((await fresh.call("POST", "/api/auth/forgot-password", { body: { email } })).status).toBe(200);
+    } finally {
+      await fresh.close();
+    }
+  });
+
   it("verifies the email once with the emailed link", async () => {
     const before = api.mails.length;
     const { cookie } = await api.signup("verify@example.com", undefined, undefined, { verified: false });
