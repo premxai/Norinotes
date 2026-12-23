@@ -3,7 +3,7 @@
  * entry exists), profile values, submit-button lookup and CAPTCHA detection. Filling lives in fill.ts. Every answer a form
  * needs is prepared before the click (prepare.ts), so an unknown required question becomes `pending`, never a guess.
  */
-import { countryIn, disabilityOption, employerSupport } from "@norinote/answers";
+import { countryIn, disabilityOption, employerSupport, needsPersonalAuthAnswer } from "@norinote/answers";
 import type { Locator, Page } from "playwright";
 import type { ApplicantProfile, FormField, PendingQuestion } from "./types.js";
 import { runScript, DISCOVER_SCRIPT, FIND_SUBMIT_SCRIPT, CAPTCHA_SCRIPT } from "./dom.js";
@@ -92,6 +92,7 @@ export function classifyField(field: Pick<FormField, "label" | "kind">): FieldCl
   if (has(/\b(i (understand|agree|acknowledge|consent|certify|confirm|attest)|by (providing|submitting|checking|clicking|applying)|you (agree|consent)|consent to)\b/)) return "custom";
   if (has(/without (any )?(future |visa |employer |company )*sponsorship/)) return "custom";
   const support = employerSupport(l);
+  if (needsPersonalAuthAnswer(l, support)) return "custom";
   // Only the planner knows which country "this country" means. The fallback profile is US-only.
   if (support) return support === "required" && countryIn(field.label) === "US" ? "sponsorship" : "custom";
   if (has(/sponsor|\bvisa\b|h-?1b/)) return "sponsorship";

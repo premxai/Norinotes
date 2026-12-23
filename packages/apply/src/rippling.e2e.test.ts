@@ -127,24 +127,58 @@ describe.skipIf(!run)("Rippling boards, replayed locally", () => {
     expect(server.submits).toBe(0);
   }, TIMEOUT);
 
-  it("Cintal (salary question): the profile's own salary expectation fills it, the story stays for the person", async () => {
-    const { ctx } = ctxFor("rippling-cintal-5a21b25f", { "field:resume": "@resume", "What is your salary expectation?": "165,000" });
+  it("Cintal: fills the salary and required referral source from supplied answers", async () => {
+    const { ctx } = ctxFor("rippling-cintal-5a21b25f", {
+      "field:resume": "@resume", "What is your salary expectation?": "165,000", "How did you hear about Cintal?": "Indeed",
+    });
     const fill = (await pool.run("rp-cintal", (page) => ripplingDriver.fill(page, ctx))).value;
     expect(fill.status, JSON.stringify(fill.pending)).toBe("filled");
     expect(by(fill, /salary expectation/i)?.value).toBe("165,000");
+    expect(by(fill, /how did you hear/i)?.value).toBe("Indeed");
     expect(by(fill, /^location/i)?.value).toMatch(/San Francisco/);
     expect(fill.files).toEqual([{ label: "Résumé", path: resumePath }]);
+  }, TIMEOUT);
+
+  const employment = "Have you ever been employed by Concept Plus before?";
+
+  it("Concept Plus: preparation distinguishes required controls from optional uploads and SMS consent", async () => {
+    const { ctx } = ctxFor("rippling-conceptplus-85a81dcd", {});
+    const fields = (await pool.run("rp-read", (page) => ripplingDriver.readForm!(page, ctx.applyUrl))).value;
+    expect(fields).toEqual(expect.arrayContaining([
+      expect.objectContaining({ label: employment, kind: "radio", options: ["Yes", "No"], required: true }),
+      expect.objectContaining({ label: "Résumé", kind: "file", required: true }),
+      expect.objectContaining({ label: "Cover letter", kind: "file", required: false }),
+      expect.objectContaining({ label: expect.stringMatching(/text message/i), kind: "radio", required: false }),
+    ]));
+  }, TIMEOUT);
+
+  it.each(["résumé", "employment"])("Concept Plus: missing %s alone pauses the application", async (missing) => {
+    const { ctx } = ctxFor("rippling-conceptplus-85a81dcd", {
+      "If yes, please provide the dates of employment and the position(s) held.": "2020–2021, Test Engineer",
+      "Minimum Salary:Please enter your minimum salary expectation (in USD per year)": "165,000",
+      ...(missing === "résumé" ? { [employment]: "Yes" } : {}),
+    }, { resumePdfPath: missing === "résumé" ? "" : resumePath });
+    const fill = (await pool.run("rp-missing", (page) => ripplingDriver.fill(page, ctx))).value;
+    expect(fill.status).toBe("needs_user");
+    expect(fill.needsUser?.kind).toBe("questions");
+    expect(fill.pending).toMatchObject([missing === "résumé"
+      ? { text: "Résumé", type: "file", required: true }
+      : { text: employment, type: "select", options: ["Yes", "No"], required: true }]);
+    expect(server.submits).toBe(0);
   }, TIMEOUT);
 
   it("Concept Plus (employment-history follow-up): a required follow-up question nobody can answer pends", async () => {
     const { ctx } = ctxFor("rippling-conceptplus-85a81dcd", {
       "field:resume": "@resume",
+      [employment]: "Yes",
       "Minimum Salary:Please enter your minimum salary expectation (in USD per year)": "165,000",
     });
     const fill = (await pool.run("rp-conceptplus", (page) => ripplingDriver.fill(page, ctx))).value;
     expect(fill.status).toBe("needs_user");
     expect(fill.needsUser?.kind).toBe("questions");
-    // "If yes, please provide the dates of employment…" is a follow-up on an optional question: the person answers it.
+    expect(by(fill, /employed by Concept Plus/i)?.value).toBe("Yes");
+    expect(fill.pending.some((p) => p.text === employment)).toBe(false);
+    expect(fill.pending.some((p) => p.type === "file")).toBe(false);
     expect(fill.pending.map((p) => p.text)).toEqual(expect.arrayContaining([expect.stringMatching(/^If yes, please provide the dates of employment/)]));
     // Everything the profile knows still went in.
     expect(by(fill, /^first name/i)?.value).toBe("Test");

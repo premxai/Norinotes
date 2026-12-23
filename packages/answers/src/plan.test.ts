@@ -169,6 +169,25 @@ describe("grounding checks", () => {
 });
 
 describe("planForm", () => {
+  it.each([true, false])("does not infer citizenship or past assistance from current sponsorship (%s)", async (needsSponsorship) => {
+    const tag = `plan-history-${needsSponsorship}`;
+    const { userId } = await seedUser(t.db, tag, { workAuth: { US: { authorized: true, status: "visa", needsSponsorship } } });
+    const { jobId } = await seedJob(t.db, tag);
+    const yn = (key: string, label: string) => f(key, label, "select", ["Yes", "No"]);
+    const plan = await planForm(t.db, { userId, jobId, noModel: true, fields: [
+      yn("citizen", "Are you a U.S. citizen or permanent resident with authorization to work in the United States?"),
+      yn("past", "Have you previously required company assistance with U.S. immigration paperwork?"),
+      yn("history", "Have you ever required employer support to obtain a work permit?"),
+      yn("obtained", "Have you already obtained a work permit without employer support?"),
+      yn("mixed", "Have you needed, or will you ever need, employer support to obtain a work permit?"),
+      yn("future", "Will you ever need employer support to obtain a work permit?"),
+      yn("support", "Can you confirm you don’t need employer support to maintain your work authorization?"),
+    ] });
+    for (const key of ["citizen", "past", "history", "obtained", "mixed"]) expect(plan.entries.find((e) => e.key === key)?.status).toBe("pending");
+    expect(plan.answers["field:future"]).toBe(needsSponsorship ? "Yes" : "No");
+    expect(plan.answers["field:support"]).toBe(needsSponsorship ? "No" : "Yes");
+  });
+
   it.each([
     { authorized: true, needsSponsorship: false, permit: "Yes", support: "No" },
     { authorized: null, needsSponsorship: true, permit: null, support: "Yes" },
@@ -192,6 +211,14 @@ describe("planForm", () => {
       expect(plan.entries.find((e) => e.key === key)).toMatchObject({ slot, status: answer ? "ready" : "pending" });
       expect(plan.answers[`field:${key}`]).toBe(answer ?? undefined);
     }
+  });
+
+  it("uses the generated PDF for Rippling's required Résumé instead of asking for a file", async () => {
+    const { userId } = await seedUser(t.db, "plan-rippling");
+    const { jobId } = await seedJob(t.db, "plan-rippling");
+    const plan = await planForm(t.db, { userId, jobId, noModel: true, fields: [f("r-sum", "Résumé", "file")] });
+    expect(plan.answers).toEqual({ "field:r-sum": "@resume" });
+    expect(plan.pending).toEqual([]);
   });
 
   it("fills profile slots without a model, and leaves unknown required questions pending with field ids", async () => {

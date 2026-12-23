@@ -106,6 +106,9 @@ describe("field classification and labels", () => {
     expect(c("Will you need employer support to obtain a work permit in this country?")).toBe("custom");
     expect(c("Will you need employer support to obtain a work permit in Canada?")).toBe("custom");
     expect(c("Are you authorized to work without employer support?")).toBe("custom");
+    expect(c("Have you previously required company assistance with U.S. immigration paperwork?")).toBe("custom");
+    expect(c("Are you a US citizen with authorization to work in the US?")).toBe("custom");
+    expect(c("Can you confirm you don’t need employer support to maintain your US work authorization?")).toBe("custom");
     expect(c("Are you legally authorized to work in the United States?")).toBe("work_auth");
     expect(c("Location (City)")).toBe("location");
     expect(c("Gender")).toBe("gender");

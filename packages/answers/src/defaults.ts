@@ -201,7 +201,7 @@ export function employerSupport(label: string): "required" | "not_required" | "w
   const help = EMPLOYER_HELP.exec(label);
   if (!help) return null;
   if (!AUTH.test(label) && !/\b(employment authori[sz]ation|permission to work|immigration|visa|legally work)\b/.test(label)) return null;
-  const before = label.slice(0, help.index);
+  const before = label.slice(0, help.index).replace(/n['’]t\b/g, " not");
   const qualifier = before.replace(/\b(any |future |kind of |form of |type of )+$/, "");
   if (/\b(not (need|require)|no need for) $/.test(qualifier)) {
     // "Are you authorized to work and do not need support?" requires both facts.
@@ -212,6 +212,13 @@ export function employerSupport(label: string): "required" | "not_required" | "w
   if (/\bwithout (needing |requiring )?$/.test(qualifier)) return "without";
   return /\b(need|require|required|requiring|seek)\b/.test(label) ? "required" : null;
 }
+export function needsPersonalAuthAnswer(label: string, support = employerSupport(label)): boolean {
+  if (CITIZENSHIP_QUESTION.test(label) && (AUTH.test(label) || support || /sponsor/.test(label))) return true;
+  // “Have you got” asks about current possession; other “have you” clauses may ask about past help.
+  const history = label.replace(/\bwill you ever\b/g, "will you").replace(/\bhave you got\b/g, "do you have");
+  return !!support && /\b(ever|previously|in the past|before|used to|formerly|did you|have you|had you|were you)\b/.test(history);
+}
+
 /** A question about citizenship or permanent residence ("Are you a US citizen?", "... or green card holder?", "a U.S. person?"). */
 export const CITIZENSHIP_QUESTION = /\bcitizen|permanent resident|green card|\bu\.? ?s\.? persons?\b/;
 const EEO = /\b(gender|sex|race|racial|ethnicity|ethnic|hispanic|latino|latina|latinx|veteran(?:status)?|disability|disabled|sexual orientation|lgbtq|transgender)\b/;
@@ -249,7 +256,8 @@ export function defaultAnswer(q: PendingQuestion, facts: Facts, ctx: { jobCountr
 
   const target = countryIn(q.text) ?? ctx.jobCountry ?? countryCode(facts.country) ?? countryCode(str(facts.workAuth.country));
   const support = employerSupport(label);
-  if (CITIZENSHIP_QUESTION.test(label) && !AUTH.test(label) && !support && !/sponsor/.test(label)) {
+  if (needsPersonalAuthAnswer(label, support)) return null;
+  if (CITIZENSHIP_QUESTION.test(label)) {
     // Only the citizenship and permanent residence the profile states; being authorised to work says neither.
     const a = target ? parseWorkAuthMap(facts.workAuth, countryCode(facts.country) ?? "US")[target] : undefined;
     if (!a) return null;
@@ -272,6 +280,10 @@ export function defaultAnswer(q: PendingQuestion, facts: Facts, ctx: { jobCountr
     if (support) return yesNo(q, support === "required" ? needs : !needs);
     // "Are you able to work without sponsorship?" asks the opposite way round.
     const inverted = /without (any )?(future |visa |employer |company )*sponsorship|not (require|need) (visa |employer )?sponsorship|able to work (in|without)/.test(label);
+    if (inverted && (AUTH.test(label) || /able to work/.test(label))) {
+      if (a.authorized === false || needs) return yesNo(q, false);
+      if (a.authorized === null) return null;
+    }
     return yesNo(q, inverted ? !needs : needs);
   }
   if (AUTH.test(label)) {

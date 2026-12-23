@@ -73,9 +73,16 @@ const LABELS_SCRIPT = String.raw`function (sels) {
   return sels.map(function (sel) {
     var el; try { el = document.querySelector(sel); } catch (e) { el = null; }
     if (!el) return null;
-    var label = walkLabel(el);
+    var group = el.closest('[role=radiogroup]');
+    var label = walkLabel(group || el);
+    // Upload headings have a literal star. Custom questions render it via CSS outside the field.
+    var heading = group?.closest('[data-testid=field]')?.previousElementSibling;
+    var star = visible(heading) && !heading.querySelector(FIELD_SEL) && [heading, ...heading.querySelectorAll('*')].some(function (node) {
+      return getComputedStyle(node, '::after').content === '"*"';
+    });
+    var required = el.getAttribute('aria-required') === 'true' || star || (el.type === 'file' && /\*$/.test(label));
     var auto = el.getAttribute('aria-autocomplete') === 'list' && el.getAttribute('aria-haspopup') === 'listbox';
-    return { label: label, autocomplete: auto, required: el.getAttribute('aria-required') === 'true' };
+    return { label: label, autocomplete: auto, required: required };
   });
 }`;
 
@@ -93,7 +100,7 @@ export async function ripplingFields(page: Page, fields: DiscoveredField[]): Pro
     const bad = !f.label || BAD_LABEL.test(f.label);
     if (e) {
       if (e.autocomplete && /location|^city\b/i.test(f.label) && f.widget !== "location") f.widget = "location";
-      if (f.required === false && e.required === true && f.kind === "select") f.required = true;
+      if (e.required) f.required = true;
     }
     // An unlabelled combobox whose list is dial codes is the phone-country picker: read its options to tell.
     if (bad && f.widget === "combobox" && f.kind === "select") {
