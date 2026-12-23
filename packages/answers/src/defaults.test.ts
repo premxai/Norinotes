@@ -52,6 +52,8 @@ describe("profile defaults", () => {
   });
 
   it("requires authorization as well as no sponsorship for work without employer support", () => {
+    const current = q("uk", "Have you got the right to work in the UK without employer support?", "boolean");
+    expect(defaultAnswer(current, { ...facts, workAuth: { GB: { authorized: true, needsSponsorship: false } } }, ctx)).toBe("Yes");
     const question = q("1", "Are you authorized to work without employer support?", "boolean");
     const answer = (authorized: boolean | null) => defaultAnswer(question, {
       ...facts, workAuth: { US: { authorized, needsSponsorship: false } },
