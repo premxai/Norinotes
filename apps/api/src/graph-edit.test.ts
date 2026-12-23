@@ -117,3 +117,33 @@ it("titles a corrected result from its new statement, and keeps it under its job
   });
   expect(g.edges.filter((e: { type: string; src: string }) => e.type === "part_of" && e.src === result.id)).toHaveLength(1);
 });
+
+it("shows a job's corrected employer on its results, without counting that as a correction of the result", async () => {
+  const { cookie } = await api.signup("employer@example.com");
+  const text = "EXPERIENCE\nOperations Engineer | Larkfield Post | Jan 2022 - Present\n- Cut parcel sorting time 40%.\n- Moved 30 services to Kafka in 6 weeks.\n\nData Analyst | Finch Grocers | Mar 2019 - Dec 2021\n- Cut report time 50%.";
+  const upload = () => api.call("POST", "/api/profile/resume", { cookie, body: { text } });
+  const patch = (id: string, body: object) => api.call("PATCH", `/api/graph/nodes/${id}`, { cookie, body });
+  const orgs = async () => Object.fromEntries((await graphOf(cookie)).filter((n) => n.type === "metric").map((n) => [n.props.title, n.props.org]));
+  const [sorting, moved, report] = ["Cut parcel sorting time 40%.", "Moved 30 services to Kafka in 6 weeks.", "Cut report time 50%."] as const;
+  await upload();
+  expect(await orgs()).toEqual({ [sorting]: "Larkfield Post", [moved]: "Larkfield Post", [report]: "Finch Grocers" });
+
+  const nodes = await graphOf(cookie);
+  const job = nodes.find((n) => n.props.org === "Larkfield Post" && n.type === "role")!;
+  const result = nodes.find((n) => n.props.title === sorting)!;
+  // The form sends the employer with every save, so editing the words must not pin the old name.
+  await patch(result.id, { org: "Larkfield Post", statement: sorting.replace("40", "45") });
+  const history = async () => (await api.call("GET", `/api/graph/nodes/${result.id}/history`, { cookie })).json.revisions.length;
+  const revisions = await history();
+  for (const org of ["Larkfield Postal", "Larkfield Postal Group"]) {
+    expect((await patch(job.id, { org })).status).toBe(200);
+    expect(await orgs()).toEqual({ [sorting.replace("40", "45")]: org, [moved]: org, [report]: "Finch Grocers" });
+  }
+  expect(await history()).toBe(revisions);
+  await upload();
+  expect(await orgs()).toEqual({ [sorting.replace("40", "45")]: "Larkfield Postal Group", [moved]: "Larkfield Postal Group", [report]: "Finch Grocers" });
+
+  // An employer the owner gives the result itself wins.
+  await patch(result.id, { org: "Finch Grocers" });
+  expect((await orgs())[sorting.replace("40", "45")]).toBe("Finch Grocers");
+});
