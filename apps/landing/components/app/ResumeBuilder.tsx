@@ -474,12 +474,12 @@ const INPUT_CLS =
 
 interface Props {
   profile: Profile | undefined;
-  userEmail: string | undefined;
+  userEmail: string;
   onSynced?: (msg: string) => void;
 }
 
 export function ResumeBuilder({ profile, userEmail, onSynced }: Props) {
-  const storageKey = `norinote_base_resumes_v1:${userEmail ?? "local"}`;
+  const storageKey = `norinote_base_resumes_v1:${userEmail}`;
   const [resumes, setResumes] = useState<SavedResume[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [section, setSection] = useState<EditorSection>("experience");
@@ -612,7 +612,7 @@ export function ResumeBuilder({ profile, userEmail, onSynced }: Props) {
     if (!active) return;
     const html = resumeToPrintHtml(active);
     const win = window.open("", "_blank", "width=900,height=1100");
-    if (!win) return;
+    if (!win) return setSyncMsg("Allow pop-ups for this site to print or save your PDF.");
     win.document.open();
     win.document.write(html);
     win.document.close();

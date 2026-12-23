@@ -1,17 +1,18 @@
 /**
  * How career points are stored.
  *
- * - `career_points.source` identifies the resume, user, or named provider. Resume points are replaced on every resume upload;
+ * - `career_points.source` identifies the resume, user, or named provider. Only untouched resume points are replaced;
  *   user facts are never touched. Older rows kept the marker in `scope.source`, and rows from before any marker count as
  *   resume points when they carry a source quote; both forms are still read.
  * - `metrics.items` is the list of `{ value, unit, measures }` found in the point.
  * - Dates are `YYYY` or `YYYY-MM`; a missing end date on a dated point means it is current.
  */
-import { and, careerPoints, eq, inArray, isNull, users, sql, type Db } from "@norinote/db";
+import { and, careerPoints, evidenceRevisions, eq, inArray, isNull, users, sql, type Db } from "@norinote/db";
 import { PointSource, type CareerPoint } from "@norinote/shared";
-import type { DraftPoint } from "./heuristic.js";
+import { inlineProjectDescription, type DraftPoint } from "./heuristic.js";
 import type { Metric } from "./text.js";
-import { certificationIds, stateOf } from "./certifications.js";
+import { certificationIds, licenceNumber, licenceNumbers, stateOf } from "./certifications.js";
+import { findSkills } from "./skills.js";
 import { refreshEdges } from "./edges.js";
 
 export type { PointSource };
@@ -61,7 +62,7 @@ function compatibleDates(a: string | null, b: string | null) {
 }
 
 function refinedDate(saved: string | null, detailed: string | null) {
-  return !detailed || saved?.startsWith(detailed + "-") ? saved : detailed;
+  return !detailed || !compatibleDates(saved, detailed) || saved?.startsWith(detailed + "-") ? saved : detailed;
 }
 
 function sameEvidence(p: Row, d: DraftPoint) {
@@ -73,7 +74,8 @@ function sameEvidence(p: Row, d: DraftPoint) {
     const skills = new Set(p.skills.map(normalized));
     const detailed = new Set(d.skills.map(normalized));
     const sameSkills = skills.size > 0 && skills.size === detailed.size && [...skills].every((s) => detailed.has(s));
-    return sameQuote || sameSkills || (sameTitle && normalized(p.text) === normalized(d.text));
+    const generic = [p.title, d.title].some((s) => normalized(s) === "skills");
+    return sameQuote || (sameSkills && (sameTitle || generic)) || (sameTitle && normalized(p.text) === normalized(d.text));
   }
   if (p.kind === "achievement") {
     if (p.org && d.org && normalized(p.org) !== normalized(d.org)) return false;
@@ -83,17 +85,40 @@ function sameEvidence(p: Row, d: DraftPoint) {
   if (p.kind === "certification") {
     const state = (c: DraftPoint | Row) => stateOf(c.title) ?? stateOf(c.sourceQuote ?? "");
     if (state(p) !== state(d)) return false;
+    const number = (c: DraftPoint | Row) => licenceNumber(c.text) ?? licenceNumber(c.sourceQuote ?? "") ?? licenceNumber(c.title);
+    if (number(p) !== number(d)) return false;
     if (p.org && d.org && normalized(p.org) !== normalized(d.org)) return false;
     if (!compatibleDates(p.startDate, d.startDate)) return false;
     const ids = certificationIds(p.title);
     return sameTitle || (ids.length === 1 && certificationIds(d.title).includes(ids[0]!));
   }
-  return sameQuote || (sameTitle && sameOwner);
+  // The parser joins a two-line header; a model may quote one of its lines, or the header with its bullets.
+  const saved = normalized(p.sourceQuote), detailed = normalized(d.sourceQuote);
+  const sharedHeader = !!saved && !!detailed && (saved.includes(detailed) || detailed.includes(saved));
+  return sameQuote || (sameTitle && (sameOwner || (sharedHeader && compatibleDates(p.startDate, d.startDate))));
+}
+
+// Confirm model skills against this point's quote and its own local bullets, never another role or skills list.
+function groundedSkills(d: DraftPoint, localText = "") {
+  if (d.kind === "certification" || d.kind === "skill") return d.skills;
+  const context = [d.sourceQuote, localText].join("\n").replace(/\bR\s*&\s*D\b/gi, "");
+  const stated = new Set(findSkills(context, { list: true }));
+  return d.skills.filter((skill) => stated.has(skill));
 }
 
 function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
   const targets = new Map<DraftPoint, Row>();
   const extra = detailed.filter((d) => {
+    if (d.kind === "certification" && d.sourceQuote && !licenceNumber(d.text) && !licenceNumber(d.title)) {
+      // A whole-line read cannot safely replace one of several numbered entries.
+      const numbers = licenceNumbers(d.sourceQuote);
+      if (numbers.size > 1) {
+        const ids = certificationIds(d.title);
+        return !saved.some((p) => p.kind === "certification" && normalized(p.sourceQuote) === normalized(d.sourceQuote)
+          && numbers.has(licenceNumber(p.text) ?? "") && (normalized(p.title) === normalized(d.title)
+            || certificationIds(p.title).some((id) => ids.includes(id))));
+      }
+    }
     if (d.kind !== "achievement" && d.kind !== "skill") return true;
     const matches = saved.filter((p) => sameEvidence(p, d));
     if (!matches.length) return true;
@@ -115,32 +140,65 @@ function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
     if (index < 0) return [];
     replaced.push(p.id);
     const d = extra.splice(index, 1)[0]!;
-    return { ...d, org: d.org ?? p.org, startDate: refinedDate(p.startDate, d.startDate), endDate: refinedDate(p.endDate, d.endDate),
-      skills: [...new Set([...p.skills, ...d.skills])] };
+    const work = p.kind === "role" || p.kind === "project";
+    const quotedEmployer = d.org && normalized(p.sourceQuote)?.includes(normalized(d.org)!);
+    return { ...d, org: work && quotedEmployer ? d.org : p.org ?? d.org, sourceQuote: p.sourceQuote ?? d.sourceQuote,
+      text: work && p.text && (p.text !== p.sourceQuote || inlineProjectDescription(p)) ? p.text : d.text,
+      startDate: refinedDate(p.startDate, d.startDate), endDate: refinedDate(p.endDate, d.endDate),
+      skills: [...new Set([...p.skills, ...groundedSkills(d, p.text)])] };
   });
-  return { replaced, drafts: [...merged, ...extra.slice(0, Math.max(0, MAX_POINTS - saved.length))] };
+  const added = extra.slice(0, Math.max(0, MAX_POINTS - saved.length)).map((d) => ({ ...d, skills: groundedSkills(d) }));
+  return { replaced, drafts: [...merged, ...added] };
 }
 
-/** Replace the user's resume-sourced points with `drafts` in one transaction. User-added facts stay. */
+// Match a fresh extraction against the first revision too: the owner may have corrected
+// the very employer, dates or title we use to identify a claim.
+async function originalClaims(tx: Db, userId: string, kept: Row[]) {
+  if (!kept.length) return [];
+  const field = (key: string) => sql<string | null>`${evidenceRevisions.snapshot} ->> ${key}::text`;
+  const originals = await tx.select({
+    id: evidenceRevisions.pointId, title: field("title"), org: field("org"), text: field("text"),
+    startDate: field("start_date"), endDate: field("end_date"),
+  }).from(evidenceRevisions).where(and(eq(evidenceRevisions.userId, userId),
+    eq(evidenceRevisions.revision, 1), inArray(evidenceRevisions.pointId, kept.map((p) => p.id))));
+  const byId = new Map(kept.map((p) => [p.id, p]));
+  return originals.flatMap((row) => row.title && row.text !== null
+    ? [{ ...byId.get(row.id)!, ...row, title: row.title, text: row.text }] : []);
+}
+
+/** Preserve corrected rows in place, including their revision history, provenance and skill edges. */
 export async function replaceResumePoints(db: Db, userId: string, drafts: DraftPoint[], options: { refine?: boolean; sourceRef?: string | null } = {}): Promise<CareerPoint[]> {
   return db.transaction(async (tx) => {
     const sourced = and(eq(careerPoints.userId, userId), isResumeSourced);
-    let sourceRef = options.sourceRef ?? null;
+    const prior = await tx.select().from(careerPoints).where(and(sourced, isNull(careerPoints.derivedFrom)))
+      .orderBy(careerPoints.id).for("update");
+    // Removing a skill through its graph node also increments revision, without setting corrected.
+    const kept = prior.filter((p) => p.revision > 1 || p.corrected.length);
+    const saved = prior.filter((p) => p.revision === 1 && !p.corrected.length);
+    const originals = await originalClaims(tx, userId, kept);
+    const matched = new Set<string>();
+    drafts = drafts.filter((d) => {
+      const existing = originals.find((p) => sameEvidence(p, d)) ?? kept.find((p) => sameEvidence(p, d));
+      if (!existing) return true;
+      matched.add(existing.id);
+      return false;
+    });
+    const retained = kept.filter((p) => matched.has(p.id)).map(toCareerPoint);
+    // Refinement adds detail to the upload its facts came from.
+    const sourceRef = options.refine ? saved[0]?.sourceRef ?? null : options.sourceRef ?? null;
     if (options.refine) {
       // A detailed read may omit entire sections. Keep the original evidence for unmatched lines.
-      const saved = await tx.select().from(careerPoints).where(and(sourced, isNull(careerPoints.derivedFrom)));
-      sourceRef = saved[0]?.sourceRef ?? null;
       const merged = mergeResumeDrafts(saved, drafts);
       drafts = merged.drafts;
       if (merged.replaced.length) await tx.delete(careerPoints).where(and(sourced, inArray(careerPoints.id, merged.replaced)));
-    } else {
-      await tx.delete(careerPoints).where(sourced);
+    } else if (saved.length) {
+      await tx.delete(careerPoints).where(and(sourced, inArray(careerPoints.id, saved.map((p) => p.id))));
     }
     await tx.update(users).set({ resumeCorrected: false }).where(eq(users.id, userId));
-    if (!drafts.length) return [];
+    if (!drafts.length) return retained;
     const rows = await tx.insert(careerPoints).values(drafts.map((d) => ({ ...toInsert(userId, d, "resume"), sourceRef }))).returning();
     await refreshEdges(tx, rows);
-    return rows.map(toCareerPoint);
+    return [...retained, ...rows.map(toCareerPoint)];
   });
 }
 

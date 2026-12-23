@@ -27,9 +27,10 @@ export function useSideBrowser(closePanel: () => void, refresh: () => Promise<vo
     setError("");
     setBatch((current) => current?.ids.includes(id) ? current : { ids: [id], index: 0, baseline: {}, started: Date.now() });
   }
+  const activeFinish = batch && batch.baseline[batch.ids[0]!] ? batch.ids[batch.index] : null;
   async function finish(ids?: string[]) {
     show();
-    if (sending.current || (batch && batch.baseline[batch.ids[0]!])) return;
+    if (sending.current || activeFinish) return;
     sending.current = true;
     setBusy(true);
     setError("");
@@ -51,7 +52,7 @@ export function useSideBrowser(closePanel: () => void, refresh: () => Promise<vo
       ? { ...current, index: current.index + 1, started: Date.now() } : null);
     void refresh();
   }, [refresh]);
-  return { open, show, close: () => setOpen(false), watch, batch, advance, finish, error, busy };
+  return { open, show, close: () => setOpen(false), watch, batch, activeFinish, advance, finish, error, busy };
 }
 
 type Browser = ReturnType<typeof useSideBrowser>;

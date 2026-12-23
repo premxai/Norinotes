@@ -23,7 +23,7 @@ const API = arg("api", "http://localhost:4101");
 const E2E = arg("e2e", null);
 const ENGINES = { chromium, firefox, webkit };
 const BROWSERS = arg("browsers", "chromium,firefox,webkit").split(",");
-const ONLY = arg("only", "matrix,flows,axe,keyboard,performance,e2e").split(",");
+const ONLY = arg("only", "matrix,controls,flows,axe,keyboard,performance,e2e").split(",");
 const AXE = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 // Wednesday 4 November, 9:00: the week strip runs 2 to 8 November.
 const MORNING = new Date("2026-11-04T09:00:00");
@@ -192,7 +192,7 @@ function summaryOf(rows, now, small) {
  * `o.skipReason` (why the last picked job is skipped; same_company).
  */
 async function mockApi(context, o = {}) {
-  const cors = { "access-control-allow-origin": BASE, "access-control-allow-credentials": "true", "access-control-allow-headers": "Content-Type", "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS" };
+  const cors = { "access-control-allow-origin": BASE, "access-control-allow-credentials": "true", "access-control-allow-headers": "Content-Type", "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS" };
   const calls = [];
   const rows = o.apps ?? APPS();
   const messages = o.messages ?? MESSAGES();
@@ -221,6 +221,16 @@ async function mockApi(context, o = {}) {
     calls.push({ key, body, at: Date.now(), search: url.search });
     const reply = (status, json) => route.fulfill({ status, headers: { ...cors, "content-type": "application/json" }, body: JSON.stringify(json) }).catch(() => {});
     const user = { id: "u1", email: "alex@example.test", name: "Alex Rivera", emailVerifiedAt: MORNING.toISOString(), createdAt: MORNING.toISOString() };
+    if (key === "GET /graph") return reply(200, { nodes: [], edges: [] });
+    if (key === "GET /profile/answers") return reply(200, [{ id: "sample", questionText: "Favorite language?", answer: "JavaScript", source: "user" }]);
+    if (key.endsWith("/profile/answers/sample")) return reply(409, { error: "Answer changed elsewhere" });
+    if (key === "GET /channels/telegram") return reply(200, { configured: true, botUsername: "example_test", linked: false, settings: {} });
+    if (key === "POST /channels/telegram/link") return reply(200, { link: "https://example.test/start", code: "SAMPLE", expiresAt: at(now + 900_000) });
+    if (key === "GET /nori/decisions") return reply(200, { decisions: [] });
+    if (key === "GET /queue") return reply(200, {
+      calibration: { used: 0, target: 5, unlocked: false }, autopilot: { paused: !!nori.settings.paused, enabled: false },
+      dailyCap: { used: 0, limit: 5 }, laneA: [], laneB: [{ ...MATCHES()[0], matched: [], missing: [] }],
+    });
     if (key === "GET /auth/session") return reply(200, { user });
     if (key === "GET /onboarding") return reply(200, { step: "done", profile: {} });
     if (key === "GET /me") return reply(200, { user, profile: { fullName: "Alex Rivera" } });
@@ -261,6 +271,7 @@ async function mockApi(context, o = {}) {
       rows.unshift(r);
       return reply(201, r.app);
     }
+    if (key === "POST /applications/finish") return reply(200, { ok: true, applicationIds: JSON.parse(body).ids });
     if (key === "GET /nori/settings") return reply(200, { settings: nori.settings });
     if (key === "PUT /nori/settings") return (nori.settings = { ...nori.settings, ...JSON.parse(body ?? "{}") }), reply(200, { settings: nori.settings });
     if (key === "GET /nori/batches") return reply(200, { batches: nori.batches });
@@ -317,7 +328,7 @@ async function mockApi(context, o = {}) {
     if (key === "GET /inbox/gmail") return reply(200, nori.gmail);
     if (key === "POST /inbox/gmail/connect") return reply(200, { url: "https://accounts.example.test/oauth?state=x" });
     if (key === "DELETE /inbox/gmail") return (nori.gmail = { ...nori.gmail, connected: false, status: null }), reply(200, { ok: true });
-    if (key === "GET /applications") return o.offline ? route.abort("connectionrefused") : reply(200, rows.map((r) => ({ application: r.app, job: r.job, resume: null })));
+    if (key === "GET /applications") return o.offline ? route.abort("connectionrefused") : reply(200, rows.map((r) => ({ application: r.app, job: r.job, resume: r.resume ?? null })));
     if (key === "GET /outcomes/summary") return reply(200, summaryOf(rows, now, o.small));
     let m = key.match(/^(GET|POST) \/applications\/([\w-]+)\/outcomes$/);
     if (m) {
@@ -341,12 +352,13 @@ async function mockApi(context, o = {}) {
       r.outcomes = r.outcomes.filter((x) => x.id !== m[2]);
       return reply(200, { ok: true, ...view(r) });
     }
+    if (key.startsWith("GET /resumes/") && o.pdf) return route.fulfill({ headers: { ...cors, "content-type": "application/pdf", "content-disposition": url.searchParams.has("download") ? "attachment; filename=resume.pdf" : "inline" }, body: o.pdf });
     if (key === "GET /applications/flow") return reply(200, o.flow ?? FLOW);
     m = key.match(/^POST \/applications\/([\w-]+)\/resume$/);
     if (m) {
       const r = rows.find((x) => x.app.id === m[1]);
       if (!r) return reply(404, { error: "Application not found" });
-      if (["queued", "preparing", "applying", "awaiting_code", "submitted"].includes(r.app.status)) return reply(409, { error: "This application is underway; its resume is not changed now" });
+      if (o.resumeBusy || ["queued", "preparing", "applying", "awaiting_code", "submitted"].includes(r.app.status)) return reply(409, { error: "This application is underway; its resume is not changed now" });
       return reply(202, { ok: true, tailored: false });
     }
     m = key.match(/^GET \/applications\/([\w-]+)\/live$/);
@@ -500,6 +512,112 @@ async function matrix(name, browser) {
 
 // ---- flows ------------------------------------------------------------------------------------------------------------
 
+// Run independently with --only controls --browsers chromium. All API writes are intercepted.
+async function controls(browser) {
+  const W = "Application controls";
+  const apps = APPS();
+  const needs = NEEDS();
+  needs[0].status = "needs_user";
+  needs[1].status = "ready_to_finish";
+  needs.push({ ...needs[1], applicationId: "a9", jobId: "j-a9", title: "Second handoff" });
+  apps[8].app.status = "ready_to_finish";
+  apps[7].app.status = "ready_to_finish";
+  apps.push({ app: base("draft", "prepared"), job: job("draft", "Designer", "Paper", null) });
+  apps[2].resume = { ...RESUME("a3"), id: "12345678-1234-1234-1234-123456789abc" };
+  const source = await browser.newPage();
+  await source.setContent("<p>Sample resume</p>");
+  const pdf = await source.pdf();
+  await source.close();
+  const { context, page, calls, errors } = await open(browser, "/queue", { apps, needs, pdf, noResume: ["a8"], resumeBusy: true });
+  page.setDefaultTimeout(8000);
+  const button = (name) => page.getByRole("button", { name, exact: typeof name === "string" });
+  try {
+    await button("Pause").click();
+    await button("Resume").waitFor();
+    check(W, "Paused queue only prepares drafts", await button("Apply").count() === 0, null);
+    await button("Prepare for review").click();
+    await page.waitForURL("**/applications/a21");
+    check(W, "Preparation does not approve sending", !JSON.parse(calls.find((c) => c.key === "POST /applications").body).send, null);
+    await button("Cancel application").click();
+    await button("Keep it").click();
+    await button("Cancel application").click();
+    await button("Stop it").click();
+    await page.getByText(/You cancelled this application/).waitFor();
+    await Promise.all([page.waitForResponse("**/applications/a21/retry"), button("Try again").click()]);
+    await page.goto(BASE + "/applications/draft");
+    await Promise.all([page.waitForResponse("**/applications/draft/approve"), button("Send it").click()]);
+    check(W, "Only explicit approval sends the prepared draft", calls.filter((c) => c.key.endsWith("/approve")).length === 1, null);
+    await page.goto(BASE + "/nori");
+    await button("Resume Nori").click();
+    await button("Pause all").waitFor();
+    await button("Stop batch").click();
+    await page.getByText("Batch stopped.").waitFor();
+    await button("Apply for me").click();
+    await page.getByText(/Started batch with 3/).waitFor();
+    check(W, "Only the ready handoff offers Finish", await button("Finish in Live Browser").count() === 2, null);
+    await button("Finish in Live Browser").first().click();
+    await page.getByText("Starting a fresh browser…").waitFor();
+    check(W, "Finish opens the selected job in Side Browser", JSON.parse(calls.find((c) => c.key.endsWith("/finish")).body).ids.join() === "a8", null);
+    await button("Collapse Side Browser").click();
+    await button("Resume other application first").waitFor();
+    check(W, "Only the active handoff still offers Finish", await button("Finish in Live Browser").count() === 1, null);
+    await page.getByRole("link", { name: "Review & answer questions" }).click();
+    await page.getByLabel("Yes", { exact: true }).check();
+    await button("Send answers").click();
+    await page.getByText("Answer this one to carry on").waitFor();
+    await page.screenshot({ path: join(OUT, "application-questions.png") });
+    check(W, "No partial answer sent", !calls.some((c) => c.key.endsWith("/answer")), null);
+    await page.getByLabel("Portfolio link").fill("https://example.test");
+    await Promise.all([page.waitForResponse("**/applications/a2/answer"), button("Send answers").click()]);
+    const answers = JSON.parse(calls.find((c) => c.key.endsWith("/answer")).body).answers;
+    check(W, "Sends both answers by question ID", answers.q1 === "Yes" && answers.q2 === "https://example.test", answers);
+    await page.goto(BASE + "/applications/a8");
+    await button("Fill in Chrome Extension").first().click();
+    await page.getByText(/Install or enable Norinote/).waitFor();
+    await page.getByRole("tab", { name: "Resume" }).click();
+    await button("Make my resume").click();
+    await page.getByText(/This application is underway/).waitFor();
+    check(W, "Failed resume request leaves retry enabled", await button("Make my resume").isEnabled(), null);
+    await page.goto(BASE + "/resume");
+    await button("New resume").click();
+    await page.getByTitle("Delete this resume").click();
+    await button("Duplicate").click();
+    await button("Set default").click();
+    const [tex] = await Promise.all([page.waitForEvent("download"), button(".tex").click()]);
+    check(W, "Exports the selected copy", tex.suggestedFilename().endsWith(".tex"), tex.suggestedFilename());
+    const [popup] = await Promise.all([page.waitForEvent("popup"), button("Save 1-page PDF").click()]);
+    await popup.close();
+    await button(/Tailored Job PDFs/).click();
+    await page.locator('iframe[src^="blob:"]').waitFor();
+    await button(/Edits/).click();
+    await page.screenshot({ path: join(OUT, "tailored-edits.png") });
+    await page.getByText("Led checkout research", { exact: true }).waitFor();
+    const [file] = await Promise.all([page.waitForEvent("download"), page.getByRole("link", { name: "Download PDF" }).click()]);
+    check(W, "Download saves a PDF", file.suggestedFilename() === "resume.pdf", file.suggestedFilename());
+    await button(/Answer Bank/).click();
+    await page.getByTitle("Edit answer").click();
+    await page.locator("main textarea").fill("Rust");
+    await button("Save").click();
+    await page.getByText("Answer changed elsewhere").waitFor();
+    check(W, "Rejected edit preserves the draft", await page.locator("main textarea").inputValue() === "Rust", null);
+    await button("Cancel").click();
+    await page.getByTitle("Delete answer").click();
+    await page.getByText("Answer changed elsewhere").waitFor();
+    await page.goto(BASE + "/settings/connections");
+    await button("Connect Telegram").click();
+    await page.getByAltText("QR code to connect Telegram").waitFor();
+    await button("New QR code").click();
+    await button("Hide code").click();
+    await button("Connect Telegram").waitFor();
+    check(W, "Telegram pairing can regenerate and hide", calls.filter((c) => c.key.endsWith("/telegram/link")).length === 2, null);
+    check(W, "No browser errors", !errors.length, errors);
+  } catch (e) {
+    fail(W, "Control flow", [e.message, errors, await page.locator("body").innerText()]);
+  } finally {
+    await context.close();
+  }
+}
+
 async function flows(browser) {
   const W = "chromium flows";
   // Applications v2: the list beside the open application; a chip per row; tabs All, In progress, Applied, Closed.
@@ -570,7 +688,7 @@ async function flows(browser) {
     await panel.getByRole("button", { name: /The resume that was sent/ }).click();
     const resume = await panel.innerText();
     check(W, "applied: the resume that was sent opens the Resume tab, its changed line highlighted", (await page.locator("#dtab-resume").getAttribute("aria-selected")) === "true" && resume.includes("Tailored for Fernway · 1 line changed (highlighted)") && (await panel.locator("mark").first().innerText()) === "Led research and design for the checkout redesign" && resume.includes("Alex Rivera"), resume.slice(0, 400));
-    check(W, "applied: Download PDF is the resume's PDF", (await panel.getByRole("link", { name: /Download PDF/ }).getAttribute("href")) === `${API}/api/resumes/r-a3.pdf`, null);
+    check(W, "applied: Download PDF is the resume's PDF", (await panel.getByRole("link", { name: /Download PDF/ }).getAttribute("href")) === `${API}/api/resumes/r-a3.pdf?download=1`, null);
     await page.locator("#dtab-app").click();
     await panel.getByRole("button", { name: /The application screenshot/ }).click();
     const shot = await panel.locator('img[src^="blob:"]').waitFor({ timeout: 5000 }).then(() => true, () => false);
@@ -1347,6 +1465,7 @@ for (const name of BROWSERS) {
   }
   if (ONLY.includes("matrix")) await matrix(name, browser);
   if (name === "chromium") {
+    if (ONLY.includes("controls")) await controls(browser);
     if (ONLY.includes("flows")) await flows(browser);
     if (ONLY.includes("axe")) await axe(browser);
     if (ONLY.includes("keyboard")) await keyboard(browser);

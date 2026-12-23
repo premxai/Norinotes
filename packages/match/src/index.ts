@@ -41,7 +41,7 @@ export {
 export type { MatchTarget, SeniorityFit } from "./alignment.js";
 export { countryOf, parseLocation, placeAllowed, placeFactor, placeLabel } from "./location.js";
 export type { ParsedLocation, RemoteMode } from "./location.js";
-export { laneFitsJob, laneFitsSql, locationFits, matchingLanes, significantTitleWords, titleMatches } from "./lanes.js";
+export { directTitleMatch, previewTitleFilter, laneFitsJob, laneFitsSql, locationFits, matchingLanes, significantTitleWords, titleMatches } from "./lanes.js";
 export type { JobLike, LaneLike } from "./lanes.js";
 export {
   allowedCountries, experienceYearsOf, homeCountryOf, loadMatchProfile, meanVector, normalizeCountry, parseWorkAuth, pointInterval, unionYears,

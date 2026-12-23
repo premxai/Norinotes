@@ -49,6 +49,17 @@ describe("verifyCandidates", () => {
   const row = async (token: string) => (await t.db.select().from(boardCandidates).where(eq(boardCandidates.atsToken, token)))[0]!;
   const base = { classify, now: () => NOW, http: noSleep, sleep: async () => {} };
 
+  it("retries a rate-limited second page instead of scoring a partial board", async () => {
+    const token = "acme|wd5|External";
+    await add(token, { atsType: "workday" });
+    let calls = 0;
+    const fetch = withRobots(routeFetch({ "https://": () => ++calls === 1
+      ? json({ total: 21, jobPostings: [{ title: "Analyst", externalPath: "/job/x" }] })
+      : new Response(null, { status: 429, headers: { "retry-after": "900" } }) }));
+    expect(await verifyCandidates(t.db, { ...base, fetch })).toMatchObject([{ outcome: "rate_limited", score: null }]);
+    expect(await row(token)).toMatchObject({ status: "new", nextVerifyAt: new Date(NOW.getTime() + 3_600_000) });
+  });
+
   it("promotes a board at the bar into companies, and marks low-value, empty and dead boards", async () => {
     await add("acme");
     await add("thin");

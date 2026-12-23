@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createFakeProvider, setAiLogger, setProvider, type ChatRequest } from "@norinote/ai";
-import { MAX_JOB_AGE_HOURS, applications, careerPointEmbeddings, careerPoints, companies, eq, graphSources, jobSpecs, jobs, lanes, profiles, shortlist, users, type Db } from "@norinote/db";
+import { MAX_JOB_AGE_HOURS, applications, careerEdges, careerPointEmbeddings, careerPoints, companies, eq, graphSources, jobSpecs, jobs, lanes, profiles, shortlist, users, type Db } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import type { BrowserPool } from "@norinote/apply";
 import type { JobSpecModelOutput } from "@norinote/match";
@@ -293,6 +293,28 @@ describe("once the AI service is back", () => {
     const vectors = await t.db.select().from(careerPointEmbeddings).where(eq(careerPointEmbeddings.userId, userId));
     expect(vectors.map((r) => r.careerPointId)).toEqual([rows[0]!.id]);
     expect(await refineResume(t.db, userId)).toBe(false);
+  });
+
+  it("preserves work context and skill relationships without promoting a detached list", async () => {
+    const userId = await seedUser(t.db, { points: false });
+    const quote = "Software Engineer | Initech | 2021 - Present";
+    const text = "Built Python and Go services for the R&D team";
+    await t.db.update(profiles).set({ resumeText: resume + "\n- " + text + "\nSKILLS\nTerraform", preferences: { resumeReadBasic: true } }).where(eq(profiles.userId, userId));
+    await t.db.insert(careerPoints).values({ userId, kind: "role", title: "Software Engineer", org: "Initech",
+      source: "resume", startDate: "2021", text, sourceQuote: quote, skills: ["Python"] });
+    const role = detailed.roles[0]!;
+    setProvider(createFakeProvider({ chat: () => ({ ...detailed,
+      roles: [{ ...role, start: "2019", skills: ["Go", "Terraform", "R"] }],
+      skills: [{ ...role, title: "Skills", text: "Terraform", source_quote: "Terraform", skills: ["Terraform"] }],
+    }) }));
+    expect(await refineResume(t.db, userId)).toBe(true);
+    const points = await t.db.select().from(careerPoints).where(eq(careerPoints.userId, userId));
+    const saved = points.find((p) => p.kind === "role")!;
+    expect(saved).toMatchObject({ text, sourceQuote: quote, startDate: "2021", skills: ["Python", "Go"], source: "resume" });
+    expect(points.filter((p) => p.kind === "skill").map((p) => p.title).sort()).toEqual(["Go", "Python"]);
+    const edges = await t.db.select().from(careerEdges).where(eq(careerEdges.userId, userId));
+    expect(edges).toHaveLength(2);
+    for (const edge of edges) expect(edge).toMatchObject({ toPointId: saved.id, provenance: "resume", relation: "exercised_in" });
   });
 
   it("keeps a role omitted from a partial model result", async () => {

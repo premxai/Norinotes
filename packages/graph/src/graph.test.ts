@@ -7,6 +7,7 @@ import {
 } from "./index.js";
 import { SAMPLE_RESUME } from "./testkit.js";
 import { draftsFromModel, ResumeGraphSchema } from "./build.js";
+import { heuristicPoints } from "./heuristic.js";
 
 let t: TestDb;
 let n = 0;
@@ -593,6 +594,61 @@ it("does not merge distinct roles when disputed dates are hidden", async () => {
   expect((await getGraph(t.db, userId)).points).toHaveLength(1);
 });
 
+it("does not read headings, descriptions or the person's name as employers or job titles", () => {
+  const roles = (text: string) => heuristicPoints(text).filter((p) => p.kind === "role");
+  expect(roles("Ann Lee, RN\nCLINICAL EXPERIENCE\nStaff Nurse, Mercy Hospital, 2019-2023\n- Cared for patients"))
+    .toMatchObject([{ title: "Staff Nurse", org: "Mercy Hospital", startDate: "2019", endDate: "2023" }]);
+  expect(roles("Ann Lee\nCareer History\nWarehouse Associate, BoxCo (2018 to 2021)\nPicked and packed 200 orders a day."))
+    .toMatchObject([{ title: "Warehouse Associate", org: "BoxCo", text: "• Picked and packed 200 orders a day." }]);
+  expect(roles("Ann Lee\nEXPERIENCE\nStore Manager | Shoply | 2020 - 2022\n- Led a team of 5\nCashier\nCorner Store\n2018 - 2019\n- Handled cash"))
+    .toMatchObject([{ title: "Store Manager", text: "• Led a team of 5" }, { title: "Cashier", org: "Corner Store", startDate: "2018" }]);
+  expect(roles("Ann Lee\nI worked at Initech as a cashier from 2018 until 2021 and then ran the front desk at a dental office.")).toEqual([]);
+});
+
+it("expands a bare dated project header with the detailed description", async () => {
+  const userId = await newUser();
+  const sourceQuote = "Transit Map | 2023";
+  const project = { kind: "project" as const, title: "Transit Map", org: null, startDate: "2023", endDate: "2023",
+    text: sourceQuote, skills: [], scope: {}, metrics: [], sourceQuote };
+  await replaceResumePoints(t.db, userId, [project]);
+  await replaceResumePoints(t.db, userId, [{ ...project, text: "Built a live bus tracker" }], { refine: true });
+  expect((await getGraph(t.db, userId)).points).toMatchObject([{ text: "Built a live bus tracker", sourceQuote }]);
+});
+
+it("keeps an inline project description when the model summarizes it", async () => {
+  const userId = await newUser();
+  const text = "Transit Map: Built a live bus tracker using Python";
+  const project = { kind: "project" as const, title: "Transit Map", org: null, startDate: null, endDate: null,
+    text, skills: ["Python"], scope: {}, metrics: [], sourceQuote: text };
+  await replaceResumePoints(t.db, userId, [project]);
+  await replaceResumePoints(t.db, userId, [{ ...project, text: "Built a tracker" }], { refine: true });
+  expect((await getGraph(t.db, userId)).points).toMatchObject([{ text, sourceQuote: text }]);
+});
+
+it("can refine a team into the employer named on the same header", async () => {
+  const userId = await newUser();
+  const sourceQuote = "Software Engineer | Payments | Initech | 2021 - Present";
+  const role = { kind: "role" as const, title: "Software Engineer", org: "Payments", startDate: "2021", endDate: null,
+    text: "Built payment services", skills: [], scope: {}, metrics: [], sourceQuote };
+  await replaceResumePoints(t.db, userId, [role]);
+  await replaceResumePoints(t.db, userId, [{ ...role, org: "Initech" }], { refine: true });
+  expect((await getGraph(t.db, userId)).points).toMatchObject([{ org: "Initech", sourceQuote }]);
+});
+
+it.each([
+  ["one header line and a year", { startDate: "2020", sourceQuote: "Software Engineer | Jan 2020 - Present" }],
+  ["the header with its bullets", { startDate: "2020", sourceQuote: "Initech\nSoftware Engineer | Jan 2020 - Present\n- Built Python services." }],
+  ["a longer employer name", { org: "Initech Inc", sourceQuote: "Software Engineer | Jan 2020 - Present" }],
+])("refines a two-line role header once when the model quotes %s, and keeps an earlier stint apart", async (_name, over) => {
+  const userId = await newUser();
+  const role = { kind: "role" as const, title: "Software Engineer", org: "Initech", startDate: "2020-01", endDate: null,
+    text: "Built Python services.", skills: ["Python"], scope: {}, metrics: [], sourceQuote: "Initech Software Engineer | Jan 2020 - Present" };
+  const earlier = { ...role, startDate: "2015-03", endDate: "2017-01", sourceQuote: "Initech Software Engineer | Mar 2015 - Jan 2017" };
+  await replaceResumePoints(t.db, userId, [earlier, role]);
+  await replaceResumePoints(t.db, userId, [{ ...role, ...over }], { refine: true });
+  expect((await getGraph(t.db, userId)).points.map((p) => p.startDate)).toEqual(["2020-01", "2015-03"]);
+});
+
 it("keeps repeated achievements with their employers and fills in credential expiry", async () => {
   const userId = await newUser();
   const text = "Cut latency by 30%";
@@ -661,4 +717,18 @@ it("prefers the quoted skill category over another listing the same tools", asyn
   await replaceResumePoints(t.db, userId, [list("Analytics")], { refine: true });
   const { points } = await getGraph(t.db, userId);
   expect(points.map((p) => p.title).sort()).toEqual(["Analytics", "Backend"]);
+  await replaceResumePoints(t.db, userId, [list("Reporting")], { refine: true });
+  const updated = await getGraph(t.db, userId);
+  expect(updated.points.map((p) => p.title).sort()).toEqual(["Analytics", "Backend", "Reporting"]);
+});
+
+it("keeps distinct licence numbers in one state during refinement", async () => {
+  const userId = await newUser();
+  const rn = (text: string, endDate: string | null) => ({ kind: "certification" as const, title: "Registered Nurse (RN), California",
+    text, sourceQuote: "CA RN #12345; CA RN #34567", endDate, org: null, startDate: null, skills: ["RN"], scope: {}, metrics: [] });
+  await replaceResumePoints(t.db, userId, [rn("CA RN #12345", "2022"), rn("CA RN #34567", "2028")]);
+  await replaceResumePoints(t.db, userId, [rn("CA RN #34567", null)], { refine: true });
+  await replaceResumePoints(t.db, userId, [rn("CA RN #12345; CA RN #34567", null)], { refine: true });
+  const { points } = await getGraph(t.db, userId);
+  expect(points.map((p) => [p.text, p.endDate]).sort()).toEqual([["CA RN #12345", "2022"], ["CA RN #34567", "2028"]]);
 });

@@ -28,7 +28,8 @@ async function listJobs(token: string, http?: HttpOptions, opts?: ListOptions): 
   const res = await getJsonConditional<{ jobs?: AshbyJob[] }>(`https://api.ashbyhq.com/posting-api/job-board/${encodeURIComponent(token)}`, http, opts?.etag);
   if (res.status === "notFound") return { jobs: [], complete: true, notFound: true };
   if (res.status === "notModified") return { jobs: [], complete: true, notModified: true, etag: res.etag };
-  return { jobs: (res.data?.jobs ?? []).filter((j) => j.isListed !== false).map((j) => toJob(token, j)), complete: true, etag: res.etag };
+  if (!Array.isArray(res.data?.jobs)) throw new Error("Ashby response is missing the job list");
+  return { jobs: res.data.jobs.filter((j) => j.isListed !== false).map((j) => toJob(token, j)), complete: true, etag: res.etag };
 }
 
 /**

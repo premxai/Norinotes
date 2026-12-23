@@ -83,6 +83,13 @@ describe("parsePostedOn", () => {
 });
 
 describe("workday listJobs", () => {
+  it("does not count a short page with duplicate paths as a complete read", async () => {
+    const fetch = workdayFetch(() => ({ total: 3, jobPostings: [posting("a"), posting("a"), posting("b")] }));
+    const result = await workday.listJobs(TOKEN, { fetch }) as ListResult;
+    expect(result.jobs).toHaveLength(2);
+    expect(result.complete).toBe(false);
+  });
+
   it("normalises postings from a real-shaped page", async () => {
     const f = workdayFetch(() => list);
     const out = await workday.listJobs(TOKEN, { fetch: f, now: () => NOW });
@@ -149,7 +156,7 @@ describe("workday listJobs", () => {
   it("stops the whole read when a later page is rate limited through every retry", async () => {
     const f = workdayFetch((b) => (b.offset === 20 ? new Response("", { status: 429 }) : pageOf("a", 60, b.offset)));
     const out = await workday.listJobs(TOKEN, { fetch: f, ...noSleep }) as { jobs: unknown[]; complete: boolean };
-    expect(out).toMatchObject({ complete: false });
+    expect(out).toMatchObject({ complete: false, rateLimitedAfterMs: null });
     expect(out.jobs).toHaveLength(20);
   });
 

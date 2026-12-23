@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { createAiAlert } from "./ai-alert.js";
+import { createWorkerAlert } from "./worker-alert.js";
 
-describe("createAiAlert", () => {
+describe("createWorkerAlert", () => {
   it("is a no-op without chatId or token", () => {
     const sent: string[] = [];
-    const alert = createAiAlert({ send: async (_c, t) => { sent.push(t); } });
+    const alert = createWorkerAlert({ send: async (_c, t) => { sent.push(t); } });
     alert("ai.unavailable", { reason: "auth", status: 401 });
     expect(sent).toEqual([]);
   });
@@ -12,7 +12,7 @@ describe("createAiAlert", () => {
   it("alerts once per reason within the cooldown window and ignores unrelated events", async () => {
     let clock = 1_000;
     const sent: Array<{ chatId: string; text: string }> = [];
-    const alert = createAiAlert({
+    const alert = createWorkerAlert({
       chatId: "12345",
       cooldownMs: 60_000,
       now: () => clock,
@@ -37,4 +37,16 @@ describe("createAiAlert", () => {
     alert("ai.unavailable", { reason: "auth", status: 401 });
     expect(sent).toHaveLength(3);
   });
+});
+
+it("alerts once per exhausted queue without passing on payloads or errors", () => {
+  const sent: string[] = [];
+  const alert = createWorkerAlert({ chatId: "123", send: async (_, text) => { sent.push(text); } });
+  for (const queue of ["match.user", "match.user", "apply.run", "private"]) {
+    alert("job.exhausted", { queue, error: "private", payload: "private" });
+  }
+  expect(sent).toHaveLength(2);
+  expect(sent[0]).toContain("match.user");
+  expect(sent[1]).toContain("apply.run");
+  expect(sent.join("")).not.toContain("private");
 });

@@ -2,7 +2,7 @@ import { listingFacts } from "./listing-facts.js";
 import path from "node:path";
 import { companies, sql, type applications, type jobs, type resumes, type runEvents } from "@norinote/db";
 import { widenedByOf, withoutWidenedReasons } from "@norinote/match";
-import type { JobSpec } from "@norinote/shared";
+import { postingReference, type JobSpec } from "@norinote/shared";
 import { iso } from "./http.js";
 
 type Rec = Record<string, unknown>;
@@ -42,7 +42,7 @@ export function toJob(j: JobRow, company: { name: string | null; logoUrl: string
     companyName: company.name ?? "",
     companyLogoUrl: company.logoUrl,
     atsType: j.atsType,
-    externalId: j.externalId,
+    externalId: postingReference(j.atsType, j.externalId),
     title: j.title,
     location: j.location,
     remote: j.remote,

@@ -1,7 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { laneFitsJob, locationMatches, matchingLanes, significantTitleWords, titleMatches } from "./lanes.js";
+import { directTitleMatch, laneFitsJob, locationMatches, matchingLanes, significantTitleWords, titleMatches } from "./lanes.js";
 
 describe("title matching", () => {
+  it("keeps target specialties across punctuation when ranking", () => {
+    expect(directTitleMatch("Software Engineer, Design Systems", "Senior Software Engineer, Design Systems (Remote)")).toBe(true);
+    expect(directTitleMatch("Software Engineer", "Senior – Software Engineering Manager")).toBe(false);
+    expect(directTitleMatch("Software Engineer", "Software Engineer (Head Office)")).toBe(true);
+    expect(directTitleMatch("Software Engineer", "(Senior) Software Engineer")).toBe(true);
+    expect(directTitleMatch("Software Engineer", "Senior (Software Engineering) Manager")).toBe(false);
+    expect(directTitleMatch("Software Engineer", "Technical Recruiter – Software Engineering")).toBe(false);
+    expect(directTitleMatch("AI Engineer", "Software Engineer, AI Security")).toBe(false);
+  });
+
+  it("recognizes abbreviated manager targets", () => {
+    expect(directTitleMatch("PM", "Senior Product Manager, Growth")).toBe(true);
+  });
+
   it("drops seniority and filler from the lane title", () => {
     expect(significantTitleWords("Senior Software Engineer II")).toEqual(["software", "engineer"]);
     expect(significantTitleWords("New Grad Software Developer")).toEqual(["software", "engineer"]);

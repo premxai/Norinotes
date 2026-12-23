@@ -98,8 +98,8 @@ export class CareerPointPatchError extends Error {}
 
 /**
  * Edits one of the user's points in place and returns it, or null when it is not theirs or does not exist. Skills are
- * normalised as the resume's are, and a changed text gets its metrics read again. The point keeps its source: a newer
- * resume still replaces points that came from a resume, edited or not. Its embedding is stale until the next
+ * normalised as the resume's are, and a changed text gets its metrics read again. The point keeps its source and
+ * survives later resume uploads. Its embedding is stale until the next
  * `embedCareerPoints` (matching runs it). Throws `CareerPointPatchError` when the end date is before the start date.
  */
 export async function updateCareerPoint(db: Db, userId: string, id: string, patch: CareerPointPatch): Promise<CareerPoint | null> {

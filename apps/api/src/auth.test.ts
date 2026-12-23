@@ -72,6 +72,23 @@ describe("signup, session, logout, login", () => {
 });
 
 describe("email verification and password reset", () => {
+  it("keeps the account but reports verification mail failures and preserves password recovery", async () => {
+    const fresh = await makeApi({ mailer: { send: async () => { throw new Error("Provider unavailable"); } } });
+    try {
+      const email = "delivery@example.test";
+      const signup = await fresh.call("POST", "/api/auth/signup", { body: { email, password: "test-password" } });
+      expect(signup.status).toBe(201);
+      expect(signup.json.verificationSent).toBe(false);
+      const cookie = cookieOf(signup.headers)!;
+      const resend = () => fresh.call("POST", "/api/auth/resend-verification", { cookie, body: {} });
+      for (let i = 0; i < 3; i++) expect((await resend()).status).toBe(503);
+      expect((await resend()).status).toBe(429);
+      expect((await fresh.call("POST", "/api/auth/forgot-password", { body: { email } })).status).toBe(200);
+    } finally {
+      await fresh.close();
+    }
+  });
+
   it("verifies the email once with the emailed link", async () => {
     const before = api.mails.length;
     const { cookie } = await api.signup("verify@example.com", undefined, undefined, { verified: false });
@@ -226,9 +243,7 @@ describe("request guards", () => {
 });
 
 describe("Google OAuth", () => {
-  it("reports provider availability and completes verified Google sign-up with CSRF state checks", async () => {
-    expect((await api.call("GET", "/api/auth/providers")).json).toEqual({ google: false });
-
+  function googleApi() {
     const mockFetch: typeof fetch = async (input) => {
       const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
       if (url.includes("oauth2.googleapis.com/token")) {
@@ -240,10 +255,45 @@ describe("Google OAuth", () => {
       return new Response("not found", { status: 404 });
     };
 
-    const gApi = await makeApi({
+    return makeApi({
       config: { googleClientId: "cid-123", googleClientSecret: "csec-456", landingUrl: "https://norinote.example" },
       previewFetch: mockFetch,
     });
+  }
+
+  it.each([
+    { verified: false, expected: 401 },
+    { verified: true, expected: 200 },
+  ])("checks existing sessions and password after Google sign-in (previously verified: $verified)", async ({ verified, expected }) => {
+    const gApi = await googleApi();
+    try {
+      const email = "google.user@example.com";
+      const { cookie, password, user } = await gApi.signup(email, undefined, undefined, { verified });
+      const login = () => gApi.call("POST", "/api/auth/login", { body: { email, password } });
+      const second = await login();
+      expect(second.status).toBe(200);
+
+      const start = await gApi.call("GET", "/api/auth/google/start");
+      const state = new URL(start.headers.get("location")!).searchParams.get("state")!;
+      const callback = await gApi.call("GET", `/api/auth/google/callback?code=abc&state=${encodeURIComponent(state)}`, {
+        cookie: cookieOf(start.headers, "norinote_oauth_state")!,
+      });
+      const owner = await gApi.call("GET", "/api/auth/session", { cookie: cookieOf(callback.headers)! });
+      expect(owner.json.user.id).toBe(user.id);
+      expect(owner.json.user.emailVerifiedAt).toBeTruthy();
+
+      for (const previous of [cookie, cookieOf(second.headers)!]) {
+        expect.soft((await gApi.call("GET", "/api/auth/session", { cookie: previous })).status).toBe(expected);
+      }
+      expect((await login()).status).toBe(expected);
+    } finally {
+      await gApi.close();
+    }
+  });
+
+  it("reports provider availability and completes verified Google sign-up with CSRF state checks", async () => {
+    expect((await api.call("GET", "/api/auth/providers")).json).toEqual({ google: false });
+    const gApi = await googleApi();
     try {
       expect((await gApi.call("GET", "/api/auth/providers")).json).toEqual({ google: true });
 

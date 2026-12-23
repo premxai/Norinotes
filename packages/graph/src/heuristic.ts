@@ -167,6 +167,16 @@ function expandEntries(line: string): string[] {
 /** Group lines into entries: a header (title, organisation, dates) followed by bullets. Used for experience and projects. */
 const CONTACT_LINE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}|^\s*(?:phone|e-?mail|tel(?:ephone)?)\s*[:=]/i;
 
+/** "Cashier", "Corner Store", "2018 - 2019" on their own lines: short lines leading to a date line open a new entry. */
+function opensDatedHeader(line: string, following: string[], previous: string): boolean {
+  if (line.length > 60 || !/^[A-Z]/.test(line) || /[.;,]$/.test(line)) return false;
+  // A long line without a full stop may have wrapped.
+  if (!/[.!?]$/.test(previous) && previous.length > 60) return false;
+  const next = following.map((l) => l.trim()).filter(Boolean).slice(0, 2);
+  const at = next.findIndex((l) => l.length <= 60 && DATE_RANGE.test(l));
+  return at >= 0 && next.slice(0, at + 1).every((l) => !BULLET.test(l));
+}
+
 function parseEntries(lines: string[]): Block[] {
   const blocks: Block[] = [];
   let pending: string[] = [];
@@ -181,7 +191,7 @@ function parseEntries(lines: string[]): Block[] {
     cur = { header, bullets: [], quotes: [] };
     blocks.push(cur);
   };
-  for (const raw of lines) {
+  for (const [at, raw] of lines.entries()) {
     for (const line of expandEntries(raw.trim())) {
       if (!line) continue;
       // A contact line never belongs to a role header.
@@ -196,7 +206,8 @@ function parseEntries(lines: string[]): Block[] {
         continue;
       }
       const hasRange = DATE_RANGE.test(line);
-      if (cur && hasLast && !pending.length && !looksLikeHeader(line, cur.bullets.at(-1))) {
+      if (cur && hasLast && !pending.length && !looksLikeHeader(line, cur.bullets.at(-1))
+        && !opensDatedHeader(line, lines.slice(at + 1, at + 6), cur.quotes.at(-1) ?? "")) {
         const last = cur.bullets.length - 1;
         cur.bullets[last] = clean(`${cur.bullets[last]} ${line}`);
         cur.quotes[last] = `${cur.quotes[last]} ${line}`.trim();
@@ -204,7 +215,9 @@ function parseEntries(lines: string[]): Block[] {
       }
       if (hasRange && pending.some((p) => DATE_RANGE.test(p))) flush();
       if (pending.length >= 3) flush();
-      const prose = line.length > 110 || line.split(/\s+/).length > 14;
+      // A sentence under a header describes the job; it is never the employer.
+      const words = line.split(/\s+/).length;
+      const prose = line.length > 110 || words > 14 || (words > 4 && /[a-z]{2}\.$/.test(line) && !COMPANY_HINT.test(line));
       if (prose && !hasRange && pending.length) flush();
       // A prose line carrying a date range is a new entry header, not a bullet of the previous one.
       if (cur && !hasLast && !pending.length && prose && !hasRange) {
@@ -265,6 +278,12 @@ function entryToPoints(kind: "role" | "project", b: Block): DraftPoint[] {
     });
   });
   return points;
+}
+
+export function inlineProjectDescription(p: Pick<DraftPoint, "kind" | "sourceQuote" | "title">) {
+  if (p.kind !== "project" || !p.sourceQuote?.startsWith(p.title)) return false;
+  const rest = p.sourceQuote.slice(p.title.length).replace(DATE_RANGE, "").trim();
+  return /^[:–—|-]\s*.*[a-z]/i.test(rest);
 }
 
 function parseProjects(lines: string[]): DraftPoint[] {
@@ -400,8 +419,11 @@ export function heuristicPoints(textRaw: string): DraftPoint[] {
   // Contract work, academic appointments and section-less resumes: roles can live in the head or an unrecognised section.
   // The fallback is strict: an entry needs an organisation or dates, so prose and stray lines do not become roles.
   if (!roleBlocks.length) {
+    const name = clean(textRaw.trim().split("\n")[0] ?? "");
     roleBlocks = parseEntries([...(sections.get("head") ?? []), ...(sections.get("other") ?? [])])
-      .filter((b) => b.header.start !== null || b.header.org !== null);
+      .filter((b) => b.header.start !== null || b.header.org !== null)
+      // The name at the top of the page is not a job title.
+      .filter((b) => b.header.title !== name);
   }
   for (const b of roleBlocks) points.push(...entryToPoints("role", b));
   points.push(...parseProjects(sections.get("projects") ?? []));

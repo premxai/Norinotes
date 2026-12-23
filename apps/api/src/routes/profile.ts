@@ -13,7 +13,7 @@ import { ingestResume } from "../resume-ingest.js";
 import { userView } from "./auth.js";
 import { enqueueSoft, limitUser, type AppEnv, type Ctx } from "../types.js";
 
-const ResumeText = z.object({ text: z.string().min(20, "Paste the full resume text").max(200_000), replace: z.boolean().optional() });
+const ResumeText = z.object({ text: z.string().trim().min(20, "Paste the full resume text").max(200_000), replace: z.boolean().optional() });
 const HOUR = 3_600_000;
 const AnswerEdit = z.object({ answer: z.string().trim().min(1, "Write an answer").max(2000) });
 
@@ -38,6 +38,7 @@ export function profileRoutes(ctx: Ctx): Hono<AppEnv> {
     const [row] = await db.update(profiles).set({ ...update, updatedAt: ctx.now() }).where(eq(profiles.userId, user.id)).returning();
     // Work authorisation and location feed the match gates.
     if (patch.workAuth || patch.securityClearance !== undefined || update.location !== undefined || patch.preferences?.excludeCompanies !== undefined
+        || patch.preferences?.remote !== undefined || patch.preferences?.locations !== undefined
         || patch.preferences?.salaryMin !== undefined || patch.preferences?.salaryFloorUsd !== undefined || patch.preferences?.rejectionCooldownDays !== undefined) await enqueueSoft(ctx, JOBS.matchUser, { userId: user.id, reason: "profile" });
     return c.json(toProfile(row ?? current, user.email));
   });
@@ -90,8 +91,9 @@ export function profileRoutes(ctx: Ctx): Hono<AppEnv> {
     const extracted = await extractResumeText({ name: file.name, mime: file.type, bytes: bytes.slice() }).catch(() => null);
     if (!extracted) throw new HttpError(422, "We could not read that file. Upload a text-based PDF or DOCX, or paste the text.");
     if (extracted.error) throw new HttpError(422, `We could not read that file: ${extracted.error}.`);
+    if (extracted.text.length > 200_000) throw new HttpError(422, "Shorten your resume to 200,000 characters or fewer.");
     if (extracted.text.trim().length < 20) throw new HttpError(422, "We could not find text in that file. Upload a text-based PDF or DOCX, or paste the text.");
-    return c.json(await ingestResume(ctx, user.id, extracted.text.slice(0, 200_000), parseContact(extracted.text, extracted.links), { name: file.name, bytes }));
+    return c.json(await ingestResume(ctx, user.id, extracted.text, parseContact(extracted.text, extracted.links), { name: file.name, bytes }));
   });
 
   r.get("/profile/originals", auth, async (c) => {

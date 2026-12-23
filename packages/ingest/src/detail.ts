@@ -1,4 +1,5 @@
 import { companies, eq, jobs } from "@norinote/db";
+import { postingReference } from "@norinote/shared";
 import type { Db } from "@norinote/db";
 import { getConnector } from "./connectors/index.js";
 import type { HttpOptions } from "./types.js";
@@ -20,7 +21,7 @@ export async function fillJobDescription(db: Db, jobId: string, http: HttpOption
   if (row.text.trim()) return "has_text";
   const connector = getConnector(row.atsType);
   if (connector.ready === false || !connector.fetchJob) return "unsupported";
-  const detail = await connector.fetchJob(row.token, row.externalId, http);
+  const detail = await connector.fetchJob(row.token, postingReference(row.atsType, row.externalId), http);
   if (!detail) return "gone";
   const text = detail.descriptionText.replaceAll("\u0000", "");
   if (!text.trim()) return "unsupported";
