@@ -200,6 +200,36 @@ describe.skipIf(!run)("saved real forms, replayed locally", () => {
     expect(fill.files).toHaveLength(1);
   }, TIMEOUT);
 
+  it.each(["valid", "empty", "stale", "malformed"])("Lever checks the required structured location: %s", async (state) => {
+    const { ctx } = ctxFor("lever-location", {}, { resumePdfPath: "" });
+    const selection = state === "empty" ? "" : state === "malformed" ? "{" :
+      JSON.stringify({ id: "city-id", name: state === "valid" ? "San Francisco, CA" : "Other city" });
+    const { value } = await pool.run("lever-location", async (page) => {
+      await page.route(ctx.applyUrl, (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: `
+        <form id="application-form">
+          <label>Full name<input name="name" required></label>
+          <li data-qa="structured-contact-location-question"><label>
+            <div class="application-label">Current location ✱</div>
+            <input name="location" class="location-input">
+            <input name="selectedLocation" type="hidden" value='${selection}'>
+          </label></li>
+          <div class="dropdown-results"><div onclick="document.querySelector('[name=location]').value=this.textContent">San Francisco, CA</div></div>
+          <button type="submit">Submit application</button>
+        </form>` }));
+      const fill = await leverDriver.fill(page, ctx);
+      await page.evaluate('document.querySelector("[name=selectedLocation]").value = ""');
+      const submit = await leverDriver.submit(page, ctx);
+      return { fill, submit };
+    });
+    expect(value.fill.status).toBe(state === "valid" ? "filled" : "needs_user");
+    if (state !== "valid") {
+      expect(value.fill.needsUser?.reason).toMatch(/location/);
+      expect(value.fill.fields.map(f => f.label)).not.toContain("Current location");
+    }
+    expect(value.submit).toMatchObject({ status: "needs_user", submitClicked: false, needsUser: { reason: expect.stringMatching(/location/) } });
+    expect(server.submits).toBe(0);
+  }, TIMEOUT);
+
   it("Lever custom cards: questions titled by div.application-label are read by their title, not the placeholder", async () => {
     const card = (n: number) => `field:cards[00000000-0000-4000-8000-000000000001][field${n}]`;
     const { ctx, events } = ctxFor("lever-cards-synthetic", {

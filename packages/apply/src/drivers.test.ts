@@ -77,6 +77,9 @@ describe("straight to the form", () => {
     expect(leverFormUrl(`https://jobs.lever.co/acme/${ID}/apply?lever-source=X#y`)).toBe(`https://jobs.lever.co/acme/${ID}/apply?lever-source=X`);
     expect(ashbyFormUrl(`https://jobs.ashbyhq.com/acme/${ID}`)).toBe(`https://jobs.ashbyhq.com/acme/${ID}/application`);
     expect(ashbyFormUrl(`https://jobs.ashbyhq.com/acme/${ID}/application`)).toBe(`https://jobs.ashbyhq.com/acme/${ID}/application`);
+    expect(leverFormUrl("https://jobs.eu.lever.co/acme/1/apply/")).toBe("https://jobs.eu.lever.co/acme/1/apply");
+    expect(leverFormUrl("https://jobs.lever.co/acme/1/thanks")).toBeNull();
+    expect(leverFormUrl("https://jobs.lever.co/acme/1/apply/confirmation")).toBeNull();
     expect(leverFormUrl("https://example.com/acme/1")).toBeNull();
   });
 });
