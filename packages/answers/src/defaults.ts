@@ -211,13 +211,13 @@ export function employerSupport(label: string): "required" | "not_required" | "w
     const holdsPermit = /\b(have|hold|possess) (a |the |an |valid |current |legal )*(work permit|work authori[sz]ation|(authori[sz]ation|right) to work)\b/;
     return eligible.test(before) || holdsPermit.test(presentPossession(before)) ? "without" : "not_required";
   }
-  if (/\bwithout (needing |requiring )?$/.test(qualifier)) return "without";
+  if (/\bwithout (needing |requiring |(the |a )?need for )?$/.test(qualifier)) return "without";
   return /\b(need|require|required|requiring|seek)\b/.test(label) ? "required" : null;
 }
 export function needsPersonalAuthAnswer(label: string, support = employerSupport(label)): boolean {
   if (CITIZENSHIP_QUESTION.test(label) && (AUTH.test(label) || support || /sponsor/.test(label))) return true;
   // “Have you got” asks about current possession; other “have you” clauses may ask about past help.
-  const history = presentPossession(label).replace(/\bwill you ever\b/g, "will you");
+  const history = (support === "without" ? presentPossession(label) : label).replace(/\bwill you ever\b/g, "will you");
   return !!support && /\b(ever|previously|in the past|before|used to|formerly|did you|have you|had you|were you)\b/.test(history);
 }
 
