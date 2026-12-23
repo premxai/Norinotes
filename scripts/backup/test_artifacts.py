@@ -4,7 +4,7 @@ from unittest.mock import patch
 import boto3
 from moto import mock_aws
 
-from artifacts import PREFIX, backup, restore
+from artifacts import MARKERS, PREFIX, backup, restore, scope_for
 
 
 class BackupTest(unittest.TestCase):
@@ -19,15 +19,37 @@ class BackupTest(unittest.TestCase):
             Bucket="vault", PublicAccessBlockConfiguration=dict(
                 BlockPublicAcls=True, IgnorePublicAcls=True,
                 BlockPublicPolicy=True, RestrictPublicBuckets=True))
-        self.files = {"user/a & b+%.pdf": (b"%PDF\x00\xff", "application/pdf"),
-                      "nested/test/file.txt": (b"hello", "text/plain")}
+        self.s3.put_bucket_lifecycle_configuration(
+            Bucket="vault", LifecycleConfiguration={"Rules": [
+                dict(ID="expire", Filter={"Prefix": PREFIX}, Status="Enabled", Expiration={"Days": 30})]})
+        self.files = {"resumes/user/originals/v1/a & b+%.pdf": (b"%PDF\x00\xff", "application/pdf"),
+                      "applications/other/file.txt": (b"hello", "text/plain")}
         for key, (body, mime) in self.files.items():
             self.s3.put_object(Bucket="artifacts", Key=key, Body=body, ContentType=mime)
 
     def snapshot(self):
-        backup(self.s3, self.s3, "vault")
-        objects = self.s3.list_objects_v2(Bucket="vault")["Contents"]
-        return objects[0]["Key"].removeprefix(PREFIX).split("/")[0]
+        return backup(self.s3, self.s3, "vault")
+
+    def test_deletion_fence(self):
+        old = self.snapshot()
+        scope = scope_for("resumes/user/r.pdf")
+        self.s3.put_object(Bucket="vault", Key=MARKERS + "deleted/" + scope, Body=b"1")
+        new = self.snapshot()
+        prefix = PREFIX + scope + "/" + new
+        self.assertEqual(self.s3.list_objects_v2(Bucket="vault", Prefix=prefix)["KeyCount"], 0)
+        restore(self.s3, "vault", old, self.s3, "recovery-test")
+        keys = self.s3.list_objects_v2(Bucket="recovery-test")["Contents"]
+        self.assertEqual([obj["Key"] for obj in keys], ["applications/other/file.txt"])
+
+    def test_retention(self):
+        self.s3.put_bucket_lifecycle_configuration(
+            Bucket="vault", LifecycleConfiguration={"Rules": [
+                dict(ID="expire", Filter={"Prefix": PREFIX}, Status="Enabled", Expiration={"Days": 90})]})
+        with self.assertRaisesRegex(ValueError, "30-day"):
+            self.snapshot()
+        self.s3.put_bucket_versioning(Bucket="vault", VersioningConfiguration={"Status": "Enabled"})
+        with self.assertRaisesRegex(ValueError, "versioned"):
+            self.snapshot()
 
     def test_roundtrip(self):
         with patch.dict("os.environ", {"MOTO_S3_DEFAULT_MAX_KEYS": "1"}):
@@ -45,7 +67,7 @@ class BackupTest(unittest.TestCase):
     def test_live_frames_and_stale_listing(self):
         live = "applications/user/live/123.jpg"
         self.s3.put_object(Bucket="artifacts", Key=live, Body=b"ephemeral")
-        key = "nested/test/file.txt"
+        key = "applications/other/file.txt"
         get = self.s3.get_object
 
         def replace_before_read(**address):
@@ -61,7 +83,7 @@ class BackupTest(unittest.TestCase):
 
     def test_corruption(self):
         name = self.snapshot()
-        self.s3.put_object(Bucket="vault", Key=PREFIX + name + "/0", Body=b"bad")
+        self.s3.put_object(Bucket="vault", Key=PREFIX + scope_for("resumes/user/r.pdf") + "/" + name + "/0", Body=b"bad")
         with self.assertRaisesRegex(ValueError, "checksum"):
             restore(self.s3, "vault", name, self.s3, "recovery-test")
 

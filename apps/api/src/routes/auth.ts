@@ -4,6 +4,7 @@ import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { and, eq, isNull, sessions, users } from "@norinote/db";
 import { profiles } from "@norinote/db";
+import { purgeArtifactBackups, storageKey } from "@norinote/shared/files";
 import { safeEqual } from "@norinote/telegram";
 import { clearSessionCookie, accountName, consumeToken, createSession, issueToken, requireUser, revokeSessions, setSessionCookie } from "../auth/session.js";
 import { dummyPasswordHash, hashPassword, sha256, verifyPassword } from "../auth/password.js";
@@ -330,6 +331,14 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
     if (body.confirm.trim().toLowerCase() !== user.email) throw new HttpError(400, "Type your account email to confirm");
     // The files go too: screenshots and traces of filled-in forms, and resumes. Their paths are read before the rows go.
     const files = await accountFiles(db, user.id, ctx.config.artifactsDir);
+    // Keep the account and its file references retryable until the purge succeeds.
+    try {
+      const keys = files.map((file) => storageKey(file, ctx.config.artifactsDir)).filter((key): key is string => !!key);
+      await purgeArtifactBackups(user.id, keys);
+    } catch {
+      ctx.log("[api] account backup purge failed");
+      throw new HttpError(503, "Could not remove backup files. Please retry account deletion.");
+    }
     // Every table that holds the user's data cascades from users.
     await db.delete(users).where(eq(users.id, user.id));
     await deleteAccountFiles(ctx, user.id, files);

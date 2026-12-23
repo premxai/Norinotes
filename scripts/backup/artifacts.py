@@ -15,6 +15,8 @@ from botocore.exceptions import ClientError
 
 SOURCE = "artifacts"
 PREFIX = "norinote/artifacts/"
+MARKERS = "norinote/control/"
+RETENTION_DAYS = 30
 SNAPSHOT = r"[0-9]{8}T[0-9]{6}Z-[a-f0-9]{32}"
 
 
@@ -46,29 +48,77 @@ def write(aws, bucket, key, body):
     return digest.hex()
 
 
-def backup(source, aws, bucket):
-    require_private(aws, bucket)
-    snapshot = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid4().hex
-    root = PREFIX + snapshot + "/"
-    files = []
-    pages = source.get_paginator("list_objects_v2").paginate(Bucket=SOURCE)
-    for page in pages:
-        for obj in page.get("Contents", []):
-            key = obj["Key"]
-            # Live previews are overwritten continuously and expire after 15 minutes.
-            if re.fullmatch(r"applications/[^/]+/live/[^/]+\.jpg", key):
-                continue
+def require_retention(aws, bucket):
+    if aws.get_bucket_versioning(Bucket=bucket).get("Status"):
+        raise ValueError("Bucket must never have been versioned")
+    rules = aws.get_bucket_lifecycle_configuration(Bucket=bucket)["Rules"]
+    if not any(rule["Status"] == "Enabled" and rule.get("Filter") == {"Prefix": PREFIX}
+               and rule.get("Expiration", {}).get("Days") == RETENTION_DAYS for rule in rules):
+        raise ValueError("Missing 30-day artifact expiration")
+
+
+def scope_for(key):
+    # Keep in sync with account deletion in packages/shared/src/files.ts.
+    match = re.match(r"(?:resumes|applications)/([^/]+)/", key)
+    identity = "user:" + match[1] if match else "file:" + key
+    return hashlib.sha256(identity.encode()).hexdigest()
+
+
+def deleted(aws, bucket, scope):
+    try:
+        aws.head_object(Bucket=bucket, Key=MARKERS + "deleted/" + scope)
+    except ClientError as error:
+        if error.response["ResponseMetadata"]["HTTPStatusCode"] == 404:
+            return False
+        raise
+    return True
+
+
+def backup_scope(source, aws, bucket, snapshot, scope, keys):
+    # Announce writes before checking the deletion fence. The API installs the
+    # fence first and refuses to finish deletion while a writer is active.
+    marker = MARKERS + "writing/" + scope
+    write(aws, bucket, marker, b"1")
+    try:
+        if deleted(aws, bucket, scope):
+            return 0
+        root = PREFIX + scope + "/" + snapshot + "/"
+        files = []
+        for key in keys:
             response = source.get_object(Bucket=SOURCE, Key=key)
             data = response["Body"].read()
             if len(data) != response["ContentLength"]:
                 raise ValueError("Incomplete download")
             digest = write(aws, bucket, root + str(len(files)), data)
             files.append({"key": key, "sha256": digest, "type": response["ContentType"]})
-    if not files:
+        write(aws, bucket, root + "manifest.json", json.dumps(files).encode())
+        return len(files)
+    finally:
+        aws.delete_object(Bucket=bucket, Key=marker)
+
+
+def backup(source, aws, bucket):
+    require_private(aws, bucket)
+    require_retention(aws, bucket)
+    snapshot = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ-") + uuid4().hex
+    groups = {}
+    pages = source.get_paginator("list_objects_v2").paginate(Bucket=SOURCE)
+    for page in pages:
+        for obj in page.get("Contents", []):
+            key = obj["Key"]
+            if not re.fullmatch(r"applications/[^/]+/live/[^/]+\.jpg", key):
+                groups.setdefault(scope_for(key), []).append(key)
+    completed = {}
+    for scope, keys in groups.items():
+        count = backup_scope(source, aws, bucket, snapshot, scope, keys)
+        if count:
+            completed[scope] = count
+    if not completed:
         raise ValueError("Empty source")
-    # Only snapshots with a manifest are recoverable.
-    write(aws, bucket, root + "manifest.json", json.dumps(files).encode())
-    print(f"Backed up {len(files)} objects: {snapshot}")
+    # No file keys or content hashes survive outside the deletable scope.
+    write(aws, bucket, PREFIX + "complete/" + snapshot, json.dumps(completed).encode())
+    print(f"Backed up {sum(completed.values())} objects: {snapshot}")
+    return snapshot
 
 
 def restore(aws, bucket, snapshot, target, destination):
@@ -76,19 +126,28 @@ def restore(aws, bucket, snapshot, target, destination):
         raise ValueError("Invalid snapshot or recovery bucket")
     if target.list_objects_v2(Bucket=destination, MaxKeys=1).get("Contents"):
         raise ValueError("Recovery bucket must be empty")
-    root = PREFIX + snapshot + "/"
-    files = json.loads(aws.get_object(Bucket=bucket, Key=root + "manifest.json")["Body"].read())
-    if not files or len({f["key"] for f in files}) != len(files):
-        raise ValueError("Invalid manifest")
-    for i, entry in enumerate(files):
-        data = aws.get_object(Bucket=bucket, Key=root + str(i))["Body"].read()
-        if hashlib.sha256(data).hexdigest() != entry["sha256"]:
-            raise ValueError("Backup checksum mismatch")
-        address = dict(Bucket=destination, Key=entry["key"])
-        target.put_object(**address, Body=data, ContentType=entry["type"])
-        if target.get_object(**address)["Body"].read() != data:
-            raise ValueError("Restore verification failed")
-    print(f"Restored and verified {len(files)} objects")
+    index = aws.get_object(Bucket=bucket, Key=PREFIX + "complete/" + snapshot)
+    scopes = json.loads(index["Body"].read())
+    restored = 0
+    for scope, count in scopes.items():
+        if deleted(aws, bucket, scope):
+            continue
+        root = PREFIX + scope + "/" + snapshot + "/"
+        files = json.loads(aws.get_object(Bucket=bucket, Key=root + "manifest.json")["Body"].read())
+        if not files or len(files) != count or len({f["key"] for f in files}) != count:
+            raise ValueError("Invalid manifest")
+        for i, entry in enumerate(files):
+            if scope_for(entry["key"]) != scope:
+                raise ValueError("Mismatched owner")
+            data = aws.get_object(Bucket=bucket, Key=root + str(i))["Body"].read()
+            if hashlib.sha256(data).hexdigest() != entry["sha256"]:
+                raise ValueError("Backup checksum mismatch")
+            address = dict(Bucket=destination, Key=entry["key"])
+            target.put_object(**address, Body=data, ContentType=entry["type"])
+            if target.get_object(**address)["Body"].read() != data:
+                raise ValueError("Restore verification failed")
+            restored += 1
+    print(f"Restored and verified {restored} objects")
 
 
 def main():

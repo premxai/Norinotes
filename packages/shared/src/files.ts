@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -48,7 +49,7 @@ export function fileStoreFromEnv(env: Record<string, string | undefined> = proce
 }
 
 /** Path-style S3 (`<endpoint>/<bucket>/<key>`), signed with SigV4. Errors carry the status only, never a body. */
-export function createS3FileStore(opts: S3Options): FileStore {
+export function createS3FileStore(opts: S3Options): FileStore & { requireUnversioned(): Promise<void>; verifyEmpty(prefix: string): Promise<void> } {
   const client = new AwsClient({ accessKeyId: opts.accessKeyId, secretAccessKey: opts.secretAccessKey, service: "s3", region: opts.region });
   const doFetch = opts.fetch ?? fetch;
   const base = `${opts.endpoint.replace(/\/+$/, "")}/${encodeURIComponent(opts.bucket)}`;
@@ -57,6 +58,17 @@ export function createS3FileStore(opts: S3Options): FileStore {
   const fail = (what: string, res: Response): Error => new Error(`File storage ${what} failed (HTTP ${res.status})`);
 
   return {
+    async verifyEmpty(prefix) {
+      const query = new URLSearchParams({ "list-type": "2", prefix, "max-keys": "1" });
+      const res = await send(`${base}?${query}`);
+      if (!res.ok || !(await res.text()).includes("<KeyCount>0</KeyCount>")) throw new Error("Backup purge incomplete");
+    },
+    async requireUnversioned() {
+      const res = await send(base + "?versioning=");
+      if (!res.ok) throw fail("versioning", res);
+      const xml = await res.text();
+      if (!xml.includes("<VersioningConfiguration") || xml.includes("<Status")) throw new Error("Backup bucket must be unversioned");
+    },
     async put(key, body, contentType) {
       const res = await send(url(key), { method: "PUT", body, headers: { "Content-Type": contentType } });
       if (!res.ok) throw fail("upload", res);
@@ -75,12 +87,18 @@ export function createS3FileStore(opts: S3Options): FileStore {
         const res = await send(`${base}?${q}`);
         if (!res.ok) throw fail("listing", res);
         const xml = await res.text();
-        for (const m of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) {
-          const del = await send(url(unescapeXml(m[1]!)), { method: "DELETE" });
-          if (!del.ok && del.status !== 404) throw fail("delete", del);
-          removed++;
+        const keys = [...xml.matchAll(/<Key>([^<]*)<\/Key>/g)].map((m) => unescapeXml(m[1]!));
+        for (let i = 0; i < keys.length; i += 10) {
+          await Promise.all(keys.slice(i, i + 10).map(async (key) => {
+            if (!key.startsWith(prefix)) throw new Error("Unexpected storage key");
+            const del = await send(url(key), { method: "DELETE" });
+            if (!del.ok && del.status !== 404) throw fail("delete", del);
+            removed++;
+          }));
         }
-        token = /<IsTruncated>true<\/IsTruncated>/.test(xml) ? unescapeXml(/<NextContinuationToken>([^<]*)</.exec(xml)?.[1] ?? "") || undefined : undefined;
+        const truncated = xml.includes("<IsTruncated>true</IsTruncated>");
+        token = truncated ? unescapeXml(/<NextContinuationToken>([^<]*)</.exec(xml)?.[1] ?? "") : undefined;
+        if (truncated && !token) throw new Error("Incomplete storage listing");
       } while (token);
       return removed;
     },
@@ -107,4 +125,22 @@ export async function ensureLocalFile(store: FileStore | null, file: string, roo
   await mkdir(path.dirname(file), { recursive: true });
   await writeFile(file, body);
   return true;
+}
+
+/** The writer and restore read deletion markers before accessing a scope (scripts/backup/artifacts.py). */
+export async function purgeArtifactBackups(userId: string, keys: string[], env = process.env) {
+  const { BACKUP_BUCKET: bucket, BACKUP_REGION: region, BACKUP_ACCESS_KEY_ID: accessKeyId, BACKUP_SECRET_ACCESS_KEY: secretAccessKey } = env;
+  if ([bucket, region, accessKeyId, secretAccessKey].every((v) => v === undefined)) return;
+  if (!bucket || !region || !accessKeyId || !secretAccessKey || !/^[a-z0-9-]+$/.test(region)) throw new Error("Incomplete backup configuration");
+  const store = createS3FileStore({ endpoint: `https://s3.${region}.amazonaws.com`, bucket, region, accessKeyId, secretAccessKey });
+  await store.requireUnversioned();
+  const legacy = keys.filter((key) => !/^(?:resumes|applications)\/[^/]+\//.test(key));
+  for (const identity of [`user:${userId}`, ...legacy.map((key) => `file:${key}`)]) {
+    const scope = createHash("sha256").update(identity).digest("hex");
+    await store.put(`norinote/control/deleted/${scope}`, new Uint8Array([1]), "application/octet-stream");
+    if (await store.get(`norinote/control/writing/${scope}`)) throw new Error("Backup in progress");
+    const prefix = `norinote/artifacts/${scope}/`;
+    await store.deletePrefix(prefix);
+    await store.verifyEmpty(prefix);
+  }
 }
