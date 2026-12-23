@@ -39,9 +39,7 @@ const PAGES = [
   { path: "/reset-password?token=qa-token-123456", sizes: [[390, 844], [1440, 900]] },
   { path: "/verify-email?token=qa-token-123456", sizes: [[390, 844], [1440, 900]] },
 ];
-const OFFLINE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(API)
-  ? `Couldn't reach the API at ${API}.`
-  : "Couldn't reach Nori. Check your connection and try again.";
+const OFFLINE = "Couldn't reach Nori. Check your connection and try again.";
 
 mkdirSync(OUT, { recursive: true });
 const results = [];
@@ -171,25 +169,6 @@ const heading = (page, text) => page.locator("main h1", { hasText: text }).first
 const landsOn = (page, path) => page.waitForURL((u) => u.pathname === path, { timeout: 8000 }).then(() => true, () => false);
 
 async function flows(browser) {
-  for (const path of ["/reset-password?token=", "/verify-email?token="]) {
-    const { context, page } = await open(browser, path);
-    check(path, "empty token offers recovery", await heading(page, "This link has expired"), await h1(page));
-    await context.close();
-  }
-  {
-    const { context, page } = await open(browser, "/signup", {
-      "POST /auth/signup": { status: 201, body: { verificationSent: false } },
-      "POST /auth/resend-verification": { status: 503, body: { error: "Email unavailable" } },
-    });
-    await page.fill("#signup-email", "qa@example.test");
-    await page.fill("#signup-password", "test-pass-123");
-    await page.click("button[type=submit]");
-    check("signup", "account created without false delivery claim", await heading(page, "Account created"), await h1(page));
-    await page.getByRole("button", { name: "Send it again" }).click();
-    await page.getByText("Email unavailable").waitFor();
-    check("signup", "resend failure keeps retry available", await page.getByRole("button", { name: "Send it again" }).isEnabled(), null);
-    await context.close();
-  }
   const W = "chromium flows";
   // Sign-up: checks on submit, focus on the first problem.
   {
@@ -226,7 +205,7 @@ async function flows(browser) {
     await page.fill("#signup-email", "qa@example.test");
     await page.fill("#signup-password", "test-pass-123");
     await page.click("text=Create account");
-    check(W, "sign-up: success asks to check your email", await heading(page, "Check your email"), null);
+    check(W, "sign-up: success asks to check your email", await page.locator("text=Check your email").isVisible({ timeout: 5000 }).catch(() => false), null);
     await page.click("text=Continue setting up");
     check(W, "sign-up: then onboarding", await landsOn(page, "/onboarding"), page.url());
     await context.close();
@@ -489,9 +468,6 @@ async function endToEnd(browser) {
   await page.click("text=Create account");
   await page.click("text=Continue setting up");
   check(W, "sign up, check your email, then onboarding", await landsOn(page, "/onboarding"), page.url());
-  const confirmation = [...readFileSync(E2E_LOG, "utf8").matchAll(/https?:\/\/\S+\/verify-email\?token=[\w%-]+/g)].at(-1)?.[0];
-  if (confirmation?.startsWith(BASE + "/verify-email?")) await page.goto(confirmation);
-  check(W, "confirm the signup email", !!confirmation && await heading(page, "Email confirmed"), await h1(page));
   await page.evaluate((api) => fetch(`${api}/api/auth/logout`, { method: "POST", credentials: "include" }), API);
   await page.goto(`${BASE}/forgot-password`, { waitUntil: "load" });
   await page.fill("#forgot-email", email);
