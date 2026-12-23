@@ -669,9 +669,10 @@ it("prefers the quoted skill category over another listing the same tools", asyn
 it("keeps distinct licence numbers in one state during refinement", async () => {
   const userId = await newUser();
   const rn = (text: string, endDate: string | null) => ({ kind: "certification" as const, title: "Registered Nurse (RN), California",
-    text, sourceQuote: text, endDate, org: null, startDate: null, skills: ["RN"], scope: {}, metrics: [] });
+    text, sourceQuote: "CA RN #12345; CA RN #34567", endDate, org: null, startDate: null, skills: ["RN"], scope: {}, metrics: [] });
   await replaceResumePoints(t.db, userId, [rn("CA RN #12345", "2022"), rn("CA RN #34567", "2028")]);
   await replaceResumePoints(t.db, userId, [rn("CA RN #34567", null)], { refine: true });
+  await replaceResumePoints(t.db, userId, [rn("CA RN #12345; CA RN #34567", null)], { refine: true });
   const { points } = await getGraph(t.db, userId);
   expect(points.map((p) => [p.text, p.endDate]).sort()).toEqual([["CA RN #12345", "2022"], ["CA RN #34567", "2028"]]);
 });

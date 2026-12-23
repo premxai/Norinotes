@@ -11,7 +11,7 @@ import { and, careerPoints, eq, inArray, isNull, users, sql, type Db } from "@no
 import { PointSource, type CareerPoint } from "@norinote/shared";
 import type { DraftPoint } from "./heuristic.js";
 import type { Metric } from "./text.js";
-import { certificationIds, licenceNumber, stateOf } from "./certifications.js";
+import { certificationIds, licenceNumber, licenceNumbers, stateOf } from "./certifications.js";
 import { refreshEdges } from "./edges.js";
 
 export type { PointSource };
@@ -97,6 +97,16 @@ function sameEvidence(p: Row, d: DraftPoint) {
 function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
   const targets = new Map<DraftPoint, Row>();
   const extra = detailed.filter((d) => {
+    if (d.kind === "certification" && d.sourceQuote && !licenceNumber(d.text) && !licenceNumber(d.title)) {
+      // A whole-line read cannot safely replace one of several numbered entries.
+      const numbers = licenceNumbers(d.sourceQuote);
+      if (numbers.size > 1) {
+        const ids = certificationIds(d.title);
+        return !saved.some((p) => p.kind === "certification" && normalized(p.sourceQuote) === normalized(d.sourceQuote)
+          && numbers.has(licenceNumber(p.text) ?? "") && (normalized(p.title) === normalized(d.title)
+            || certificationIds(p.title).some((id) => ids.includes(id))));
+      }
+    }
     if (d.kind !== "achievement" && d.kind !== "skill") return true;
     const matches = saved.filter((p) => sameEvidence(p, d));
     if (!matches.length) return true;
