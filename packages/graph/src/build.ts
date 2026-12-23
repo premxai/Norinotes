@@ -309,7 +309,7 @@ function contextual(d: DraftPoint) {
   if (d.kind === "skill") return false;
   if (d.kind !== "role" && d.kind !== "project") return true;
   // A pipe-separated tool list can look like "title | employer" to the header parser.
-  if (d.sourceQuote && !d.startDate && d.sourceQuote.split(/[|,;:]/).every((part) => canonicalSkill(part))) return false;
+  if (d.sourceQuote && d.text === d.sourceQuote && !d.startDate && d.sourceQuote.split(/[|,;:]/).every((part) => canonicalSkill(part))) return false;
   // A one-line project can put the description after its name on the same line.
   const inlineProject = d.kind === "project" && d.sourceQuote?.startsWith(d.title) &&
     /^(?:\s*[:–—-]|\s+\|)\s*\S/.test(d.sourceQuote.slice(d.title.length));

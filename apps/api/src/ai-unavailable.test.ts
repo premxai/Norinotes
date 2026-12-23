@@ -38,6 +38,7 @@ it("refuses context-free or unreadable replacements without model calls or losin
   }
   expect(await saved()).toEqual(before);
   expect((await api.call("GET", "/api/me", { cookie })).json.profile.rawResumeText).toBe(licence);
+  expect((await paste("PROJECTS\nPython | Kubernetes\n- Built a tracker for the city bus system.")).status).toBe(200);
   expect((await paste("PROJECTS\nTransit Map: Built a live tracker for city buses")).status).toBe(200);
   expect((await saved()).some((p) => p.kind === "project" && p.title === "Transit Map")).toBe(true);
   expect((await paste(RESUME + "\nTerraform")).status).toBe(200);
