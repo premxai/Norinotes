@@ -121,11 +121,13 @@ export function directTitleMatch(laneTitle: string, jobTitle: string): boolean {
   const role = jobTitle.split(/[,;|(]|\s[-–—]\s/, 1)[0]!;
   const management = /\b(?:managers?|directors?|head|vp|vice president)\b/i;
   if (management.test(role) && !management.test(normalizeLaneTitle(laneTitle))) return false;
-  const job = wordsOf(jobTitle);
   // "Backend Software Engineer" names the same role as "Backend Engineer".
-  const words = target.at(-1) === "engineer" && !target.includes("software")
+  const comparable = (job: string[]) => target.at(-1) === "engineer" && !target.includes("software")
     ? job.filter((w, i) => w !== "software" || job[i + 1] !== "engineer") : job;
-  return target.length > 0 && words.some((_, i) =>
+  const words = comparable(wordsOf(jobTitle));
+  // A specialty can continue past a separator, but the match must start in the role.
+  const head = comparable(wordsOf(role));
+  return target.length > 0 && head.some((w, i) => w === words[i] &&
     target.every((word, k) => i + k < words.length && sameWord(words[i + k]!, word)));
 }
 
