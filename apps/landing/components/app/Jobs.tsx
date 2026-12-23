@@ -148,6 +148,7 @@ function computeSalaryBenchmarks(rows: readonly JobListItem[]): FeedSalaryBench 
 export function Jobs() {
   const { openApplication, applications: appsRes } = usePanel();
   const topRef = useRef<HTMLDivElement | null>(null);
+  const drawerRef = useRef<HTMLDialogElement | null>(null);
 
   // View tabs, filters, pagination
   const [tab, setTab] = useState<Tab>("picks");
@@ -362,6 +363,17 @@ export function Jobs() {
 
   const hasFilters = Boolean(search.trim()) || workMode !== "all" || minFit > 0 || atsFilter !== "all";
   const drawerJob = detail?.job ?? activeItem?.job ?? null;
+  const drawerOpen = !!drawerJobId && !!drawerJob;
+  useEffect(() => {
+    const drawer = drawerRef.current;
+    if (!drawerOpen || !drawer) return;
+    const opener = document.activeElement;
+    drawer.showModal();
+    return () => {
+      drawer.close();
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus({ preventScroll: true });
+    };
+  }, [drawerOpen]);
   const drawerMatch = detail?.match ?? activeItem?.match ?? null;
   const canSkip = !activeItem?.applicationStatus && (!!drawerMatch || (tab === "picks" && !!activeItem));
   const drawerApp = drawerJobId ? appByJob.get(drawerJobId) ?? null : null;
@@ -379,6 +391,25 @@ export function Jobs() {
     if (safePage < totalPages - 2) pages.push("ellipsis");
     pages.push(totalPages);
   }
+  const alerts = (
+    <>
+      {actionMsg && (
+        <div role="alert" className="fixed inset-x-4 bottom-20 z-[70] mx-auto flex max-w-lg items-center justify-between rounded-[8px] border border-danger/30 bg-danger-tint px-3 py-2 text-[13px] text-danger">
+          <span>{actionMsg}</span>
+          <button type="button" onClick={() => setActionMsg(null)} aria-label="Dismiss">
+            <XIcon size={14} />
+          </button>
+        </div>
+      )}
+      {drawerJobId && detailError && (
+        <div role="alert" className="fixed inset-x-4 top-16 z-[70] mx-auto flex max-w-lg items-center gap-3 rounded-lg border border-line bg-surface p-3 text-sm text-ink">
+          <span>Couldn’t load job details. {detailError}</span>
+          <button type="button" onClick={() => { setDetailError(null); setRetry((n) => n + 1); }}>Retry</button>
+          <button type="button" onClick={() => setDrawerJobId(null)}>Close</button>
+        </div>
+      )}
+    </>
+  );
   return (
     <main id="main" ref={topRef} className="mx-auto flex w-full max-w-[1360px] flex-col gap-5 px-4 pt-5 pb-24 tablet:px-6 laptop:px-8 laptop:pt-6">
       {/* Header + Primary Mode Switcher (Nori's Picks vs All Jobs) */}
@@ -523,14 +554,7 @@ export function Jobs() {
         </div>
       </div>
 
-      {actionMsg && (
-        <div role="alert" className="fixed inset-x-4 bottom-20 z-[70] mx-auto flex max-w-lg items-center justify-between rounded-[8px] border border-danger/30 bg-danger-tint px-3 py-2 text-[13px] text-danger">
-          <span>{actionMsg}</span>
-          <button type="button" onClick={() => setActionMsg(null)} aria-label="Dismiss">
-            <XIcon size={14} />
-          </button>
-        </div>
-      )}
+      {!drawerOpen && alerts}
 
       {/* Salary Benchmarks Strip (p25 / Median / p90, sample size, % disclosing) */}
       {rows.length > 0 && (() => {
@@ -820,15 +844,14 @@ export function Jobs() {
       {/* =========================================================================================================== */}
       {/* RIGHT SLIDE-OVER JOB DETAIL SIDEBAR                                                                         */}
       {/* =========================================================================================================== */}
-      {drawerJobId && detailError && (
-        <div role="alert" className="fixed inset-x-4 top-16 z-[70] mx-auto flex max-w-lg items-center gap-3 rounded-lg border border-line bg-surface p-3 text-sm text-ink">
-          <span>Couldn’t load job details. {detailError}</span>
-          <button type="button" onClick={() => { setDetailError(null); setRetry((n) => n + 1); }}>Retry</button>
-          <button type="button" onClick={() => setDrawerJobId(null)}>Close</button>
-        </div>
-      )}
-      {drawerJobId && drawerJob && (
-        <div className="fixed inset-0 z-[60] flex justify-end">
+      {drawerOpen && (
+        <dialog
+          ref={drawerRef}
+          aria-label={`${drawerJob.title} at ${drawerJob.companyName}`}
+          onCancel={() => { setDrawerJobId(null); setDismissOpen(false); }}
+          className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none justify-end bg-transparent p-0 text-ink open:flex backdrop:bg-transparent"
+        >
+          {alerts}
           {/* Backdrop */}
           <div
             className="fixed inset-0 bg-ink/25 backdrop-blur-[1px]"
@@ -841,8 +864,6 @@ export function Jobs() {
 
           {/* Slide-over panel */}
           <aside
-            role="dialog"
-            aria-label={`${drawerJob.title} at ${drawerJob.companyName}`}
             className="relative z-[61] flex h-full w-full max-w-[560px] flex-col border-l border-line bg-surface shadow-e2"
           >
             {/* Drawer Top Utility Bar */}
@@ -1144,7 +1165,7 @@ export function Jobs() {
               )}
             </div>
           </aside>
-        </div>
+        </dialog>
       )}
     </main>
   );
