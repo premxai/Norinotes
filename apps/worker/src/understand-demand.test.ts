@@ -298,13 +298,13 @@ describe("once the AI service is back", () => {
   it("preserves work context and skill relationships without promoting a detached list", async () => {
     const userId = await seedUser(t.db, { points: false });
     const quote = "Software Engineer | Initech | 2021 - Present";
-    const text = "Built Python and Go services for payroll";
+    const text = "Built Python and Go services for the R&D team";
     await t.db.update(profiles).set({ resumeText: resume + "\n- " + text + "\nSKILLS\nTerraform", preferences: { resumeReadBasic: true } }).where(eq(profiles.userId, userId));
     await t.db.insert(careerPoints).values({ userId, kind: "role", title: "Software Engineer", org: "Initech",
       source: "resume", startDate: "2021", text, sourceQuote: quote, skills: ["Python"] });
     const role = detailed.roles[0]!;
     setProvider(createFakeProvider({ chat: () => ({ ...detailed,
-      roles: [{ ...role, start: "2019", skills: ["Go", "Terraform"] }],
+      roles: [{ ...role, start: "2019", skills: ["Go", "Terraform", "R"] }],
       skills: [{ ...role, title: "Skills", text: "Terraform", source_quote: "Terraform", skills: ["Terraform"] }],
     }) }));
     expect(await refineResume(t.db, userId)).toBe(true);

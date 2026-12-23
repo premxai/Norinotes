@@ -90,7 +90,8 @@ function sameEvidence(p: Row, d: DraftPoint) {
 // Confirm model skills against this point's quote and its own local bullets, never another role or skills list.
 function groundedSkills(d: DraftPoint, localText = "") {
   if (d.kind === "certification" || d.kind === "skill") return d.skills;
-  const stated = new Set(findSkills([d.sourceQuote, localText].join("\n"), { list: true }));
+  const context = [d.sourceQuote, localText].join("\n").replace(/\bR\s*&\s*D\b/gi, "");
+  const stated = new Set(findSkills(context, { list: true }));
   return d.skills.filter((skill) => stated.has(skill));
 }
 
