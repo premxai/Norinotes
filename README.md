@@ -2,6 +2,8 @@
 
 A personal job agent: a daily shortlist of jobs you are likely to get, applied in about 20 seconds each, getting smarter from every reply. No job board to scroll.
 
+The [Nori product handbook](docs/nori-handbook.md) records product decisions from the end-to-end walkthrough.
+
 Design and rules live in [ARCHITECTURE.md](ARCHITECTURE.md). Package conventions are in [docs/building.md](docs/building.md), and the endpoints the dashboard uses are in [docs/api-contract.md](docs/api-contract.md).
 
 ## Layout
