@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { careerPoints, eq, inboxAddresses, lanes } from "@norinote/db";
+import { JOBS } from "@norinote/queue";
 import { makeApi, RESUME, type Api } from "./testkit.js";
 
 let api: Api;
@@ -7,6 +8,13 @@ beforeAll(async () => { api = await makeApi(); });
 afterAll(() => api.close());
 
 describe("onboarding preference fields", () => {
+  it("rematches after a remote-only edit without saved lanes", async () => {
+    const { cookie, user } = await api.signup("remote-change@example.com");
+    const result = await api.call("PUT", "/api/profile", { cookie, body: { preferences: { remote: "no" } } });
+    expect(result.status).toBe(200);
+    expect(api.queuedOf(JOBS.matchUser)).toContainEqual({ name: JOBS.matchUser, payload: { userId: user.id, reason: "profile" } });
+  });
+
   it("rejects past calendar dates and unknown job titles", async () => {
     const { cookie } = await api.signup("dates@example.com");
     const save = (step: string, data: object) => api.call("PUT", "/api/onboarding", { cookie, body: { step, data } });
