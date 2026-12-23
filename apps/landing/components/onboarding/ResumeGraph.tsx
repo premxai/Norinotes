@@ -27,6 +27,7 @@ function SourceLinks({ contact, refresh }: { contact: Contact; refresh: () => vo
   const [sources, setSources] = useState<GraphSource[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
@@ -36,9 +37,10 @@ function SourceLinks({ contact, refresh }: { contact: Contact; refresh: () => vo
       const result = await api.graphSources();
       if (!live) return;
       if (!result.ok) {
-        setError(result.error);
+        setLoadError(result.error);
         return;
       }
+      setLoadError("");
       const next = result.data.sources;
       setSources(next);
       const finished = next.some((s) =>
@@ -62,7 +64,7 @@ function SourceLinks({ contact, refresh }: { contact: Contact; refresh: () => vo
     setRevision((n) => n + 1);
   }
 
-  if (!contact.github && !contact.website && !contact.linkedin && !sources.length) return null;
+  if (!contact.github && !contact.website && !contact.linkedin && !sources.length && !loadError) return null;
   return (
     <section className="flex flex-col gap-2 text-small text-ink-2">
       <h2 className="font-semibold text-ink">Profile links</h2>
@@ -86,6 +88,11 @@ function SourceLinks({ contact, refresh }: { contact: Contact; refresh: () => vo
         </p>
       ))}
       {contact.linkedin && <p className="wrap-anywhere">{contact.linkedin} — LinkedIn is saved for forms only, never read.</p>}
+      {loadError && (
+        <p role="alert">
+          {loadError} <button type="button" className={action} onClick={() => setRevision((n) => n + 1)}>Retry sources</button>
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
     </section>
   );

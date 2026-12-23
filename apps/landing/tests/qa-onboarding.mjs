@@ -209,8 +209,14 @@ async function matrix(name, browser) {
 async function controls(browser) {
   const W = "chromium resume and graph controls";
   {
-    const { context, page, calls } = await open(browser, "/onboarding/resume");
+    const answers = { "GET /graph/sources": { status: 503, body: { error: "Sources unavailable" } } };
+    const { context, page, calls } = await open(browser, "/onboarding/resume", { answers });
     await page.locator("input[type=file]").setInputFiles(RESUME);
+    await page.getByText("Retry sources").waitFor();
+    delete answers["GET /graph/sources"];
+    await clickText(page, "Retry sources");
+    await page.getByText("Retry sources").waitFor({ state: "hidden" });
+    check(W, "retry reloads sources without another upload", calls.filter((c) => c.key === "GET /graph/sources").length >= 2);
     await clickText(page, "Use a different file");
     await clickText(page, "Paste the text instead");
     await page.fill("#resume-text", "short");
