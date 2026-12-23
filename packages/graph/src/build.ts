@@ -348,14 +348,7 @@ export async function readResume(db: Db, userId: string, text: string, options: 
     drafts = heuristicPoints(resume).slice(0, MAX_POINTS);
     source = "heuristic";
   }
-  if (options.refine) {
-    drafts = drafts.filter(contextual).map((d) => {
-      if (d.kind === "certification") return d;
-      // A skill elsewhere in the file cannot be assigned to this role by inference.
-      const stated = new Set(findSkills(d.sourceQuote ?? ""));
-      return { ...d, skills: d.skills.filter((skill) => stated.has(skill)) };
-    });
-  }
+  if (options.refine) drafts = drafts.filter(contextual);
   return { drafts, source, aiUnavailable, pending: aiUnavailable && source === "heuristic" };
 }
 

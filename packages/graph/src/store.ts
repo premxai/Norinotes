@@ -12,6 +12,7 @@ import { PointSource, type CareerPoint } from "@norinote/shared";
 import type { DraftPoint } from "./heuristic.js";
 import type { Metric } from "./text.js";
 import { certificationIds, stateOf } from "./certifications.js";
+import { findSkills } from "./skills.js";
 import { refreshEdges } from "./edges.js";
 
 export type { PointSource };
@@ -86,6 +87,13 @@ function sameEvidence(p: Row, d: DraftPoint) {
   return sameQuote || (sameTitle && sameOwner);
 }
 
+// Confirm model skills against this point's quote and its own local bullets, never another role or skills list.
+function groundedSkills(d: DraftPoint, localText = "") {
+  if (d.kind === "certification" || d.kind === "skill") return d.skills;
+  const stated = new Set(findSkills([d.sourceQuote, localText].join("\n"), { list: true }));
+  return d.skills.filter((skill) => stated.has(skill));
+}
+
 function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
   const extra = [...detailed];
   const replaced: string[] = [];
@@ -100,9 +108,10 @@ function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
     return { ...d, org: work && quotedEmployer ? d.org : p.org ?? d.org, sourceQuote: p.sourceQuote ?? d.sourceQuote,
       text: work && p.text && p.text !== p.sourceQuote ? p.text : d.text,
       startDate: refinedDate(p.startDate, d.startDate), endDate: refinedDate(p.endDate, d.endDate),
-      skills: [...new Set([...p.skills, ...d.skills])] };
+      skills: [...new Set([...p.skills, ...groundedSkills(d, p.text)])] };
   });
-  return { replaced, drafts: [...merged, ...extra.slice(0, Math.max(0, MAX_POINTS - saved.length))] };
+  const added = extra.slice(0, Math.max(0, MAX_POINTS - saved.length)).map((d) => ({ ...d, skills: groundedSkills(d) }));
+  return { replaced, drafts: [...merged, ...added] };
 }
 
 /** Replace the user's resume-sourced points with `drafts` in one transaction. User-added facts stay. */
