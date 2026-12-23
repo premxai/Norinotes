@@ -40,7 +40,7 @@ it("discovers fresh target and adjacent roles regardless of pay, score, hidden r
   await seed("Restricted", { location: "Remote - Chicago, IL" });
   await seed("Closed", { closed: true });
   await seedShortlist(api.db, userId, (await seed("Dismissed")).id, 1, { status: "dismissed" });
-  const old = await seed("Old", { hoursAgo: MAX_JOB_AGE_HOURS + 1 });
+  const old = await seed("Old", { hoursAgo: 14 * 24 + 1 });
   await api.db.insert(savedJobs).values({ userId, jobId: old.id });
   expect(await list("&status=all&minScore=1&sort=new")).toMatchObject([
     { job: { id: target.id }, match: null },
@@ -53,6 +53,25 @@ it("discovers fresh target and adjacent roles regardless of pay, score, hidden r
   const local = await list();
   expect(local.some((item) => item.job.id === target.id)).toBe(false);
   expect(local.some((item) => item.job.id === adjacent.id)).toBe(true);
+});
+
+it("adds only dated, recently confirmed second-week picks, including for dismissal", async () => {
+  const { cookie, list, seed } = await setup("WeekTwo");
+  const older = (company: string) => seed(company, { hoursAgo: 10 * 24 });
+  const open = await older("Current");
+  const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000);
+  await seed("Closed", { hoursAgo: 9 * 24, closed: true });
+  await api.db.update(jobs).set({ missingReads: 1 }).where(eq(jobs.id, (await older("Missing")).id));
+  await api.db.update(jobs).set({ lastSeenAt: ago(25) }).where(eq(jobs.id, (await older("Unconfirmed")).id));
+  await api.db.update(jobs).set({ postedAt: null }).where(eq(jobs.id, (await older("Undated")).id));
+  await api.db.update(jobs).set({ originalPostedAt: ago(15 * 24) }).where(eq(jobs.id, (await older("Repost")).id));
+  expect(await list("&status=all")).toMatchObject([{ job: { id: open.id } }]);
+  expect(await list("&maxAgeHours=" + MAX_JOB_AGE_HOURS)).toEqual([]);
+  expect(await list("&maxAgeHours=336")).toHaveLength(1);
+  expect((await api.call("GET", "/api/jobs?view=discover&maxAgeHours=337", { cookie })).status).toBe(400);
+  expect((await api.call("GET", "/api/jobs?view=new&q=WeekTwo", { cookie })).json).toEqual([]);
+  expect((await api.call("POST", "/api/shortlist/" + open.id + "/dismiss", { cookie, body: {} })).status).toBe(200);
+  expect(await list()).toEqual([]);
 });
 
 it("requires distinct approved skills and role meaning for unfamiliar titles, even beyond the preview", async () => {

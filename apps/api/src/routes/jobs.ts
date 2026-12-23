@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { MAX_JOB_AGE_HOURS, and, companies, desc, eq, isNull, jobBookmarks, jobSpecs, jobs, savedJobs, shortlist, sql } from "@norinote/db";
+import { DISCOVERY_AGE_HOURS, MAX_JOB_AGE_HOURS, and, companies, desc, eq, isNull, jobBookmarks, jobSpecs, jobs, savedJobs, shortlist, sql } from "@norinote/db";
 import { addFirecrawlJob, CreditLimitError, RobotsDisallowedError, BlockedSourceError, JobNotFoundError, UnsafeUrlError, UnsupportedJobUrlError, addJobByUrl, listClosedRolesSince } from "@norinote/ingest";
 import { loadCurrentSpec, summarizeSalaryBenchmarks } from "@norinote/match";
 import { JOBS } from "@norinote/queue";
@@ -17,13 +17,12 @@ import { enqueueSoft, limitUser, type AppEnv, type Ctx } from "../types.js";
 const flag = (dflt: boolean) => z.enum(["true", "false", "1", "0"]).optional().transform((v) => (v === undefined ? dflt : v === "true" || v === "1"));
 const int = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
 
-const Query = z.object({
+const queryFor = (maxHours: number) => z.object({
   view: z.enum(["discover", "best", "new", "today", "saved", "applied"]).default("best"),
   sort: z.enum(["best", "new"]).optional(),
   lanes: z.enum(["true", "false", "1", "0"]).optional(),
   group: flag(true),
-  /** Posted within this many hours: 1 to MAX_JOB_AGE_HOURS (nothing older than 7 days is ever listed). */
-  maxAgeHours: int(1, MAX_JOB_AGE_HOURS).default(MAX_JOB_AGE_HOURS),
+  maxAgeHours: int(1, maxHours).default(maxHours),
   clearance: z.enum(["hide", "show"]).default("show"),
   limit: int(1, 200).default(50),
   q: z.string().trim().max(100).optional(),
@@ -34,6 +33,9 @@ const Query = z.object({
   onsite: flag(false),
   ats: z.enum(["greenhouse", "ashby", "lever"]).optional(),
 });
+
+const Query = queryFor(MAX_JOB_AGE_HOURS);
+const DiscoveryQuery = queryFor(DISCOVERY_AGE_HOURS);
 
 const SUMMARY_TTL_MS = 5 * 60_000;
 
@@ -47,7 +49,8 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
   const addJob = ctx.addJob ?? addJobByUrl;
 
   r.get("/", auth, async (c) => {
-    const q = parseWith(Query, c.req.query());
+    const raw = c.req.query();
+    const q = parseWith(raw.view === "discover" ? DiscoveryQuery : Query, raw);
     const params: JobListParams = {
       view: q.view,
       sort: q.sort ?? (q.view === "best" ? "best" : "new"),

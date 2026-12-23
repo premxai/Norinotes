@@ -1,4 +1,4 @@
-import { and, applications, companies, desc, eq, freshJobSql, inArray, isNotNull, isNull, jobBookmarks, jobs, lanes, ne, or, profiles, queryRows, savedJobs, shortlist, sql, type Db } from "@norinote/db";
+import { and, applications, companies, desc, eq, discoveryJobSql, freshJobSql, inArray, isNotNull, isNull, jobBookmarks, jobs, lanes, ne, or, profiles, queryRows, savedJobs, shortlist, sql, type Db } from "@norinote/db";
 import { engineJobSql, inlineLanesFitSql, laneFitsSql, loadTemporaryLane, needsUsCitizenshipOrClearance, notDismissedRoleSql, previewMatches } from "@norinote/match";
 import { companyKey, isSkippedCompany, readSkipCompanies } from "@norinote/shared";
 import type { SQL } from "drizzle-orm";
@@ -18,7 +18,7 @@ export type JobListParams = {
   view: "discover" | "best" | "new" | "today" | "saved" | "applied";
   sort: "best" | "new";
   lanes: boolean;
-  /** Posted within this many hours, at most MAX_JOB_AGE_HOURS (7 days). */
+  /** Posted within this many hours, up to 14 days in discovery, 7 elsewhere. */
   maxAgeHours: number;
   clearance: "hide" | "show";
   limit: number;
@@ -95,7 +95,7 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
   // Saved: every bookmarked job, open or closed, whatever its age (job.closedAt says when one closed).
   if (bookmarks) conds.push(isNotNull(jobBookmarks.createdAt));
   else if (applied) conds.push(isNotNull(applications.id));
-  else if (discovery) conds.push(freshJobSql(now, p.maxAgeHours), isNull(jobs.closedAt));
+  else if (discovery) conds.push(discoveryJobSql(now, p.maxAgeHours), isNull(jobs.closedAt));
   else conds.push(or(freshJobSql(now, today ? Math.min(24, p.maxAgeHours) : p.maxAgeHours), saved));
   if (p.status === "open" && !ownList && !discovery) conds.push(isNull(jobs.closedAt));
   const scope = engineJobSql(p.engineAts);

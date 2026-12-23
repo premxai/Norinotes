@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { and, eq, inArray } from "drizzle-orm";
-import { MAX_JOB_AGE_HOURS, freshJobSql, isFreshJob } from "./fresh.js";
+import { MAX_JOB_AGE_HOURS, discoveryJobSql, freshJobSql, isFreshJob } from "./fresh.js";
 import { companies, jobs } from "./schema.js";
 import { createTestDb, type TestDb } from "./testing.js";
 
@@ -71,6 +71,24 @@ describe("freshJobSql", () => {
     // Asking for more than 7 days gets 7 days.
     expect(await fresh(all, 24 * 365)).toEqual([today, yesterday, undatedToday]);
   });
+});
+
+it("caps discovery at 14 days and confirmation at 24 hours, without extending undated sightings", async () => {
+  const co = await company(hoursAgo(24 * 30));
+  const edge = await job(co, hoursAgo(336), hoursAgo(336));
+  const late = await job(co, hoursAgo(337), NOW);
+  const unknown = await job(co, null, hoursAgo(169));
+  const abroad = await job(co, hoursAgo(200), NOW, false);
+  const ids = [edge, late, unknown, abroad];
+  await t.db.update(jobs).set({ lastSeenAt: hoursAgo(24) }).where(inArray(jobs.id, ids));
+  const discover = (hours: number) => t.db.select({ id: jobs.id }).from(jobs)
+    .innerJoin(companies, eq(companies.id, jobs.companyId))
+    .where(and(inArray(jobs.id, ids), discoveryJobSql(NOW, hours)));
+  expect(await discover(720)).toEqual([{ id: edge }]);
+  expect(await discover(335)).toEqual([]);
+  expect(await fresh(ids)).toEqual([]);
+  await t.db.update(jobs).set({ lastSeenAt: hoursAgo(25) }).where(eq(jobs.id, edge));
+  expect(await discover(336)).toEqual([]);
 });
 
 describe("US only", () => {
