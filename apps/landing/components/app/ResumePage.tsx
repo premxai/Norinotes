@@ -191,6 +191,7 @@ function TailoredResumeSheet({
 
 export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab }) {
   const me = usePolling("me", api.me, 300_000);
+  const originals = usePolling("originals", api.originals, 300_000);
   const apps = usePolling("applications", api.applications, 60_000);
   const [tab, setTab] = useState<ResumeTab>(initialTab);
   const [tailoredView, setTailoredView] = useState<TailoredViewMode>("pdf");
@@ -243,7 +244,15 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
     setUploading(false);
     if (!r.ok) return setNotice({ tone: "err", text: r.error });
     setNotice({ tone: "ok", text: `Parsed ${file.name} — extracted ${r.data.nodes.length} verified facts into your Career Graph.` });
+    void originals.refresh();
     void me.refresh();
+  }
+
+  async function deleteOriginal(id: string, version: number) {
+    if (!window.confirm(`Permanently delete original v${version}? Your extracted text, Career Graph and tailored resumes will stay. This cannot be undone.`)) return;
+    const result = await api.deleteOriginal(id);
+    setNotice(result.ok ? { tone: "ok", text: `Deleted original v${version}.` } : { tone: "err", text: result.error });
+    void originals.refresh();
   }
 
   async function onParsePaste() {
@@ -289,7 +298,7 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
             type="file"
             accept=".pdf,.docx,.txt"
             className="hidden"
-            onChange={(e) => void onFilePicked(e.target.files?.[0])}
+            onChange={(e) => { void onFilePicked(e.target.files?.[0]); e.target.value = ""; }}
           />
           <button
             type="button"
@@ -310,6 +319,22 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
           </button>
         </div>
       </div>
+
+      <section className="rounded-[10px] border border-line bg-surface px-4 py-3 text-[13px]">
+        <h2 className="font-semibold text-ink">Original uploads</h2>
+        <p className="text-ink-2">Each upload saves a private version. Deleting a file keeps your extracted text and Career Graph.</p>
+        {originals.error && <p role="alert" className="text-danger">{originals.error}</p>}
+        <ul className="max-h-56 overflow-auto">
+          {originals.data?.map((file) => (
+            <li key={file.id} className="mt-2 flex flex-wrap items-center gap-3 border-t border-line pt-2">
+              <span className="min-w-0 flex-1 truncate text-ink" title={file.filename}>v{file.version} · {file.filename}</span>
+              <span className="text-ink-2">{new Date(file.createdAt).toLocaleDateString()} · {Math.ceil(file.byteSize / 1024)} KB</span>
+              <a href={`${API_URL}/api/profile/originals/${encodeURIComponent(file.id)}`} className="font-medium text-accent hover:underline" aria-label={`Download original v${file.version}`}>Download</a>
+              <button type="button" onClick={() => void deleteOriginal(file.id, file.version)} className="text-danger hover:underline" aria-label={`Delete original v${file.version}`}>Delete</button>
+            </li>
+          ))}
+        </ul>
+      </section>
 
       {notice && (
         <div

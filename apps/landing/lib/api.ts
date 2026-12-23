@@ -655,6 +655,8 @@ export const api = {
   },
   onboarding: () => call<{ step: Progress; profile: Profile; skipped: StepId[] }>("/onboarding"),
   saveStep: (step: StepId, data: Record<string, unknown>, skip = false) => call<{ step: Progress; profile: Profile; skipped: StepId[] }>("/onboarding", { method: "PUT", json: { step, data, skip } }),
+  originals: () => call<{ id: string; version: number; filename: string; byteSize: number; createdAt: string }[]>("/profile/originals"),
+  deleteOriginal: (id: string) => call<{ ok: true }>(`/profile/originals/${encodeURIComponent(id)}`, { method: "DELETE" }),
   resumeFile: (file: File) => {
     const form = new FormData();
     form.append("file", file);

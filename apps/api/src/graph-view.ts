@@ -36,7 +36,7 @@ export function originOf(p: Pick<CareerPoint, "source" | "sourceRef" | "sourceQu
   if (kind !== "resume" && kind !== "user") return { kind, ref, label: hostOf(ref) };
   if (kind === "user") return { kind, ref: null, label: null };
   const quote = p.sourceQuote?.trim() ?? "";
-  return { kind: "resume", ref: null, label: quote ? (quote.length > 120 ? `${quote.slice(0, 117).trimEnd()}...` : quote) : null };
+  return { kind: "resume", ref, label: quote ? (quote.length > 120 ? `${quote.slice(0, 117).trimEnd()}...` : quote) : null };
 }
 
 /** Skill nodes are keyed by the lower-cased skill name, base64url-encoded so the id is safe in a URL path. */
