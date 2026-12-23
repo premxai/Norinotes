@@ -8,6 +8,7 @@ import {
 } from "@norinote/match";
 import { normalizeCompany, normalizeTitle } from "@norinote/apply";
 import { JOBS } from "@norinote/queue";
+import { discoverJobs, UNSCORED_DISMISSAL } from "../job-discovery.js";
 import { requireUser } from "../auth/session.js";
 import { intParam, notFound, parseBody, uuidParam } from "../http.js";
 import { brandfetchLogo, companyLogoDomain } from "../serialize.js";
@@ -156,10 +157,14 @@ export async function dismissShortlistJob(ctx: Ctx, userId: string, jobId: strin
   const before = await shortlistStatuses(db, userId, jobId);
   // Preview scores are never written by GET. Recheck eligibility and persist only the explicit dismissal.
   const [preview] = before.length ? [] : await previewMatches(db, userId, now, and(eq(jobs.id, jobId), engineJobSql(ctx.config.engineAts)));
+  const [discovered] = before.length || preview ? [] : await discoverJobs(db, userId, now,
+    and(eq(jobs.id, jobId), eq(companies.blocked, false), isNull(jobs.closedAt), freshJobSql(now), engineJobSql(ctx.config.engineAts)),
+    { group: false, limit: 1, clearance: "show" });
+  const candidate = preview ?? (discovered ? { jobId, fit: 0, lane: "hidden" as const, laneReason: UNSCORED_DISMISSAL } : null);
   const dismissal = { status: "dismissed" as const, dismissedAt: now, skipReason: reason };
   // If the worker scored this posting during the check, dismiss its row rather than losing the skip.
-  const done = preview
-    ? await db.insert(shortlist).values({ ...preview, userId, ...dismissal }).onConflictDoUpdate({
+  const done = candidate
+    ? await db.insert(shortlist).values({ ...candidate, userId, ...dismissal }).onConflictDoUpdate({
         target: [shortlist.userId, shortlist.jobId], set: dismissal, setWhere: inArray(shortlist.status, ["new", "maybe"]),
       }).returning({ id: shortlist.id })
     : await db.update(shortlist).set(dismissal)
@@ -173,11 +178,12 @@ export async function dismissShortlistJob(ctx: Ctx, userId: string, jobId: strin
   if (done.length > 0) {
     // Dismissing a role dismisses its postings in other cities too, so the same role does not come straight back.
     const role = { id: jobs.id, title: jobs.title, company: companies.name };
-    const [job] = await db.select(role).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, jobId)).limit(1);
+    const [job] = await db.select({ ...role, description: jobs.descriptionText, location: jobs.location }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, jobId)).limit(1);
     if (job) {
       const siblings = await db.select(role).from(shortlist).innerJoin(jobs, eq(jobs.id, shortlist.jobId))
         .innerJoin(companies, eq(companies.id, jobs.companyId))
-        .where(and(eq(shortlist.userId, userId), inArray(shortlist.status, ["new", "maybe"]), isNull(jobs.closedAt)));
+        .where(and(eq(shortlist.userId, userId), inArray(shortlist.status, ["new", "maybe"]), isNull(jobs.closedAt),
+          sql`(${jobs.location} IS DISTINCT FROM ${job.location} OR btrim(${jobs.descriptionText}) = btrim(${job.description}))`));
       const key = roleKey(job.company, job.title);
       const ids = siblings.filter((s) => roleKey(s.company, s.title) === key).map((s) => s.id);
       if (ids.length) {

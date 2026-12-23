@@ -153,7 +153,8 @@ export function Jobs() {
   const [tab, setTab] = useState<Tab>("picks");
   const [search, setSearch] = useState("");
   const [workMode, setWorkMode] = useState<"all" | "remote" | "onsite">("all");
-  const [minFit, setMinFit] = useState<number>(0);
+  const [fitFilter, setMinFit] = useState<number>(0);
+  const minFit = tab === "picks" ? 0 : fitFilter;
   const [atsFilter, setAtsFilter] = useState<"all" | "greenhouse" | "ashby" | "lever">("all");
   const [sortBy, setSortBy] = useState<"fit" | "newest">("fit");
   const [pageNum, setPageNum] = useState(1);
@@ -203,7 +204,7 @@ export function Jobs() {
     setPageNum(1);
   }
 
-  const queryView = tab === "applied" ? null : tab === "saved" ? "saved" : tab === "all" ? "new" : "best";
+  const queryView = tab === "applied" ? null : tab === "saved" ? "saved" : tab === "all" ? "new" : "discover";
   const serverSort = sortBy === "fit" ? "best" : "new";
   const serverMinScore = minFit > 0 ? minFit / 100 : undefined;
   const filtered = debouncedSearch || workMode !== "all" || minFit > 0 || atsFilter !== "all" || sortBy !== "fit";
@@ -241,13 +242,13 @@ export function Jobs() {
     return base
       .filter((item) => {
         if (dismissedIds.has(item.job.id)) return false;
-        if (workMode === "remote" && !item.job.remote) return false;
-        if (workMode === "onsite" && item.job.remote) return false;
+        if (tab !== "picks" && workMode === "remote" && !item.job.remote) return false;
+        if (tab !== "picks" && workMode === "onsite" && item.job.remote) return false;
         const pct = item.match ? Math.round(item.match.score * 100) : null;
         if (minFit > 0 && (pct === null || pct < minFit)) return false;
         if (atsFilter !== "all" && (item.job.atsType ?? "").toLowerCase() !== atsFilter) return false;
         if (q) {
-          const hay = `${item.job.companyName} ${item.job.title} ${item.job.location ?? ""}`.toLowerCase();
+          const hay = `${item.job.companyName} ${item.job.title} ${item.job.location ?? ""} ${item.locationNames?.join(" ") ?? ""}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -356,6 +357,7 @@ export function Jobs() {
   const hasFilters = Boolean(search.trim()) || workMode !== "all" || minFit > 0 || atsFilter !== "all";
   const drawerJob = detail?.job ?? activeItem?.job ?? null;
   const drawerMatch = detail?.match ?? activeItem?.match ?? null;
+  const canSkip = !!drawerMatch || (tab === "picks" && !!activeItem);
   const drawerApp = drawerJobId ? appByJob.get(drawerJobId) ?? null : null;
   const drawerSaved = drawerJobId
     ? (savedOverrides[drawerJobId] ?? detail?.job.saved ?? activeItem?.saved ?? false)
@@ -380,7 +382,7 @@ export function Jobs() {
           <h1 className="text-[22px] leading-[1.2] font-semibold tracking-[-0.02em] text-ink">Explore jobs</h1>
           <p className="mt-1 text-[13px] text-ink-2">
             {tab === "picks"
-              ? "Nori's Picks — highest-fit US roles ranked directly against your Career Graph and target lanes."
+              ? "Fresh roles in your search, including related titles and jobs that match your Career Graph skills."
               : tab === "all"
                 ? "All open US roles indexed across Greenhouse, Ashby, and Lever."
                 : tab === "saved"
@@ -441,7 +443,7 @@ export function Jobs() {
           {(
             [
               ["all", "Any mode"],
-              ["remote", "Remote"],
+              ["remote", tab === "picks" ? "Remote / Hybrid" : "Remote"],
               ["onsite", "Hybrid / Onsite"],
             ] as const
           ).map(([m, label]) => (
@@ -459,7 +461,7 @@ export function Jobs() {
 
           <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
 
-          {[0, 60, 80, 85, 90].map((v) => (
+          {tab !== "picks" && [0, 60, 80, 85, 90].map((v) => (
             <button
               key={v}
               type="button"
@@ -472,7 +474,7 @@ export function Jobs() {
             </button>
           ))}
 
-          <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
+          {tab !== "picks" && <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />}
 
           {(["all", "greenhouse", "ashby", "lever"] as const).map((a) => (
             <button
@@ -579,7 +581,7 @@ export function Jobs() {
           </p>
           <p className="mt-1 text-[13px] text-ink-2">{tab === "picks" && !filtered
             ? "Check your target roles or browse All Jobs while you wait for new matches."
-            : "Try widening your fit floor, work mode, or switching to All Jobs."}</p>
+            : "Try clearing your search or choosing a different work mode."}</p>
           <div className="mt-4 flex items-center justify-center gap-2">
             {hasFilters && (
               <button
@@ -613,8 +615,9 @@ export function Jobs() {
             const fitPct = item.match ? Math.round(item.match.score * 100) : null;
             const app = appByJob.get(item.job.id);
             const saved = savedOverrides[item.job.id] ?? item.saved ?? false;
-            const place = item.job.location ?? item.locationNames?.[0] ?? (item.job.remote ? "Remote (US)" : "United States");
-            const extraLocs = Math.max(0, (item.locations ?? item.locationNames?.length ?? 1) - 1);
+            const groupedPlaces = tab === "picks" ? item.locationNames?.join(" · ") : undefined;
+            const place = groupedPlaces ?? item.job.location ?? item.locationNames?.[0] ?? (item.job.remote ? "Remote (US)" : "United States");
+            const extraLocs = groupedPlaces ? 0 : Math.max(0, (item.locations ?? item.locationNames?.length ?? 1) - 1);
             const pay = payText(item.job.pay);
             const triage = cardTriage(item);
 
@@ -690,7 +693,7 @@ export function Jobs() {
                   <div className="mt-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[13px] text-ink-2">
                     <span className="inline-flex min-w-0 items-center gap-1">
                       <MapPinIcon size={13} />
-                      <span className="truncate">
+                      <span className={groupedPlaces ? "break-words" : "truncate"}>
                         {place}
                         {extraLocs > 0 ? ` +${extraLocs}` : ""}
                       </span>
@@ -949,7 +952,7 @@ export function Jobs() {
                   {drawerSaved ? "Saved" : "Save"}
                 </button>
 
-                {drawerMatch && (
+                {canSkip && (
                   <button
                     type="button"
                     onClick={() => setDismissOpen((o) => !o)}
@@ -972,7 +975,7 @@ export function Jobs() {
                 )}
               </div>
 
-              {drawerMatch && dismissOpen && (
+              {canSkip && dismissOpen && (
                 <div className="flex flex-wrap items-center gap-1.5 rounded-[8px] border border-line bg-bg p-2.5">
                   <span className="mr-1 text-[12px] text-ink-2">Why skip?</span>
                   {(Object.entries(SKIP_REASON_LABELS) as [SkipReason, string][]).map(([key, label]) => (
