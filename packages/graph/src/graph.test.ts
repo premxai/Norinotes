@@ -661,4 +661,7 @@ it("prefers the quoted skill category over another listing the same tools", asyn
   await replaceResumePoints(t.db, userId, [list("Analytics")], { refine: true });
   const { points } = await getGraph(t.db, userId);
   expect(points.map((p) => p.title).sort()).toEqual(["Analytics", "Backend"]);
+  await replaceResumePoints(t.db, userId, [list("Reporting")], { refine: true });
+  const updated = await getGraph(t.db, userId);
+  expect(updated.points.map((p) => p.title).sort()).toEqual(["Analytics", "Backend", "Reporting"]);
 });

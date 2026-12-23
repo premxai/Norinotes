@@ -73,7 +73,8 @@ function sameEvidence(p: Row, d: DraftPoint) {
     const skills = new Set(p.skills.map(normalized));
     const detailed = new Set(d.skills.map(normalized));
     const sameSkills = skills.size > 0 && skills.size === detailed.size && [...skills].every((s) => detailed.has(s));
-    return sameQuote || sameSkills || (sameTitle && normalized(p.text) === normalized(d.text));
+    const generic = [p.title, d.title].some((s) => normalized(s) === "skills");
+    return sameQuote || (sameSkills && (sameTitle || generic)) || (sameTitle && normalized(p.text) === normalized(d.text));
   }
   if (p.kind === "achievement") {
     if (p.org && d.org && normalized(p.org) !== normalized(d.org)) return false;
