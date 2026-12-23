@@ -104,7 +104,7 @@ export async function refineResume(db: Db, userId: string): Promise<boolean> {
         .where(and(eq(careerPoints.userId, userId), eq(careerPoints.source, "resume"))).limit(1);
       if (existing) return false;
     }
-    await replaceResumePoints(tx, userId, built.drafts);
+    await replaceResumePoints(tx, userId, built.drafts, { refine: true });
     return true;
   });
 }

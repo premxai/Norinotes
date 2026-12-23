@@ -280,7 +280,7 @@ describe("once the AI service is back", () => {
   };
 
   it("refines a pending upload on match.user and embeds the detailed result", async () => {
-    const userId = await seedUser(t.db);
+    const userId = await seedUser(t.db, { points: false });
     await t.db.update(profiles).set({ resumeText: resume, preferences: { resumeReadBasic: true } }).where(eq(profiles.userId, userId));
     setProvider(createFakeProvider({ chat: () => detailed }));
     const queue = new MemoryQueue();
@@ -293,6 +293,15 @@ describe("once the AI service is back", () => {
     const vectors = await t.db.select().from(careerPointEmbeddings).where(eq(careerPointEmbeddings.userId, userId));
     expect(vectors.map((r) => r.careerPointId)).toEqual([rows[0]!.id]);
     expect(await refineResume(t.db, userId)).toBe(false);
+  });
+
+  it("keeps a role omitted from a partial model result", async () => {
+    const userId = await seedUser(t.db);
+    await t.db.update(profiles).set({ resumeText: resume + "\nBackend Engineer | Initech | 2022 - Present", preferences: { resumeReadBasic: true } }).where(eq(profiles.userId, userId));
+    setProvider(createFakeProvider({ chat: () => detailed }));
+    expect(await refineResume(t.db, userId)).toBe(true);
+    const rows = await t.db.select().from(careerPoints).where(eq(careerPoints.userId, userId));
+    expect(rows.filter((p) => p.kind === "role").map((p) => p.title).sort()).toEqual(["Backend Engineer", "Software Engineer"]);
   });
 
   it.each(["edit", "upload"])("discards a late detailed read after a newer %s", async (change) => {

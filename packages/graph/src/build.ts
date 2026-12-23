@@ -7,7 +7,7 @@ import { parseContact, type Contact } from "./contact.js";
 import { embedCareerPoints } from "./embeddings.js";
 import { achievementLines, achievementText, certificationSections, heuristicPoints, type DraftPoint, type PointKind } from "./heuristic.js";
 import { findSkills, normalizeSkills } from "./skills.js";
-import { insertUserPoints, replaceResumePoints } from "./store.js";
+import { MAX_POINTS, insertUserPoints, replaceResumePoints } from "./store.js";
 import { extractMetrics, extractScope, normalizeDate, type Metric } from "./text.js";
 
 // ---- model contract -------------------------------------------------------------------------------------------------
@@ -78,7 +78,6 @@ export const FACT_SYSTEM = `You turn one free-text fact a person tells about the
 - metrics: every stated number with value, unit and measures.`;
 
 const MAX_RESUME_CHARS = 30_000;
-const MAX_POINTS = 80;
 const MAX_FACT_CHARS = 2_000;
 
 // ---- normalising model output ---------------------------------------------------------------------------------------

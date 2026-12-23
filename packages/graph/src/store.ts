@@ -7,7 +7,7 @@
  * - `metrics.items` is the list of `{ value, unit, measures }` found in the point.
  * - Dates are `YYYY` or `YYYY-MM`; a missing end date on a dated point means it is current.
  */
-import { and, careerPoints, eq, users, sql, type Db } from "@norinote/db";
+import { and, careerPoints, eq, inArray, isNull, users, sql, type Db } from "@norinote/db";
 import { PointSource, type CareerPoint } from "@norinote/shared";
 import type { DraftPoint } from "./heuristic.js";
 import type { Metric } from "./text.js";
@@ -51,10 +51,39 @@ export function toInsert(userId: string, d: DraftPoint, source: PointSource): ty
  */
 export const isResumeSourced = sql`(${careerPoints.source} = 'resume' and coalesce(${careerPoints.scope}->>'source', 'resume') <> 'user')`;
 
+export const MAX_POINTS = 80;
+
+const normalized = (s: string | null) => s?.toLowerCase().replace(/^[•*-]\s*/, "").replace(/\s+/g, " ").trim();
+
+function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
+  const extra = [...detailed];
+  const replaced: string[] = [];
+  const merged = saved.flatMap((p) => {
+    const index = extra.findIndex((d) => p.kind === d.kind && (
+      (p.sourceQuote && normalized(p.sourceQuote) === normalized(d.sourceQuote) && p.kind !== "certification") ||
+      (normalized(p.title) === normalized(d.title) && normalized(p.org) === normalized(d.org) && p.startDate === d.startDate)
+    ));
+    if (index < 0) return [];
+    replaced.push(p.id);
+    const d = extra.splice(index, 1)[0]!;
+    return { ...d, skills: [...new Set([...p.skills, ...d.skills])] };
+  });
+  return { replaced, drafts: [...merged, ...extra.slice(0, Math.max(0, MAX_POINTS - saved.length))] };
+}
+
 /** Replace the user's resume-sourced points with `drafts` in one transaction. User-added facts stay. */
-export async function replaceResumePoints(db: Db, userId: string, drafts: DraftPoint[]): Promise<CareerPoint[]> {
+export async function replaceResumePoints(db: Db, userId: string, drafts: DraftPoint[], options: { refine?: boolean } = {}): Promise<CareerPoint[]> {
   return db.transaction(async (tx) => {
-    await tx.delete(careerPoints).where(and(eq(careerPoints.userId, userId), isResumeSourced));
+    const sourced = and(eq(careerPoints.userId, userId), isResumeSourced);
+    if (options.refine) {
+      // A detailed read may omit entire sections. Keep the original evidence for unmatched lines.
+      const saved = await tx.select().from(careerPoints).where(and(sourced, isNull(careerPoints.derivedFrom)));
+      const merged = mergeResumeDrafts(saved, drafts);
+      drafts = merged.drafts;
+      if (merged.replaced.length) await tx.delete(careerPoints).where(and(sourced, inArray(careerPoints.id, merged.replaced)));
+    } else {
+      await tx.delete(careerPoints).where(sourced);
+    }
     await tx.update(users).set({ resumeCorrected: false }).where(eq(users.id, userId));
     if (!drafts.length) return [];
     const rows = await tx.insert(careerPoints).values(drafts.map((d) => toInsert(userId, d, "resume"))).returning();
