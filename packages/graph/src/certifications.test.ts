@@ -368,3 +368,11 @@ it("only joins a dated licence to a unique matching state and number", () => {
   }
   expect(certs(["LICENSES", ...lines, "TX RN #12345"].join("\n"))).toHaveLength(3);
 });
+
+it("never uses a shared issue year or partial number to transfer expiry", () => {
+  for (const prefix of ["license 2020 #", "#"]) {
+    const list = certs("LICENSES\nCA RN " + prefix + "12345/A\nRN " + prefix + "12345/B expires 08/2022");
+    expect(list).toHaveLength(2);
+    expect(list.find((p) => p.title.includes("California"))?.endDate).toBeNull();
+  }
+});

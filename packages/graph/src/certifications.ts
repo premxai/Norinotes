@@ -512,17 +512,19 @@ function merge(into: Found, from: Found): void {
 
 const baseId = (id: string) => (id.startsWith("CFA") ? "CFA" : id);
 
-function licenceNumber(f: Found) {
-  return /(?:#|\b(?:id|licen[cs]e|no\.?|number)\s*[:#]?)\s*([a-z]*\d[a-z0-9-]*)\b(?![/.])/i.exec(f.draft.text)?.[1]?.toUpperCase();
+export function licenceNumber(text: string) {
+  const labels = /(?:#|\b(?:id|no\.?|number)\s*[:#]?|\blicen[cs]e\s*:)\s*([a-z0-9]+(?:[-./_][a-z0-9]+)*)(?=$|[\s,;)]|\.(?:\s|$))/gi;
+  const ids = new Set([...text.matchAll(labels)].map((m) => m[1]!.toUpperCase()).filter((id) => /\d/.test(id)));
+  return ids.size === 1 ? [...ids][0] : undefined;
 }
 
 function addFound(found: Found[], f: Found): void {
   // The same credential at different levels of detail ("CFA" and "CFA Level II") is one point; the one with the level wins.
   // A bare header credential can repeat a state licence; an undetermined licence's dates cannot qualify it.
-  const bare = (x: Found) => !x.state && !x.draft.startDate && !x.draft.endDate;
+  const bare = (x: Found) => !x.state && !x.draft.startDate && !x.draft.endDate && !licenceNumber(x.draft.text);
   const same = found.find((x) => {
     if (baseId(x.id) !== baseId(f.id)) return false;
-    const a = licenceNumber(x), b = licenceNumber(f);
+    const a = licenceNumber(x.draft.text), b = licenceNumber(f.draft.text);
     if (a && b && a !== b) return false;
     return x.state === f.state || bare(x) || bare(f);
   });
@@ -602,9 +604,9 @@ function collect(s: CertSections): Found[] {
   for (const o of s.others) for (const f of elsewhere(o.lines, o.head)) addFound(found, f);
   return found.filter((f) => {
     if (f.state) return true;
-    const number = licenceNumber(f);
+    const number = licenceNumber(f.draft.text);
     if (!number) return true;
-    const matches = found.filter((x) => x.state && x.id === f.id && licenceNumber(x) === number);
+    const matches = found.filter((x) => x.state && x.id === f.id && licenceNumber(x.draft.text) === number);
     if (matches.length !== 1) return true;
     merge(matches[0]!, f);
     return false;
