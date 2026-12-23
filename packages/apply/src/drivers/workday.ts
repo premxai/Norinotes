@@ -16,7 +16,7 @@
  */
 import type { Page } from "playwright";
 import { runScript, ERRORS_SCRIPT, PASSWORD_SCRIPT } from "../dom.js";
-import { fillFields, type FillOutcome } from "../fill.js";
+import { appendReceipts, fillFields, uploadBlocked, uploadsConfirmed, type FillOutcome } from "../fill.js";
 import { detectCaptcha, discoverFields, findSubmitButton, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "../form.js";
 import { BLOCKED_RE, BOT_CHECK_RE, CAPTCHA_REASON, BLOCKED_REASON, declineCookies, submitFlow } from "../flow.js";
 import type { Driver, DriverContext, FillResult, SubmitResult } from "../types.js";
@@ -371,6 +371,7 @@ async function movedOn(page: Page, before: { step: number; signature: string }):
 
 async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> {
   const started = Date.now();
+  ctx.uploadChecks ??= new Map();
   const sections: string[] = [];
   const all: FillOutcome = { filled: [], pending: [], files: [], strategies: {}, unresolved: [], healed: false, timings: { filesMs: 0, textMs: 0, choicesMs: 0, validateMs: 0 } };
   const done = (extra: Partial<FillResult> = {}): FillResult =>
@@ -441,9 +442,9 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
     // Fill this page, then the fields an answer revealed (the address after the country, a follow-up question).
     for (let round = 0; round < 3; round++) {
       const out = await fillFields(page, ctx, fields, ctx.strategyHints ?? {});
-      all.filled.push(...out.filled);
+      appendReceipts(all, out);
+      if (out.uploadFailed) return uploadBlocked(done());
       all.pending.push(...out.pending);
-      all.files.push(...out.files);
       all.unresolved.push(...out.unresolved);
       Object.assign(all.strategies, out.strategies);
       all.healed ||= out.healed;
@@ -455,7 +456,7 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
       ctx.onEvent("revealed_fields", `${revealed.length} follow-up field(s) appeared`, { labels: revealed.map((f) => f.label) });
       fields = revealed;
     }
-    const pending = all.pending.filter((p) => !all.filled.some((x) => x.label === p.text));
+    const pending = all.pending.filter((p) => p.type === "file" || !all.filled.some((x) => x.label === p.text));
     if (pending.length) {
       all.pending = pending;
       const n = pending.length;
@@ -472,9 +473,18 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
     if (!next) break;
     const control = await ctx.checkpoint?.();
     if (control === "cancel") return needs("other", "You stopped the live view.");
-    if (control === "resume") { pageNo--; continue; }
+    if (control === "resume") {
+      const current = await readWorkdayStep(page);
+      if (step.index && current.index > step.index) {
+        if (!await uploadsConfirmed(ctx, true)) return uploadBlocked(done());
+        ctx.uploadChecks.clear();
+      }
+      pageNo--;
+      continue;
+    }
     const before = { step: step.index, signature: `${step.name}|${(await page.locator('[data-automation-id^="formField-"]').count().catch(() => 0))}` };
     ctx.onEvent("next_page", `Workday: going on from ${step.name || `step ${pageNo}`}`);
+    if (!await uploadsConfirmed(ctx)) return uploadBlocked(done());
     await next.click({ timeout: 8000 }).catch(() => {});
     const moved = await Promise.race([
       movedOn(page, before).then((m) => m),
@@ -486,6 +496,7 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
       ctx.onEvent("stuck", "The Workday wizard did not move on", undefined, "warn");
       break;
     }
+    ctx.uploadChecks?.clear();
   }
 
   if (await detectCaptcha(page)) return needs("captcha", CAPTCHA_REASON);

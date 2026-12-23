@@ -358,6 +358,18 @@ describe("applying", () => {
     expect(calls.fill).toHaveLength(0);
   });
 
+  it("parks before submit and removes a revoked upload from the receipt", async () => {
+    const { driver, calls } = fakeDriver({ fill(ctx) {
+      ctx.uploadChecks!.set("#resume", { path: ctx.resumePdfPath, confirmed: async () => false });
+      return filled();
+    } });
+    const { app, d } = await prepared(deps({ driver }));
+    await approveAndSubmit(t.db, app.id);
+    expect(await runApplication(t.db, app.id, d)).toMatchObject({ status: "needs_user" });
+    expect(calls.submit).toHaveLength(0);
+    expect((await getApp(app.id)).receipt).toMatchObject({ files: [], totals: { files: 0, fields: 1 }, submitClicked: false });
+  });
+
   it("dry run (ALLOW_REAL_SUBMIT unset): fills, never submits, records a dry-run receipt and returns to prepared", async () => {
     const { driver, calls } = fakeDriver();
     const { app, d } = await prepared(deps({ driver }));
@@ -916,4 +928,3 @@ describe("still open: checked before preparing and before sending", () => {
     expect(await stillOpenEvents(app.id)).toEqual([expect.objectContaining({ state: "open", before: "prepare" })]);
   });
 });
-
