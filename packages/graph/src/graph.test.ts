@@ -593,6 +593,36 @@ it("does not merge distinct roles when disputed dates are hidden", async () => {
   expect((await getGraph(t.db, userId)).points).toHaveLength(1);
 });
 
+it("expands a bare dated project header with the detailed description", async () => {
+  const userId = await newUser();
+  const sourceQuote = "Transit Map | 2023";
+  const project = { kind: "project" as const, title: "Transit Map", org: null, startDate: "2023", endDate: "2023",
+    text: sourceQuote, skills: [], scope: {}, metrics: [], sourceQuote };
+  await replaceResumePoints(t.db, userId, [project]);
+  await replaceResumePoints(t.db, userId, [{ ...project, text: "Built a live bus tracker" }], { refine: true });
+  expect((await getGraph(t.db, userId)).points).toMatchObject([{ text: "Built a live bus tracker", sourceQuote }]);
+});
+
+it("keeps an inline project description when the model summarizes it", async () => {
+  const userId = await newUser();
+  const text = "Transit Map: Built a live bus tracker using Python";
+  const project = { kind: "project" as const, title: "Transit Map", org: null, startDate: null, endDate: null,
+    text, skills: ["Python"], scope: {}, metrics: [], sourceQuote: text };
+  await replaceResumePoints(t.db, userId, [project]);
+  await replaceResumePoints(t.db, userId, [{ ...project, text: "Built a tracker" }], { refine: true });
+  expect((await getGraph(t.db, userId)).points).toMatchObject([{ text, sourceQuote: text }]);
+});
+
+it("can refine a team into the employer named on the same header", async () => {
+  const userId = await newUser();
+  const sourceQuote = "Software Engineer | Payments | Initech | 2021 - Present";
+  const role = { kind: "role" as const, title: "Software Engineer", org: "Payments", startDate: "2021", endDate: null,
+    text: "Built payment services", skills: [], scope: {}, metrics: [], sourceQuote };
+  await replaceResumePoints(t.db, userId, [role]);
+  await replaceResumePoints(t.db, userId, [{ ...role, org: "Initech" }], { refine: true });
+  expect((await getGraph(t.db, userId)).points).toMatchObject([{ org: "Initech", sourceQuote }]);
+});
+
 it("keeps repeated achievements with their employers and fills in credential expiry", async () => {
   const userId = await newUser();
   const text = "Cut latency by 30%";

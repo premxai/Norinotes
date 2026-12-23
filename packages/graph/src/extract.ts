@@ -57,7 +57,8 @@ export async function extractResumeText(file: ResumeFile): Promise<ExtractedResu
   const fmt = formatOf(file.mime) ?? formatOf(file.name) ?? sniff(bytes);
   if (fmt === "pdf") return extractPdf(bytes);
   if (fmt === "docx") return extractDocx(bytes);
-  const raw = new TextDecoder("utf-8").decode(bytes);
+  if (bytes.includes(0)) throw new Error("Expected a plain text file");
+  const raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const links: ExtractedLink[] = [];
   const isMd = /\.(?:md|markdown)$/i.test(file.name) || /\[[^\]\n]+\]\(https?:[^)\s]+\)|^#{1,6}\s/m.test(raw);
   return { text: normalizeText(isMd ? markdownToText(raw, links) : raw), links, pages: 1 };

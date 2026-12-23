@@ -9,9 +9,10 @@
  */
 import { and, careerPoints, eq, inArray, isNull, users, sql, type Db } from "@norinote/db";
 import { PointSource, type CareerPoint } from "@norinote/shared";
-import type { DraftPoint } from "./heuristic.js";
+import { inlineProjectDescription, type DraftPoint } from "./heuristic.js";
 import type { Metric } from "./text.js";
 import { certificationIds, licenceNumber, stateOf } from "./certifications.js";
+import { findSkills } from "./skills.js";
 import { refreshEdges } from "./edges.js";
 
 export type { PointSource };
@@ -61,7 +62,7 @@ function compatibleDates(a: string | null, b: string | null) {
 }
 
 function refinedDate(saved: string | null, detailed: string | null) {
-  return !detailed || saved?.startsWith(detailed + "-") ? saved : detailed;
+  return !detailed || !compatibleDates(saved, detailed) || saved?.startsWith(detailed + "-") ? saved : detailed;
 }
 
 function sameEvidence(p: Row, d: DraftPoint) {
@@ -94,6 +95,14 @@ function sameEvidence(p: Row, d: DraftPoint) {
   return sameQuote || (sameTitle && sameOwner);
 }
 
+// Confirm model skills against this point's quote and its own local bullets, never another role or skills list.
+function groundedSkills(d: DraftPoint, localText = "") {
+  if (d.kind === "certification" || d.kind === "skill") return d.skills;
+  const context = [d.sourceQuote, localText].join("\n").replace(/\bR\s*&\s*D\b/gi, "");
+  const stated = new Set(findSkills(context, { list: true }));
+  return d.skills.filter((skill) => stated.has(skill));
+}
+
 function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
   const targets = new Map<DraftPoint, Row>();
   const extra = detailed.filter((d) => {
@@ -118,10 +127,15 @@ function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
     if (index < 0) return [];
     replaced.push(p.id);
     const d = extra.splice(index, 1)[0]!;
-    return { ...d, org: d.org ?? p.org, startDate: refinedDate(p.startDate, d.startDate), endDate: refinedDate(p.endDate, d.endDate),
-      skills: [...new Set([...p.skills, ...d.skills])] };
+    const work = p.kind === "role" || p.kind === "project";
+    const quotedEmployer = d.org && normalized(p.sourceQuote)?.includes(normalized(d.org)!);
+    return { ...d, org: work && quotedEmployer ? d.org : p.org ?? d.org, sourceQuote: p.sourceQuote ?? d.sourceQuote,
+      text: work && p.text && (p.text !== p.sourceQuote || inlineProjectDescription(p)) ? p.text : d.text,
+      startDate: refinedDate(p.startDate, d.startDate), endDate: refinedDate(p.endDate, d.endDate),
+      skills: [...new Set([...p.skills, ...groundedSkills(d, p.text)])] };
   });
-  return { replaced, drafts: [...merged, ...extra.slice(0, Math.max(0, MAX_POINTS - saved.length))] };
+  const added = extra.slice(0, Math.max(0, MAX_POINTS - saved.length)).map((d) => ({ ...d, skills: groundedSkills(d) }));
+  return { replaced, drafts: [...merged, ...added] };
 }
 
 /** Replace the user's resume-sourced points with `drafts` in one transaction. User-added facts stay. */
