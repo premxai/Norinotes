@@ -71,6 +71,14 @@ it("ranks direct titles before higher-scored neighbors, using fit then freshness
   expect(await ids("&sort=new&limit=2")).toEqual([adjacent.id, unscored.id]);
 });
 
+it("ranks Backend Software Engineer ahead of Backend Engineering Manager for an engineer", async () => {
+  const { list, seed, userId } = await setup("RoleNoun");
+  const manager = await seed("Manager", { title: "Backend Engineering Manager" });
+  const engineer = await seed("Engineer", { title: "Backend Software Engineer" });
+  await seedShortlist(api.db, userId, manager.id, 0.95);
+  expect((await list("&sort=best")).map((r) => r.job.id)).toEqual([engineer.id, manager.id]);
+});
+
 it("looks beyond a full page of newer related jobs for direct matches", async () => {
   const { list, seed } = await setup("Overflow", ["AI Engineer"]);
   const target = await seed("Direct", { title: "AI Engineer", hoursAgo: 48 });
