@@ -56,6 +56,7 @@ export function createApp(deps: ApiDeps): Hono<AppEnv> {
     limiter: deps.limiter ?? new RateLimiter(),
     metrics: deps.metrics ?? new ApiMetrics(),
     files: deps.files === undefined ? fileStoreFromEnv() : deps.files,
+    authFetch: deps.authFetch ?? fetch,
     previewFetch: deps.previewFetch ?? ((input, init) => fetch(input, init)),
     liveInputs: deps.liveInputs ?? sharedMemoryInputBus(),
     ...(deps.telegram ? { telegram: deps.telegram } : {}),

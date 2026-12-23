@@ -11,7 +11,7 @@ goes straight onto the real names; the old ones are deleted once the new stack w
 | Worker | Fly (sjc), no public ports | `fly.worker.toml`, `Dockerfile` target `worker` |
 | Database | Supabase Pro, us-west-1 (paid from the account's credits) | `DATABASE_URL` |
 | Files | Supabase Storage through its S3 API, bucket `artifacts` | `S3_*`, `ARTIFACTS_DIR` |
-| Account emails | Resend | `RESEND_API_KEY`, `MAIL_FROM` |
+| Account emails | Supabase Auth | [SMTP and templates](accounts.md) |
 | Inbox addresses | Cloudflare Email Routing and an Email Worker, `@in.norinote.xyz` | `INBOUND_WEBHOOK_SECRET` |
 | Telegram | A new bot from BotFather | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` |
 | Company logos | Brandfetch Logo API (free, no attribution) | `BRANDFETCH_CLIENT_ID` |
@@ -113,8 +113,9 @@ Set once per app with `fly secrets set NAME=value -a <app>`, never in the toml f
 | `DATABASE_URL` (Supabase direct connection) | yes | yes |
 | `SESSION_SECRET` (long random string) | yes | yes |
 | `OPENAI_API_KEY` | yes | yes |
-| `RESEND_API_KEY` | yes | yes (forwarding) |
-| `OPS_ADMIN_EMAILS` (verified accounts) or `OPS_TOKEN` | for operator access | |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` ([cutover checklist](accounts.md)) | yes | |
+| `RESEND_API_KEY` | operator status only | yes (forwarding) |
+| `OPS_ADMIN_IDS` (Supabase Auth UUIDs of verified accounts) or `OPS_TOKEN` | for operator access | |
 | `ALERT_TELEGRAM_CHAT_ID` (private operator chat) | | for alerts |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` | yes | yes |
 | `INBOUND_WEBHOOK_SECRET` | yes | |
@@ -150,8 +151,8 @@ $w = 'DATABASE_URL','SESSION_SECRET','OPENAI_API_KEY','TELEGRAM_BOT_TOKEN','TELE
    and add the records it prints. Create the Vercel project with the real `NEXT_PUBLIC_*` values and add its domains.
 4. Load the boards (`scripts/import-seeds.mts`) and let the worker collect for a day.
 5. Turn on the inbox addresses (Cloudflare Email Routing for `in.norinote.xyz` and the Email Worker, docs/inbox.md).
-6. Test end to end. `scripts/smoke.mts` checks the wiring (pages, headers, CORS, cookie, a throwaway account from
-   sign-up to deletion); then by hand in a browser: sign up, verify email, upload a resume, see today's jobs, tailor a
+6. Test end to end. `scripts/smoke.mts` checks the wiring (pages, headers, CORS, optional verified test login/logout
+   via SMOKE_EMAIL and SMOKE_PASSWORD); then by hand in a browser: sign up, verify email, upload a resume, see today's jobs, tailor a
    resume, dry-run an application, mark an outcome, Telegram digest, inbox address.
 
    ```bash

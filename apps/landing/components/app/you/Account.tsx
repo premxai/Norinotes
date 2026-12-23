@@ -3,7 +3,7 @@
 import { SignOutButton } from "../SignOutButton";
 import { useEffect, useState } from "react";
 import { Field, PasswordField } from "@/components/auth/fields";
-import { api, type Session, type User } from "@/lib/api";
+import { API_URL, api, type Session, type User } from "@/lib/api";
 import { checkNewPassword, checkPassword, noriReact } from "@/lib/auth-flow";
 import { shortDate } from "@/lib/app-state";
 import { setTheme, useTheme, type Theme } from "@/lib/theme";
@@ -25,6 +25,7 @@ export function Account() {
       <Password />
       <Devices />
       <ThemeChoice />
+      <a className={`${LINEAR_OUTLINE} self-start`} href={`${API_URL}/api/auth/export`}>Download account data (JSON)</a>
       {user && <DeleteAccount email={user.email} onDeleted={() => window.location.replace("/")} />}
       <SignOutButton className={`${LINEAR_OUTLINE} self-start`} />
     </>
@@ -56,7 +57,7 @@ function Email({ user }: { user: User | null }) {
           <button
             type="button"
             onClick={async () => {
-              const r = await api.resendVerification();
+              const r = await api.resendVerification(user.email);
               setSent(r.ok ? { text: "Sent. Check your inbox.", tone: "ok" } : { text: r.error, tone: "error" });
             }}
             className={LINEAR_OUTLINE}
@@ -147,21 +148,7 @@ function Devices() {
               </span>
               {s.current ? (
                 <span className="inline-flex h-6 items-center rounded-full bg-tint px-2.5 text-[12px] font-medium text-ink-2">This device</span>
-              ) : (
-                <button
-                  type="button"
-                  aria-label={`Sign out of ${s.device}`}
-                  onClick={async () => {
-                    const r = await api.endSession(s.id);
-                    if (!r.ok) return setSaid({ text: r.error, tone: "error" });
-                    setList((l) => l?.filter((x) => x.id !== s.id) ?? null);
-                    setSaid({ text: `Signed out of ${s.device}.`, tone: "ok" });
-                  }}
-                  className={TEXT_BUTTON}
-                >
-                  Sign out
-                </button>
-              )}
+              ) : null}
             </li>
           ))}
         </ul>

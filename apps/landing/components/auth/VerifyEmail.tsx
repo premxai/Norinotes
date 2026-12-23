@@ -8,7 +8,7 @@ import { useLinkToken } from "./useAuthForm";
 
 type Answer = { kind: "ok"; next: string } | { kind: "expired" } | { kind: "failed"; error: string };
 
-/** /verify-email?token=…: confirms the address as soon as the page opens, signed in or not. */
+/** /verify-email#token=…: confirms the address as soon as the page opens, signed in or not. */
 export function VerifyEmail() {
   const token = useLinkToken();
   const [answer, setAnswer] = useState<Answer | null>(null);
@@ -43,8 +43,8 @@ export function VerifyEmail() {
     return (
       <ResultPanel
         title="This link has expired"
-        body="Confirmation links last 3 days. Sign in, and Nori can send you a new one."
-        action={{ label: "Sign in", href: "/signin" }}
+        body="Request a fresh link from the signup page."
+        action={{ label: "Sign up", href: "/signup" }}
       />
     );
   if (answer?.kind === "ok") return <ResultPanel title="Email confirmed" body="Thanks. You're all set." action={{ label: "Continue", href: answer.next }} />;

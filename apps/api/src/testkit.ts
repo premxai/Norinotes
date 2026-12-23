@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { applications, companies, eq, jobs, shortlist, users, type Db } from "@norinote/db";
-import { createTestDb } from "@norinote/db/testing";
+import { authTestDb, fakeProvider } from "./auth/fake-provider.js";
 import { MemoryQueue, type JobName } from "@norinote/queue";
 import { isUsPlace } from "@norinote/shared";
 import { createApp } from "./app.js";
@@ -16,14 +16,16 @@ export type Reply<T = any> = { status: number; json: T; headers: Headers };
 type Opts = { body?: unknown; cookie?: string; headers?: Record<string, string>; form?: FormData };
 
 /** The API on an in-memory PGlite, a MemoryQueue that records what was enqueued, and a mailer that records mail. */
-export async function makeApi(over: { config?: Partial<ApiConfig>; mailer?: ApiDeps["mailer"]; addJob?: ApiDeps["addJob"]; discoverCompany?: ApiDeps["discoverCompany"]; now?: () => Date; telegram?: ApiDeps["telegram"]; files?: ApiDeps["files"]; previewFetch?: ApiDeps["previewFetch"] } = {}) {
-  const t = await createTestDb();
+export async function makeApi(over: { config?: Partial<ApiConfig>; mailer?: ApiDeps["mailer"]; addJob?: ApiDeps["addJob"]; discoverCompany?: ApiDeps["discoverCompany"]; now?: () => Date; telegram?: ApiDeps["telegram"]; files?: ApiDeps["files"]; previewFetch?: ApiDeps["previewFetch"]; limiter?: ApiDeps["limiter"] } = {}) {
+  const t = await authTestDb();
   const queue = new MemoryQueue();
   const queued: Called[] = [];
   const mails: Mail[] = [];
   const artifactsDir = mkdtempSync(path.join(os.tmpdir(), "norinote-api-test-"));
-  const config: ApiConfig = { ...{ ...loadConfig({ NODE_ENV: "test", ARTIFACTS_DIR: artifactsDir, INBOUND_WEBHOOK_SECRET: "hook-secret" }), trustProxy: true }, ...over.config };
+  const config: ApiConfig = { ...{ ...loadConfig({ NODE_ENV: "test", ARTIFACTS_DIR: artifactsDir, INBOUND_WEBHOOK_SECRET: "hook-secret" }), trustProxy: true, supabaseUrl: "https://test.invalid", publishableKey: "test-public", secretKey: "test-secret" }, ...over.config };
+  const provider = fakeProvider(t.db, mails);
   const app = createApp({
+    authFetch: provider.authFetch,
     db: t.db,
     config,
     enqueue: async (name, payload, opts) => {
@@ -35,6 +37,7 @@ export async function makeApi(over: { config?: Partial<ApiConfig>; mailer?: ApiD
     log: () => undefined,
     files: over.files ?? null,
     ...(over.previewFetch ? { previewFetch: over.previewFetch } : {}),
+    ...(over.limiter ? { limiter: over.limiter } : {}),
     ...(over.addJob ? { addJob: over.addJob } : {}),
     ...(over.discoverCompany ? { discoverCompany: over.discoverCompany } : {}),
     ...(over.now ? { now: over.now } : {}),
@@ -57,16 +60,21 @@ export async function makeApi(over: { config?: Partial<ApiConfig>; mailer?: ApiD
   /** Creates an account and returns the session cookie to send with later calls. The email counts as confirmed unless `verified` is false. */
   async function signup(email = "ada@example.com", password = "correct horse battery", name = "Ada Lovelace", { verified = true } = {}) {
     ipSeq += 1;
-    const res = await call("POST", "/api/auth/signup", { body: { email, password, name }, headers: { "x-forwarded-for": `10.1.${Math.floor(ipSeq / 250)}.${ipSeq % 250}` } });
-    if (res.status !== 201) throw new Error(`signup failed: ${res.status} ${JSON.stringify(res.json)}`);
-    const cookie = cookieOf(res.headers);
-    if (!cookie) throw new Error("no session cookie");
-    if (verified) await (t.db as Db).update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, res.json.user.id));
-    return { cookie, user: res.json.user as { id: string; email: string; name: string | null }, password };
+    const headers = { "x-forwarded-for": `10.1.${Math.floor(ipSeq / 250)}.${ipSeq % 250}` };
+    const res = await call("POST", "/api/auth/signup", { body: { email, password, name }, headers });
+    if (res.status !== 201) throw new Error(`signup failed: ${res.status}`);
+    const token = mails.at(-1)?.text.split("=")[1];
+    const confirm = await call("POST", "/api/auth/verify-email", { body: { token }, headers });
+    if (confirm.status !== 200) throw new Error("confirmation failed");
+    const login = await call("POST", "/api/auth/login", { body: { email, password }, headers });
+    const cookie = cookieOf(login.headers, config.cookieName);
+    if (!cookie) throw new Error(`no session cookie: ${login.status}`);
+    if (!verified) await t.db.update(users).set({ emailVerifiedAt: null }).where(eq(users.id, login.json.user.id));
+    return { cookie, user: login.json.user as { id: string; email: string; name: string | null }, password };
   }
 
   return {
-    app, db: t.db as Db, config, queued, mails, artifactsDir, call, signup,
+    provider, app, db: t.db as Db, config, queued, mails, artifactsDir, call, signup,
     queuedOf: (name: JobName) => queued.filter((q) => q.name === name),
     async close() {
       await queue.stop();

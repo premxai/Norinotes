@@ -429,7 +429,7 @@ export function OpsDashboard() {
             </div>
           </div>
           <p className="mt-4 text-[13px] leading-relaxed" style={{ color: p.secondary }}>
-            Sign in with an admin account listed in <code className="font-mono text-[12px]" style={{ color: p.ink }}>OPS_ADMIN_EMAILS</code> or enter your{" "}
+            Sign in with an admin account listed in <code className="font-mono text-[12px]" style={{ color: p.ink }}>OPS_ADMIN_IDS</code> or enter your{" "}
             <code className="font-mono text-[12px]" style={{ color: p.ink }}>OPS_TOKEN</code>.
           </p>
           <label className="mt-4 block text-[11px] font-medium" style={{ color: p.muted }} htmlFor="ops-token-input">

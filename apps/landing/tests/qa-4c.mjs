@@ -5,9 +5,9 @@
 // budgets and a 250-dot graph; and optionally a real run against a local API.
 //   NEXT_PUBLIC_API_URL=http://localhost:4101 NEXT_DIST_DIR=.next-qa npm run build
 //   NEXT_DIST_DIR=.next-qa npx next start -p 3401
-//   node tests/qa-4c.mjs [--base …] [--api …] [--browsers …] [--only …] [--e2e]
+//   node tests/qa-4c.mjs [--base …] [--api …] [--browsers …] [--only …] [--e2e <local test mailbox text file>]
 // Writes test-results/qa-4c/report.json and screenshots; exits 1 if any check fails.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -246,11 +246,6 @@ async function mockApi(context, o = {}) {
       return reply(200, { settings: nori });
     }
     if (key === "GET /auth/sessions") return o.devicesError ? reply(503, { error: "Devices unavailable" }) : reply(200, sessions);
-    m = key.match(/^DELETE \/auth\/sessions\/([\w-]+)$/);
-    if (m) {
-      sessions = sessions.filter((s) => s.id !== m[1]);
-      return reply(200, { ok: true });
-    }
     if (key === "POST /auth/sessions/revoke-others") {
       const n = sessions.filter((s) => !s.current).length;
       sessions = sessions.filter((s) => s.current);
@@ -743,10 +738,8 @@ async function accountFlows(browser) {
     await context.close();
   }
   {
-    const { context, page, calls } = await open(browser, "/settings", { unverified: true });
-    check(W, "email, not confirmed, resend", (await shows(page, "Not confirmed yet")) && (await shows(page, "Changing your email isn’t available yet.")), null);
-    await page.getByRole("button", { name: "Send the link again" }).click();
-    check(W, "resent", await shows(page, "Sent. Check your inbox."), null);
+    const { context, page, calls } = await open(browser, "/settings", {});
+    check(W, "verified account and export", await shows(page, "Confirmed") && await shows(page, "Download account data (JSON)"), null);
     await page.getByRole("button", { name: "Change password" }).click();
     check(W, "password: both checked", (await shows(page, "Enter your password")) && (await shows(page, "Use at least 8 characters")), null);
     await page.fill("#pw-current", "wrong-password");
@@ -756,10 +749,8 @@ async function accountFlows(browser) {
     await page.fill("#pw-current", "first-pass-123");
     await page.getByRole("button", { name: "Change password" }).click();
     check(W, "changed", await shows(page, "Changed. You’re signed out everywhere else."), null);
-    await page.getByRole("button", { name: "Sign out of Safari on iPhone" }).click();
-    check(W, "one device signed out", (await shows(page, "Signed out of Safari on iPhone.")) && calls.some((c) => c.key === "DELETE /auth/sessions/s2"), null);
     await page.getByRole("button", { name: "Sign out everywhere else" }).click();
-    check(W, "everywhere else", (await shows(page, "Signed out of 1 other device.")) && !(await page.getByRole("button", { name: "Sign out everywhere else" }).count()), null);
+    check(W, "everywhere else", (await shows(page, "Signed out of 2 other devices.")) && !(await page.getByRole("button", { name: "Sign out everywhere else" }).count()), null);
     await page.locator("main label", { hasText: "Dark" }).click();
     const theme = await page.evaluate(() => document.documentElement.getAttribute("data-app-theme"));
     const menu = await page.evaluate(() => [...document.querySelectorAll("nav input[type=radio], header input[type=radio]")].map((i) => i.checked).join(","));
@@ -790,7 +781,7 @@ async function limitFlow(browser) {
 // ---- accessibility, keyboard, performance -----------------------------------------------------------------------------
 
 async function axe(browser) {
-  const states = [["/graph", {}, null], ["/graph", {}, "card"], ["/graph", {}, "add"], ["/graph", {}, "sources"], ["/graph", { empty: true }, null], ["/settings/search", {}, null], ["/settings/profile", {}, null], ["/settings/connections", { telegram: "linked" }, null], ["/settings/connections", { telegram: "unlinked" }, null], ["/settings", { unverified: true }, null]];
+  const states = [["/graph", {}, null], ["/graph", {}, "card"], ["/graph", {}, "add"], ["/graph", {}, "sources"], ["/graph", { empty: true }, null], ["/settings/search", {}, null], ["/settings/profile", {}, null], ["/settings/connections", { telegram: "linked" }, null], ["/settings/connections", { telegram: "unlinked" }, null], ["/settings", {}, null]];
   for (const scheme of ["light", "dark"]) {
     for (const [w, h] of [[1440, 900], [390, 844]]) {
       for (const [path, o, extra] of states) {
@@ -962,6 +953,14 @@ async function endToEnd(browser) {
   await page.fill("#signup-email", email);
   await page.fill("#signup-password", "first-pass-123");
   await page.click("text=Create account");
+  await page.getByText("Check your email", { exact: true }).first().waitFor();
+  const link = [...readFileSync(E2E, "utf8").matchAll(/https?:\/\/\S+\/verify-email#token=[\w%-]+/g)].at(-1)?.[0];
+  if (!link?.startsWith(BASE + "/verify-email#")) throw new Error("Missing local confirmation link");
+  await page.goto(link);
+  await page.getByRole("link", { name: "Continue" }).click();
+  await page.fill("#signin-email", email);
+  await page.fill("#signin-password", "first-pass-123");
+  await page.click("button[type=submit]");
   await page.waitForURL((u) => u.pathname === "/onboarding/resume", { timeout: 8000 }).catch(() => {});
   const steps = await page.evaluate(async (api) => {
     const put = (step, data) => fetch(`${api}/api/onboarding`, { method: "PUT", credentials: "include", headers: { "content-type": "application/json" }, body: JSON.stringify({ step, data }) }).then((r) => r.status);

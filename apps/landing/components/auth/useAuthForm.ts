@@ -3,7 +3,7 @@
 import { useEffect, useState, useSyncExternalStore, type RefObject } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
-import { noriFields, noriReact, safeNext, signedInHome, takeParam } from "@/lib/auth-flow";
+import { noriFields, noriReact, safeNext, signedInHome } from "@/lib/auth-flow";
 
 type Failure = { text: string; link?: { href: string; label: string } };
 
@@ -72,7 +72,7 @@ export function useQueryParam(name: string) {
 }
 
 /*
- * The one-time token in an email link (?token=…). It's read once after hydration and taken out of the address bar at
+ * The one-time token in an email link (#token=…). It's read once after hydration and taken out of the address bar at
  * once (auth spec section 9), so it isn't left in history or passed on. A later visit with a new link replaces it.
  */
 let linkToken: string | null | undefined;
@@ -83,7 +83,8 @@ const linkStore = {
     return () => void linkSubs.delete(fn);
   },
   read() {
-    const fresh = takeParam("token", { remove: true });
+    const fresh = new URLSearchParams(location.hash.slice(1)).get("token");
+    if (fresh) history.replaceState(history.state, "", location.pathname + location.search);
     if (fresh !== null || linkToken === undefined) linkToken = fresh || null;
     linkSubs.forEach((fn) => fn());
   },

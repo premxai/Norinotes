@@ -74,7 +74,7 @@ function facts() {
   check("facts", `retention setting ${range?.[1]} to ${range?.[2]} days, as the text says`, range && text.privacy.includes(`you can choose ${range[1]} to ${range[2]}`), range?.slice(1));
   const drivers = ["greenhouse", "lever", "ashby"].filter((d) => existsSync(join(REPO, "packages", "apply", "src", "drivers", `${d}.ts`)));
   check("facts", "Greenhouse, Lever and Ashby: the drivers packages/apply has", drivers.length === 3 && text.terms.includes("Greenhouse, Lever and Ashby"), drivers);
-  check("facts", "passwords: scrypt, as the text says", /scrypt\(/.test(src("apps/api/src/auth/password.ts")) && text.privacy.includes("scrypt"), null);
+  check("facts", "Supabase Auth manages passwords", src("apps/api/src/auth/supabase.ts").includes("/auth/v1") && text.privacy.includes("Supabase Auth"), null);
   check("facts", "the session cookie is httpOnly, as the text says", /httpOnly: true/.test(src("apps/api/src/auth/session.ts")) && text.privacy.includes("can't be read by scripts"), null);
   const auth = src("apps/api/src/routes/auth.ts");
   check("facts", "deleting the account deletes its files too", /deleteAccountFiles\(/.test(auth) && text.privacy.includes("including your stored resumes and the screenshots of your applications"), null);
