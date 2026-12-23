@@ -652,3 +652,13 @@ it("matches inline skills by list and prefers the named employer for repeated qu
     expect(points.find((p) => p.org === "Acme")?.text).toBe("Reduced costs");
   }
 });
+
+it("prefers the quoted skill category over another listing the same tools", async () => {
+  const userId = await newUser();
+  const list = (title: string) => ({ kind: "skill" as const, title, org: null, startDate: null, endDate: null,
+    text: "Python, SQL", skills: ["Python", "SQL"], scope: {}, metrics: [], sourceQuote: title + ": Python, SQL" });
+  await replaceResumePoints(t.db, userId, [list("Backend"), list("Analytics")]);
+  await replaceResumePoints(t.db, userId, [list("Analytics")], { refine: true });
+  const { points } = await getGraph(t.db, userId);
+  expect(points.map((p) => p.title).sort()).toEqual(["Analytics", "Backend"]);
+});

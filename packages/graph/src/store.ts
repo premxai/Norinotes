@@ -94,11 +94,16 @@ function sameEvidence(p: Row, d: DraftPoint) {
 function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
   const targets = new Map<DraftPoint, Row>();
   const extra = detailed.filter((d) => {
-    if (d.kind !== "achievement") return true;
+    if (d.kind !== "achievement" && d.kind !== "skill") return true;
     const matches = saved.filter((p) => sameEvidence(p, d));
     if (!matches.length) return true;
-    const exact = matches.filter((p) => normalized(p.org) === normalized(d.org));
-    const candidates = exact.length ? exact : matches;
+    let candidates = matches;
+    const fields = d.kind === "skill" ? ["sourceQuote", "title"] as const : ["org", "startDate", "endDate"] as const;
+    for (const field of fields) {
+      if (!d[field]) continue;
+      const exact = candidates.filter((p) => normalized(p[field]) === normalized(d[field]));
+      if (exact.length) candidates = exact;
+    }
     // Keep ambiguous originals rather than adding an unassignable copy.
     if (candidates.length !== 1) return false;
     targets.set(d, candidates[0]!);
@@ -106,7 +111,7 @@ function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
   });
   const replaced: string[] = [];
   const merged = saved.flatMap((p) => {
-    const index = extra.findIndex((d) => d.kind === "achievement" ? targets.get(d) === p : sameEvidence(p, d));
+    const index = extra.findIndex((d) => targets.has(d) ? targets.get(d) === p : sameEvidence(p, d));
     if (index < 0) return [];
     replaced.push(p.id);
     const d = extra.splice(index, 1)[0]!;
