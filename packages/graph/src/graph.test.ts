@@ -3,7 +3,7 @@ import { and, careerPointEmbeddings, careerPoints, eq, users } from "@norinote/d
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { AiUnavailableError, BudgetExceededError, createFakeProvider, fakeEmbedding, recordUsage, setAiLogger, setProvider, usageToday, type ChatRequest } from "@norinote/ai";
 import {
-  addFact, buildCareerPoints, deleteCareerPoint, embedCareerPoints, embeddingTag, getGraph, metricsOf, pointSource, profileEmbedding, summarizeSkills,
+  addFact, replaceResumePoints, buildCareerPoints, deleteCareerPoint, embedCareerPoints, embeddingTag, getGraph, metricsOf, pointSource, profileEmbedding, summarizeSkills,
 } from "./index.js";
 import { SAMPLE_RESUME } from "./testkit.js";
 import { draftsFromModel, ResumeGraphSchema } from "./build.js";
@@ -591,4 +591,18 @@ it("does not merge distinct roles when disputed dates are hidden", async () => {
   expect((await getGraph(t.db, userId)).points).toHaveLength(2);
   await deleteCareerPoint(t.db, userId, undated!.id);
   expect((await getGraph(t.db, userId)).points).toHaveLength(1);
+});
+
+it("keeps repeated achievements with their employers and fills in credential expiry", async () => {
+  const userId = await newUser();
+  const text = "Cut latency by 30%";
+  const result = { kind: "achievement" as const, title: text, org: "First", startDate: null, endDate: null,
+    text, skills: [], scope: {}, metrics: [], sourceQuote: text };
+  const credential = { ...result, kind: "certification" as const, title: "BLS", org: null, text: "BLS", sourceQuote: "BLS" };
+  await replaceResumePoints(t.db, userId, [result, { ...result, org: "Second" }, credential]);
+  await replaceResumePoints(t.db, userId, [{ ...result, org: "Second" },
+    { ...credential, title: "Basic Life Support (BLS)", org: "American Heart Association", endDate: "2022" }], { refine: true });
+  const { points } = await getGraph(t.db, userId);
+  expect(points.filter((p) => p.kind === "achievement").map((p) => p.org).sort()).toEqual(["First", "Second"]);
+  expect(points.filter((p) => p.kind === "certification").map((p) => p.endDate)).toEqual(["2022"]);
 });

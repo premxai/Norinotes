@@ -11,6 +11,7 @@ import { and, careerPoints, eq, inArray, isNull, users, sql, type Db } from "@no
 import { PointSource, type CareerPoint } from "@norinote/shared";
 import type { DraftPoint } from "./heuristic.js";
 import type { Metric } from "./text.js";
+import { certificationIds } from "./certifications.js";
 import { refreshEdges } from "./edges.js";
 
 export type { PointSource };
@@ -55,18 +56,30 @@ export const MAX_POINTS = 80;
 
 const normalized = (s: string | null) => s?.toLowerCase().replace(/^[•*-]\s*/, "").replace(/\s+/g, " ").trim();
 
+function sameEvidence(p: Row, d: DraftPoint) {
+  if (p.kind !== d.kind) return false;
+  const sameTitle = normalized(p.title) === normalized(d.title);
+  const sameOwner = normalized(p.org) === normalized(d.org) && p.startDate === d.startDate;
+  if (p.kind === "achievement") return sameOwner && normalized(p.text) === normalized(d.text);
+  if (p.kind === "certification") {
+    if (p.org && d.org && normalized(p.org) !== normalized(d.org)) return false;
+    if (p.startDate && d.startDate && p.startDate !== d.startDate) return false;
+    const ids = certificationIds(p.title);
+    return sameTitle || (ids.length === 1 && certificationIds(d.title).includes(ids[0]!));
+  }
+  return (p.sourceQuote && normalized(p.sourceQuote) === normalized(d.sourceQuote)) || (sameTitle && sameOwner);
+}
+
 function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
   const extra = [...detailed];
   const replaced: string[] = [];
   const merged = saved.flatMap((p) => {
-    const index = extra.findIndex((d) => p.kind === d.kind && (
-      (p.sourceQuote && normalized(p.sourceQuote) === normalized(d.sourceQuote) && p.kind !== "certification") ||
-      (normalized(p.title) === normalized(d.title) && normalized(p.org) === normalized(d.org) && p.startDate === d.startDate)
-    ));
+    const index = extra.findIndex((d) => sameEvidence(p, d));
     if (index < 0) return [];
     replaced.push(p.id);
     const d = extra.splice(index, 1)[0]!;
-    return { ...d, skills: [...new Set([...p.skills, ...d.skills])] };
+    return { ...d, org: d.org ?? p.org, startDate: d.startDate ?? p.startDate, endDate: d.endDate ?? p.endDate,
+      skills: [...new Set([...p.skills, ...d.skills])] };
   });
   return { replaced, drafts: [...merged, ...extra.slice(0, Math.max(0, MAX_POINTS - saved.length))] };
 }
