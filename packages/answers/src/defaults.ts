@@ -262,10 +262,11 @@ export function defaultAnswer(q: PendingQuestion, facts: Facts, ctx: { jobCountr
   }
   if (support || /sponsor/.test(label)) {
     const a = authFor(facts, target);
-    const needs = a?.needsSponsorship;
+    if (!a) return null;
+    const needs = a.needsSponsorship;
     if (needs == null) return null;
     if (support === "without") {
-      if (a?.authorized == null) return null;
+      if (a.authorized == null) return null;
       return yesNo(q, a.authorized && !needs);
     }
     if (support) return yesNo(q, support === "required" ? needs : !needs);
