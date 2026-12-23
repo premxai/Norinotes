@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { buttonClass } from "@/components/Button";
 import { FormError } from "@/components/auth/fields";
 import { ATTESTATIONS, type Attestation } from "@/lib/api";
-import { STEPS, takeFocusNext, useOnboarding } from "@/lib/onboarding";
+import { STEPS, loadOnboarding, takeFocusNext, useOnboarding } from "@/lib/onboarding";
 
 /* Onboarding's parts (onboarding spec section 6). Text fields reuse the auth pages' Field. */
 
@@ -361,7 +361,10 @@ export function StepLoading() {
   const s = useOnboarding();
   return (
     <p aria-live="polite" className="text-body text-ink-2">
-      {s.status === "failed" ? (s.error ?? "Something went wrong.") : "Loading your details…"}
+      {s.status === "failed" ? <>
+        {s.error ?? "Something went wrong."}{" "}
+        <button type="button" className="font-semibold underline" onClick={() => void loadOnboarding()}>Retry</button>
+      </> : "Loading your details…"}
     </p>
   );
 }
