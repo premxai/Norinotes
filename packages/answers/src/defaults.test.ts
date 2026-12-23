@@ -27,6 +27,9 @@ describe("profile defaults", () => {
     expect(ans("Are you legally authorized to work in the United States?", "boolean")).toBe("Yes");
     expect(ans("Will you now or in the future require visa sponsorship?", "select", ["Yes", "No"])).toBe("No");
     expect(ans("Do you require sponsorship?", "boolean")).toBe("No");
+    expect(ans("Can you maintain work authorization without employer support?", "boolean")).toBe("Yes");
+    expect(ans("Do you have authorization to work in the US?", "boolean")).toBe("Yes");
+    expect(ans("Will you need employer support to work remotely?", "boolean")).toBeNull();
     expect(ans("Are you able to work without sponsorship?", "select", ["Yes, I can work without sponsorship", "No, I need sponsorship"])).toBe("Yes, I can work without sponsorship");
     expect(ans("Are you legally authorized to work in the United States without future sponsorship?", "select", ["Yes", "No"])).toBe("Yes");
     expect(ans("Are you authorized to work in the US?", "select", ["Yes, I am authorized", "No, I am not authorized"])).toBe("Yes, I am authorized");
@@ -36,6 +39,38 @@ describe("profile defaults", () => {
     expect(ans("Are you legally authorized to work in Canada?", "boolean")).toBeNull();
     const noAuth = factsFrom({ ...profile, workAuth: {} });
     expect(defaultAnswer(q("1", "Do you require sponsorship?", "boolean"), noAuth, ctx)).toBeNull();
+  });
+
+  it("requires authorization as well as no sponsorship for work without employer support", () => {
+    const question = q("1", "Are you authorized to work without employer support?", "boolean");
+    const answer = (authorized: boolean | null) => defaultAnswer(question, {
+      ...facts, workAuth: { US: { authorized, needsSponsorship: false } },
+    }, ctx);
+    expect(answer(false)).toBe("No");
+    expect(answer(null)).toBeNull();
+    expect(answer(true)).toBe("Yes");
+    const qualified = q("2", "Are you authorized to work without any kind of employer support?", "boolean");
+    expect(defaultAnswer(qualified, { ...facts, workAuth: { US: { authorized: true, needsSponsorship: true } } }, ctx)).toBe("No");
+  });
+
+  it.each([false, null])("answers negated support needs independently of authorization (%s)", (authorized) => {
+    const question = q("1", "Do you not need employer support to obtain a work permit?", "boolean");
+    expect(defaultAnswer(question, { ...facts, workAuth: { US: { authorized, needsSponsorship: false } } }, ctx)).toBe("Yes");
+    const prefixed = q("3", "To obtain a US work permit, do you not require employer support?", "boolean");
+    expect(defaultAnswer(prefixed, { ...facts, workAuth: { US: { authorized, needsSponsorship: false } } }, ctx)).toBe("Yes");
+    const goal = q("6", "To become authorized to work, do you not need employer support?", "boolean");
+    expect(defaultAnswer(goal, { ...facts, workAuth: { US: { authorized, needsSponsorship: false } } }, ctx)).toBe("Yes");
+    const application = q("5", "Can you confirm that your work permit application does not require employer support?", "boolean");
+    expect(defaultAnswer(application, { ...facts, workAuth: { US: { authorized, needsSponsorship: false } } }, ctx)).toBe("Yes");
+    const combined = q("2", "Are you authorized to work and do not require employer support?", "boolean");
+    expect(defaultAnswer(combined, { ...facts, workAuth: { US: { authorized, needsSponsorship: false } } }, ctx)).toBe(authorized === null ? null : "No");
+    const withNoNeed = q("4", "Are you authorized to work with no need for employer support?", "boolean");
+    expect(defaultAnswer(withNoNeed, { ...facts, workAuth: { US: { authorized, needsSponsorship: false } } }, ctx)).toBe(authorized === null ? null : "No");
+  });
+
+  it("does not mistake a permit without restrictions for working without support", () => {
+    const question = q("1", "Do you need employer support to obtain a work permit without restrictions?", "boolean");
+    expect(defaultAnswer(question, { ...facts, workAuth: { US: { needsSponsorship: true } } }, ctx)).toBe("Yes");
   });
 
   it("asks a work authorisation question a skipped profile never answered", () => {
