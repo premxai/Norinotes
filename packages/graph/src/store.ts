@@ -1,13 +1,13 @@
 /**
  * How career points are stored.
  *
- * - `career_points.source` identifies the resume, user, or named provider. Resume points are replaced on every resume upload;
+ * - `career_points.source` identifies the resume, user, or named provider. Only untouched resume points are replaced;
  *   user facts are never touched. Older rows kept the marker in `scope.source`, and rows from before any marker count as
  *   resume points when they carry a source quote; both forms are still read.
  * - `metrics.items` is the list of `{ value, unit, measures }` found in the point.
  * - Dates are `YYYY` or `YYYY-MM`; a missing end date on a dated point means it is current.
  */
-import { and, careerPoints, eq, inArray, isNull, users, sql, type Db } from "@norinote/db";
+import { and, careerPoints, evidenceRevisions, eq, inArray, isNull, users, sql, type Db } from "@norinote/db";
 import { PointSource, type CareerPoint } from "@norinote/shared";
 import { inlineProjectDescription, type DraftPoint } from "./heuristic.js";
 import type { Metric } from "./text.js";
@@ -138,24 +138,52 @@ function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
   return { replaced, drafts: [...merged, ...added] };
 }
 
-/** Replace the user's resume-sourced points with `drafts` in one transaction. User-added facts stay. */
+// Match a fresh extraction against the first revision too: the owner may have corrected
+// the very employer, dates or title we use to identify a claim.
+async function originalClaims(tx: Db, userId: string, kept: Row[]) {
+  if (!kept.length) return [];
+  const field = (key: string) => sql<string | null>`${evidenceRevisions.snapshot} ->> ${key}::text`;
+  const originals = await tx.select({
+    id: evidenceRevisions.pointId, title: field("title"), org: field("org"), text: field("text"),
+    startDate: field("start_date"), endDate: field("end_date"),
+  }).from(evidenceRevisions).where(and(eq(evidenceRevisions.userId, userId),
+    eq(evidenceRevisions.revision, 1), inArray(evidenceRevisions.pointId, kept.map((p) => p.id))));
+  const byId = new Map(kept.map((p) => [p.id, p]));
+  return originals.flatMap((row) => row.title && row.text !== null
+    ? [{ ...byId.get(row.id)!, ...row, title: row.title, text: row.text }] : []);
+}
+
+/** Preserve corrected rows in place, including their revision history, provenance and skill edges. */
 export async function replaceResumePoints(db: Db, userId: string, drafts: DraftPoint[], options: { refine?: boolean } = {}): Promise<CareerPoint[]> {
   return db.transaction(async (tx) => {
     const sourced = and(eq(careerPoints.userId, userId), isResumeSourced);
+    const prior = await tx.select().from(careerPoints).where(and(sourced, isNull(careerPoints.derivedFrom)))
+      .orderBy(careerPoints.id).for("update");
+    // Removing a skill through its graph node also increments revision, without setting corrected.
+    const kept = prior.filter((p) => p.revision > 1 || p.corrected.length);
+    const saved = prior.filter((p) => p.revision === 1 && !p.corrected.length);
+    const originals = await originalClaims(tx, userId, kept);
+    const matched = new Set<string>();
+    drafts = drafts.filter((d) => {
+      const existing = originals.find((p) => sameEvidence(p, d)) ?? kept.find((p) => sameEvidence(p, d));
+      if (!existing) return true;
+      matched.add(existing.id);
+      return false;
+    });
+    const retained = kept.filter((p) => matched.has(p.id)).map(toCareerPoint);
     if (options.refine) {
       // A detailed read may omit entire sections. Keep the original evidence for unmatched lines.
-      const saved = await tx.select().from(careerPoints).where(and(sourced, isNull(careerPoints.derivedFrom)));
       const merged = mergeResumeDrafts(saved, drafts);
       drafts = merged.drafts;
       if (merged.replaced.length) await tx.delete(careerPoints).where(and(sourced, inArray(careerPoints.id, merged.replaced)));
-    } else {
-      await tx.delete(careerPoints).where(sourced);
+    } else if (saved.length) {
+      await tx.delete(careerPoints).where(and(sourced, inArray(careerPoints.id, saved.map((p) => p.id))));
     }
     await tx.update(users).set({ resumeCorrected: false }).where(eq(users.id, userId));
-    if (!drafts.length) return [];
+    if (!drafts.length) return retained;
     const rows = await tx.insert(careerPoints).values(drafts.map((d) => toInsert(userId, d, "resume"))).returning();
     await refreshEdges(tx, rows);
-    return rows.map(toCareerPoint);
+    return [...retained, ...rows.map(toCareerPoint)];
   });
 }
 
