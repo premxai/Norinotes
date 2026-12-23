@@ -340,6 +340,8 @@ describe("certifications found outside a licences section (benchmark fixes)", ()
 it("distinguishes licence identifiers from trailing state codes", () => {
   expect(stateOf("CA RN ID #12345")).toBe("California");
   expect(stateOf("RN ID: 12345")).toBeNull();
+  expect(stateOf("RN ID No. 12345")).toBeNull();
+  expect(stateOf("RN ID: active through 2027")).toBe("Idaho");
   expect(stateOf("RN ID")).toBe("Idaho");
   expect(stateOf("RN TX")).toBe("Texas");
 });

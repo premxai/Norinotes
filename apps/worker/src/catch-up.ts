@@ -6,7 +6,8 @@
  * The first run per database in a process also repairs what the old no-key fake wrote (see repair-ai-stub.ts) first.
  */
 import { AiUnavailableError, BudgetExceededError, aiAvailability } from "@norinote/ai";
-import { and, applications, evidenceRebuilds, careerPointEmbeddings, careerPoints, verifiedFact, eq, graphSources, gt, isNotNull, isNull, lt, ne, profiles, sql, users, type Db } from "@norinote/db";
+import { BATCH_CANCELLED } from "@norinote/apply";
+import { and, inArray, applications, evidenceRebuilds, careerPointEmbeddings, careerPoints, verifiedFact, eq, graphSources, gt, isNotNull, isNull, lt, ne, profiles, sql, users, type Db } from "@norinote/db";
 import { RESUME_READ_BASIC, readResume, replaceResumePoints, embedCareerPoints } from "@norinote/graph";
 import { reclassifyFallbackMessages, smallModel } from "@norinote/inbox";
 import { heuristicOnlyJobs } from "@norinote/match";
@@ -77,7 +78,8 @@ export async function catchUp(deps: CatchUpDeps): Promise<Record<string, string 
 // Atomically move the existing retry marker forward while a read runs. A crashed worker leaves it retryable.
 const retryAt = sql`${profiles.preferences} ->> ${RESUME_READ_BASIC}::text`;
 // Mirror the evidence trigger (0032). Defer without charging for a read while an application depends on this graph.
-const protectedApplication = sql`${applications.submittedAt} IS NULL AND ${applications.status} <> 'submitted'
+const cancelled = sql<boolean>`${applications.status} = 'failed' AND ${applications.error} IS NOT DISTINCT FROM ${BATCH_CANCELLED}`;
+const protectedApplication = sql`${applications.submittedAt} IS NULL AND ${applications.status} <> 'submitted' AND NOT (${cancelled})
   AND ${applications.receipt}->>'submitClicked' IS DISTINCT FROM 'true'
   AND (${applications.resumeId} IS NOT NULL OR ${applications.status} IN ('preparing', 'prepared') OR ${applications.answers} <> '{}'::jsonb)`;
 const pendingResume = sql`(${retryAt} = 'true' OR CASE WHEN ${retryAt} ~ '^[0-9]{13}$'
@@ -107,7 +109,7 @@ export async function refineResume(db: Db, userId: string): Promise<boolean> {
     if (!claim) return false;
     const [owner] = await tx.select({ corrected: users.resumeCorrected }).from(users).where(eq(users.id, userId)).for("update");
     // Lock queued rows too: preparation must not start between the check and the evidence trigger.
-    await tx.select({ id: applications.id }).from(applications)
+    const locked = await tx.select({ id: applications.id, cancelled }).from(applications)
       .where(and(eq(applications.userId, userId), isNull(applications.submittedAt))).orderBy(applications.id).for("update");
     // An application may have started during inference. Leave the retry marker in place.
     const [active] = await tx.select({ id: applications.id }).from(applications)
@@ -121,6 +123,10 @@ export async function refineResume(db: Db, userId: string): Promise<boolean> {
       if (existing) return false;
     }
     await replaceResumePoints(tx, userId, built.drafts, { refine: true });
+    // The evidence trigger clears stale materials but also overwrites the cancellation label.
+    const ids = locked.filter((a) => a.cancelled).map((a) => a.id);
+    if (ids.length) await tx.update(applications).set({ error: BATCH_CANCELLED })
+      .where(and(inArray(applications.id, ids), ne(applications.error, BATCH_CANCELLED)));
     return true;
   });
 }

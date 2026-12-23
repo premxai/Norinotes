@@ -621,3 +621,15 @@ it("does not move expiry between licences from different states", async () => {
     ["Registered Nurse (RN), Minnesota", "2023"], ["Registered Nurse (RN), Texas", "2028"],
   ]);
 });
+
+it("matches unnamed skills and employerless results by their source lines", async () => {
+  const userId = await newUser();
+  const skill = (text: string) => ({ kind: "skill" as const, title: "Skills", org: null, startDate: null, endDate: null,
+    text, skills: [text], scope: {}, metrics: [], sourceQuote: text });
+  const result = { ...skill("Reduced costs"), kind: "achievement" as const, title: "Savings", org: "Acme" };
+  await replaceResumePoints(t.db, userId, [skill("Python"), skill("Go"), result]);
+  await replaceResumePoints(t.db, userId, [skill("Go"), { ...result, org: null, text: "Cut costs" }], { refine: true });
+  const { points } = await getGraph(t.db, userId);
+  expect(points.filter((p) => p.kind === "skill").map((p) => p.skills.join()).sort()).toEqual(["Go", "Python"]);
+  expect(points.filter((p) => p.kind === "achievement")).toMatchObject([{ org: "Acme", text: "Cut costs" }]);
+});
