@@ -2,8 +2,7 @@ import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
-import { and, eq, isNull, sessions, users } from "@norinote/db";
-import { profiles } from "@norinote/db";
+import { and, authTokens, eq, gt, isNull, profiles, sessions, users } from "@norinote/db";
 import { safeEqual } from "@norinote/telegram";
 import { clearSessionCookie, accountName, consumeToken, createSession, issueToken, requireUser, revokeSessions, setSessionCookie } from "../auth/session.js";
 import { dummyPasswordHash, hashPassword, sha256, verifyPassword } from "../auth/password.js";
@@ -266,10 +265,12 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
   r.post("/reset-password", async (c) => {
     enforce(ctx.limiter, `reset:ip:${clientIp(c, ctx.config)}`, 20, HOUR, "Too many attempts. Try again in an hour.");
     const body = await parseBody(c, Reset);
-    const userId = await consumeToken(ctx, "password_reset", body.token);
-    if (!userId) throw new HttpError(400, "This reset link is invalid or has expired. Ask for a new one.");
-    await db.update(users).set({ passwordHash: await hashPassword(body.password) }).where(eq(users.id, userId));
-    await revokeSessions(db, userId);
+    await db.transaction(async (tx) => {
+      const userId = await consumeToken({ ...ctx, db: tx }, "password_reset", body.token);
+      if (!userId) throw new HttpError(400, "This reset link is invalid or has expired. Ask for a new one.");
+      await tx.update(users).set({ passwordHash: await hashPassword(body.password) }).where(eq(users.id, userId));
+      await revokeSessions(tx, userId);
+    });
     return c.json({ ok: true });
   });
 
@@ -296,16 +297,21 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
     const body = await parseBody(c, Change);
     const [row] = await db.select({ hash: users.passwordHash }).from(users).where(eq(users.id, user.id)).limit(1);
     if (!row || !(await verifyPassword(body.current, row.hash))) throw new HttpError(403, "Your current password is not right");
-    const [changed] = await db.update(users).set({ passwordHash: await hashPassword(body.next) })
-      .where(and(eq(users.id, user.id), eq(users.passwordHash, row.hash))).returning({ id: users.id });
-    if (!changed) throw new HttpError(403, "Your current password is not right");
-    await revokeSessions(db, user.id, c.get("sessionId"));
+    const passwordHash = await hashPassword(body.next);
+    await db.transaction(async (tx) => {
+      await tx.delete(authTokens).where(and(eq(authTokens.userId, user.id), eq(authTokens.kind, "password_reset"), isNull(authTokens.usedAt)));
+      const [changed] = await tx.update(users).set({ passwordHash })
+        .where(and(eq(users.id, user.id), eq(users.passwordHash, row.hash))).returning({ id: users.id });
+      if (!changed) throw new HttpError(403, "Your current password is not right");
+      await revokeSessions(tx, user.id, c.get("sessionId"));
+    });
     return c.json({ ok: true });
   });
 
   r.get("/sessions", auth, async (c) => {
     const user = c.get("user");
-    const rows = await db.select().from(sessions).where(eq(sessions.userId, user.id)).orderBy(sessions.createdAt);
+    const rows = await db.select().from(sessions)
+      .where(and(eq(sessions.userId, user.id), gt(sessions.expiresAt, ctx.now()))).orderBy(sessions.createdAt);
     const current = c.get("sessionId");
     return c.json(rows.map((s) => ({
       id: s.id, current: s.id === current, device: deviceName(s.userAgent), createdAt: s.createdAt.toISOString(), expiresAt: s.expiresAt.toISOString(),

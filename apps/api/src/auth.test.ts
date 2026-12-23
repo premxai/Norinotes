@@ -152,6 +152,18 @@ describe("sessions, password change, account deletion", () => {
     expect(remaining.json).toHaveLength(1);
   });
 
+  it("excludes expired devices and denies expired cookies without affecting another user", async () => {
+    const a = await api.signup("expiry-a@example.test");
+    const b = await api.signup("expiry-b@example.test");
+    const login = await api.call("POST", "/api/auth/login", { body: { email: a.user.email, password: a.password } });
+    const list = await api.call("GET", "/api/auth/sessions", { cookie: a.cookie });
+    const other = list.json.find((s: { current: boolean }) => !s.current);
+    await api.db.update(sessions).set({ expiresAt: new Date(0) }).where(eq(sessions.id, other.id));
+    expect((await api.call("GET", "/api/auth/sessions", { cookie: a.cookie })).json).toMatchObject([{ current: true }]);
+    expect((await api.call("GET", "/api/auth/session", { cookie: cookieOf(login.headers)! })).status).toBe(401);
+    expect((await api.call("GET", "/api/auth/session", { cookie: b.cookie })).json.user.id).toBe(b.user.id);
+  });
+
   it("cannot revoke another user's session", async () => {
     const a = await api.signup("own-a@example.com");
     const b = await api.signup("own-b@example.com");
@@ -163,9 +175,31 @@ describe("sessions, password change, account deletion", () => {
 
   it("changes the password after checking the current one", async () => {
     const { cookie } = await api.signup("change@example.com", "first-password-1");
+    const other = await api.call("POST", "/api/auth/login", { body: { email: "change@example.com", password: "first-password-1" } });
+    await api.call("POST", "/api/auth/forgot-password", { body: { email: "change@example.com" } });
+    const token = tokenIn(api.mails.at(-1)!.text);
+    expect(token).not.toBe("");
     expect((await api.call("POST", "/api/auth/change-password", { cookie, body: { current: "wrong-one-here", next: "second-password-2" } })).status).toBe(403);
     expect((await api.call("POST", "/api/auth/change-password", { cookie, body: { current: "first-password-1", next: "second-password-2" } })).status).toBe(200);
+    expect((await api.call("GET", "/api/auth/session", { cookie })).status).toBe(200);
+    expect((await api.call("GET", "/api/auth/session", { cookie: cookieOf(other.headers)! })).status).toBe(401);
+    expect((await api.call("POST", "/api/auth/reset-password", { body: { token, password: "third-password-3" } })).status).toBe(400);
     expect((await api.call("POST", "/api/auth/login", { body: { email: "change@example.com", password: "second-password-2" } })).status).toBe(200);
+  });
+
+  it("persists contact and screening data separately from login and other accounts", async () => {
+    const a = await api.signup("owner-a@example.test");
+    const b = await api.signup("owner-b@example.test");
+    const body = { email: "contact@example.test", noticePeriodWeeks: 4 };
+    expect((await api.call("PUT", "/api/profile", { cookie: a.cookie, body })).status).toBe(200);
+    expect((await api.call("PUT", "/api/profile", { cookie: a.cookie, body: { noticePeriodWeeks: 2.5 } })).status).toBe(400);
+    expect((await api.call("GET", "/api/me", { cookie: a.cookie })).json).toMatchObject({
+      user: { email: a.user.email }, profile: body,
+    });
+    expect((await api.call("DELETE", "/api/auth/account", { cookie: a.cookie, body: { confirm: a.user.email } })).status).toBe(200);
+    expect((await api.call("GET", "/api/me", { cookie: b.cookie })).json).toMatchObject({
+      user: { email: b.user.email }, profile: { email: b.user.email, noticePeriodWeeks: null },
+    });
   });
 
   it("deletes the account only when the email is confirmed", async () => {
