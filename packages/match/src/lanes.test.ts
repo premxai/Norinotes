@@ -7,6 +7,10 @@ describe("title matching", () => {
     expect(directTitleMatch("AI Engineer", "Software Engineer, AI Security")).toBe(false);
   });
 
+  it("recognizes abbreviated manager targets", () => {
+    expect(directTitleMatch("PM", "Senior Product Manager, Growth")).toBe(true);
+  });
+
   it("drops seniority and filler from the lane title", () => {
     expect(significantTitleWords("Senior Software Engineer II")).toEqual(["software", "engineer"]);
     expect(significantTitleWords("New Grad Software Developer")).toEqual(["software", "engineer"]);
