@@ -23,7 +23,10 @@ export function ResetForm() {
     if (!form.check([["password", checkNewPassword(password), passwordRef]])) return;
     form.start();
     const r = await api.reset(token, password);
-    if (!r.ok) return form.fail(r.status === 400 ? EXPIRED : { text: r.error }, r.status);
+    if (!r.ok) {
+      if (r.status === 400) return form.fail(EXPIRED, r.status);
+      return form.fail({ text: r.error, link: EXPIRED.link }, r.status);
+    }
     form.succeed();
     // signed-in (a nod, then a wave) ends the key loop that saving started; a bare nod would hand back to it.
     void noriReact({ event: "signed-in", say: "Password saved." });
@@ -39,7 +42,7 @@ export function ResetForm() {
     );
 
   if (form.phase === "done")
-    return <ResultPanel title="Password changed" body="You're signed out on every device. Sign in with your new password." action={{ label: "Sign up", href: "/signup" }} />;
+    return <ResultPanel title="Password changed" body="You're signed out on every device. Sign in with your new password." action={{ label: "Sign in", href: "/signin" }} />;
 
   return (
     <div className="flex flex-col gap-6 laptop:gap-8">
