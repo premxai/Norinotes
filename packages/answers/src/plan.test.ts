@@ -178,11 +178,12 @@ describe("planForm", () => {
       yn("citizen", "Are you a U.S. citizen or permanent resident with authorization to work in the United States?"),
       yn("past", "Have you previously required company assistance with U.S. immigration paperwork?"),
       yn("history", "Have you ever required employer support to obtain a work permit?"),
+      yn("obtained", "Have you already obtained a work permit without employer support?"),
       yn("mixed", "Have you needed, or will you ever need, employer support to obtain a work permit?"),
       yn("future", "Will you ever need employer support to obtain a work permit?"),
       yn("support", "Can you confirm you don’t need employer support to maintain your work authorization?"),
     ] });
-    for (const key of ["citizen", "past", "history", "mixed"]) expect(plan.entries.find((e) => e.key === key)?.status).toBe("pending");
+    for (const key of ["citizen", "past", "history", "obtained", "mixed"]) expect(plan.entries.find((e) => e.key === key)?.status).toBe("pending");
     expect(plan.answers["field:future"]).toBe(needsSponsorship ? "Yes" : "No");
     expect(plan.answers["field:support"]).toBe(needsSponsorship ? "No" : "Yes");
   });
