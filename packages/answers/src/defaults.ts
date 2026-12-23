@@ -196,8 +196,6 @@ const START = /start date|when (can|could|would) you (start|begin|join)|earliest
 const AUTH = /(authori[sz]ed|authori[sz]ation|eligible|legally|right|permitted|legal right) to work|work authori[sz]ation|work permit|employment eligibility/;
 const EMPLOYER_HELP = /\b((employer|company)('s)? (support|assistance|help)|(support|assistance|help) from ((your|the|an|our) (employer|company)|us))\b/;
 
-const presentPossession = (label: string) => label.replace(/\bhave you (?:(?:currently|now) )?got\b/g, "do you have");
-
 /** Employer help with a work permit is sponsorship, not evidence of current authorization. */
 export function employerSupport(label: string): "required" | "not_required" | "without" | null {
   const help = EMPLOYER_HELP.exec(label);
@@ -209,20 +207,18 @@ export function employerSupport(label: string): "required" | "not_required" | "w
     // "Are you authorized to work and do not need support?" requires both facts.
     const eligible = /\b(are you|you are|will you be) (currently |legally |already )*(authori[sz]ed|eligible|permitted|able|entitled) to work\b|\bcan you (legally )?work\b/;
     const holdsPermit = /\b(have|hold|possess) (a |the |an |valid |current |legal )*(work permit|work authori[sz]ation|(authori[sz]ation|right) to work)\b/;
-    return eligible.test(before) || holdsPermit.test(presentPossession(before)) ? "without" : "not_required";
+    return eligible.test(before) || holdsPermit.test(before) ? "without" : "not_required";
   }
-  if (/\bwithout (needing |requiring |(the |a )?need for )?$/.test(qualifier)) return "without";
+  if (/\bwithout (needing |requiring )?$/.test(qualifier)) return "without";
   return /\b(need|require|required|requiring|seek)\b/.test(label) ? "required" : null;
 }
 export function needsPersonalAuthAnswer(label: string, support = employerSupport(label)): boolean {
   if (CITIZENSHIP_QUESTION.test(label) && (AUTH.test(label) || support || /sponsor/.test(label))) return true;
   // Authorization alone does not establish that the applicant holds a visa or a permit.
-  if (support === "without") {
-    const question = label.replace(/\(visa sponsorship\)|\b(?:e\.?g\.?|for example|such as|including|like),? visa sponsorship\b/g, "");
-    if (/\b(visa|work permit)\b/.test(question)) return true;
-  }
+  if ((support === "without" || /\bwithout the need for\b/.test(label)) && /\b(visa|work permit)\b/.test(label)) return true;
   // “Have you got” asks about current possession; other “have you” clauses may ask about past help.
-  const history = (support === "without" ? presentPossession(label) : label).replace(/\bwill you ever\b/g, "will you");
+  const current = support === "without" ? label.replace(/^have you currently got\b/, "have you got") : label;
+  const history = current.replace(/\bwill you ever\b/g, "will you").replace(/\bhave you got\b/g, "do you have");
   return !!support && /\b(ever|previously|in the past|before|used to|formerly|did you|have you|had you|were you)\b/.test(history);
 }
 
