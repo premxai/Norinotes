@@ -214,7 +214,8 @@ export function employerSupport(label: string): "required" | "not_required" | "w
 }
 export function needsPersonalAuthAnswer(label: string, support = employerSupport(label)): boolean {
   if (CITIZENSHIP_QUESTION.test(label) && (AUTH.test(label) || support || /sponsor/.test(label))) return true;
-  return !!support && /\b(ever|previously|in the past|before|used to|formerly|did you|have you required)\b/.test(label);
+  const history = label.replace(/\bwill you ever\b/g, "will you");
+  return !!support && /\b(ever|previously|in the past|before|used to|formerly|did you|have you required)\b/.test(history);
 }
 
 /** A question about citizenship or permanent residence ("Are you a US citizen?", "... or green card holder?", "a U.S. person?"). */
