@@ -95,7 +95,7 @@ it("reports slow and failed requests by route template, never raw paths or excep
     expect((await app.request("/api/test/private-path")).status).toBe(500);
     expect((await app.request("/api/slow/private-path")).status).toBe(200);
     expect(log.mock.calls.map(([line]) => JSON.parse(line))).toMatchObject([
-      { event: "api.error", route: "/api/test/:value", status: 500 },
+      { event: "api.error", route: "/api/test/:value", status: 500, error: "Error" },
       { event: "api.slow", route: "/api/slow/:value", ms: 2100 },
     ]);
     expect(JSON.stringify([log.mock.calls, metrics.snapshot()])).not.toContain("private");

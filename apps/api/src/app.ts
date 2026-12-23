@@ -3,6 +3,7 @@ import { routePath } from "hono/route";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { addJobByUrl, discoverCompany } from "@norinote/ingest";
+import { safeReason } from "@norinote/shared";
 import { fileStoreFromEnv } from "@norinote/shared/files";
 import { sharedMemoryInputBus } from "@norinote/apply";
 import { createMailer } from "./mailer.js";
@@ -69,7 +70,7 @@ export function createApp(deps: ApiDeps): Hono<AppEnv> {
     const status = c.res.status;
     ctx.metrics.record(c.req.method, route, status, ms);
     if (status >= 500 || ms >= 2_000) {
-      ctx.log(JSON.stringify({ event: status >= 500 ? "api.error" : "api.slow", method: c.req.method, route, status, ms }));
+      ctx.log(JSON.stringify({ event: status >= 500 ? "api.error" : "api.slow", method: c.req.method, route, status, ms, ...(status >= 500 && c.error ? { error: safeReason(c.error) } : {}) }));
     }
   });
   app.use("*", securityHeaders);
