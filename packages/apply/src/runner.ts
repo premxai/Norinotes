@@ -18,7 +18,7 @@ import { approveAndSubmit, loadApplication, logEvent, transitionApplication, typ
 import { JOB_CLOSED_REASON, OPEN_CHECK_FRESH_MS, type StillOpen } from "./still-open.js";
 import { startLiveFrames, type LiveFrameSink } from "./live.js";
 import { ControlStopped, handoffFields, learnChanges, trackEdits, snapshot } from "./corrections.js";
-import { fillFields } from "./fill.js";
+import { fillFields, uploadBlocked, uploadsConfirmed } from "./fill.js";
 import { displayUrl, openScreencast } from "./screencast.js";
 import { applyLiveInput, type LiveInput, type LiveInputBus } from "./control.js";
 import { detectCaptcha, discoverFields } from "./form.js";
@@ -397,6 +397,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     }
   };
   const ctx: DriverContext = {
+    uploadChecks: new Map(),
     preserved,
     ...(driverName === "workday" ? account : {}),
     applicationId: id,
@@ -497,11 +498,12 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     outcome = run.value;
     artifacts = run.artifacts;
     async function onPage(page: Parameters<Parameters<BrowserPool["run"]>[1]>[0], handle: Parameters<Parameters<BrowserPool["run"]>[1]>[1]): Promise<BrowserOutcome> {
+      const recheckUploads = async (fill: FillResult) => await uploadsConfirmed(ctx) ? fill : uploadBlocked(fill);
       const runFallback = async (handler: UnknownFormHandler): Promise<BrowserOutcome> => {
         const fallbackCtx = { ...ctx, ...account };
-        const fill = managed && useStagehand
+        const fill = await recheckUploads(managed && useStagehand
           ? await driver.fill(page, { ...fallbackCtx, managedForm: handler })
-          : await handler.handle(page, fallbackCtx);
+          : await handler.handle(page, fallbackCtx));
         // Only the built-in managed handler can authorize submission, never an injected fallback.
         const submit = useStagehand && fill.status === "filled" && !fill.pending.length && submitAllowed(ctx)
           ? await submitFlow(page, ctx, { name: driverName }) : undefined;
@@ -519,7 +521,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
         if (helped && driver) fill = await driver.fill(page, ctx);
       }
       if (fill.status === "failed" || (fill.needsUser && fill.needsUser.kind !== "questions")) handle.keepArtifacts();
-      if (fill.status !== "filled") return { fill, driverName } satisfies BrowserOutcome;
+      if (fill.status !== "filled") return { fill: await recheckUploads(fill), driverName } satisfies BrowserOutcome;
 
       const screenshotPath = await handle.screenshot("filled");
       while (ctx.checkpoint) {
@@ -530,10 +532,13 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
         const fields = await discoverFields(root);
         if (!fields.length) throw new ControlStopped();
         const rest = await fillFields(root, ctx, fields, ctx.strategyHints);
+        if (rest.uploadFailed) return { driverName, fill: uploadBlocked(fill) };
         if (rest.pending.length) return { driverName, fill: { ...fill, status: "needs_user", pending: rest.pending,
+          ...(rest.pending.some(p => p.type === "file") ? { fields: fill.fields.filter(f => f.kind !== "file"), files: [] } : {}),
           needsUser: { kind: "questions", reason: "A required answer is still missing." } } };
       }
-      if (!driver || !submitAllowed(ctx)) return { fill, screenshotPath, driverName } satisfies BrowserOutcome;
+      fill = await recheckUploads(fill);
+      if (fill.status !== "filled" || !driver || !submitAllowed(ctx)) return { fill, screenshotPath, driverName } satisfies BrowserOutcome;
       const submit = await driver.submit(page, ctx);
       if (submit.needsUser?.kind === "blocked") {
         fill = { ...fill, fields: handoffFields(fill.fields, preserved, corrections) };

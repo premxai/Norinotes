@@ -8,7 +8,7 @@
  */
 import type { Page } from "playwright";
 import { followToForm, greenhouseIframe, revealIframe } from "../careers.js";
-import { fillFields } from "../fill.js";
+import { fillFields, uploadBlocked } from "../fill.js";
 import { CONFIRMATION_SCRIPT, EMAIL_CODE_SCRIPT, runScript } from "../dom.js";
 import { BLOCKED_REASON, CAPTCHA_REASON, declineCookies, EMAIL_CODE_REASON, submitAllowed } from "../flow.js";
 import { detectCaptcha, discoverFields, findSubmitButton } from "../form.js";
@@ -123,6 +123,7 @@ async function fillEmbedded(page: Page, ctx: DriverContext, started: number): Pr
   if (!fields.length) return { status: "failed", formUrl: page.url(), fields: [], files: [], pending: [], error: "No application form fields found", durationMs: Date.now() - started };
   const out = await fillFields(root, ctx, fields, ctx.strategyHints ?? {});
   const result = { formUrl: page.url(), fields: out.filled, files: out.files, pending: out.pending, strategies: out.strategies, healed: out.healed, durationMs: Date.now() - started };
+  if (out.uploadFailed) return uploadBlocked({ ...result, status: "needs_user" });
   if (await detectCaptcha(page)) return { ...result, status: "needs_user", needsUser: { kind: "captcha", reason: CAPTCHA_REASON } };
   if (out.pending.length) {
     const n = out.pending.length;

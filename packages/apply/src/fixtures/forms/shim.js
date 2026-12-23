@@ -113,7 +113,7 @@
     if (!t || t.type !== "file" || !t.files || !t.files.length) return;
     var block = t.closest("[data-field-path], .field-wrapper, .application-question, li, .field, div") || t.parentElement;
     var chip = block.querySelector(".shim-file") || document.createElement("span");
-    chip.className = "shim-file";
+    chip.className = "shim-file upload-success";
     chip.textContent = t.files[0].name;
     block.appendChild(chip);
   }, true);

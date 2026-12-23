@@ -28,7 +28,7 @@ const PAGES: Record<string, string> = {
     <label>First name <input name="first"></label>
     <label>Last name <input name="last"></label>
     <label>Email <input type="email" name="email"></label>
-    <label>Resume <input type="file" name="resume"></label>
+    <label>Resume <input type="file" onchange="this.after('Upload complete: ' + this.files[0].name)" name="resume"></label>
     <label>How did you hear about us? <input name="source" required></label>
   </form>`),
   "/careers/hop-job": page(`<h1>Designer</h1><p>About the role.</p><a href="/careers/hop-form">Apply now</a>`),
@@ -36,14 +36,14 @@ const PAGES: Record<string, string> = {
     <label>First name <input name="first"></label>
     <label>Last name <input name="last"></label>
     <label>Email <input type="email" name="email"></label>
-    <label>Resume <input type="file" name="cv"></label>
+    <label>Resume <input type="file" onchange="this.after('Upload complete: ' + this.files[0].name)" name="cv"></label>
   </form>`, "Apply"),
   "/careers/two-step": page(`<h1>Engineer application</h1><form>
     <fieldset id="p1"><legend>Contact</legend>
       <label>First name <input name="first" required></label>
       <label>Last name <input name="last" required></label>
       <label>Email <input type="email" name="email" required></label>
-      <label>Resume <input type="file" name="resume" required></label>
+      <label>Resume <input type="file" onchange="this.after('Upload complete: ' + this.files[0].name)" name="resume" required></label>
     </fieldset>
     <fieldset id="p2" style="display:none"><legend>Questions</legend>
       <label>Gender <select name="gender" required>

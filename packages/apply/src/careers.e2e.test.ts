@@ -20,12 +20,12 @@ const page = (body: string, title = "Careers") => `<html><head><title>${title}</
 const PAGES: Record<string, string> = {
   "/robots.txt": "User-agent: *\nDisallow: /private",
   "/jobs/to-lever": page(`<nav><a href="/">Apply</a></nav><h1>Engineer</h1><p>About the role.</p><a href="/lever/acme/1">Apply for this job</a>`),
-  "/lever/acme/1": page(`<form><input name="name"><input name="email" type="email"><input type="file" name="resume"></form>`),
+  "/lever/acme/1": page(`<form><input name="name"><input name="email" type="email"><input type="file" onchange="this.after('Upload complete: ' + this.files[0].name)" name="resume"></form>`),
   "/jobs/embedded": page(`<h1>Engineer</h1><div id="grnhse_app"><iframe id="grnhse_iframe" src="/greenhouse-form.html" width="800" height="1600"></iframe></div>`),
   "/jobs/to-embed-link": page(`<h1>Engineer</h1><a href="https://boards.greenhouse.io/embed/job_app?for=acme&token=1">Apply now</a>`),
   "/jobs/button": page(`<h1>Engineer</h1><button type="button" onclick="document.getElementById('f').style.display='block'">Apply</button>
     <form id="f" style="display:none"><label>First name <input name="first"></label><label>Last name <input name="last"></label>
-    <label>Email <input type="email" name="email"></label><label>Resume <input type="file" name="cv"></label></form>`),
+    <label>Email <input type="email" name="email"></label><label>Resume <input type="file" onchange="this.after('Upload complete: ' + this.files[0].name)" name="cv"></label></form>`),
   "/jobs/bot-check": page("<p>Performing security verification</p><p>This website uses a security service to protect against malicious bots.</p>", "Just a moment..."),
   "/jobs/denied": page("<h1>Access Denied</h1><p>You don't have permission to access this server.</p><p>Reference #18.1</p>", "Access Denied"),
   "/jobs/gone": page("<h1>Sorry, this job is no longer available.</h1><a href='/'>See all jobs</a>"),

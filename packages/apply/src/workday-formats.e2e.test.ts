@@ -130,6 +130,31 @@ describe.skipIf(!run)("Workday tenants, replayed locally", () => {
     expect(sections(events)).toEqual(["My Information", "My Experience", "Application Questions", "Review"]);
   }, TIMEOUT);
 
+  it.each(["advanced", "unchanged", "removed"])("rechecks the upload on handback (%s)", async (action) => {
+    const { ctx, events } = ctxFor("contoso", { "field:previousWorker--candidateIsPreviousWorker": "No" });
+    let resumed = false;
+    const fill = (await pool.run("wd-handback", async (page) => {
+      ctx.checkpoint = async () => {
+        if (resumed || !ctx.uploadChecks?.size || !events.some(e => e.step === "field_filled" && e.data?.kind === "file")) return;
+        resumed = true;
+        if (action === "removed") await page.evaluate('document.querySelector("input[type=file]").value = ""');
+        if (action !== "unchanged") await page.getByRole("button", { name: "Save and Continue" }).click();
+        return "resume";
+      };
+      return workdayDriver.fill(page, ctx);
+    })).value;
+    expect(resumed).toBe(true);
+    if (action === "removed") {
+      expect(fill).toMatchObject({ status: "needs_user", files: [], pending: [] });
+      expect(fill.fields.some(f => f.kind === "file")).toBe(false);
+      return;
+    }
+    expect(fill.fields.filter(f => f.kind === "file")).toHaveLength(1);
+    expect(fill.status).toBe("filled");
+    expect(fill.files).toHaveLength(1);
+    expect(sections(events).at(-1)).toBe("Review");
+  }, TIMEOUT);
+
   it("Fabrikam (seven steps): two question pages and a Self Identify page, with the years question left to the person", async () => {
     // Years with a skill is a fact only the person has: unanswered, it stops the wizard there rather than being drafted.
     const bare = (await pool.run("wd-fabrikam-bare", (page) => workdayDriver.fill(page, ctxFor("fabrikam", {

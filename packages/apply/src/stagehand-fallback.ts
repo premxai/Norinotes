@@ -8,7 +8,7 @@ import { managedEndpoint } from "./browser-router.js";
 import { followToForm, robotsAllowsUrl } from "./careers.js";
 import { EMAIL_CODE_SCRIPT, runScript } from "./dom.js";
 import { enterPortal } from "./drivers/managed.js";
-import { fillFields } from "./fill.js";
+import { fillFields, uploadBlocked, uploadsConfirmed } from "./fill.js";
 import { classifyField, detectCaptcha, discoverFields, findSubmitButton, pendingFromField, type DiscoveredField } from "./form.js";
 import { labelKey, loadRecipe, safeInputPath, saveRecipe, touchRecipe, type RecipeField } from "./recipes.js";
 import { formFingerprint, schemaFieldsFromDom } from "./schema.js";
@@ -167,18 +167,17 @@ async function fillPlanned(db: Db, page: Page, ctx: DriverContext, fields: Disco
   return result;
 }
 
-async function unanswered(page: Page, required: DiscoveredField[], resumeName: string) {
-  const missing = await runScript<boolean[]>(page, `function ({ selectors, resumeName }) {
+async function unanswered(page: Page, required: DiscoveredField[]) {
+  const missing = await runScript<boolean[]>(page, `function ({ selectors }) {
     return selectors.map(selector => {
       const group = Array.from(document.querySelectorAll(selector)), el = group[0];
-      if (el?.type === "file") {
-        return !el.files.length && !el.closest("[data-norinote-form]")?.innerText.includes(resumeName);
-      }
+      // FileList only proves selection. The filler and pre-submit checks verify the site's receipt.
+      if (el?.type === "file") return !el.closest("[data-norinote-upload]") || el.matches("[aria-invalid=true]");
       if (!el || group.some(e => e.matches(":invalid,[aria-invalid=true]"))) return true;
       if (el.matches("input[type=checkbox],input[type=radio]")) return !group.some(e => e.checked);
       return el.matches("select,textarea,input:not([role=combobox])") && !el.value.trim();
     });
-  }`, { selectors: required.map(f => f.selector), resumeName });
+  }`, { selectors: required.map(f => f.selector) });
   return required.filter((_, i) => missing[i]).map(pendingFromField);
 }
 
@@ -229,7 +228,7 @@ async function fillPage(
     const slot = contact ?? classifySlot(schemaFieldsFromDom([field])[0]!);
     verified.push({ labelKey: `${contact ? "contact" : "field"}-${i}`, label: slot, slot, strategy, selector, type: field.kind });
   }
-  if (verified.length && verifiedContacts === matches.size && !result.pending.length) {
+  if (!result.uploadFailed && verified.length && verifiedContacts === matches.size && !result.pending.length) {
     if (hit && !result.healed) await touchRecipe(db, fingerprint);
     else await saveRecipe(db, { fingerprint, companyToken, ats, fields: verified }, { healed: !!recipe, replace: true });
   }
@@ -240,6 +239,8 @@ async function fillPage(
 export function stagehandFallback(db: Db, company: string, ats = "unknown", opts: Options = {}): UnknownFormHandler {
   const handle: UnknownFormHandler["handle"] = async (page, ctx) => {
     const start = Date.now();
+    ctx.uploadChecks ??= new Map();
+    ctx.uploadChecks.clear();
     const fields: FillResult["fields"] = [], files: FillResult["files"] = [], pending: FillResult["pending"] = [];
     const park = (kind: NeedsUserKind = "unsupported", reason = "Open this application to finish it yourself."): FillResult => ({
       status: "needs_user", formUrl: null, fields, files, pending, needsUser: { kind, reason }, durationMs: Date.now() - start,
@@ -285,6 +286,7 @@ export function stagehandFallback(db: Db, company: string, ats = "unknown", opts
         const observeUrl = step === 1 && !signedIn ? site.url : undefined;
         const result = await fillPage(db, page, ctx, initial, { fingerprint, companyToken, ats }, opts, observeUrl);
         fields.push(...result.filled);
+        if (result.uploadFailed) return uploadBlocked(park());
         files.push(...result.files);
         pending.push(...result.pending);
         const resumeName = path.basename(ctx.resumePdfPath);
@@ -298,7 +300,7 @@ export function stagehandFallback(db: Db, company: string, ats = "unknown", opts
           if (required.some(privateField)) return park("account");
           const revealed = required.filter(f => !seen.has(identity(f)));
           if (!revealed.length) {
-            pending.push(...await unanswered(page, required, resumeName));
+            pending.push(...await unanswered(page, required));
             break;
           }
           if (round === 3) {
@@ -307,10 +309,12 @@ export function stagehandFallback(db: Db, company: string, ats = "unknown", opts
           }
           for (const f of revealed) seen.add(identity(f));
           const more = await fillPlanned(db, page, ctx, revealed, opts.applicant, {});
+          if (more.uploadFailed) return uploadBlocked(park());
           pending.push(...more.pending);
           fields.push(...more.filled);
           files.push(...more.files);
         }
+        if (!await uploadsConfirmed(ctx)) return uploadBlocked(park());
         if (pending.length) return park("questions", "Answer the required questions to continue.");
         if (await detectCaptcha(page)) return park("captcha");
         const submit = await findSubmitButton(page);
@@ -326,7 +330,9 @@ export function stagehandFallback(db: Db, company: string, ats = "unknown", opts
         if (!sameOrigin()) return park();
         const before = schemaFieldsFromDom(await discoverFields(page));
         const layout = formFingerprint(ats, companyToken, before);
+        if (!await uploadsConfirmed(ctx)) return uploadBlocked(park());
         await next.and(page.locator('button[type="button"],input[type="button"]')).click({ timeout: 4000 });
+        ctx.uploadChecks?.clear();
         const deadline = Date.now() + 6000;
         await page.waitForTimeout(opts.settleMs ?? 500);
         while (sameOrigin() && Date.now() < deadline) {

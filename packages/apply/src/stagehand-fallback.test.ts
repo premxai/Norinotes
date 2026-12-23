@@ -37,7 +37,7 @@ const origin = "https://acme.bamboohr.com";
 const allow = async () => true;
 const form = `<form>
   <label>Prénom<input required></label><label>Last name<input required></label>
-  <label>Email<input type="email" required></label><label>Resume<input type="file" required></label>
+  <label>Email<input type="email" required></label><label>Resume<input type="file" required onchange="this.after(this.files[0].name);this.dataset.uploadStatus='success'"></label>
   <button type="submit">Submit</button></form>`;
 const selector = "xpath=/html[1]/body[1]/form[1]/label[1]/input[1]";
 const observe = vi.fn(async () => [
@@ -138,7 +138,7 @@ describe.skipIf(!chromiumInstalled())("Stagehand fallback on isolated applicatio
   });
 
   it("accepts an upload verified by a filename chip after the input resets", async () => {
-    html = form.replace('type="file"', 'type="file" onchange="this.after(this.files[0].name);this.value=String()"');
+    html = form.replace('this.after(this.files[0].name);', 'this.after(this.files[0].name);this.value=String();');
     const handler = stagehandFallback(t.db, "chip", "unknown", { connect, allow, settleMs: 0 });
     expect(await handler.handle(page, ctx)).toMatchObject({ status: "filled" });
     expect(await page.locator("input").last().inputValue()).toBe("");
@@ -302,7 +302,7 @@ describe.skipIf(!chromiumInstalled())("Stagehand fallback on isolated applicatio
   it("rechecks the resume if a later field clears the upload", async () => {
     html = form.replace('type="email"', 'type="email" oninput="this.form.elements[3].value=String()"');
     const handler = stagehandFallback(t.db, "cleared-file", "unknown", { connect, allow, settleMs: 0 });
-    expect(await handler.handle(page, ctx)).toMatchObject({ status: "needs_user", pending: [{ text: "Resume" }] });
+    expect(await handler.handle(page, ctx)).toMatchObject({ status: "needs_user", pending: [], files: [], needsUser: { kind: "other" } });
   });
 
   it("parks robots refusals and challenges without connecting", async () => {

@@ -13,19 +13,48 @@
  */
 import { ControlStopped, fieldIdentity } from "./corrections.js";
 import { classifySlot, disabilityOption, EEO_SLOTS } from "@norinote/answers";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Locator, Page } from "playwright";
-import { runScript, BATCH_SET_SCRIPT, VALIDATION_SCRIPT, FIELD_BLOCK_TEXT_SCRIPT, SELECT_OPTIONS_SCRIPT, CHOICE_LABELS_SCRIPT } from "./dom.js";
+import { runScript, BATCH_SET_SCRIPT, VALIDATION_SCRIPT, UPLOAD_STATE_SCRIPT, FIELD_BLOCK_TEXT_SCRIPT, SELECT_OPTIONS_SCRIPT, CHOICE_LABELS_SCRIPT } from "./dom.js";
 import {
   discoverFields, classifyField, comboboxOptionTexts, eeoValue, foreignWorkCountry, norm, pendingFromField, phoneCountryValue, phoneDialCode, profileValue, questionId, type DiscoveredField,
 } from "./form.js";
 import { schemaFieldsFromDom } from "./schema.js";
 import { labelKey, type WidgetStrategy } from "./recipes.js";
-import type { DriverContext, FilledField, PendingQuestion } from "./types.js";
+import type { DriverContext, FilledField, FillResult, PendingQuestion } from "./types.js";
 
 export type FillTimings = { filesMs: number; textMs: number; choicesMs: number; validateMs: number };
 
+export function appendReceipts(all: FillOutcome, out: FillOutcome) {
+  let fileIndex = 0;
+  for (const field of out.filled) {
+    if (field.kind === "file") {
+      const file = out.files[fileIndex++]!;
+      if (field.identity && all.filled.some(f => f.kind === "file" && f.identity === field.identity && f.value === field.value)) continue;
+      all.files.push(file);
+    }
+    all.filled.push(field);
+  }
+}
+
+export async function uploadsConfirmed(ctx: DriverContext, previousStep = false): Promise<boolean> {
+  for (const check of ctx.uploadChecks?.values() ?? []) {
+    if (!await check.confirmed(previousStep)) return false;
+  }
+  return true;
+}
+
+/** A failed transfer is not a question the worker can auto-answer from the profile. */
+export function uploadBlocked(fill: FillResult): FillResult {
+  return {
+    ...fill, status: "needs_user", fields: fill.fields.filter(f => f.kind !== "file"), files: [], pending: [],
+    needsUser: { kind: "other", reason: "The site did not confirm the file upload." },
+  };
+}
+
 export type FillOutcome = {
+  uploadFailed?: boolean;
   filled: FilledField[];
   pending: PendingQuestion[];
   files: { label: string; path: string }[];
@@ -187,22 +216,27 @@ async function until(check: () => Promise<boolean>, capMs: number, stepMs = 80):
 
 // ---- widgets ----------------------------------------------------------------------------------------------------------
 
-async function uploadFile(page: Page, f: DiscoveredField, file: string): Promise<string> {
-  await page.locator(f.selector).first().setInputFiles(file);
+export async function confirmUpload(page: Page, selector: string, file: string, select: () => Promise<void>) {
+  const id = randomUUID();
   const name = path.basename(file);
-  const stem = name.replace(/\.[a-z0-9]+$/i, "");
-  // The filename chip proves the site took the file (and, on Lever and Ashby, that parsing finished).
-  // Some boards replace the input with a chip once the upload finishes (Greenhouse): look in the form, not only the block.
-  const ok = await until(async () => {
-    const form = await page.locator("[data-norinote-form]").first().innerText().catch(() => "");
-    const text = `${await blockText(page, f.selector)} ${form}`.toLowerCase();
-    return text.includes(name.toLowerCase()) || text.includes(stem.toLowerCase());
+  const read = (selector?: string, previousStep = false) => runScript<string>(page, UPLOAD_STATE_SCRIPT, { selector, id, name, previousStep });
+  const before = await read(selector);
+  await select();
+  let fresh = before !== "confirmed";
+  let failed = false;
+  const done = await until(async () => {
+    const state = await read();
+    if (state === "failed") { failed = true; return true; }
+    if (state === "waiting") fresh = true;
+    return fresh && state === "confirmed";
   }, 8000, 150);
-  if (!ok) {
-    const count = await page.locator(f.selector).first().evaluate((el) => (el as unknown as { files?: { length: number } }).files?.length ?? 0).catch(() => 0);
-    if (!count) throw new Error("the upload did not register");
-  }
-  return name;
+  if (failed) throw new Error("the site rejected the upload");
+  if (!done) throw new Error("the site did not confirm the upload");
+  return { path: file, confirmed: async (previousStep = false) => (await read(undefined, previousStep).catch(() => null)) === "confirmed" };
+}
+
+function uploadFile(page: Page, f: DiscoveredField, file: string) {
+  return confirmUpload(page, f.selector, file, () => page.locator(f.selector).first().setInputFiles(file));
 }
 
 async function nativeSelect(page: Page, f: DiscoveredField, value: string): Promise<string> {
@@ -559,7 +593,7 @@ async function strategyFor(page: Page, f: DiscoveredField): Promise<WidgetStrate
 async function fillWith(page: Page, s: WidgetStrategy, f: DiscoveredField, value: string): Promise<string> {
   if (value === DECLINE_MARK && s !== "combobox" && s !== "button-select" && s !== "prompt") throw new Error("No decline menu");
   switch (s) {
-    case "file": return uploadFile(page, f, value);
+    case "file": throw new Error("Files must be uploaded before other fields");
     case "native-select": return nativeSelect(page, f, value);
     case "combobox": case "phone-country": return combobox(page, f, value);
     case "radio-label": case "checkbox-label": case "checkbox": return choiceGroup(page, f, value);
@@ -643,17 +677,23 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
   const fail = (r: Resolved, err: unknown) => {
     const reason = err instanceof Error ? err.message.split(/\r?\n/)[0]! : String(err);
     ctx.onEvent("field_error", `Could not fill "${r.field.label}": ${reason}`, { label: r.field.label, kind: r.field.kind }, "warn");
-    if (r.field.required) { unresolved.push({ label: r.field.label, reason }); pending.push(pendingFromField(r.field)); }
+    if (r.field.kind === "file") unresolved.push({ label: r.field.label, reason });
+    else if (r.field.required) { unresolved.push({ label: r.field.label, reason }); pending.push(pendingFromField(r.field)); }
   };
 
-  // 1. Files.
+  const uploadFailure = (): FillOutcome => ({ filled, pending: [], files: [], strategies, unresolved, healed, timings, uploadFailed: true });
+  // 1. Files. Defer reporting until validation: other fields can trigger a late rejection.
+  ctx.uploadChecks ??= new Map();
+  const uploads: { r: Resolved; upload: Awaited<ReturnType<typeof uploadFile>> }[] = [];
   let t = Date.now();
   for (const r of todo.filter((x) => x.field.kind === "file")) {
     try {
-      const name = await uploadFile(page, r.field, r.value);
-      files.push({ label: r.field.label, path: r.value });
-      record(r, name, "file");
-    } catch (err) { fail(r, err); }
+      // A live edit can restart filling on the same page. Reuse only our own still-confirmed transfer.
+      const prior = ctx.uploadChecks.get(r.field.selector);
+      const upload = prior?.path === r.value && await prior.confirmed() ? prior : await uploadFile(page, r.field, r.value);
+      ctx.uploadChecks.set(r.field.selector, upload);
+      uploads.push({ r, upload });
+    } catch (err) { fail(r, err); return uploadFailure(); }
   }
   timings.filesMs = Date.now() - t;
 
@@ -712,7 +752,7 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
       catch (err) { filled.splice(filled.indexOf(entry), 1); fail(r, err); }
     } else entry.value = now;
   }
-  const filledSelectors = todo.filter((r) => filled.some((x) => x.label === r.field.label)).map((r) => r.field.selector);
+  const filledSelectors = todo.filter((r) => r.field.kind !== "file" && filled.some((x) => x.label === r.field.label)).map((r) => r.field.selector);
   let errors = await runScript<{ selector: string; error: string }[]>(page, VALIDATION_SCRIPT, filledSelectors).catch(() => []);
   if (errors.length) {
     ctx.onEvent("validation", `${errors.length} field(s) show an error; fixing once`, { errors });
@@ -733,6 +773,14 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
       if (!pending.some((p) => p.text === r.field.label)) pending.push(pendingFromField(r.field));
       ctx.onEvent("validation_error", `"${r.field.label}" still shows an error: ${e.error}`, { label: r.field.label, error: e.error }, "warn");
     }
+  }
+  for (const { r, upload } of uploads) {
+    if (!(await upload.confirmed())) {
+      fail(r, new Error("the upload no longer reads back"));
+      return uploadFailure();
+    }
+    files.push({ label: r.field.label, path: r.value });
+    record(r, path.basename(upload.path), "file");
   }
   // A pending menu question needs its options for the person to answer: read them now (only for those).
   for (const p of pending) {
