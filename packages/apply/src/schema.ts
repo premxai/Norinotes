@@ -44,7 +44,12 @@ export function parseJobUrl(url: string): ParsedJobUrl | null {
     return m ? { ats: "greenhouse", token: m[1]!, jobId: m[2]! } : null;
   }
   if (/^jobs(\.eu)?\.lever\.co$/.test(host) && parts.length >= 2) return { ats: "lever", token: parts[0]!, jobId: parts[1]! };
-  if (host === "jobs.ashbyhq.com" && parts.length >= 2) return { ats: "ashby", token: parts[0]!, jobId: parts[1]! };
+  if (host === "jobs.ashbyhq.com") {
+    // Never turn an API, account or confirmation path into a posting by truncating it.
+    const m = /^\/([^/]+)\/([a-z0-9_-]+)(?:\/application)?\/?$/i.exec(u.pathname);
+    if (!m || u.username || u.password || u.port || /^(api|account|auth)$/i.test(m[1]!) || /%2f|%5c/i.test(m[1]!)) return null;
+    return { ats: "ashby", token: m[1]!, jobId: m[2]! };
+  }
   if (/\.myworkdayjobs\.com$|\.myworkdaysite\.com$|(^|\.)workday\.com$/.test(host)) return { ats: "workday", token: host.split(".")[0]!, jobId: parts.at(-1) ?? "" };
   if (/(^|\.)smartrecruiters\.com$/.test(host) && parts.length >= 2) return { ats: "smartrecruiters", token: parts[0]!, jobId: parts[1]! };
   if (/(^|\.)workable\.com$/.test(host)) return { ats: "workable", token: host === "apply.workable.com" ? (parts[0] ?? "") : host.split(".")[0]!, jobId: parts.find((p) => /^[0-9A-F]{6,}$/i.test(p)) ?? parts.at(-1) ?? "" };

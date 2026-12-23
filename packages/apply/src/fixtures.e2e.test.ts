@@ -226,6 +226,33 @@ describe.skipIf(!run)("saved real forms, replayed locally", () => {
     expect(server.submits).toBe(0);
   }, TIMEOUT);
 
+  it("Ashby: an enabled Submit button does not resolve an unanswered in-office preference", async () => {
+    const url = "https://jobs.ashbyhq.com/example/123";
+    const { ctx } = ctxFor("ashby-office", {}, { applyUrl: url });
+    const question = "Are you excited to work in-office five days a week?";
+    const { value } = await pool.run("ashby-office", async (page) => {
+      await page.route("**/*", (route) => route.request().url() !== url + "/application" ? route.abort() : route.fulfill({
+        contentType: "text/html",
+        body: `<form class="ashby-application-form-container" onclick="if(event.target.tagName==='BUTTON')this.dataset.clicked='true'">
+          <label>Name<input name="_systemfield_name" required></label>
+          <label>Email<input name="_systemfield_email" type="email" required></label>
+          <div data-field-path="office">
+            <label class="ashby-application-form-question-title _required">${question}</label>
+            <input hidden type="checkbox"><button type="button">Yes</button><button type="button">No</button>
+          </div>
+          <button type="submit">Submit Application</button>
+        </form>`,
+      }));
+      const fill = await ashbyDriver.fill(page, ctx);
+      expect(page.url()).toBe(url + "/application");
+      expect(await page.locator("button[type=submit]").isEnabled()).toBe(true);
+      expect(await page.locator("form").getAttribute("data-clicked")).toBeNull();
+      return fill;
+    });
+    expect(value.needsUser?.kind).toBe("questions");
+    expect(value.pending.map((p) => p.text)).toEqual([question]);
+  }, TIMEOUT);
+
   it("Ashby: yes/no buttons, location autocomplete, required questions without an answer stay pending", async () => {
     const { ctx, events } = ctxFor("ashby-notion-1fc309c8", {
       "field:790b5934-74f5-46f5-897a-675b7f37f2f3": "No", "field:e01a85db-feaa-42b3-a9ad-69b1dcbbab3f": "Yes", "field:_systemfield_resume": "@resume",

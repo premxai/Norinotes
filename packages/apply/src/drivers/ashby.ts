@@ -1,15 +1,14 @@
 import type { Driver } from "../types.js";
 import { fillFlow, submitFlow, type FlowOptions } from "../flow.js";
-import { parseHttpUrl } from "./util.js";
+import { parseJobUrl } from "../schema.js";
 
 /** `…/{company}/{id}` -> `…/{company}/{id}/application`, or null when the URL is not an Ashby posting. */
 export function ashbyFormUrl(url: string): string | null {
-  const u = parseHttpUrl(url);
-  if (!u || !/^jobs\.ashbyhq\.com$/i.test(u.hostname)) return null;
-  const parts = u.pathname.split("/").filter(Boolean);
-  if (parts.length < 2) return null;
-  const [company, id] = parts;
-  u.pathname = `/${company}/${id}/application`;
+  const posting = parseJobUrl(url);
+  if (posting?.ats !== "ashby") return null;
+  const u = new URL(url);
+  u.protocol = "https:";
+  u.pathname = `/${posting.token}/${posting.jobId}/application`;
   u.hash = "";
   return u.toString();
 }
