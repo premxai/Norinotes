@@ -204,6 +204,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const [resent, setResent] = useState<string | null>(null);
   const [collapsed, setCollapsed] = useState(false);
   const [mobileOpen, setMobileOpen] = useState(false);
+  const drawer = useRef<HTMLDialogElement>(null);
   const [previewMode, setPreviewMode] = useState(false);
 
   useEffect(() => {
@@ -239,11 +240,19 @@ export function AppShell({ children }: { children: ReactNode }) {
     return () => removeEventListener("keydown", onKey);
   }, []);
 
-  const [drawerPath, setDrawerPath] = useState(path);
-  if (drawerPath !== path) {
-    setDrawerPath(path);
-    setMobileOpen(false);
-  }
+  useEffect(() => {
+    drawer.current?.close();
+  }, [path]);
+
+  useEffect(() => {
+    const dialog = drawer.current;
+    if (!dialog) return;
+    const desktop = matchMedia("(min-width: 48rem)");
+    const close = () => dialog.close();
+    dialog.showModal();
+    desktop.addEventListener("change", close);
+    return () => desktop.removeEventListener("change", close);
+  }, [mobileOpen]);
 
   useEffect(() => {
     if (gate === "in") dispatchEvent(new Event("norinote:seats"));
@@ -292,8 +301,9 @@ export function AppShell({ children }: { children: ReactNode }) {
   const email = me.data?.user.email ?? "";
   const unverified = !!me.data && !me.data.user.emailVerifiedAt;
   const needsCount = (applications.data?.map((r) => r.application) ?? activity.data ?? []).filter(inputRequest).length;
-  const replyCount =
-    inbox.data?.filter((m) => m.kind === "interview" || m.kind === "recruiter_reply" || m.kind === "offer").length ?? 0;
+  const replyCount = Array.isArray(inbox.data)
+    ? inbox.data.filter((m) => m.kind === "interview" || m.kind === "recruiter_reply" || m.kind === "offer").length
+    : 0;
   async function signOut() {
     if (previewMode) {
       setDevPreview(false);
@@ -346,7 +356,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   const renderNavSection = (title: string, items: NavItem[], isCompact: boolean) => (
     <div className="flex flex-col gap-0.5">
       {!isCompact ? (
-        <p className="px-2.5 pt-2 pb-1 text-[12px] font-semibold tracking-[0.06em] text-ink-2/80 uppercase">
+        <p className="px-2.5 pt-2 pb-1 text-[12px] font-semibold tracking-[0.06em] text-ink-2 uppercase">
           {title}
         </p>
       ) : (
@@ -412,19 +422,20 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* Brand header + collapse button */}
       <div className={`flex h-11 items-center ${isCompact ? "justify-center" : "justify-between px-1.5"}`}>
         {!isCompact && (
-          <Link href="/queue" className="flex items-center gap-2 no-underline" aria-label="Nori Home">
+          <Link href="/queue" className="flex items-center gap-2 no-underline">
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src="/icon-32.png" alt="" width={22} height={22} className="size-[22px] rounded-[6px]" />
             <span className="text-[14px] font-semibold tracking-[-0.02em] text-ink">Nori</span>
-            <span className="rounded-[4px] border border-line bg-surface px-1.5 py-0.5 font-mono text-[12px] font-medium text-ink-2">
+            <span className="rounded-[4px] border border-line bg-surface px-1.5 py-0.5 text-[12px] font-medium text-ink-2">
               BETA
             </span>
+            <span className="sr-only"> home</span>
           </Link>
         )}
         {isMobileDrawer ? (
           <button
             type="button"
-            onClick={() => setMobileOpen(false)}
+            onClick={() => drawer.current?.close()}
             aria-label="Close navigation"
             className="grid size-7 place-items-center rounded-[6px] text-ink-2 hover:bg-tint hover:text-ink"
           >
@@ -505,12 +516,14 @@ export function AppShell({ children }: { children: ReactNode }) {
           </aside>
 
           {/* Mobile Compact Header + Slide-Over Collapsible Drawer */}
-          <div className="sticky top-0 z-[30] flex h-12 items-center justify-between border-b border-line bg-surface px-3 tablet:hidden">
+          <header className="sticky top-0 z-[30] flex h-12 items-center justify-between border-b border-line bg-surface px-3 tablet:hidden">
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => setMobileOpen(true)}
                 aria-label="Open navigation menu"
+                aria-haspopup="dialog"
+                aria-expanded={mobileOpen}
                 className="grid size-8 place-items-center rounded-[7px] text-ink hover:bg-tint"
               >
                 <MenuIcon size={18} />
@@ -522,22 +535,23 @@ export function AppShell({ children }: { children: ReactNode }) {
               </Link>
             </div>
             {badge}
-          </div>
+          </header>
 
           {mobileOpen && (
-            <div className="fixed inset-0 z-[70] flex tablet:hidden">
-              <div
-                className="fixed inset-0 bg-ink/30 backdrop-blur-[1px]"
-                onClick={() => setMobileOpen(false)}
-                aria-hidden="true"
-              />
-              <aside
-                aria-label="Mobile navigation"
-                className="relative z-[71] flex h-full w-[264px] max-w-[82vw] flex-col border-r border-line bg-surface px-3 py-3 shadow-e2"
-              >
+            <dialog
+              ref={drawer}
+              aria-label="Mobile navigation"
+              onClose={() => setMobileOpen(false)}
+              onClick={(event) => {
+                const target = event.target;
+                if (target === event.currentTarget || (target instanceof Element && target.closest("a"))) drawer.current?.close();
+              }}
+              className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none bg-transparent p-0 text-ink backdrop:bg-ink/30 backdrop:backdrop-blur-[1px]"
+            >
+              <div className="flex h-full w-[264px] max-w-[82vw] flex-col border-r border-line bg-surface px-3 py-3 shadow-e2">
                 {renderSidebarContent(false, true)}
-              </aside>
-            </div>
+              </div>
+            </dialog>
           )}
 
           {/* Main Workspace Area */}
@@ -550,7 +564,7 @@ export function AppShell({ children }: { children: ReactNode }) {
               >
                 <span>
                   <strong className="font-semibold">Confirm your email</strong> so Nori can send applications. Link sent to{" "}
-                  <span className="font-mono">{me.data?.user.email}</span>.
+                  <span className="font-mono [overflow-wrap:anywhere]">{me.data?.user.email}</span>.
                 </span>
                 <button
                   type="button"
