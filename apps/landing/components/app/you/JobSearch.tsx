@@ -83,7 +83,7 @@ function AddCompany() {
         </h2>
         <p className={`${HINT} mt-1`}>A company you want jobs from. Nori finds its public job board and adds it for everyone.</p>
       </div>
-      <form onSubmit={(e) => void add(e)} className="flex flex-col gap-3 tablet:flex-row tablet:items-end">
+      <form onSubmit={(e) => void add(e)} className="flex flex-col gap-3 tablet:flex-row tablet:items-end tablet:pr-32">
         <div className="flex-1">
           <Field id="add-company" label="Company name or careers page" placeholder="Acme, or acme.com/careers" value={query} maxLength={2000} onChange={(e) => (setQuery(e.target.value), setMsg(null))} />
         </div>
