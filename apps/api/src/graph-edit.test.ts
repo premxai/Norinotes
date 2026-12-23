@@ -104,3 +104,16 @@ it("keeps owner corrections, history and skill edges across replacement and refi
   expect((await upload(resume, other.cookie)).status).toBe(200);
   expect((await graphOf(other.cookie)).filter((p) => p.type === "role")).toMatchObject([{ props: { title: "Software Engineer" } }]);
 });
+
+it("titles a corrected result from its new statement, and keeps it under its job", async () => {
+  const { cookie } = await api.signup("retitled@example.com");
+  await api.call("POST", "/api/profile/resume", { cookie, body: { text: "EXPERIENCE\nOperations Engineer | Larkfield Post | Jan 2022 - Present\n- Cut parcel sorting time 40%." } });
+  const result = (await graphOf(cookie)).find((n) => n.type === "metric")!;
+  const statement = "Cut parcel sorting time 45% by owning the routing service for three regional depots, " + "with a manual fallback that staff can start quickly and safely ".repeat(3).trim() + ".";
+  expect((await api.call("PATCH", `/api/graph/nodes/${result.id}`, { cookie, body: { statement } })).status).toBe(200);
+  const g = (await api.call("GET", "/api/graph", { cookie })).json;
+  expect(g.nodes.find((n: { id: string }) => n.id === result.id).props).toMatchObject({
+    title: "Cut parcel sorting time 45% by owning the routing service for three regional depots…", statement,
+  });
+  expect(g.edges.filter((e: { type: string; src: string }) => e.type === "part_of" && e.src === result.id)).toHaveLength(1);
+});

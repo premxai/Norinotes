@@ -2,6 +2,7 @@ import { and, inArray, approvedEvidence, careerEdges, careerPoints, verifiedFact
 import { skillPeriod, type CareerPoint } from "@norinote/shared";
 import { normalizeSkills, skillParents } from "./skills.js";
 import { refreshEdges } from "./edges.js";
+import { resultTitle } from "./heuristic.js";
 import { toCareerPoint } from "./store.js";
 import { currentMonthIndex, extractMetrics, extractScope, monthIndex } from "./text.js";
 
@@ -146,6 +147,8 @@ export function patchValues(row: typeof careerPoints.$inferSelect, patch: Career
   if (patch.endDate !== undefined) set.endDate = patch.endDate;
   if (patch.text !== undefined && patch.text !== row.text) {
     set.text = patch.text;
+    // A resume result is titled by its own words, so a corrected statement retitles it.
+    if (row.kind === "achievement" && row.source === "resume" && patch.title === undefined) set.title = resultTitle(patch.text);
     if (row.source === "linkedin_export" || row.source === "linkedin_api") {
       const scope: Record<string, unknown> = {};
       for (const line of patch.text.split("\n")) {

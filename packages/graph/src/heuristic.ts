@@ -153,6 +153,22 @@ export function achievementText(quote: string): string | null {
   return /^(?:in |by |within )?[$€£]?\d[\d,.]*\s*(?:%|x|×|[a-z]+)?[.!]?$/i.test(quantity) ? null : text;
 }
 
+const TITLE_LIMIT = 200;
+const CLAUSE_END = /[;:,](?=\s)|\.(?=\s+[A-Z])|\s+[–—-](?=\s)/g;
+
+/** A result's title in its own words. One too long for a title stops at its last clause, or failing that word, and says so with "…". */
+export function resultTitle(text: string): string {
+  const full = clean(text);
+  if (full.length <= TITLE_LIMIT) return full;
+  const room = full.slice(0, 140);
+  // Stopping inside brackets would leave half an aside.
+  const open = (at: number) => room.lastIndexOf("(", at - 1) > room.lastIndexOf(")", at - 1);
+  const ends = [...room.matchAll(CLAUSE_END)].map((m) => m.index).filter((at) => at >= 40 && !open(at) && !/\b(?:e\.g|i\.e|vs)\.?$/i.test(room.slice(0, at)));
+  const word = room.lastIndexOf(" "), aside = open(word) ? room.lastIndexOf("(") : -1;
+  const at = ends.at(-1) ?? (aside >= 40 ? aside : word);
+  return `${room.slice(0, at > 0 ? at : room.length).replace(/[\s,;:(–—-]+$/, "")}…`;
+}
+
 /**
  * Flat ATS exports keep every entry on one line ("Principal Engineer | Acme | Mar 2021 - Present | did things; Senior
  * Engineer | ..."). A line with two or more date ranges is cut where a new "Title | Org | date" header begins.
@@ -257,7 +273,7 @@ function resultPoints(b: Pick<Block, "bullets" | "quotes">, owner: Pick<DraftPoi
     const metrics = extractMetrics(bullet);
     if (!metrics.length || !achievementText(bullet)) return [];
     return [{
-      kind: "achievement" as const, title: bullet.length <= 200 ? bullet : "Achievement",
+      kind: "achievement" as const, title: resultTitle(bullet),
       org: owner.org, startDate: owner.startDate, endDate: owner.endDate, text: bullet,
       skills: findSkills(bullet), scope: extractScope(bullet), metrics, sourceQuote: b.quotes[i] ?? bullet,
     }];

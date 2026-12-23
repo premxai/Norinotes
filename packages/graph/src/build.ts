@@ -5,7 +5,7 @@ import type { CareerPoint } from "@norinote/shared";
 import { catalogCertifications, certificationIds, issuersIn } from "./certifications.js";
 import { parseContact, type Contact } from "./contact.js";
 import { embedCareerPoints } from "./embeddings.js";
-import { achievementLines, achievementText, certificationSections, heuristicPoints, inlineProjectDescription, type DraftPoint, type PointKind } from "./heuristic.js";
+import { achievementLines, achievementText, certificationSections, heuristicPoints, inlineProjectDescription, resultTitle, type DraftPoint, type PointKind } from "./heuristic.js";
 import { canonicalSkill, findSkills, normalizeSkills } from "./skills.js";
 import { MAX_POINTS, insertUserPoints, replaceResumePoints } from "./store.js";
 import { extractMetrics, extractScope, normalizeDate, type Metric } from "./text.js";
@@ -236,7 +236,7 @@ export function draftsFromModel(out: z.infer<typeof ResumeGraphSchema>, resumeTe
         const text = achievementText(quote);
         if (!text) continue;
         d.text = text;
-        d.title = text.length <= 200 ? text : "Achievement";
+        d.title = resultTitle(text);
         const extracted = extractMetrics(text);
         const values = new Set([...extracted.map((m) => m.value), ...(text.replace(/,/g, "").match(/\d+(?:\.\d+)?/g) ?? []).map(Number)]);
         const supported = d.metrics.filter((m) => values.has(m.value));

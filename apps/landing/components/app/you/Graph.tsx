@@ -184,7 +184,8 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
     if (periods.some((p) => p.endDate && !p.startDate)) return setStatusMsg("Enter a start month for each end month.");
     setSavingNode(true);
     const r = await api.editNode(selectedNode.id, {
-      title: resumeResult ? (statement.length <= 200 ? statement : "Achievement") : editDraft.title.trim(),
+      // The server titles a resume result from its statement.
+      ...(resumeResult ? {} : { title: editDraft.title.trim() }),
       org: editDraft.org.trim() || null,
       statement, periods: periods.filter((p) => p.startDate),
     });
