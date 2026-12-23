@@ -113,7 +113,7 @@ async function statuses() {
   const where = "http";
   const codes = {};
   const missing = ["/nowhere-at-all", "/overview/old", "/you/settings", "/applications/a1/extra", "/inbox/m1/extra", "/queue/old", "/profile/old", "/nori/old", "/resume/old/extra"];
-  const pages = ["/overview", "/settings/search", "/applications/a1", "/queue", "/profile", "/nori", "/resume"];
+  const pages = ["/overview", "/settings/search", "/applications/a1", "/queue", "/profile", "/nori", "/nori/nori.json", "/nori/rows/idle.webp", "/resume"];
   for (const path of [...missing, ...pages]) {
     const r = await fetch(BASE + path, { redirect: "manual" });
     codes[path] = r.status;
