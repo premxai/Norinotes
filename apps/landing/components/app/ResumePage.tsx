@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { API_URL, api, type ApplicationRow, type BankAnswer, type Profile, type ResumeContent } from "@/lib/api";
+import { useMemo, useRef, useState } from "react";
+import { API_URL, api, type ApplicationRow, type Profile, type ResumeContent } from "@/lib/api";
+import { useArtifact } from "@/lib/use-artifact";
 import { usePolling } from "@/lib/use-polling";
 import {
   CheckIcon,
@@ -194,8 +195,10 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
   const apps = usePolling("applications", api.applications, 60_000);
   const [tab, setTab] = useState<ResumeTab>(initialTab);
   const [tailoredView, setTailoredView] = useState<TailoredViewMode>("pdf");
-  const [answers, setAnswers] = useState<BankAnswer[]>([]);
-  const [loadingAnswers, setLoadingAnswers] = useState(true);
+  const bank = usePolling("answers", api.answers, 60_000);
+  const answers = useMemo(() => bank.data ?? [], [bank.data]);
+  const [saving, setSaving] = useState(false);
+  const [answerError, setAnswerError] = useState("");
   const [answerSearch, setAnswerSearch] = useState("");
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editVal, setEditVal] = useState("");
@@ -210,13 +213,6 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
   // Selected tailored PDF for diff preview
   const [selectedResumeAppId, setSelectedResumeAppId] = useState<string | null>(null);
 
-  useEffect(() => {
-    void api.answers().then((r) => {
-      setLoadingAnswers(false);
-      if (r.ok) setAnswers(r.data);
-    });
-  }, []);
-
   const tailoredApps = useMemo(
     () => (apps.data ?? []).filter((r) => Boolean(r.resume)),
     [apps.data]
@@ -226,6 +222,10 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
     if (!tailoredApps.length) return null;
     return tailoredApps.find((r) => r.application.id === selectedResumeAppId) ?? tailoredApps[0]!;
   }, [tailoredApps, selectedResumeAppId]);
+
+  const resId = selectedTailored?.resume?.id;
+  const pdfUrl = resId && UUID_RE.test(resId) ? `${API_URL}/api/resumes/${encodeURIComponent(resId)}.pdf` : null;
+  const pdf = useArtifact(tab === "tailored" && tailoredView === "pdf" ? pdfUrl : null, "pdf");
 
   const filteredAnswers = useMemo(() => {
     const q = answerSearch.trim().toLowerCase();
@@ -259,18 +259,18 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
     void me.refresh();
   }
 
-  async function saveAnswer(id: string) {
-    if (!editVal.trim()) return;
-    const r = await api.editAnswer(id, editVal.trim());
+  async function updateAnswer(id: string, action: "edit" | "delete") {
+    if (saving) return;
+    setSaving(true);
+    setAnswerError("");
+    const r = action === "edit" ? await api.editAnswer(id, editVal.trim()) : await api.removeAnswer(id);
     if (r.ok) {
-      setAnswers((prev) => prev.map((a) => (a.id === id ? { ...a, answer: editVal.trim() } : a)));
-      setEditingId(null);
+      if (editingId === id) setEditingId(null);
+      await bank.refresh();
+    } else {
+      setAnswerError(r.error);
     }
-  }
-
-  async function deleteAnswer(id: string) {
-    const r = await api.removeAnswer(id);
-    if (r.ok) setAnswers((prev) => prev.filter((a) => a.id !== id));
+    setSaving(false);
   }
 
   return (
@@ -399,10 +399,14 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
         })}
       </nav>
 
-      {tab === "builder" && (
+      {tab === "builder" && !me.data && (
+        me.error ? <p role="alert">{me.error} <button onClick={() => void me.refresh()}>Retry</button></p> : <p>Loading resume…</p>
+      )}
+      {tab === "builder" && me.data && (
         <ResumeBuilder
-          profile={me.data?.profile}
-          userEmail={me.data?.user.email}
+          key={me.data.user.email}
+          profile={me.data.profile}
+          userEmail={me.data.user.email}
           onSynced={(text) => {
             setNotice({ tone: "ok", text });
             void me.refresh();
@@ -412,7 +416,8 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
 
       {tab === "tailored" && (
         <section className="flex flex-col overflow-hidden rounded-[10px] border border-line bg-surface">
-          {tailoredApps.length === 0 ? (
+          {apps.error && <p role="alert">{apps.error} <button onClick={() => void apps.refresh()}>Retry</button></p>}
+          {!apps.data ? (apps.error ? null : <p>Loading resumes…</p>) : tailoredApps.length === 0 ? (
             <div className="flex flex-col items-center justify-center gap-2 px-6 py-16 text-center">
               <FileTextIcon size={24} className="text-ink-2/60" />
               <p className="text-[14px] font-medium text-ink">No tailored job PDFs yet</p>
@@ -455,9 +460,6 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
 
               {/* Right Stage: Full 1-Page PDF Viewer (clean, un-cluttered) */}
               {selectedTailored && (() => {
-                const resId = selectedTailored.resume?.id;
-                const hasLivePdf = Boolean(resId && UUID_RE.test(resId));
-                const pdfUrl = hasLivePdf ? `${API_URL}/api/resumes/${encodeURIComponent(resId!)}.pdf` : null;
                 const editCount = selectedTailored.resume?.changes.length ?? 0;
 
                 return (
@@ -507,7 +509,7 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
                               Open
                             </a>
                             <a
-                              href={pdfUrl}
+                              href={`${pdfUrl}?download=1`}
                               download
                               className="inline-flex h-8 items-center gap-1.5 rounded-[7px] bg-accent px-3 text-[12px] font-medium text-on-accent no-underline hover:opacity-90"
                             >
@@ -522,10 +524,14 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
                     {/* Document Canvas */}
                     <div className="p-5 tablet:p-6">
                       {tailoredView === "pdf" ? (
-                        hasLivePdf && pdfUrl ? (
+                        pdfUrl ? (
+                          pdf.failed ? <p role="alert">Couldn’t preview this PDF. Try Open or Download PDF.</p>
+                          : !pdf.url ? <p role="status">Loading PDF…</p>
+                          : navigator.pdfViewerEnabled === false ? <p>Use Download PDF to view this resume.</p>
+                          :
                           <iframe
                             key={pdfUrl}
-                            src={`${pdfUrl}#toolbar=1&navpanes=0&view=FitH`}
+                            src={`${pdf.url}#toolbar=1&navpanes=0&view=FitH`}
                             title={`Tailored 1-page PDF for ${selectedTailored.job.companyName}`}
                             className="mx-auto block h-[920px] w-full max-w-[760px] rounded-[6px] border border-line bg-white shadow-e1"
                           />
@@ -589,7 +595,9 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
           </div>
 
           <div className="flex flex-1 flex-col divide-y divide-line">
-            {loadingAnswers ? (
+            {bank.error && <p role="alert">{bank.error} <button onClick={() => void bank.refresh()}>Retry</button></p>}
+            {answerError && <p role="alert">{answerError}</p>}
+            {!bank.data && bank.error ? null : !bank.data ? (
               <div className="p-4 text-[13px] text-ink-2">Loading answers…</div>
             ) : filteredAnswers.length === 0 ? (
               <div className="p-5 text-[13px] text-ink-2">
@@ -610,7 +618,9 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
                         </span>
                         <button
                           type="button"
+                          disabled={saving}
                           onClick={() => {
+                            setAnswerError("");
                             setEditingId(a.id);
                             setEditVal(a.answer);
                           }}
@@ -621,7 +631,8 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
                         </button>
                         <button
                           type="button"
-                          onClick={() => void deleteAnswer(a.id)}
+                          disabled={saving}
+                          onClick={() => void updateAnswer(a.id, "delete")}
                           className="grid size-6 place-items-center rounded-[5px] text-ink-2 hover:bg-danger-tint hover:text-danger"
                           title="Delete answer"
                         >
@@ -634,6 +645,7 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
                       <div className="flex flex-col gap-2">
                         <textarea
                           rows={2}
+                          disabled={saving}
                           value={editVal}
                           onChange={(e) => setEditVal(e.target.value)}
                           className="rounded-[6px] border border-accent bg-bg p-2 text-[13px] text-ink focus:outline-none"
@@ -641,7 +653,8 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
                         <div className="flex items-center gap-2">
                           <button
                             type="button"
-                            onClick={() => void saveAnswer(a.id)}
+                            disabled={saving || !editVal.trim()}
+                            onClick={() => void updateAnswer(a.id, "edit")}
                             className="inline-flex h-7 items-center gap-1 rounded-[6px] bg-accent px-2.5 text-[12px] font-medium text-on-accent"
                           >
                             <CheckIcon size={12} />
@@ -649,7 +662,8 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
                           </button>
                           <button
                             type="button"
-                            onClick={() => setEditingId(null)}
+                            disabled={saving}
+                            onClick={() => { setEditingId(null); setAnswerError(""); }}
                             className="h-7 rounded-[6px] border border-line px-2.5 text-[12px] text-ink-2 hover:text-ink"
                           >
                             Cancel

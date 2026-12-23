@@ -7,6 +7,7 @@ import { FormError } from "@/components/auth/fields";
 import { api, type Application, type JobListItem } from "@/lib/api";
 import { usePolling } from "@/lib/use-polling";
 import { useJobFeed } from "@/lib/use-job-feed";
+import { NeedActions } from "./NeedActions";
 import { usePanel } from "./AppShell";
 import { CompanyLogo } from "./CompanyLogo";
 import {
@@ -358,7 +359,7 @@ function GettingStartedChecklist({
 
 export function Overview() {
   const router = useRouter();
-  const { open, openApplication, applications: apps } = usePanel();
+  const { openApplication, applications: apps } = usePanel();
 
   const me = usePolling("me", api.me, 300_000);
   const status = usePolling("agent-status", api.agentStatus, 30_000);
@@ -372,8 +373,6 @@ export function Overview() {
 
   const [busyJob, setBusyJob] = useState<string | null>(null);
   const [failure, setFailure] = useState<string | null>(null);
-  const [inlineDraft, setInlineDraft] = useState<Record<string, string>>({});
-  const [resolvedIds, setResolvedIds] = useState<Set<string>>(new Set());
 
   const byJob = useMemo(() => {
     const map = new Map<string, Application>();
@@ -384,7 +383,7 @@ export function Overview() {
   const firstName = (me.data?.profile.fullName ?? me.data?.user.name ?? "").trim().split(/\s+/)[0] || "";
   const usedToday = status.data?.usedToday ?? 0;
   const dailyCap = status.data?.dailyCap ?? 20;
-  const needsList = (needs.data?.items ?? []).filter((n) => !resolvedIds.has(n.applicationId));
+  const needsList = needs.data?.items ?? [];
   const overall = summary.data?.overall;
 
   const cards = useMemo(() => {
@@ -399,25 +398,6 @@ export function Overview() {
     setBusyJob(null);
     if (!r.ok) return setFailure(r.error);
     openApplication(r.data.id);
-  }
-
-  async function quickAnswer(appId: string) {
-    const val = (inlineDraft[appId] ?? "").trim();
-    if (!val) return;
-    const detail = await api.application(appId);
-    const q = detail.ok ? detail.data.application.pendingQuestions[0] : null;
-    await api.answer(appId, { [q?.id ?? "answer"]: val });
-    setResolvedIds((prev) => new Set(prev).add(appId));
-    void apps.refresh();
-    void needs.refresh();
-  }
-
-  async function quickFinish(appId: string) {
-    const r = await api.finish([appId]);
-    if (r.ok) {
-      setResolvedIds((prev) => new Set(prev).add(appId));
-      open({ kind: "apps", ids: r.data.applicationIds, index: 0 });
-    }
   }
 
   return (
@@ -496,10 +476,10 @@ export function Overview() {
             <span className={`text-[22px] font-semibold tracking-[-0.02em] ${needsList.length > 0 ? "text-needs" : "text-ink"}`}>
               {needsList.length}
             </span>
-            <span className="text-[12px] text-ink-2">{needsList.length === 0 ? "all clear" : "paused items"}</span>
+            <span className="text-[12px] text-ink-2">{needs.error ? "status unavailable" : needsList.length === 0 ? "all clear" : "paused items"}</span>
           </div>
           <p className="mt-2 text-[12px] text-ink-2">
-            {needsList.length > 0 ? "Quick answers & captcha finish" : "Autopilot running unblocked"}
+            {needs.error ? "Could not load paused applications" : needsList.length > 0 ? "Review paused applications" : "No paused applications"}
           </p>
         </Link>
 
@@ -579,40 +559,7 @@ export function Overview() {
                   </div>
                   <StatusChip tone="needs">{item.needs === "captcha" ? "Captcha" : item.needs === "questions" ? "Question" : item.needs}</StatusChip>
                 </div>
-                {item.needs === "questions" ? (
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      value={inlineDraft[item.applicationId] ?? ""}
-                      onChange={(e) => setInlineDraft((p) => ({ ...p, [item.applicationId]: e.target.value }))}
-                      placeholder="Type your answer (saved to Answer Bank)..."
-                      className="h-8 flex-1 rounded-[7px] border border-line bg-bg px-2.5 text-[13px] text-ink placeholder:text-ink-2/70 focus:border-accent focus:outline-none"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => void quickAnswer(item.applicationId)}
-                      className="h-8 rounded-[7px] bg-accent px-3 text-[12px] font-medium text-on-accent hover:bg-accent-hover"
-                    >
-                      Save & Resume
-                    </button>
-                  </div>
-                ) : (
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => void quickFinish(item.applicationId)}
-                      className="h-8 rounded-[7px] bg-accent px-3 text-[12px] font-medium text-on-accent hover:bg-accent-hover"
-                    >
-                      Finish in Live Browser
-                    </button>
-                    <Link
-                      href={`/applications/${item.applicationId}`}
-                      className="inline-flex h-8 items-center rounded-[7px] border border-line px-3 text-[12px] font-medium text-ink no-underline hover:bg-tint"
-                    >
-                      Inspect
-                    </Link>
-                  </div>
-                )}
+                <NeedActions item={item} />
               </div>
             ))}
           </div>

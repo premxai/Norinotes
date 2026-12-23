@@ -14,6 +14,7 @@ import { safeHref } from "@/lib/safe-url";
 import { setOutcomes } from "@/lib/use-outcomes";
 import { CompanyLogo } from "./CompanyLogo";
 import { ApplicationBody, CancelAction, useApplication } from "./LivePanel";
+import { useArtifact } from "@/lib/use-artifact";
 import { MakeResume } from "./MakeResume";
 import { ListDetail } from "./v2/ListDetail";
 import { StatusChip, type ChipTone } from "./v2/StatusChip";
@@ -78,32 +79,6 @@ function useWide() {
     () => matchMedia("(min-width: 1024px)").matches,
     () => false,
   );
-}
-
-/** A receipt image or resume PDF, fetched with the session and shown through an object URL (the site's CSP). */
-function useArtifact(url: string | null, kind: "image" | "pdf") {
-  const [state, setState] = useState<{ url: string | null; failed: boolean }>({ url: null, failed: false });
-  useEffect(() => {
-    if (!url) return;
-    let live = true;
-    let made: string | null = null;
-    fetch(url, { credentials: "include" })
-      .then(async (r) => {
-        const type = r.headers.get("content-type") ?? "";
-        const valid = kind === "pdf" ? type.split(";")[0] === "application/pdf" : type.startsWith("image/");
-        if (!r.ok || !valid) throw new Error(String(r.status));
-        const blob = await r.blob();
-        if (!live) return;
-        made = URL.createObjectURL(blob);
-        setState({ url: made, failed: false });
-      })
-      .catch(() => live && setState({ url: null, failed: true }));
-    return () => {
-      live = false;
-      if (made) URL.revokeObjectURL(made);
-    };
-  }, [url, kind]);
-  return state;
 }
 
 // ---- the list ---------------------------------------------------------------------------------------------------------
@@ -342,14 +317,16 @@ function Applied({ detail, onResume }: { detail: ApplicationDetail; onResume: ()
 function ResumeMissing({ detail, refresh }: { detail: ApplicationDetail; refresh: () => Promise<void> }) {
   const a = detail.application;
   const making = a.status === "queued" || a.status === "preparing";
-  const locked = a.status === "applying" || a.status === "awaiting_code" || a.status === "submitted";
+  const locked = a.status === "applying" || a.status === "awaiting_code";
   return (
     <div className="flex flex-col items-start gap-3 rounded-[10px] border border-line bg-bg p-4 text-[13px] leading-[1.55] text-ink">
       <p className="font-semibold text-ink">No resume for this job yet</p>
       {making ? (
         <p className="text-ink-2">Nori is making it now. It shows here when it’s ready.</p>
+      ) : a.status === "submitted" ? (
+        <p className="text-ink-2">No PDF was saved for this submitted application.</p>
       ) : locked ? (
-        <p className="text-ink-2">Nori doesn’t change the resume while it’s on an employer’s form. You can make one once this application is done.</p>
+        <p className="text-ink-2">Nori doesn’t change the resume while it’s on an employer’s form. Check back when Nori leaves the form.</p>
       ) : (
         <>
           <p className="text-ink-2">Nori makes a resume when it sends an application. For a job you apply to yourself, or a fresh copy, ask for it here.</p>
@@ -372,8 +349,8 @@ function ResumeDoc({ resume, company }: { resume: ResumeView; company: string })
           {n > 0 && ` · ${n} ${n === 1 ? "line" : "lines"} changed`}
         </p>
         {pdfUrl && (
-          <a href={pdfUrl} target="_blank" rel="noreferrer" className="inline-flex h-8 items-center rounded-[7px] border border-line bg-surface px-3 text-[12px] font-medium text-ink no-underline hover:bg-tint">
-            Download PDF<span className="sr-only"> (opens in a new tab)</span>
+          <a href={`${pdfUrl}?download=1`} download className="inline-flex h-8 items-center rounded-[7px] border border-line bg-surface px-3 text-[12px] font-medium text-ink no-underline hover:bg-tint">
+            Download PDF
           </a>
         )}
       </div>
