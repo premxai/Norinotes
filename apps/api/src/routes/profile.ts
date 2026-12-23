@@ -8,6 +8,7 @@ import { JOBS } from "@norinote/queue";
 import { accountName, ensureProfile, requireUser } from "../auth/session.js";
 import { HttpError, notFound, parseBody, uuidParam } from "../http.js";
 import { buildUpdate, validateStartDate, ProfilePatch, toProfile } from "../profile-model.js";
+import { exportDraft, ResumeDraft } from "../resume-export.js";
 import { ingestResume } from "../resume-ingest.js";
 import { userView } from "./auth.js";
 import { enqueueSoft, limitUser, type AppEnv, type Ctx } from "../types.js";
@@ -62,6 +63,16 @@ export function profileRoutes(ctx: Ctx): Hono<AppEnv> {
   r.delete("/profile/answers/:id", auth, async (c) => {
     if (!(await deleteAnswer(db, c.get("user").id, uuidParam(c)))) throw notFound("That answer was not found");
     return c.json({ ok: true });
+  });
+
+  r.post("/profile/resume-pdf", auth, async (c) => {
+    limitUser(ctx, "resume-pdf", c.get("user").id, 20, HOUR, "Too many exports. Try again in an hour.");
+    const { pdf, fileName } = await exportDraft(await parseBody(c, ResumeDraft));
+    return c.body(new Uint8Array(pdf), 200, {
+      "Content-Type": "application/pdf",
+      "Content-Disposition": `attachment; filename="${fileName}"`,
+      "Cache-Control": "private, no-store",
+    });
   });
 
   r.post("/profile/resume", auth, async (c) => {

@@ -30,9 +30,9 @@ export type ResumeTheme = {
 };
 
 /** The ATS Standard look: Times-metric Tinos 10.5 pt, line height 1.2, half-inch margins, black, centred header. */
-export const ATS_THEME: ResumeTheme = {
+export const ATS_THEME: ResumeTheme = Object.freeze({
   font: "tinos", accent: "#000000", fontSize: 10.5, lineHeight: 1.2, margin: 0.5, pageSize: "letter", headerAlign: "center",
-};
+});
 
 /** Fill any missing or invalid field from `base`, and clamp numbers to their ranges. Never throws. */
 export function normalizeTheme(input: unknown, base: ResumeTheme = ATS_THEME): ResumeTheme {

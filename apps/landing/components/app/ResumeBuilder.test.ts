@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildStarterFromProfile, resumeToLatex, resumeToPlainText, resumeToPrintHtml } from "./ResumeBuilder";
+import { buildStarterFromProfile, resumeToPlainText } from "./ResumeBuilder";
 
 vi.mock("@/lib/api", () => ({ api: {} }));
 
@@ -16,26 +16,24 @@ describe("ResumeBuilder exports", () => {
     expect(resume.targetRole).toBe("");
   });
 
-  for (const render of [resumeToPrintHtml, resumeToLatex, resumeToPlainText]) {
-    describe(render.name, () => {
-      it("omits projects for both empty and partial graphs", () => {
-        for (const nodes of [[], [skill]]) {
-          const resume = buildStarterFromProfile(undefined, undefined, nodes);
-          expect(resume.projects).toEqual([]);
-          expect(resume.summary).toBe("");
-          expect(render(resume)).not.toMatch(/projects|norinote\.xyz|31,000|AI Job Discovery|Your Name/i);
-        }
-      });
-
-      it("exports only the supplied project and its bullet", () => {
-        const resume = buildStarterFromProfile(undefined, undefined, [skill, project]);
-        expect(resume.projects.map((p) => p.name)).toEqual([project.label]);
-        const output = render(resume);
-        expect(output).toContain(project.label);
-        expect(output).toContain(project.props.statement);
-        expect(output).toContain(skill.label);
-        expect(output).not.toMatch(/norinote\.xyz|31,000|AI Job Discovery|Concentrix|Rochester/);
-      });
+  describe("plain text for graph sync", () => {
+    it("omits projects for both empty and partial graphs", () => {
+      for (const nodes of [[], [skill]]) {
+        const resume = buildStarterFromProfile(undefined, undefined, nodes);
+        expect(resume.projects).toEqual([]);
+        expect(resume.summary).toBe("");
+        expect(resumeToPlainText(resume)).not.toMatch(/projects|norinote\.xyz|31,000|AI Job Discovery|Your Name/i);
+      }
     });
-  }
+
+    it("exports only the supplied project and its bullet", () => {
+      const resume = buildStarterFromProfile(undefined, undefined, [skill, project]);
+      expect(resume.projects.map((p) => p.name)).toEqual([project.label]);
+      const output = resumeToPlainText(resume);
+      expect(output).toContain(project.label);
+      expect(output).toContain(project.props.statement);
+      expect(output).toContain(skill.label);
+      expect(output).not.toMatch(/norinote\.xyz|31,000|AI Job Discovery|Concentrix|Rochester/);
+    });
+  });
 });

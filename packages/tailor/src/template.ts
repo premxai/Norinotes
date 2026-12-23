@@ -1,5 +1,5 @@
 import { FONTS, fontFaceCss } from "./fonts.js";
-import { ATS_THEME, PAGE_SIZES, SECTION_TITLES, applyDensity, normalizeTheme, type ResumeTheme, type SectionId } from "./theme.js";
+import { ATS_THEME, PAGE_SIZES, SECTION_TITLES, applyDensity, type ResumeTheme, type SectionId } from "./theme.js";
 import type { Density, FontId, PageSize, ResumeContact, ResumeContent, ResumeTemplate } from "./types.js";
 
 export { PAGE_SIZES, SECTION_IDS, SECTION_TITLES } from "./theme.js";
@@ -32,9 +32,8 @@ export const ATS_STANDARD: TemplateMeta = {
   sections: ["summary", "skills", "experience", "education", "projects", "certifications"],
 };
 
-/** Theme for the template: ATS Standard's look, then the caller's overrides, clamped to sane ranges. */
-export function themeFor(overrides?: unknown): ResumeTheme {
-  return normalizeTheme(overrides, ATS_STANDARD.theme);
+export function themeFor(): ResumeTheme {
+  return { ...ATS_THEME };
 }
 
 export function escapeHtml(s: string): string {
@@ -135,14 +134,14 @@ html, body { margin: 0; padding: 0; background: #fff; }
 body { font-family: ${body}; font-size: ${t.fontSize}pt; line-height: ${t.lineHeight}; color: #151515; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 :root { --accent: ${t.accent}; --head: ${head}; --body: ${body}; --fs: ${t.fontSize}pt; }
 a { color: inherit; text-decoration: none; }
-.contact .item { white-space: nowrap; }
+.contact .item { display: inline-block; max-width: 100%; }
 p { margin: 0; }
 ul { margin: 2pt 0 0 0; padding-left: 14pt; }
 li { margin: 0 0 1.2pt 0; break-inside: avoid; }
 h1, h2, h3 { margin: 0; break-after: avoid; }
 .role, .edu { break-inside: avoid-page; }
 h3 { display: flex; justify-content: space-between; gap: 10pt; font-size: 1em; font-weight: 700; margin: 6pt 0 1pt 0; }
-h3 .when { font-weight: 400; white-space: nowrap; }
+h3 .when { font-weight: 400; flex-shrink: 0; max-width: 50%; text-align: right; }
 .sub { font-style: italic; margin: 0 0 1pt 0; }
 .skills p { margin: 0 0 1.5pt 0; }
 .edu { margin: 3pt 0 0 0; }
@@ -153,7 +152,7 @@ h3 .when { font-weight: 400; white-space: nowrap; }
 }
 @page { margin: ${top}in ${t.margin}in ${bottom}in ${t.margin}in; }
 @media screen { body { padding: ${top}in ${t.margin}in ${bottom}in ${t.margin}in; } }
-body { color: #000; }
+body { color: #000; overflow-wrap: anywhere; }
 header { text-align: ${t.headerAlign}; }
 h1 { font-size: 17pt; font-weight: 700; line-height: 1.15; }
 .contact { font-size: .9em; margin: 2pt 0 0 0; color: #000; }
@@ -171,10 +170,6 @@ li { margin: 0; }
 export type HtmlOptions = {
   /** Kept for callers that name the template. ATS Standard is the only one, so any value renders as ATS Standard. */
   template?: ResumeTemplate;
-  font?: FontId;
-  size?: PageSize;
-  /** Theme overrides (font size, margin, accent...), normalised and clamped. `font` and `size` win over it. */
-  theme?: unknown;
   density?: Density;
   /** Where the browser fetches font files from. */
   fontBase?: string;
@@ -182,8 +177,7 @@ export type HtmlOptions = {
 
 /** A complete, self-contained, single-column ATS Standard resume HTML document. */
 export function renderResumeHtml(content: ResumeContent, opts: HtmlOptions = {}): string {
-  const overrides = { ...(opts.theme && typeof opts.theme === "object" ? opts.theme : {}), ...(opts.font ? { font: opts.font } : {}), ...(opts.size ? { pageSize: opts.size } : {}) };
-  const theme = applyDensity(themeFor(overrides), opts.density ?? "normal");
+  const theme = applyDensity(ATS_THEME, opts.density ?? "normal");
   const fonts: FontId[] = [theme.font, theme.headingFont ?? theme.font];
   const items = contactItems(content.contact);
   const contactHtml = items.length ? `<p class="contact">${items.map((x) => `<span class="item">${x}</span>`).join('<span class="sep">|</span>')}</p>` : "";

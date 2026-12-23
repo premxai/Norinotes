@@ -4,7 +4,7 @@ export { fitLoop, emphasizeForGaps, renderEvidencePoints, MAX_EMPHASIS_BULLETS }
 export type { FitLoopInput, FitLoopResult, FitLoopRound, RenderScore, RenderScorer, RenderPoint } from "./fitloop.js";
 export { validateContent, enforceFactCheckGate } from "./validate.js";
 export type { ContentCheck, ContentSection, BlockedFact, FactCheckGateResult } from "./validate.js";
-export { renderResumePdf, fitToPages, dropOrder, withoutBullets, countPdfPages, playwrightRenderer } from "./pdf.js";
+export { ResumeFitError, renderResumePdf, fitToPages, dropOrder, withoutBullets, countPdfPages, playwrightRenderer } from "./pdf.js";
 export type { RenderOptions, RenderedResume, PdfRenderer, Measure, Measured, FitResult } from "./pdf.js";
 export { renderResumeHtml, escapeHtml, formatDate, dateRange, themeFor, buildSections, DEFAULT_TEMPLATE, ATS_STANDARD } from "./template.js";
 export type { ResumeTheme, SectionId, HtmlOptions } from "./template.js";

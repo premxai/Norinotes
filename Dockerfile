@@ -7,9 +7,10 @@
 ARG PLAYWRIGHT_VERSION=1.64.1
 
 # ---------------------------------------------------------------------------------------------------------------------
-# API: no browser. It imports @norinote/apply for state changes only and never launches Chromium.
+# API: only the headless shell, for authenticated on-demand builder PDF downloads.
 # ---------------------------------------------------------------------------------------------------------------------
 FROM node:22-bookworm-slim AS api
+ENV PLAYWRIGHT_BROWSERS_PATH=/ms-playwright
 WORKDIR /app
 ENV NODE_ENV=production PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm_config_update_notifier=false
 COPY package.json package-lock.json tsconfig.json ./
@@ -17,6 +18,7 @@ COPY apps/api/package.json apps/api/
 COPY apps/worker/package.json apps/worker/
 COPY packages/ packages/
 RUN npm ci --include=dev -w @norinote/api -w @norinote/worker --include-workspace-root && npm cache clean --force
+RUN ./node_modules/.bin/playwright install --with-deps --only-shell chromium && rm -rf /var/lib/apt/lists/*
 COPY apps/api/ apps/api/
 # Uploaded resumes and generated files go under ./data (ARTIFACTS_DIR defaults to ./data/artifacts).
 RUN mkdir -p data && chown node:node data

@@ -89,8 +89,8 @@ describe("ATS Standard is the single template", () => {
 });
 
 describe("theme normalisation and density", () => {
-  it("layers overrides on ATS Standard and clamps bad input", () => {
-    expect(themeFor({ accent: "#ff0000", fontSize: 99, margin: -3, font: "nope" })).toMatchObject({ accent: "#ff0000", fontSize: 13, margin: 0.35, font: "tinos" });
+  it("clamps bad input in the standalone theme utility", () => {
+    expect(normalizeTheme({ accent: "#ff0000", fontSize: 99, margin: -3, font: "nope" })).toMatchObject({ accent: "#ff0000", fontSize: 13, margin: 0.35, font: "tinos" });
     expect(normalizeTheme(null)).toEqual(ATS_THEME);
     expect(normalizeTheme({ accent: "red" }).accent).toBe(ATS_THEME.accent);
     expect(normalizeTheme({ pageSize: "a4", headerAlign: "left" })).toMatchObject({ pageSize: "a4", headerAlign: "left" });
@@ -110,11 +110,9 @@ describe("theme normalisation and density", () => {
     expect(renderResumeHtml(SAMPLE_RESUME, { density: "tight" })).toContain("font-size: 9.65pt");
   });
 
-  it("honours font, size and theme options", () => {
-    const html = renderResumeHtml(SAMPLE_RESUME, { font: "inter", size: "a4", theme: { fontSize: 11 } });
-    expect(html).toMatch(/@page \{ size: A4;/);
-    expect(html).toContain("inter-latin-400-normal.woff2");
-    expect(html).toContain("font-size: 11pt");
+  it("ignores legacy style overrides even from untyped callers", () => {
+    const legacy = { template: "ats" as const, font: "inter", size: "a4", theme: { fontSize: 11, accent: "#ff0000" } };
+    expect(renderResumeHtml(SAMPLE_RESUME, legacy)).toBe(renderResumeHtml(SAMPLE_RESUME));
   });
 });
 
@@ -198,12 +196,13 @@ describe("real PDF render", () => {
     expect(text).toContain("portfolio");
   }, 90_000);
 
-  it.skipIf(!chromiumInstalled())("prints every word of every persona as real text", async () => {
+  it.skipIf(!chromiumInstalled())("prints every retained word of every persona as real text", async () => {
     for (const [name, persona] of Object.entries(SAMPLE_PERSONAS)) {
-      const r = await renderResumePdf(persona, { maxPages: 3, trim: false });
+      const r = await renderResumePdf(persona);
       const text = squash((await pdfPages(r.pdf)).join(" "));
-      expect(r.pages, name).toBeLessThanOrEqual(3);
-      for (const t of allText(persona)) expect(text, `${name} lost: "${t.slice(0, 50)}"`).toContain(squash(t));
+      expect(r.pages, name).toBe(1);
+      if (name !== "long") expect(r.content).toEqual(persona);
+      for (const t of allText(r.content)) expect(text, `${name} lost: "${t.slice(0, 50)}"`).toContain(squash(t));
     }
   }, 120_000);
 
@@ -221,7 +220,13 @@ describe("real PDF render", () => {
   }, 120_000);
 
   it.skipIf(!chromiumInstalled())("exports a named PDF that is one page", async () => {
-    const out = await exportResumePdf(SAMPLE_RESUME);
+    const legacy = { dir: undefined, size: "a4", font: "inter", theme: { margin: 1 }, maxPages: 10, trim: false };
+    const input = longResume();
+    input.education = Array.from({ length: 40 }, (_, i) => ({ careerPointId: String(i), school: "School " + i, degree: "BSc" }));
+    const out = await exportResumePdf(input, legacy);
+    expect(out.content.education.length).toBeLessThan(40);
+    expect(out.html).toEqual(renderResumeHtml(out.content, { density: out.density }));
+    expect(await pdfPages(out.pdf)).toHaveLength(1);
     expect(out.fileName).toBe("Alex-Morgan-Resume.pdf");
     expect(out.pages).toBe(1);
     expect(out.pdf.subarray(0, 5).toString()).toBe("%PDF-");

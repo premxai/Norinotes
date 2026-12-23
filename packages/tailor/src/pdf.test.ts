@@ -77,12 +77,18 @@ describe("fitToPages", () => {
     expect(fit.pdf.toString()).toBe("pdf:compact:6");
   });
 
-  it("never cuts a role's best bullet and reports the truth when it still does not fit", async () => {
+  it("omits the oldest role as a unit when even the best bullets overflow", async () => {
     const { measure } = fakeMeasure(1); // absurdly small page: even the floor (a1, g1) is 2 bullets at capacity 1.5
     const fit = await fitToPages(content(), measure);
-    expect(ids(fit.content)).toEqual(["a1", "g1"]);
-    expect(fit.pages).toBe(2);
+    expect(ids(fit.content)).toEqual(["a1"]);
+    expect(fit.dropped.map((b) => b.id)).toContain("g1");
+    expect(fit.pages).toBe(1);
     expect(fit.density).toBe("tight");
+  });
+
+  it("rejects uncountable and irreducibly oversized output", async () => {
+    await expect(renderResumePdf(content(), { renderer: async () => Buffer.alloc(0) })).rejects.toThrow("verify PDF");
+    await expect(fitToPages(content(), fakeMeasure(0.1).measure)).rejects.toThrow("one page");
   });
 
   it("falls back to tighter type with the cuts when compact is not enough", async () => {
@@ -120,7 +126,7 @@ describe("renderResumePdf with a real browser", () => {
     const long = content();
     long.experience[0]!.bullets = Array.from({ length: 26 }, (_, i) => bullet(`x${i}`, 20 - i, `Built service number ${i} for the platform team and shipped it to production with tests and monitoring in place`));
     long.experience[1]!.bullets = Array.from({ length: 26 }, (_, i) => bullet(`y${i}`, 10 - i * 0.1, `Maintained component ${i} for the support dashboards and fixed the long tail of reported defects over time`));
-    const out = await renderResumePdf(long, { template: "ats", font: "tinos", size: "letter" });
+    const out = await renderResumePdf(long);
     expect(out.pdf.subarray(0, 5).toString()).toBe("%PDF-");
     expect(out.pages).toBe(1);
     expect(countPdfPages(out.pdf)).toBe(1);
@@ -128,7 +134,7 @@ describe("renderResumePdf with a real browser", () => {
     // The best bullet of each role survived.
     expect(ids(out.content)).toContain("x0");
     expect(ids(out.content)).toContain("y0");
-    const small = await renderResumePdf(content(), { size: "a4", font: "inter" });
+    const small = await renderResumePdf(content());
     expect(small.pages).toBe(1);
     expect(small.dropped).toEqual([]);
   }, 90_000);

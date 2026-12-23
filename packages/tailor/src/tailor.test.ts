@@ -9,6 +9,8 @@ import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { fakePdfRenderer, seedWorld, type World } from "./test-fixtures.js";
 import { tailorResume, type TailorInput } from "./tailor.js";
 import type { TailoringReport } from "./types.js";
+import { getDocumentProxy } from "unpdf";
+import { chromiumInstalled, closeSharedBrowser } from "./browser.js";
 import { SPEC } from "./test-fixtures.js";
 
 const SPEC_NURSE = { ...SPEC, mustHaves: ["Current RN license", "BLS certification"], niceToHaves: ["Epic charting"], skills: [{ name: "Patient Education", level: "working" as const, years: null, required: true }] };
@@ -19,7 +21,7 @@ beforeAll(async () => {
   t = await createTestDb();
   dir = await mkdtemp(path.join(tmpdir(), "norinote-tailor-"));
 });
-afterAll(async () => { await t.close(); await rm(dir, { recursive: true, force: true }); });
+afterAll(async () => { await closeSharedBrowser(); await t.close(); await rm(dir, { recursive: true, force: true }); });
 afterEach(() => setProvider(null));
 
 const NOW = new Date("2026-06-01");
@@ -187,6 +189,34 @@ describe("tailorResume", () => {
     expect(r.content.skills[0]!.items).toEqual(["REST APIs", "TypeScript", "PostgreSQL", "Redis", "React", "Docker"]);
     expect(r.content.skills[0]!.items).not.toContain("Kubernetes");
     expect(r.content.contact).toMatchObject({ location: "Austin, TX", linkedin: "linkedin.com/in/ada", email: "plain@example.test" });
+  });
+
+  it.skipIf(!chromiumInstalled())("persists only the fitted ATS PDF and matching content for a long certification history", async () => {
+    const w = await seedWorld(t.db, "longcerts");
+    const certifications = Array.from({ length: 80 }, (_, i) => ({
+      userId: w.userId, kind: "certification" as const, title: `Platform Certification ${i}`, org: "Acme",
+      text: "Platform certification", sourceQuote: "Platform certification",
+    }));
+    await t.db.insert(careerPoints).values(certifications);
+    scriptModel({ rewrite: (offered) => keep(offered, {}) });
+    const result = await run(w, { renderer: undefined, fileStore: null });
+    const doc = await getDocumentProxy(new Uint8Array(await readFile(result.pdfPath)));
+    expect(doc.numPages).toBe(1);
+    expect(result.content.certifications?.length).toBeLessThan(certifications.length);
+    expect(result.changes.some((c) => c.kind === "trim" && c.before?.includes("Platform Certification"))).toBe(true);
+    const [row] = await t.db.select().from(resumes).where(eq(resumes.id, result.resumeId));
+    expect(row!.pages).toBe(1);
+    expect(row!.content).toEqual(JSON.parse(JSON.stringify(result.content)));
+  }, 90_000);
+
+  it("does not write or attach a PDF if the smallest candidate still overflows", async () => {
+    const w = await seedWorld(t.db, "oversized", { withApplication: true });
+    scriptModel({ rewrite: (offered) => keep(offered, {}) });
+    await expect(run(w, { renderer: async () => Buffer.from("/Type /Page /Type /Page") })).rejects.toThrow("one page");
+    const [app] = await t.db.select().from(applications).where(eq(applications.jobId, w.jobId));
+    expect(app!.resumeId).toBeNull();
+    expect(await t.db.select().from(resumes).where(eq(resumes.applicationId, app!.id))).toEqual([]);
+    expect(existsSync(path.join(dir, "resumes", w.userId))).toBe(false);
   });
 
   it("trims the lowest-weight bullets to one page, never a role's best one, and records each cut", async () => {

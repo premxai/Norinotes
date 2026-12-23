@@ -610,7 +610,7 @@ export type OpsOverview = {
 /** A failure carries the API's words (`error`) and, for some, more of them (`detail`: the daily limit's 429 names the limit). */
 export type Result<T> = { ok: true; status: number; data: T } | { ok: false; status: number; error: string; detail?: string };
 
-async function call<T>(path: string, { method, json, form, headers }: { method?: string; json?: unknown; form?: FormData; headers?: Record<string, string> } = {}): Promise<Result<T>> {
+async function call<T>(path: string, { method, json, form, headers, pdf }: { pdf?: boolean; method?: string; json?: unknown; form?: FormData; headers?: Record<string, string> } = {}): Promise<Result<T>> {
   if (isDevPreview()) {
     return handleDevPreview<T>(path, method ?? (json === undefined && !form ? "GET" : "POST"), json);
   }
@@ -626,6 +626,10 @@ async function call<T>(path: string, { method, json, form, headers }: { method?:
     });
   } catch {
     return { ok: false, status: 0, error: UNREACHABLE };
+  }
+  if (pdf && res.ok) {
+    if (!res.headers.get("content-type")?.startsWith("application/pdf")) return { ok: false, status: res.status, error: OFFLINE };
+    return { ok: true, status: res.status, data: await res.blob() as T };
   }
   const body: unknown = await res.json().catch(() => null);
   if (res.ok) return { ok: true, status: res.status, data: body as T };
@@ -660,6 +664,7 @@ export const api = {
     form.append("file", file);
     return call<Ingest>("/profile/resume-file", { form });
   },
+  resumePdf: (draft: object) => call<Blob>("/profile/resume-pdf", { json: draft, pdf: true }),
   resumeText: (text: string) => call<Ingest>("/profile/resume", { json: { text } }),
   graph: () => call<{ nodes: GraphNode[]; edges: GraphEdge[] }>("/graph"),
   lanes: () => call<Lane[]>("/lanes"),

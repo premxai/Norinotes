@@ -1,8 +1,8 @@
 import type { Browser } from "playwright";
 import { withPage } from "./browser.js";
 import { readFontFile } from "./fonts.js";
-import { DEFAULT_TEMPLATE, PAGE_SIZES, renderResumeHtml, themeFor } from "./template.js";
-import type { Density, FontId, PageSize, ResumeBullet, ResumeContent, ResumeTemplate } from "./types.js";
+import { DEFAULT_SIZE, PAGE_SIZES, renderResumeHtml } from "./template.js";
+import type { Density, PageSize, ResumeBullet, ResumeContent } from "./types.js";
 
 /** Count pages in a PDF by its page objects ("/Type /Page", not "/Pages"). */
 export function countPdfPages(pdf: Buffer | Uint8Array): number {
@@ -73,64 +73,86 @@ export function withoutBullets(content: ResumeContent, ids: ReadonlySet<string>)
   return {
     ...content,
     experience: content.experience.map((r) => ({ ...r, bullets: r.bullets.filter((b) => !ids.has(b.id)) })),
-    projects: content.projects.map((p) => ({ ...p, bullets: p.bullets.filter((b) => !ids.has(b.id)) })).filter((p) => p.bullets.length > 0),
+    projects: content.projects.filter((p) => !p.bullets.length || p.bullets.some((b) => !ids.has(b.id)))
+      .map((p) => ({ ...p, bullets: p.bullets.filter((b) => !ids.has(b.id)) })),
   };
 }
 
-/**
- * Bring a resume within `maxPages`. First tighter type (normal, compact, tight); then cut the lowest-weight bullets,
- * found by binary search over how many to cut, so the render count stays logarithmic; and only if even that is not
- * enough, tight type with every cuttable bullet gone. Returns the best attempt, with its real page count.
- */
-export async function fitToPages(content: ResumeContent, measure: Measure, opts: { maxPages?: number } = {}): Promise<FitResult> {
-  const maxPages = opts.maxPages ?? 1;
+export class ResumeFitError extends Error {
+  constructor() {
+    super("Could not fit this resume on one page. Shorten the header or longest entry and try again.");
+  }
+}
+
+/** Tighten type, then cut low-weight bullets, then omit whole trailing entries. Never split a claim. */
+export async function fitToPages(content: ResumeContent, measure: Measure): Promise<FitResult> {
   let renders = 0;
-  const cache = new Map<string, Measured>();
-  const run = async (c: ResumeContent, density: Density, key: string): Promise<Measured> => {
-    const hit = cache.get(key);
-    if (hit) return hit;
+  const run = async (c: ResumeContent, density: Density): Promise<Measured> => {
     renders++;
     const m = await measure(c, density);
-    cache.set(key, m);
+    if (!Number.isInteger(m.pages) || m.pages < 1) throw new Error("Could not verify PDF page count");
     return m;
   };
-  const fits = (m: Measured) => m.pages <= maxPages;
+  const fits = (m: Measured) => m.pages === 1;
   const done = (c: ResumeContent, density: Density, m: Measured, dropped: ResumeBullet[]): FitResult => ({ content: c, density, pages: m.pages, pdf: m.pdf, dropped, renders });
 
-  const normal = await run(content, "normal", "normal:0");
+  const normal = await run(content, "normal");
   if (fits(normal)) return done(content, "normal", normal, []);
-  const compact = await run(content, "compact", "compact:0");
+  const compact = await run(content, "compact");
   if (fits(compact)) return done(content, "compact", compact, []);
   // Tight type is still better than losing a bullet, so try it before cutting anything.
-  const tight = await run(content, "tight", "tight:0");
+  const tight = await run(content, "tight");
   if (fits(tight)) return done(content, "tight", tight, []);
 
   const order = dropOrder(content);
+  // A project-only resume must not turn into an empty header.
+  if (!content.experience.length && content.projects.length && order.length) order.pop();
   const cut = (k: number) => order.slice(0, k);
   const contentWithout = (k: number) => withoutBullets(content, new Set(cut(k).map((b) => b.id)));
 
-  // Binary search the fewest bullets to cut at `density`, or null when cutting everything cuttable is not enough.
-  const search = async (density: Density): Promise<FitResult | null> => {
-    if (order.length === 0) return null;
-    const all = await run(contentWithout(order.length), density, `${density}:${order.length}`);
-    if (!fits(all)) return null;
-    let lo = 1, hi = order.length;
+  // Binary search the smallest prefix of a cut list that fits.
+  const search = async (density: Density, count: number, candidate: (k: number) => ResumeContent) => {
+    if (!count) return null;
+    let lo = 1, hi = count;
+    let best = await run(candidate(hi), density);
+    if (!fits(best)) return null;
     while (lo < hi) {
       const mid = Math.floor((lo + hi) / 2);
-      if (fits(await run(contentWithout(mid), density, `${density}:${mid}`))) hi = mid; else lo = mid + 1;
+      const m = await run(candidate(mid), density);
+      if (fits(m)) { hi = mid; best = m; } else lo = mid + 1;
     }
-    const m = await run(contentWithout(lo), density, `${density}:${lo}`);
-    return done(contentWithout(lo), density, m, cut(lo));
+    return { content: candidate(lo), measured: best, count: lo };
   };
 
-  const atCompact = await search("compact");
-  if (atCompact) return atCompact;
-  const atTight = await search("tight");
-  if (atTight) return atTight;
+  for (const density of ["compact", "tight"] as const) {
+    const fit = await search(density, order.length, contentWithout);
+    if (fit) return done(fit.content, density, fit.measured, cut(fit.count));
+  }
 
-  // Nothing fits: report the tightest attempt honestly (pages > maxPages) so the caller can flag it.
-  const last = await run(contentWithout(order.length), "tight", `tight:${order.length}`);
-  return done(contentWithout(order.length), "tight", last, cut(order.length));
+  // Keep the newest role and its best bullet. Remove surplus entries before dropping whole sections.
+  const floor = contentWithout(order.length);
+  const cuts: ("experience" | "projects" | "education" | "skills" | "certifications" | "summary")[] = [];
+  for (const section of ["certifications", "projects", "education", "skills", "experience"] as const) {
+    for (let i = floor[section]?.length ?? 0; i > 1; i--) cuts.push(section);
+  }
+  if (floor.experience.length && floor.projects.length) cuts.push("projects");
+  if (floor.experience.length || floor.projects.length) {
+    if (floor.certifications?.length) cuts.push("certifications");
+    if (floor.summary) cuts.push("summary");
+    if (floor.skills.length) cuts.push("skills");
+    if (floor.education.length) cuts.push("education");
+  }
+  const fit = await search("tight", cuts.length, (k) => {
+    const c = structuredClone(floor);
+    for (const section of cuts.slice(0, k)) {
+      if (section === "summary") delete c.summary;
+      else c[section]?.pop();
+    }
+    return c;
+  });
+  if (!fit) throw new ResumeFitError();
+  const omitted = floor.experience.slice(fit.content.experience.length);
+  return done(fit.content, "tight", fit.measured, [...order, ...omitted.flatMap((r) => r.bullets)]);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -138,19 +160,10 @@ export async function fitToPages(content: ResumeContent, measure: Measure, opts:
 // ---------------------------------------------------------------------------------------------------------------------
 
 export type RenderOptions = {
-  template?: ResumeTemplate;
-  font?: FontId;
-  size?: PageSize;
   /** A Playwright browser to use. Default: a shared one launched on first use. */
   browser?: Browser;
-  /** Theme overrides for ATS Standard (font size, margin, accent...); normalised and clamped. */
-  theme?: unknown;
   /** Replace the PDF renderer (tests). */
   renderer?: PdfRenderer;
-  /** Pages allowed. Default 1. */
-  maxPages?: number;
-  /** Cut low-weight bullets to reach the page limit. Default true. */
-  trim?: boolean;
 };
 
 export type RenderedResume = {
@@ -165,26 +178,13 @@ export type RenderedResume = {
   renders: number;
 };
 
-/** Render a resume to a PDF, refitting until it reaches the page limit or runs out of things to cut. */
+/** Only a verified, single-page ATS Standard PDF can leave the renderer. */
 export async function renderResumePdf(content: ResumeContent, opts: RenderOptions = {}): Promise<RenderedResume> {
-  const template = opts.template ?? DEFAULT_TEMPLATE;
-  // Explicit font and size win over the theme overrides; the theme (default: ATS Standard's) decides the rest.
-  const theme = themeFor({ ...(opts.theme && typeof opts.theme === "object" ? opts.theme : {}), ...(opts.font ? { font: opts.font } : {}), ...(opts.size ? { pageSize: opts.size } : {}) });
-  const size = theme.pageSize;
   const renderer = opts.renderer ?? playwrightRenderer;
-  const measure: Measure = async (c, density) => {
-    const html = renderResumeHtml(c, { template, theme, density, fontBase: FONT_HOST });
-    const pdf = await renderer(html, { size, browser: opts.browser });
+  const fit = await fitToPages(content, async (c, density) => {
+    const html = renderResumeHtml(c, { density, fontBase: FONT_HOST });
+    const pdf = await renderer(html, { size: DEFAULT_SIZE, browser: opts.browser });
     return { pdf, pages: countPdfPages(pdf) };
-  };
-  const maxPages = opts.maxPages ?? 1;
-  let fit: FitResult;
-  if (opts.trim === false) {
-    const normal = await measure(content, "normal");
-    fit = { content, density: "normal", pages: normal.pages, pdf: normal.pdf, dropped: [], renders: 1 };
-  } else {
-    fit = await fitToPages(content, measure, { maxPages });
-  }
-  const html = renderResumeHtml(fit.content, { template, theme, density: fit.density });
-  return { pdf: fit.pdf, html, pages: fit.pages, content: fit.content, density: fit.density, dropped: fit.dropped, renders: fit.renders };
+  });
+  return { ...fit, html: renderResumeHtml(fit.content, { density: fit.density }) };
 }

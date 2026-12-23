@@ -19,7 +19,7 @@ import { baselineContent, selectContent, type Selection } from "./select.js";
 import { joinList, numbersIn, wordCount } from "./text.js";
 import { cleanStrength, roleFamily, roleHead, roleNoun, summarySkills } from "./summary.js";
 import { openerTense } from "./phrases.js";
-import type { AtsReport, FontId, PageSize, ResumeBullet, ResumeChange, ResumeContact, ResumeContent, ResumeTemplate, TailoringReport } from "./types.js";
+import type { AtsReport, ResumeBullet, ResumeChange, ResumeContact, ResumeContent, TailoringReport } from "./types.js";
 import { buildVocab, enforceFactCheckGate, supportOf, validateBullet, validateContent, type ContentCheck, type Support, type Vocab } from "./validate.js";
 
 export { MAX_REWRITES };
@@ -36,9 +36,6 @@ export type TailorInput = {
   artifactsDir?: string;
   /** Object storage the PDF is also copied to. Default: from S3_* (none when unset). */
   fileStore?: FileStore | null;
-  template?: ResumeTemplate;
-  font?: FontId;
-  size?: PageSize;
   /** A Playwright browser to render with. Default: a shared one launched on first use. */
   browser?: Browser;
   /** Replace the PDF renderer (tests). */
@@ -370,11 +367,21 @@ export async function tailorResume(db: Db, input: TailorInput): Promise<TailorRe
   }
 
   // 4. Render, trimming to one page.
-  const rendered = await renderResumePdf(content, { template: input.template, font: input.font, size: input.size, browser: input.browser, renderer: input.renderer });
+  const rendered = await renderResumePdf(content, { browser: input.browser, renderer: input.renderer });
   for (const b of rendered.dropped) {
-    changes.push({ kind: "trim", before: b.text, after: null, reason: "Dropped to keep the resume on one page (it covered the least of the posting)", careerPointIds: b.careerPointIds, bulletId: b.id });
+    changes.push({ kind: "trim", before: b.text, after: null, reason: "Dropped to keep the resume on one page", careerPointIds: b.careerPointIds, bulletId: b.id });
   }
   const finalContent = rendered.content;
+  const recordTrim = (before: string, careerPointIds: string[] = []) =>
+    changes.push({ kind: "trim", before, after: null, reason: "Dropped to keep the resume on one page", careerPointIds });
+  if (content.summary && !finalContent.summary) {
+    recordTrim(content.summary);
+    summarySource = "none";
+  }
+  for (const role of content.experience.slice(finalContent.experience.length)) recordTrim([role.title, role.company].join(" · "), [role.careerPointId]);
+  for (const ed of content.education.slice(finalContent.education.length)) recordTrim(ed.school, [ed.careerPointId]);
+  for (const group of content.skills.slice(finalContent.skills.length)) recordTrim(group.items.join(", "));
+  for (const cert of content.certifications?.slice(finalContent.certifications?.length ?? 0) ?? []) recordTrim(cert);
   const provenanceIssues = validateContent(finalContent, points, jobRow.title);
   const report = buildReport(evidence, baseline, selected, finalContent, opt, summarySource, renderLoop, provenanceIssues);
   const ats: AtsReport = { ...atsChecks(finalContent, rendered.html, spec, rendered.pages), tailoring: report };

@@ -72,34 +72,6 @@ type EditorSection = "contact" | "summary" | "skills" | "experience" | "educatio
 
 const uid = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
 
-function escapeHtml(s: string): string {
-  return s
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function escapeTex(s: string): string {
-  return s
-    .replace(/\\/g, "\\textbackslash{}")
-    .replace(/&/g, "\\&")
-    .replace(/%/g, "\\%")
-    .replace(/\$/g, "\\$")
-    .replace(/#/g, "\\#")
-    .replace(/_/g, "\\_")
-    .replace(/\{/g, "\\{")
-    .replace(/\}/g, "\\}")
-    .replace(/~/g, "\\textasciitilde{}")
-    .replace(/\^/g, "\\textasciicircum{}");
-}
-
-function normalizeHref(u: string): string {
-  const t = u.trim();
-  return /^[a-z][a-z0-9+.-]*:/i.test(t) ? t : `https://${t}`;
-}
-
 /** Compiles a SavedResume into clean plain text suitable for `api.resumeText()` & Career Graph ingestion. */
 export function resumeToPlainText(r: SavedResume): string {
   const lines: string[] = [];
@@ -159,257 +131,6 @@ export function resumeToPlainText(r: SavedResume): string {
     for (const c of certs) lines.push(`- ${c}`);
   }
   return lines.join("\n");
-}
-
-/** Generates the exact Workday/ATS-safe LaTeX `.tex` document matching the user's baseline template. */
-export function resumeToLatex(r: SavedResume): string {
-  const keywords = r.skills
-    .flatMap((g) => g.items.split(","))
-    .map((s) => s.trim())
-    .filter(Boolean)
-    .slice(0, 18)
-    .join(", ");
-
-  const contactParts: string[] = [];
-  if (r.contact.location.trim()) contactParts.push(escapeTex(r.contact.location.trim()));
-  if (r.contact.phone.trim()) contactParts.push(escapeTex(r.contact.phone.trim()));
-  if (r.contact.email.trim()) {
-    const em = r.contact.email.trim();
-    contactParts.push(`\\href{mailto:${em}}{${escapeTex(em)}}`);
-  }
-  if (r.contact.linkedin.trim()) contactParts.push(`\\href{${normalizeHref(r.contact.linkedin)}}{LinkedIn}`);
-  if (r.contact.github.trim()) contactParts.push(`\\href{${normalizeHref(r.contact.github)}}{GitHub}`);
-  if (r.contact.website.trim()) contactParts.push(`\\href{${normalizeHref(r.contact.website)}}{Portfolio}`);
-
-  const sections: string[] = [];
-
-  if (r.summary.trim()) {
-    sections.push(`\\section{Summary}\n${escapeTex(r.summary.trim())}`);
-  }
-
-  const skills = r.skills.filter((s) => s.items.trim());
-  if (skills.length) {
-    const items = skills
-      .map((s) => `  \\item ${s.group.trim() ? `${escapeTex(s.group.trim())}: ` : ""}${escapeTex(s.items.trim())}`)
-      .join("\n");
-    sections.push(`\\section{Skills}\n\\begin{itemize}\n${items}\n\\end{itemize}`);
-  }
-
-  const exp = r.experience.filter((e) => e.company.trim() || e.title.trim());
-  if (exp.length) {
-    const blocks = exp
-      .map((e) => {
-        const comp = e.companyUrl.trim()
-          ? `\\href{${normalizeHref(e.companyUrl)}}{${escapeTex(e.company.trim())}}`
-          : escapeTex(e.company.trim());
-        const title = e.titleUrl.trim()
-          ? `\\href{${normalizeHref(e.titleUrl)}}{${escapeTex(e.title.trim())}}`
-          : escapeTex(e.title.trim());
-        const dates = [e.start.trim(), e.end.trim()].filter(Boolean).join(" - ");
-        const bs = e.bullets
-          .map((b) => b.text.trim())
-          .filter(Boolean)
-          .map((t) => `  \\item ${escapeTex(t)}`)
-          .join("\n");
-        return `\\job{${comp}}{${title}}{${escapeTex(e.location.trim())}}{${escapeTex(dates)}}${bs ? `\n\\begin{itemize}\n${bs}\n\\end{itemize}` : ""}`;
-      })
-      .join("\n\n");
-    sections.push(`\\section{Experience}\n${blocks}`);
-  }
-
-  const edu = r.education.filter((e) => e.school.trim());
-  if (edu.length) {
-    const blocks = edu
-      .map((e) => {
-        const dates = [e.start.trim(), e.end.trim()].filter(Boolean).join(" - ");
-        const deg = e.degree.trim() && e.field.trim() ? `${e.degree.trim()} in ${e.field.trim()}` : e.degree.trim() || e.field.trim();
-        const sub = [deg, e.location.trim()].filter(Boolean).map(escapeTex).join(" . ");
-        return `\\textbf{${escapeTex(e.school.trim())}}\\hfill ${escapeTex(dates)}\\\\\n${sub}\\par`;
-      })
-      .join("\n");
-    sections.push(`\\section{Education}\n${blocks}`);
-  }
-
-  const proj = r.projects.filter((p) => p.name.trim());
-  if (proj.length) {
-    const blocks = proj
-      .map((p) => {
-        const link = p.url.trim()
-          ? `\\href{${normalizeHref(p.url)}}{${escapeTex(p.linkLabel.trim() || "Link")}}`
-          : "";
-        const bs = p.bullets
-          .map((b) => b.text.trim())
-          .filter(Boolean)
-          .map((t) => `  \\item ${escapeTex(t)}`)
-          .join("\n");
-        return `\\project{${escapeTex(p.name.trim())}}{}{${link}}${bs ? `\n\\begin{itemize}\n${bs}\n\\end{itemize}` : ""}`;
-      })
-      .join("\n\n");
-    sections.push(`\\section{Projects}\n${blocks}`);
-  }
-
-  const certs = r.certifications.map((c) => c.trim()).filter(Boolean);
-  if (certs.length) {
-    const items = certs.map((c) => `  \\item ${escapeTex(c)}`).join("\n");
-    sections.push(`\\section{Certifications}\n\\begin{itemize}\n${items}\n\\end{itemize}`);
-  }
-
-  return `% Parser-friendly ATS resume - one page
-% Workday/ATS baseline with simple text flow and parser-safe formatting.
-
-\\documentclass[letterpaper,10pt]{article}
-
-\\usepackage[top=0.3in,bottom=0.4in,left=0.5in,right=0.5in]{geometry}
-\\usepackage[hidelinks]{hyperref}
-\\usepackage{enumitem}
-\\usepackage{titlesec}
-\\usepackage{iftex}
-\\ifPDFTeX
-\\input{glyphtounicode}
-\\pdfgentounicode=1
-\\fi
-
-\\usepackage{mathptmx}
-
-\\hypersetup{
-    pdftitle={${escapeTex(r.fullName || "Resume")} - Resume},
-    pdfauthor={${escapeTex(r.fullName || "")}},
-    pdfsubject={Resume - ${escapeTex(r.targetRole || r.name)}},
-    pdfkeywords={${escapeTex(keywords)}}
-}
-
-\\pagestyle{empty}
-\\setlength{\\parindent}{0pt}
-\\setlength{\\parskip}{0pt}
-\\setlist[itemize]{leftmargin=0.18in, topsep=0pt, itemsep=0pt, parsep=0pt, label=\\textbullet}
-
-\\titleformat{\\section}
-  {\\normalsize\\bfseries}
-  {}
-  {0pt}
-  {}
-  [\\vspace{1pt}\\titlerule\\vspace{0pt}]
-\\titlespacing{\\section}{0pt}{2pt}{1pt}
-
-\\newcommand{\\job}[4]{%
-  \\textbf{#1}\\hfill #4\\\\
-  #2 . #3\\par}
-
-\\newcommand{\\project}[3]{\\textbf{#1}\\hfill #3\\par}
-
-\\makeatletter
-\\renewcommand\\normalsize{\\@setfontsize\\normalsize{10.5}{12.6}}
-\\makeatother
-\\normalsize
-
-\\begin{document}
-
-\\begin{center}
-{\\LARGE \\textbf{${escapeTex(r.fullName)}}}\\\\[2pt]
-{\\small ${contactParts.join(" \\textbar{} ")}}
-\\end{center}
-
-${sections.join("\n\n")}
-
-\\end{document}
-`;
-}
-
-/** Generates standalone print-ready ATS HTML matching the LaTeX baseline 1:1. */
-export function resumeToPrintHtml(r: SavedResume): string {
-  const e = escapeHtml;
-  const contactItems: string[] = [];
-  if (r.contact.location.trim()) contactItems.push(e(r.contact.location.trim()));
-  if (r.contact.phone.trim()) contactItems.push(e(r.contact.phone.trim()));
-  if (r.contact.email.trim()) contactItems.push(`<a href="mailto:${e(r.contact.email.trim())}">${e(r.contact.email.trim())}</a>`);
-  if (r.contact.linkedin.trim()) contactItems.push(`<a href="${e(normalizeHref(r.contact.linkedin))}">LinkedIn</a>`);
-  if (r.contact.github.trim()) contactItems.push(`<a href="${e(normalizeHref(r.contact.github))}">GitHub</a>`);
-  if (r.contact.website.trim()) contactItems.push(`<a href="${e(normalizeHref(r.contact.website))}">Portfolio</a>`);
-
-  const sec = (title: string, body: string) => (body ? `<section><h2>${title}</h2>${body}</section>` : "");
-
-  const summary = r.summary.trim() ? `<p>${e(r.summary.trim())}</p>` : "";
-  const skills = r.skills.filter((s) => s.items.trim()).length
-    ? `<ul>${r.skills
-        .filter((s) => s.items.trim())
-        .map((s) => `<li>${s.group.trim() ? `<strong>${e(s.group.trim())}:</strong> ` : ""}${e(s.items.trim())}</li>`)
-        .join("")}</ul>`
-    : "";
-  const experience = r.experience
-    .filter((x) => x.company.trim() || x.title.trim())
-    .map((x) => {
-      const comp = x.companyUrl.trim() ? `<a href="${e(normalizeHref(x.companyUrl))}">${e(x.company.trim())}</a>` : e(x.company.trim());
-      const title = x.titleUrl.trim() ? `<a href="${e(normalizeHref(x.titleUrl))}">${e(x.title.trim())}</a>` : e(x.title.trim());
-      const dates = [x.start.trim(), x.end.trim()].filter(Boolean).join(" – ");
-      const sub = [title, x.location.trim() ? e(x.location.trim()) : ""].filter(Boolean).join(" · ");
-      const bullets = x.bullets.filter((b) => b.text.trim());
-      return `<div class="role"><h3><span>${comp}</span>${dates ? `<span class="when">${e(dates)}</span>` : ""}</h3>${sub ? `<p class="sub">${sub}</p>` : ""}${
-        bullets.length ? `<ul>${bullets.map((b) => `<li>${e(b.text.trim())}</li>`).join("")}</ul>` : ""
-      }</div>`;
-    })
-    .join("");
-  const education = r.education
-    .filter((ed) => ed.school.trim())
-    .map((ed) => {
-      const dates = [ed.start.trim(), ed.end.trim()].filter(Boolean).join(" – ");
-      const deg = ed.degree.trim() && ed.field.trim() ? `${ed.degree.trim()} in ${ed.field.trim()}` : ed.degree.trim() || ed.field.trim();
-      const sub = [deg, ed.location.trim()].filter(Boolean).map(e).join(" · ");
-      return `<div class="edu"><h3><span>${e(ed.school.trim())}</span>${dates ? `<span class="when">${e(dates)}</span>` : ""}</h3>${sub ? `<p class="sub">${sub}</p>` : ""}</div>`;
-    })
-    .join("");
-  const projects = r.projects
-    .filter((p) => p.name.trim())
-    .map((p) => {
-      const link = p.url.trim()
-        ? `<span class="when"><a href="${e(normalizeHref(p.url))}">${e(p.linkLabel.trim() || "Link")}</a></span>`
-        : "";
-      const bullets = p.bullets.filter((b) => b.text.trim());
-      return `<div class="role"><h3><span>${e(p.name.trim())}</span>${link}</h3>${
-        bullets.length ? `<ul>${bullets.map((b) => `<li>${e(b.text.trim())}</li>`).join("")}</ul>` : ""
-      }</div>`;
-    })
-    .join("");
-  const certs = r.certifications.map((c) => c.trim()).filter(Boolean);
-  const certifications = certs.length ? `<ul>${certs.map((c) => `<li>${e(c)}</li>`).join("")}</ul>` : "";
-
-  return `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8" />
-<title>${e(r.fullName || "Resume")} - Resume</title>
-<style>
-@page { size: Letter; margin: 0.30in 0.50in 0.40in 0.50in; }
-* { box-sizing: border-box; }
-html, body { margin: 0; padding: 0; background: #fff; color: #000; font-family: "Times New Roman", Times, Georgia, serif; font-size: 10.5pt; line-height: 1.2; }
-a { color: inherit; text-decoration: none; }
-header { text-align: center; }
-h1 { margin: 0; font-size: 17pt; font-weight: 700; line-height: 1.15; }
-.contact { margin: 2pt 0 0 0; font-size: 9.2pt; }
-.contact .sep { margin: 0 3.5pt; }
-h2 { margin: 5pt 0 1.5pt 0; font-size: 10.5pt; font-weight: 700; border-bottom: 0.6pt solid #000; line-height: 1.2; }
-h3 { margin: 3pt 0 0 0; display: flex; justify-content: space-between; gap: 10pt; font-size: 10.5pt; font-weight: 700; }
-h3 .when { font-weight: 400; white-space: nowrap; }
-p { margin: 0; }
-.sub { margin: 0; }
-ul { margin: 0; padding-left: 13pt; }
-li { margin: 0; }
-.edu { margin-top: 2pt; }
-.edu h3 { margin-top: 0; }
-</style>
-</head>
-<body>
-<header>
-  <h1>${e(r.fullName)}</h1>
-  ${contactItems.length ? `<p class="contact">${contactItems.join('<span class="sep">|</span>')}</p>` : ""}
-</header>
-${sec("Summary", summary)}
-${sec("Skills", skills)}
-${sec("Experience", experience)}
-${sec("Education", education)}
-${sec("Projects", projects)}
-${sec("Certifications", certifications)}
-</body>
-</html>`;
 }
 
 export function buildStarterFromProfile(profile: Profile | undefined, email: string | undefined, graphNodes: GraphNode[]): SavedResume {
@@ -484,6 +205,7 @@ export function ResumeBuilder({ profile, userEmail, onSynced }: Props) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [section, setSection] = useState<EditorSection>("experience");
   const [syncing, setSyncing] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [loaded, setLoaded] = useState(false);
 
@@ -596,28 +318,27 @@ export function ResumeBuilder({ profile, userEmail, onSynced }: Props) {
     setActiveId(remaining[0]!.id);
   }
 
-  function exportLatex() {
-    if (!active) return;
-    const tex = resumeToLatex(active);
-    const blob = new Blob([tex], { type: "application/x-tex;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `${(active.name || "resume").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.tex`;
-    a.click();
-    URL.revokeObjectURL(url);
-  }
-
-  function printPdf() {
-    if (!active) return;
-    const html = resumeToPrintHtml(active);
-    const win = window.open("", "_blank", "width=900,height=1100");
-    if (!win) return;
-    win.document.open();
-    win.document.write(html);
-    win.document.close();
-    win.focus();
-    setTimeout(() => win.print(), 250);
+  async function downloadPdf() {
+    if (!active || exporting) return;
+    setExporting(true);
+    setSyncMsg(null);
+    try {
+      const result = await api.resumePdf(active);
+      if (!result.ok) {
+        setSyncMsg(result.detail || result.error);
+        return;
+      }
+      const url = URL.createObjectURL(result.data);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${active.name || "Resume"}.pdf`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch {
+      setSyncMsg("Could not download your PDF. Please try again.");
+    } finally {
+      setExporting(false);
+    }
   }
 
   const syncText = active ? resumeToPlainText(active) : "";
@@ -749,20 +470,13 @@ export function ResumeBuilder({ profile, userEmail, onSynced }: Props) {
           <div className="flex items-end gap-1.5">
             <button
               type="button"
-              onClick={exportLatex}
-              className="inline-flex h-8 items-center gap-1.5 rounded-[7px] border border-line bg-surface px-2.5 text-[12px] font-medium text-ink hover:bg-tint"
-              title="Download Workday/ATS LaTeX (.tex)"
-            >
-              <DownloadIcon size={13} className="text-ink-2" />
-              .tex
-            </button>
-            <button
-              type="button"
-              onClick={printPdf}
+              onClick={downloadPdf}
+              disabled={exporting || !active.fullName.trim()}
+              title={active.fullName.trim() ? "Download ATS Standard PDF" : "Enter your name before exporting."}
               className="inline-flex h-8 items-center gap-1.5 rounded-[7px] border border-line bg-surface px-2.5 text-[12px] font-medium text-ink hover:bg-tint"
             >
               <DownloadIcon size={13} className="text-ink-2" />
-              Save 1-page PDF
+              {exporting ? "Preparing PDF…" : "Save 1-page PDF"}
             </button>
             <button
               type="button"
@@ -783,7 +497,7 @@ export function ResumeBuilder({ profile, userEmail, onSynced }: Props) {
         )}
       </section>
 
-      {/* Split-Pane Editor (left) + Live 1-Page ATS Preview (right) */}
+      {/* Split-Pane Editor (left) + Full draft preview (right) */}
       <div className="grid grid-cols-1 gap-5 desktop:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)]">
         {/* Left: Structured Section Editor */}
         <section className="flex flex-col overflow-hidden rounded-[10px] border border-line bg-surface">
@@ -1399,16 +1113,16 @@ export function ResumeBuilder({ profile, userEmail, onSynced }: Props) {
           </div>
         </section>
 
-        {/* Right: Live 1-Page ATS Preview (mirrors user's exact LaTeX spec) */}
+        {/* Right: Full draft preview */}
         <section className="flex flex-col overflow-hidden rounded-[10px] border border-line bg-bg/60">
           <div className="flex items-center justify-between border-b border-line bg-surface px-4 py-2.5">
             <div className="flex items-center gap-2">
-              <span className="text-[13px] font-semibold text-ink">Live ATS Standard Preview</span>
+              <span className="text-[13px] font-semibold text-ink">Full draft preview</span>
               <span className="rounded-full bg-success-tint px-2 py-0.5 font-mono text-[11px] font-medium text-success">
-                Workday / LaTeX 1-page
+                ATS Standard
               </span>
             </div>
-            <span className="font-mono text-[11px] text-ink-2">Times 10.5pt · US Letter</span>
+            <span className="font-mono text-[11px] text-ink-2">PDF may omit entries to fit one page</span>
           </div>
 
           <div className="overflow-y-auto p-4 tablet:p-5">
