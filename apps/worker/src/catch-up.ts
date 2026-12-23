@@ -6,8 +6,8 @@
  * The first run per database in a process also repairs what the old no-key fake wrote (see repair-ai-stub.ts) first.
  */
 import { AiUnavailableError, BudgetExceededError, aiAvailability } from "@norinote/ai";
-import { and, evidenceRebuilds, careerPointEmbeddings, careerPoints, verifiedFact, eq, graphSources, gt, isNotNull, isNull, lt, ne, profiles, sql, type Db } from "@norinote/db";
-import { RESUME_READ_BASIC, buildCareerPoints, embedCareerPoints } from "@norinote/graph";
+import { and, applications, evidenceRebuilds, careerPointEmbeddings, careerPoints, verifiedFact, eq, graphSources, gt, isNotNull, isNull, lt, ne, profiles, sql, users, type Db } from "@norinote/db";
+import { RESUME_READ_BASIC, readResume, replaceResumePoints, embedCareerPoints } from "@norinote/graph";
 import { reclassifyFallbackMessages, smallModel } from "@norinote/inbox";
 import { heuristicOnlyJobs } from "@norinote/match";
 import { JOBS, type QueueAdapter } from "@norinote/queue";
@@ -74,27 +74,67 @@ export async function catchUp(deps: CatchUpDeps): Promise<Record<string, string 
   return { ...stub, heuristicJobs: heuristic.length, jobsQueued, resumes, pointsEmbedded: embedded.points, embedUsers: embedded.users, inboxReread: inbox.reread, inboxOutcomes: inbox.outcomes, sourcesQueued };
 }
 
-/** Resumes read with the basic parser get the detailed reading; the shortlist is rebuilt for each one that got it. */
+// Atomically move the existing retry marker forward while a read runs. A crashed worker leaves it retryable.
+const retryAt = sql`${profiles.preferences} ->> ${RESUME_READ_BASIC}::text`;
+// Mirror the evidence trigger (0032). Defer without charging for a read while an application depends on this graph.
+const protectedApplication = sql`${applications.submittedAt} IS NULL AND ${applications.status} <> 'submitted'
+  AND ${applications.receipt}->>'submitClicked' IS DISTINCT FROM 'true'
+  AND (${applications.resumeId} IS NOT NULL OR ${applications.status} IN ('preparing', 'prepared') OR ${applications.answers} <> '{}'::jsonb)`;
+const pendingResume = sql`(${retryAt} = 'true' OR CASE WHEN ${retryAt} ~ '^[0-9]{13}$'
+  THEN (${retryAt})::bigint <= extract(epoch from now()) * 1000 ELSE false END)
+  AND NOT EXISTS (SELECT 1 FROM ${applications} WHERE ${applications.userId} = ${profiles.userId} AND ${protectedApplication})`;
+
+export async function refineResume(db: Db, userId: string): Promise<boolean> {
+  if (!aiAvailability().available) return false;
+  const deadline = String(Date.now() + 10 * 60_000);
+  const [upload] = await db.update(profiles)
+    .set({ preferences: sql`jsonb_set(${profiles.preferences}, ${`{${RESUME_READ_BASIC}}`}::text[], to_jsonb(${deadline}::text))` })
+    .where(and(eq(profiles.userId, userId), isNotNull(profiles.resumeText), pendingResume))
+    .returning({ text: profiles.resumeText });
+  if (!upload?.text) return false;
+  const text = upload.text;
+  let built;
+  try {
+    built = await readResume(db, userId, text);
+  } catch (err) {
+    if (err instanceof BudgetExceededError) return false;
+    throw err;
+  }
+  if (built.aiUnavailable) return false;
+  return db.transaction(async (tx) => {
+    const current = and(eq(profiles.userId, userId), eq(profiles.resumeText, text), sql`${retryAt} = ${deadline}`);
+    const [claim] = await tx.select({ id: profiles.userId }).from(profiles).where(current).for("update");
+    if (!claim) return false;
+    const [owner] = await tx.select({ corrected: users.resumeCorrected }).from(users).where(eq(users.id, userId)).for("update");
+    // Lock queued rows too: preparation must not start between the check and the evidence trigger.
+    await tx.select({ id: applications.id }).from(applications)
+      .where(and(eq(applications.userId, userId), isNull(applications.submittedAt))).orderBy(applications.id).for("update");
+    // An application may have started during inference. Leave the retry marker in place.
+    const [active] = await tx.select({ id: applications.id }).from(applications)
+      .where(and(eq(applications.userId, userId), protectedApplication)).limit(1);
+    if (active) return false;
+    await tx.update(profiles).set({ preferences: sql`${profiles.preferences} - ${RESUME_READ_BASIC}::text` }).where(current);
+    if (!owner || owner.corrected || !built.drafts.length) return false;
+    if (built.source === "heuristic") {
+      const [existing] = await tx.select({ id: careerPoints.id }).from(careerPoints)
+        .where(and(eq(careerPoints.userId, userId), eq(careerPoints.source, "resume"))).limit(1);
+      if (existing) return false;
+    }
+    await replaceResumePoints(tx, userId, built.drafts, { refine: true });
+    return true;
+  });
+}
+
+/** Retry pending reads missed by the immediate match job. */
 async function rereadBasicResumes(deps: CatchUpDeps): Promise<number> {
   const { db, queue } = deps;
-  const rows = await db.select({ userId: profiles.userId, resumeText: profiles.resumeText }).from(profiles)
-    .where(and(sql`${profiles.preferences} ->> ${RESUME_READ_BASIC}::text = 'true'`, isNotNull(profiles.resumeText)))
-    .limit(RESUMES_PER_RUN);
+  const rows = await db.select({ userId: profiles.userId }).from(profiles)
+    .where(and(pendingResume, isNotNull(profiles.resumeText))).limit(RESUMES_PER_RUN);
   let done = 0;
-  for (const r of rows) {
+  for (const { userId } of rows) {
     if (!aiAvailability().available) break;
-    let built;
-    try {
-      built = await buildCareerPoints(db, r.userId, r.resumeText!);
-    } catch (err) {
-      // Over today's allowance: tried again on a later run.
-      if (err instanceof BudgetExceededError) continue;
-      throw err;
-    }
-    // Still the basic parser because the service failed again: stop, the next run tries again.
-    if (built.source === "heuristic" && built.aiUnavailable) break;
-    await db.update(profiles).set({ preferences: sql`${profiles.preferences} - ${RESUME_READ_BASIC}::text` }).where(eq(profiles.userId, r.userId));
-    await queue.enqueue(JOBS.matchUser, { userId: r.userId, reason: "profile" });
+    if (!await refineResume(db, userId)) continue;
+    await queue.enqueue(JOBS.matchUser, { userId, reason: "profile" });
     done++;
   }
   return done;

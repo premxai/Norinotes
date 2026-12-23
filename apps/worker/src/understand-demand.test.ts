@@ -1,12 +1,13 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createFakeProvider, setAiLogger, setProvider, type ChatRequest } from "@norinote/ai";
-import { MAX_JOB_AGE_HOURS, careerPointEmbeddings, careerPoints, companies, eq, graphSources, jobSpecs, jobs, lanes, profiles, shortlist, users, type Db } from "@norinote/db";
+import { MAX_JOB_AGE_HOURS, applications, careerPointEmbeddings, careerPoints, companies, eq, graphSources, jobSpecs, jobs, lanes, profiles, shortlist, users, type Db } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import type { BrowserPool } from "@norinote/apply";
 import type { JobSpecModelOutput } from "@norinote/match";
 import { JOBS, MemoryQueue } from "@norinote/queue";
 import { loadConfig, type WorkerConfig } from "./config.js";
 import { createLogger, silentLogger } from "./log.js";
+import { refineResume } from "./catch-up.js";
 import { startWorker, type Worker } from "./worker.js";
 
 const NOW = new Date("2026-10-31T12:00:00Z");
@@ -268,6 +269,82 @@ describe("once the AI service is back", () => {
     await queue.drain();
     expect(queue.failures()).toEqual([]);
     expect((await t.db.select().from(shortlist).where(eq(shortlist.userId, userId))).map((r) => r.jobId)).toEqual([job!]);
+  });
+
+  const resume = "EXPERIENCE\nSoftware Engineer | Initech | 2021 - Present";
+  const detailed = {
+    projects: [], achievements: [], education: [], certifications: [], skills: [],
+    roles: [{ title: "Software Engineer", org: "Initech", start: "2021", end: null, text: "Software Engineer",
+      skills: [], metrics: [], scope: { users: null, team_size: null, ownership: null, budget: null },
+      source_quote: "Software Engineer | Initech | 2021 - Present" }],
+  };
+
+  it("refines a pending upload on match.user and embeds the detailed result", async () => {
+    const userId = await seedUser(t.db, { points: false });
+    await t.db.update(profiles).set({ resumeText: resume, preferences: { resumeReadBasic: true } }).where(eq(profiles.userId, userId));
+    setProvider(createFakeProvider({ chat: () => detailed }));
+    const queue = new MemoryQueue();
+    await start(queue);
+    await queue.enqueue(JOBS.matchUser, { userId, reason: "profile", refineResume: true });
+    await queue.drain();
+    expect(queue.failures()).toEqual([]);
+    const rows = await t.db.select().from(careerPoints).where(eq(careerPoints.userId, userId));
+    expect(rows.map((r) => r.title)).toEqual(["Software Engineer"]);
+    const vectors = await t.db.select().from(careerPointEmbeddings).where(eq(careerPointEmbeddings.userId, userId));
+    expect(vectors.map((r) => r.careerPointId)).toEqual([rows[0]!.id]);
+    expect(await refineResume(t.db, userId)).toBe(false);
+  });
+
+  it("keeps a role omitted from a partial model result", async () => {
+    const userId = await seedUser(t.db);
+    await t.db.update(profiles).set({ resumeText: resume + "\nBackend Engineer | Initech | 2022 - Present", preferences: { resumeReadBasic: true } }).where(eq(profiles.userId, userId));
+    setProvider(createFakeProvider({ chat: () => detailed }));
+    expect(await refineResume(t.db, userId)).toBe(true);
+    const rows = await t.db.select().from(careerPoints).where(eq(careerPoints.userId, userId));
+    expect(rows.filter((p) => p.kind === "role").map((p) => p.title).sort()).toEqual(["Backend Engineer", "Software Engineer"]);
+  });
+
+  it("keeps an application started on the local graph intact", async () => {
+    const userId = await seedUser(t.db);
+    const [jobId] = await seedBoard(t.db, "refine", [["Software Engineer", 1]]);
+    await t.db.update(profiles).set({ resumeText: resume, preferences: { resumeReadBasic: true } }).where(eq(profiles.userId, userId));
+    await t.db.insert(applications).values({ userId, jobId: jobId!, status: "preparing" });
+    setProvider(createFakeProvider({ chat: () => detailed }));
+    expect(await refineResume(t.db, userId)).toBe(false);
+    const [app] = await t.db.select().from(applications).where(eq(applications.userId, userId));
+    expect(app!.status).toBe("preparing");
+    await t.db.update(applications).set({ status: "submitted", submittedAt: NOW }).where(eq(applications.id, app!.id));
+    expect(await refineResume(t.db, userId)).toBe(true);
+  });
+
+  it("only charges one model read when catch-up and matching overlap, including expired retries", async () => {
+    const userId = await seedUser(t.db, { points: false });
+    await t.db.update(profiles).set({ resumeText: resume, preferences: { resumeReadBasic: String(Date.now() - 1000) } }).where(eq(profiles.userId, userId));
+    let calls = 0;
+    const provider = createFakeProvider({ chat: () => detailed });
+    setProvider({ ...provider, chat: async (req) => {
+      calls++;
+      if (calls === 1) expect(await refineResume(t.db, userId)).toBe(false);
+      return provider.chat(req);
+    } });
+    expect(await refineResume(t.db, userId)).toBe(true);
+    expect(calls).toBe(1);
+  });
+
+  it.each(["edit", "upload"])("discards a late detailed read after a newer %s", async (change) => {
+    const userId = await seedUser(t.db);
+    await t.db.update(profiles).set({ resumeText: resume, preferences: { resumeReadBasic: true } }).where(eq(profiles.userId, userId));
+    const provider = createFakeProvider({ chat: () => detailed });
+    setProvider({ ...provider, chat: async (req) => {
+      if (change === "edit") await t.db.update(careerPoints).set({ title: "Corrected" }).where(eq(careerPoints.userId, userId));
+      else await t.db.update(profiles).set({ resumeText: "New resume", preferences: { resumeReadBasic: true } }).where(eq(profiles.userId, userId));
+      return provider.chat(req);
+    } });
+    expect(await refineResume(t.db, userId)).toBe(false);
+    const [point] = await t.db.select().from(careerPoints).where(eq(careerPoints.userId, userId));
+    expect(point!.title).toBe(change === "edit" ? "Corrected" : "Backend Engineer");
+    const [profile] = await t.db.select().from(profiles).where(eq(profiles.userId, userId));
+    expect(profile!.preferences).toEqual(change === "edit" ? {} : { resumeReadBasic: true });
   });
 
   it("reads a resume the basic parser read again, and retries a site read that failed over a day ago", async () => {

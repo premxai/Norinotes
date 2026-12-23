@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { createFakeProvider, setAiLogger, setProvider } from "@norinote/ai";
+import { createFakeProvider, recordUsage, setAiLogger, setProvider } from "@norinote/ai";
 import { careerPointEmbeddings, careerPoints, eq, profiles } from "@norinote/db";
 import { RESUME_READ_BASIC } from "@norinote/graph";
-import { makeApi, RESUME, type Api } from "./testkit.js";
+import { makeApi, RESUME as FULL_RESUME, type Api } from "./testkit.js";
 
 let api: Api;
 beforeAll(async () => {
@@ -11,6 +11,48 @@ beforeAll(async () => {
 });
 afterAll(() => api.close());
 afterEach(() => setProvider(null));
+
+// No locally identifiable work or education: exercises the model-first fallback.
+const RESUME = `Ada Lovelace
+ada@example.com
+
+SKILLS
+Languages: JavaScript, TypeScript
+Cloud: AWS
+Databases: PostgreSQL
+Frameworks: React`;
+
+it("saves a structured resume and queues refinement without waiting on either provider endpoint", async () => {
+  const provider = createFakeProvider();
+  const chat = vi.spyOn(provider, "chat");
+  const embed = vi.spyOn(provider, "embed");
+  setProvider(provider);
+  const { cookie, user } = await api.signup("fast@example.com");
+  const form = new FormData();
+  form.append("file", new File([FULL_RESUME], "resume.txt", { type: "text/plain" }));
+  for (const res of [
+    await api.call("POST", "/api/profile/resume", { cookie, body: { text: FULL_RESUME } }),
+    await api.call("POST", "/api/profile/resume-file", { cookie, form }),
+    await api.call("PUT", "/api/onboarding", { cookie, body: { step: "resume", data: { text: FULL_RESUME } } }),
+  ]) {
+    expect(res.status).toBe(200);
+    expect(res.json.note).toContain("background");
+    expect((res.json.resume ?? res.json).nodesCreated).toBeGreaterThan(0);
+  }
+  expect(chat).not.toHaveBeenCalled();
+  expect(embed).not.toHaveBeenCalled();
+  expect(api.queuedOf("match.user").filter((q) => q.payload.userId === user.id && q.payload.refineResume)).toHaveLength(3);
+  const [profile] = await api.db.select().from(profiles).where(eq(profiles.userId, user.id));
+  expect(profile!.preferences[RESUME_READ_BASIC]).toBe(true);
+});
+
+it("does not replace the graph when today's AI allowance is exhausted", async () => {
+  const { cookie, user } = await api.signup("over-budget@example.com");
+  await recordUsage(api.db, user.id, "gpt-4.1-mini", { promptTokens: 300_000, completionTokens: 0 });
+  const res = await api.call("POST", "/api/profile/resume", { cookie, body: { text: FULL_RESUME } });
+  expect(res.status).toBe(429);
+  expect(await pointCount(user.id)).toBe(0);
+});
 
 const NOTE = "Read with basic parsing; detailed reading will run when the AI service is available.";
 

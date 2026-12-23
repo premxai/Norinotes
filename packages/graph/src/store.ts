@@ -7,10 +7,11 @@
  * - `metrics.items` is the list of `{ value, unit, measures }` found in the point.
  * - Dates are `YYYY` or `YYYY-MM`; a missing end date on a dated point means it is current.
  */
-import { and, careerPoints, eq, users, sql, type Db } from "@norinote/db";
+import { and, careerPoints, eq, inArray, isNull, users, sql, type Db } from "@norinote/db";
 import { PointSource, type CareerPoint } from "@norinote/shared";
 import type { DraftPoint } from "./heuristic.js";
 import type { Metric } from "./text.js";
+import { certificationIds, stateOf } from "./certifications.js";
 import { refreshEdges } from "./edges.js";
 
 export type { PointSource };
@@ -51,10 +52,65 @@ export function toInsert(userId: string, d: DraftPoint, source: PointSource): ty
  */
 export const isResumeSourced = sql`(${careerPoints.source} = 'resume' and coalesce(${careerPoints.scope}->>'source', 'resume') <> 'user')`;
 
+export const MAX_POINTS = 80;
+
+const normalized = (s: string | null) => s?.toLowerCase().replace(/^[•*-]\s*/, "").replace(/\s+/g, " ").trim();
+
+function compatibleDates(a: string | null, b: string | null) {
+  return !a || !b || a === b || a.startsWith(b + "-") || b.startsWith(a + "-");
+}
+
+function refinedDate(saved: string | null, detailed: string | null) {
+  return !detailed || saved?.startsWith(detailed + "-") ? saved : detailed;
+}
+
+function sameEvidence(p: Row, d: DraftPoint) {
+  if (p.kind !== d.kind) return false;
+  const sameTitle = normalized(p.title) === normalized(d.title);
+  const sameOwner = normalized(p.org) === normalized(d.org) && p.startDate === d.startDate;
+  if (p.kind === "achievement") {
+    if (normalized(p.org) !== normalized(d.org) || normalized(p.text) !== normalized(d.text)) return false;
+    return compatibleDates(p.startDate, d.startDate) && compatibleDates(p.endDate, d.endDate);
+  }
+  if (p.kind === "certification") {
+    const state = (c: DraftPoint | Row) => stateOf(c.title) ?? stateOf(c.sourceQuote ?? "");
+    if (state(p) !== state(d)) return false;
+    if (p.org && d.org && normalized(p.org) !== normalized(d.org)) return false;
+    if (!compatibleDates(p.startDate, d.startDate)) return false;
+    const ids = certificationIds(p.title);
+    return sameTitle || (ids.length === 1 && certificationIds(d.title).includes(ids[0]!));
+  }
+  return (p.sourceQuote && normalized(p.sourceQuote) === normalized(d.sourceQuote)) || (sameTitle && sameOwner);
+}
+
+function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
+  const extra = [...detailed];
+  const replaced: string[] = [];
+  const merged = saved.flatMap((p) => {
+    const index = extra.findIndex((d) => sameEvidence(p, d) &&
+      (p.kind !== "achievement" || !saved.some((other) => other.id !== p.id && sameEvidence(other, d))));
+    if (index < 0) return [];
+    replaced.push(p.id);
+    const d = extra.splice(index, 1)[0]!;
+    return { ...d, org: d.org ?? p.org, startDate: refinedDate(p.startDate, d.startDate), endDate: refinedDate(p.endDate, d.endDate),
+      skills: [...new Set([...p.skills, ...d.skills])] };
+  });
+  return { replaced, drafts: [...merged, ...extra.slice(0, Math.max(0, MAX_POINTS - saved.length))] };
+}
+
 /** Replace the user's resume-sourced points with `drafts` in one transaction. User-added facts stay. */
-export async function replaceResumePoints(db: Db, userId: string, drafts: DraftPoint[]): Promise<CareerPoint[]> {
+export async function replaceResumePoints(db: Db, userId: string, drafts: DraftPoint[], options: { refine?: boolean } = {}): Promise<CareerPoint[]> {
   return db.transaction(async (tx) => {
-    await tx.delete(careerPoints).where(and(eq(careerPoints.userId, userId), isResumeSourced));
+    const sourced = and(eq(careerPoints.userId, userId), isResumeSourced);
+    if (options.refine) {
+      // A detailed read may omit entire sections. Keep the original evidence for unmatched lines.
+      const saved = await tx.select().from(careerPoints).where(and(sourced, isNull(careerPoints.derivedFrom)));
+      const merged = mergeResumeDrafts(saved, drafts);
+      drafts = merged.drafts;
+      if (merged.replaced.length) await tx.delete(careerPoints).where(and(sourced, inArray(careerPoints.id, merged.replaced)));
+    } else {
+      await tx.delete(careerPoints).where(sourced);
+    }
     await tx.update(users).set({ resumeCorrected: false }).where(eq(users.id, userId));
     if (!drafts.length) return [];
     const rows = await tx.insert(careerPoints).values(drafts.map((d) => toInsert(userId, d, "resume"))).returning();
