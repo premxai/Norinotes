@@ -593,6 +593,16 @@ it("does not merge distinct roles when disputed dates are hidden", async () => {
   expect((await getGraph(t.db, userId)).points).toHaveLength(1);
 });
 
+it("can refine a team into the employer named on the same header", async () => {
+  const userId = await newUser();
+  const sourceQuote = "Software Engineer | Payments | Initech | 2021 - Present";
+  const role = { kind: "role" as const, title: "Software Engineer", org: "Payments", startDate: "2021", endDate: null,
+    text: "Built payment services", skills: [], scope: {}, metrics: [], sourceQuote };
+  await replaceResumePoints(t.db, userId, [role]);
+  await replaceResumePoints(t.db, userId, [{ ...role, org: "Initech" }], { refine: true });
+  expect((await getGraph(t.db, userId)).points).toMatchObject([{ org: "Initech", sourceQuote }]);
+});
+
 it("keeps repeated achievements with their employers and fills in credential expiry", async () => {
   const userId = await newUser();
   const text = "Cut latency by 30%";
@@ -632,14 +642,4 @@ it("matches unnamed skills and employerless results by their source lines", asyn
   const { points } = await getGraph(t.db, userId);
   expect(points.filter((p) => p.kind === "skill").map((p) => p.skills.join()).sort()).toEqual(["Go", "Python"]);
   expect(points.filter((p) => p.kind === "achievement")).toMatchObject([{ org: "Acme", text: "Cut costs" }]);
-});
-
-it("can refine a team into the employer named on the same header", async () => {
-  const userId = await newUser();
-  const sourceQuote = "Software Engineer | Payments | Initech | 2021 - Present";
-  const role = { kind: "role" as const, title: "Software Engineer", org: "Payments", startDate: "2021", endDate: null,
-    text: "Built payment services", skills: [], scope: {}, metrics: [], sourceQuote };
-  await replaceResumePoints(t.db, userId, [role]);
-  await replaceResumePoints(t.db, userId, [{ ...role, org: "Initech" }], { refine: true });
-  expect((await getGraph(t.db, userId)).points).toMatchObject([{ org: "Initech", sourceQuote }]);
 });
