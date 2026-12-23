@@ -633,3 +633,22 @@ it("matches unnamed skills and employerless results by their source lines", asyn
   expect(points.filter((p) => p.kind === "skill").map((p) => p.skills.join()).sort()).toEqual(["Go", "Python"]);
   expect(points.filter((p) => p.kind === "achievement")).toMatchObject([{ org: "Acme", text: "Cut costs" }]);
 });
+
+it("matches inline skills by list and prefers the named employer for repeated quotes", async () => {
+  const userId = await newUser();
+  const list = { kind: "skill" as const, title: "Skills", org: null, startDate: null, endDate: null,
+    text: "Python, SQL", skills: ["Python", "SQL"], scope: {}, metrics: [], sourceQuote: "Python; SQL" };
+  const result = { ...list, kind: "achievement" as const, title: "Savings", text: "Cut costs", sourceQuote: "Cut costs" };
+  const named = { ...result, org: "Acme" };
+  await replaceResumePoints(t.db, userId, [list, result, named]);
+  for (const sourceQuote of ["Skills: Python; SQL", "Python"]) {
+    await replaceResumePoints(t.db, userId, [
+      { ...list, sourceQuote, text: "Experienced with SQL and Python", skills: ["SQL", "Python"] },
+      { ...named, text: "Reduced costs" },
+    ], { refine: true });
+    const { points } = await getGraph(t.db, userId);
+    expect(points.filter((p) => p.kind === "skill")).toHaveLength(1);
+    expect(points.filter((p) => p.kind === "achievement")).toHaveLength(2);
+    expect(points.find((p) => p.org === "Acme")?.text).toBe("Reduced costs");
+  }
+});

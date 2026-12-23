@@ -69,7 +69,12 @@ function sameEvidence(p: Row, d: DraftPoint) {
   const sameTitle = normalized(p.title) === normalized(d.title);
   const sameOwner = normalized(p.org) === normalized(d.org) && p.startDate === d.startDate;
   const sameQuote = !!p.sourceQuote && normalized(p.sourceQuote) === normalized(d.sourceQuote);
-  if (p.kind === "skill") return sameQuote || (sameTitle && normalized(p.text) === normalized(d.text));
+  if (p.kind === "skill") {
+    const skills = new Set(p.skills.map(normalized));
+    const detailed = new Set(d.skills.map(normalized));
+    const sameSkills = skills.size > 0 && skills.size === detailed.size && [...skills].every((s) => detailed.has(s));
+    return sameQuote || sameSkills || (sameTitle && normalized(p.text) === normalized(d.text));
+  }
   if (p.kind === "achievement") {
     if (p.org && d.org && normalized(p.org) !== normalized(d.org)) return false;
     if (!sameQuote && (normalized(p.org) !== normalized(d.org) || normalized(p.text) !== normalized(d.text))) return false;
@@ -87,11 +92,21 @@ function sameEvidence(p: Row, d: DraftPoint) {
 }
 
 function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
-  const extra = [...detailed];
+  const targets = new Map<DraftPoint, Row>();
+  const extra = detailed.filter((d) => {
+    if (d.kind !== "achievement") return true;
+    const matches = saved.filter((p) => sameEvidence(p, d));
+    if (!matches.length) return true;
+    const exact = matches.filter((p) => normalized(p.org) === normalized(d.org));
+    const candidates = exact.length ? exact : matches;
+    // Keep ambiguous originals rather than adding an unassignable copy.
+    if (candidates.length !== 1) return false;
+    targets.set(d, candidates[0]!);
+    return true;
+  });
   const replaced: string[] = [];
   const merged = saved.flatMap((p) => {
-    const index = extra.findIndex((d) => sameEvidence(p, d) &&
-      (p.kind !== "achievement" || !saved.some((other) => other.id !== p.id && sameEvidence(other, d))));
+    const index = extra.findIndex((d) => d.kind === "achievement" ? targets.get(d) === p : sameEvidence(p, d));
     if (index < 0) return [];
     replaced.push(p.id);
     const d = extra.splice(index, 1)[0]!;
