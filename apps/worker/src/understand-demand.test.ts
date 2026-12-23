@@ -313,6 +313,8 @@ describe("once the AI service is back", () => {
     expect(await refineResume(t.db, userId)).toBe(false);
     const [app] = await t.db.select().from(applications).where(eq(applications.userId, userId));
     expect(app!.status).toBe("preparing");
+    await t.db.update(applications).set({ status: "submitted", submittedAt: NOW }).where(eq(applications.id, app!.id));
+    expect(await refineResume(t.db, userId)).toBe(true);
   });
 
   it("only charges one model read when catch-up and matching overlap, including expired retries", async () => {
