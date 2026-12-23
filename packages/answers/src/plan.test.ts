@@ -169,6 +169,20 @@ describe("grounding checks", () => {
 });
 
 describe("planForm", () => {
+  it.each([true, false])("does not infer citizenship or past assistance from current sponsorship (%s)", async (needsSponsorship) => {
+    const tag = `plan-history-${needsSponsorship}`;
+    const { userId } = await seedUser(t.db, tag, { workAuth: { US: { authorized: true, status: "visa", needsSponsorship } } });
+    const { jobId } = await seedJob(t.db, tag);
+    const yn = (key: string, label: string) => f(key, label, "select", ["Yes", "No"]);
+    const plan = await planForm(t.db, { userId, jobId, noModel: true, fields: [
+      yn("citizen", "Are you a U.S. citizen or permanent resident with authorization to work in the United States?"),
+      yn("past", "Have you previously required company assistance with U.S. immigration paperwork?"),
+      yn("support", "Can you confirm you don’t need employer support to maintain your work authorization?"),
+    ] });
+    for (const key of ["citizen", "past"]) expect(plan.entries.find((e) => e.key === key)?.status).toBe("pending");
+    expect(plan.answers["field:support"]).toBe(needsSponsorship ? "No" : "Yes");
+  });
+
   it.each([
     { authorized: true, needsSponsorship: false, permit: "Yes", support: "No" },
     { authorized: null, needsSponsorship: true, permit: null, support: "Yes" },
