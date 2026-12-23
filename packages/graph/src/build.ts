@@ -308,7 +308,10 @@ export const RESUME_READ_BASIC = "resumeReadBasic";
 function contextual(d: DraftPoint) {
   if (d.kind === "skill") return false;
   if (d.kind !== "role" && d.kind !== "project") return true;
-  return !!(d.org || d.startDate || d.text !== d.sourceQuote);
+  // A one-line project can put the description after its name on the same line.
+  const inlineProject = d.kind === "project" && d.sourceQuote?.startsWith(d.title) &&
+    /^(?:\s*[:–—-]|\s+\|)\s*\S/.test(d.sourceQuote.slice(d.title.length));
+  return !!(d.org || d.startDate || d.text !== d.sourceQuote || inlineProject);
 }
 
 /** Parse without writing so the worker can recheck the upload and owner edits before committing. */
