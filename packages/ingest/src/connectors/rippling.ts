@@ -94,13 +94,13 @@ async function readBoard(token: string, http?: HttpOptions): Promise<ListResult>
   }
   const items = [...byId.values()];
   const state: { limited: RateLimitedError | null; company: string | null } = { limited: null, company: null };
+  const recordLimit = (err: RateLimitedError) => {
+    if (!state.limited || (err.retryAfterMs ?? -1) > (state.limited.retryAfterMs ?? -1)) state.limited = err;
+  };
   const details = await mapLimit(items.slice(0, MAX_DETAILS), DETAIL_CONCURRENCY, async (it) => {
     if (state.limited) return null;
     const d = await readDetail(token, (str(it.uuid) ?? str(it.id)) as string, http);
-    if (d instanceof RateLimitedError) {
-      if (!state.limited || (d.retryAfterMs ?? -1) > (state.limited.retryAfterMs ?? -1)) state.limited = d;
-      return null;
-    }
+    if (d instanceof RateLimitedError) { recordLimit(d); return null; }
     state.company = state.company ?? str(d?.companyName);
     return d;
   });
