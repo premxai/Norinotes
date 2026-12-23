@@ -200,7 +200,8 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
 
   /** Candidates are validated by their first poll; they get their own budget so a long seed list cannot crowd out the refresh of live boards (or the other way round). */
   async function enqueueValidations(): Promise<number> {
-    const due = await nextBoards(db, { now: now(), limit: config.validatePerRun, perHostLimit: config.hostBoardsPerRun, candidates: "only", atsTypes: config.engineAts });
+    const due = await nextBoards(db, { now: now(), limit: config.validatePerRun, perHostLimit: config.hostBoardsPerRun,
+      candidates: "only", atsTypes: config.engineAts, excludedHosts: backoff.backedOffHosts });
     const queued = await enqueueBoards(due);
     if (due.length) log.info("scheduler.validate", { due: due.length, queued });
     return queued;
@@ -210,7 +211,8 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
     // A new cycle resets the strike streaks: hosts that refused us last time are tried again. A Retry-After cooldown
     // a host is still serving out stays, so a long refusal is not probed again the moment a cycle turns.
     backoff.newCycle();
-    const due = await nextBoards(db, { now: now(), limit: config.boardsPerRun, perHostLimit: config.hostBoardsPerRun, candidates: "exclude", atsTypes: config.engineAts });
+    const due = await nextBoards(db, { now: now(), limit: config.boardsPerRun, perHostLimit: config.hostBoardsPerRun,
+      candidates: "exclude", atsTypes: config.engineAts, excludedHosts: backoff.backedOffHosts });
     const queued = await enqueueBoards(due);
     log.info("scheduler", { due: due.length, queued });
     return queued + await enqueueValidations();

@@ -163,6 +163,10 @@ async function verifyOne(db: Db, row: Row, opts: VerifyOptions, minScore: number
 
   if (isBlockedBoard(row.atsType, row.atsToken)) return done("disallowed", "blocked source");
 
+  const rateLimited = async (reason: string): Promise<VerifiedBoard> => {
+    await db.update(boardCandidates).set({ nextVerifyAt: later(3_600_000) }).where(eq(boardCandidates.id, row.id));
+    return { id: row.id, atsType: row.atsType, token: row.atsToken, name: row.name, outcome: "rate_limited", score: null, reason };
+  };
   let jobs: NormalizedJob[];
   try {
     const read = toListResult(await withTimeout(
@@ -170,15 +174,13 @@ async function verifyOne(db: Db, row: Row, opts: VerifyOptions, minScore: number
       opts.boardTimeoutMs ?? BOARD_TIMEOUT_MS,
     ));
     if (read.notFound) return done("dead", "board not found");
+    if (read.rateLimitedAfterMs !== undefined) return rateLimited("rate limited during pagination");
     jobs = read.jobs;
   } catch (err) {
     if (err instanceof RobotsDisallowedError) return done("disallowed", err.reason);
     if (err instanceof BlockedByHostError) return done("disallowed", `blocked by host (${err.status})`);
     const reason = err instanceof Error ? err.message.slice(0, 200) : String(err);
-    if (err instanceof RateLimitedError) {
-      await db.update(boardCandidates).set({ nextVerifyAt: later(3_600_000) }).where(eq(boardCandidates.id, row.id));
-      return { id: row.id, atsType: row.atsType, token: row.atsToken, name: row.name, outcome: "rate_limited", score: null, reason };
-    }
+    if (err instanceof RateLimitedError) return rateLimited(reason);
     const timedOut = err instanceof BoardTimeoutError;
     const streak = row.errorStreak + 1;
     const parked = streak >= FAILS_TO_PARK;
