@@ -4,6 +4,7 @@ import { directTitleMatch, laneFitsJob, locationMatches, matchingLanes, signific
 describe("title matching", () => {
   it("keeps target specialties across punctuation when ranking", () => {
     expect(directTitleMatch("Software Engineer, Design Systems", "Senior Software Engineer, Design Systems (Remote)")).toBe(true);
+    expect(directTitleMatch("Software Engineer", "(Senior) Software Engineer")).toBe(true);
     expect(directTitleMatch("Software Engineer", "Technical Recruiter – Software Engineering")).toBe(false);
     expect(directTitleMatch("AI Engineer", "Software Engineer, AI Security")).toBe(false);
   });

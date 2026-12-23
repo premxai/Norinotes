@@ -118,7 +118,8 @@ const FUNCTION_WORDS = new Set([
 /** For ranking only: the target role itself, not scattered words like "Software Engineer, AI Security". */
 export function directTitleMatch(laneTitle: string, jobTitle: string): boolean {
   const target = wordsOf(laneTitle);
-  const role = jobTitle.split(/[,;|(]|\s[-–—]\s/, 1)[0]!;
+  const role = jobTitle.split(/[,;|()]|\s[-–—]\s/).find((part) =>
+    normalizeLaneTitle(part).split(" ").some((word) => word && !STOP.has(word))) ?? jobTitle;
   const management = /\b(?:managers?|directors?|head|vp|vice president)\b/i;
   if (management.test(role) && !management.test(normalizeLaneTitle(laneTitle))) return false;
   // "Backend Software Engineer" names the same role as "Backend Engineer".
