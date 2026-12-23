@@ -108,8 +108,8 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
     ? "Enter a whole number from 0 to 60." : null;
   const salary = s.salary.trim().replace(/^\$\s+/, "$");
   const amount = Number(salary.replace(/[$,]/g, ""));
-  const salaryError = salary && (!/^\$?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(salary) || !Number.isFinite(amount))
-    ? "Enter a salary like 120,000 or 35.50." : null;
+  const salaryError = salary && (!/^\$?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(salary) || !Number.isFinite(amount) || amount <= 0)
+    ? "Enter a salary like 120,000 or 35.50, or leave it blank." : null;
   const noticeError = s.notice.trim() && (!/^\d+$/.test(s.notice.trim()) || Number(s.notice) > 104)
     ? "Enter a whole number from 0 to 104." : null;
 
