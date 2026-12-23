@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { eq, jobSpecs, jobs } from "@norinote/db";
+import { eq, jobSpecs, jobs, savedJobs } from "@norinote/db";
 import { makeApi, seedApplication, seedJob, seedShortlist, type Api } from "./testkit.js";
 
 let api: Api;
@@ -121,5 +121,54 @@ describe("the Jobs page: saving, location filters, what you'll do", () => {
     } finally {
       await scoped.close();
     }
+  });
+});
+
+describe("job search", () => {
+  const found = async (cookie: string, query: string): Promise<{ job: { id: string }; closeMatch?: true }[]> =>
+    (await api.call("GET", `/api/jobs?view=new&${query}`, { cookie })).json;
+  const ids = async (cookie: string, query: string) => (await found(cookie, query)).map((r) => r.job.id);
+
+  it("finds every word in any order across title, company and place, and reads short words as words", async () => {
+    const { cookie } = await api.signup("words@example.com");
+    const { job: designer } = await seedJob(api.db, { title: "Senior Product Zdesigner", company: "Quill", location: "Austin, TX", remote: false });
+    const { job: ai } = await seedJob(api.db, { title: "Zq AI Engineer", company: "Vale", location: "Remote - US" });
+    const { job: retail } = await seedJob(api.db, { title: "Zq Retail Associate", company: "Shop", location: "Austin, TX", remote: false });
+    expect(await ids(cookie, "q=zdesigner+senior+quill")).toEqual([designer.id]);
+    expect(await ids(cookie, `q=${encodeURIComponent("zdesigner, Austin, TX")}`)).toEqual([designer.id]);
+    expect(await ids(cookie, "q=zq+ai")).toEqual([ai.id]);
+    expect(await ids(cookie, "q=remote+zq")).toEqual([ai.id]);
+    expect(await ids(cookie, "q=zq+austin")).toEqual([retail.id]);
+    // Characters with a meaning in a pattern are only characters here.
+    for (const q of ["%", "_%", "(", "c#", "[a", "\\"]) expect((await api.call("GET", `/api/jobs?view=new&q=${encodeURIComponent(q)}`, { cookie })).status).toBe(200);
+  });
+
+  it("finds a job by a skill its posting names", async () => {
+    const { cookie } = await api.signup("skills@example.com");
+    const { job } = await seedJob(api.db, { title: "Platform Person", company: "Skillful" });
+    await seedJob(api.db, { title: "Other Person", company: "Skillful" });
+    await api.db.insert(jobSpecs).values({ jobId: job.id, version: 1, model: "test", spec: { skills: [{ name: "Zubernetes", required: true }] } as never });
+    expect(await ids(cookie, "q=zubernetes")).toEqual([job.id]);
+  });
+
+  it("offers near spellings, marked as such, only when nothing matches as typed", async () => {
+    const { cookie } = await api.signup("typo@example.com");
+    const { job } = await seedJob(api.db, { title: "Veterinarian", company: "Pawsome" });
+    expect(await found(cookie, "q=vetrinarian")).toMatchObject([{ job: { id: job.id }, closeMatch: true }]);
+    expect((await found(cookie, "q=veterinarian"))[0]).not.toHaveProperty("closeMatch");
+    expect(await found(cookie, "q=xyzzyplugh")).toEqual([]);
+  });
+
+  it("puts a job added by link where its score and age belong, and scored jobs before the rest", async () => {
+    const { cookie, user } = await api.signup("order@example.com");
+    const make = (hoursAgo: number, title: string) => seedJob(api.db, { title: `Ordertest ${title}`, company: `Order ${title}`, hoursAgo });
+    const [fresh, older, scored, linked] = [await make(1, "a"), await make(50, "b"), await make(100, "c"), await make(30 * 24, "d")];
+    await seedShortlist(api.db, user.id, scored.job.id, 0.7);
+    await api.db.insert(savedJobs).values({ userId: user.id, jobId: linked.job.id });
+    expect(await ids(cookie, "q=ordertest&sort=best")).toEqual([scored, fresh, older, linked].map((r) => r.job.id));
+    expect(await ids(cookie, "q=ordertest&sort=new")).toEqual([fresh, older, scored, linked].map((r) => r.job.id));
+    expect(await ids(cookie, "q=ordertest&sort=best&limit=2")).toEqual([scored, fresh].map((r) => r.job.id));
+    await seedShortlist(api.db, user.id, linked.job.id, 0.9);
+    expect(await ids(cookie, "q=ordertest&sort=best&limit=2")).toEqual([linked, scored].map((r) => r.job.id));
   });
 });

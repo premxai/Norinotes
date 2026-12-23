@@ -101,6 +101,10 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   `[{ job, match, applicationStatus?, locations?, locationNames? }]`; `job.companyName` is a non-null string.
   `job.companyLogoUrl` is the company's logo on Brandfetch's CDN, or null (no known domain, or `BRANDFETCH_CLIENT_ID`
   unset). Load it only in an `<img>`; it answers 404 when Brandfetch has no logo, so show the letter tile on error too.
+- `q` matches when every word is somewhere in the title, company or place, in any order; a word of one or two letters must
+  start a word there ("ai" is not in "retail"), and "remote" also finds jobs marked remote. A job whose posting names `q`
+  as a skill matches too. When nothing matches as typed (not in `view=discover`), near spellings are returned instead,
+  each with `closeMatch: true`. `ats` narrows to one of greenhouse, ashby, lever, workable, rippling, workday.
 - GET `/api/jobs/summary` returning `{ open, newToday, fitsLanes, hasLanes }` over the last 7 days, GET `/api/jobs/:id` returning `{ job, match }`, POST `/api/jobs/url` returning `{ job }` (and saving it for the user, so it always shows in their list).
 - Every `job` also carries what its listing states, else null (never estimated): `pay: { min, max, currency: "USD" |
   "EUR" | "GBP" | "CAD", period: "year" | "month" | "hour" } | null`, `employmentType: "full_time" | "part_time" |
