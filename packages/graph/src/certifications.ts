@@ -235,13 +235,14 @@ const STATES: Record<string, string> = {
 const STATE_NAMES = Object.values(STATES).sort((a, b) => b.length - a.length);
 const STATE_RE = new RegExp(`${NB}(${STATE_NAMES.map((s) => s.replace(/ /g, "\\s+")).join("|")})${NA}`, "i");
 const LICENCE_ACR = "RN|LPN|LVN|NP|FNP|APRN|CNA|CRNA|CPA|PE|LCSW";
-const STATE_ABBR_AFTER = new RegExp(`${NB}(?:${LICENCE_ACR})(?:-[A-Z]{1,2})?(?:\\s*[,(\\-–:/]\\s*\\(?|\\s+(?!ID\\s*(?:#|:?\\s*\\d|[Nn](?:[Oo]|[Uu][Mm][Bb][Ee][Rr])\\.?\\s*[:#]?\\s*\\d)))([A-Z]{2})\\)?${NA}`);
+const STATE_ABBR_AFTER = new RegExp(`${NB}(?:${LICENCE_ACR})(?:-[A-Z]{1,2})?(?:\\s*[,(\\-–:/]\\s*\\(?|\\s+)([A-Z]{2})\\)?${NA}`);
 const STATE_ABBR_BEFORE = new RegExp(`${NB}([A-Z]{2})\\s+(?:${LICENCE_ACR})${NA}`);
 
 export function stateOf(entry: string): string | null {
   const full = STATE_RE.exec(entry)?.[1];
   if (full) return STATE_NAMES.find((s) => s.toLowerCase() === full.replace(/\s+/g, " ").toLowerCase()) ?? null;
-  const abbr = STATE_ABBR_AFTER.exec(entry)?.[1] ?? STATE_ABBR_BEFORE.exec(entry)?.[1];
+  const licence = entry.replace(/\bID\b(?=\s*(?:no\.?|number)?[\s:#.-]*(?:#|\d))/gi, "identifier");
+  const abbr = STATE_ABBR_AFTER.exec(licence)?.[1] ?? STATE_ABBR_BEFORE.exec(licence)?.[1];
   return abbr ? STATES[abbr] ?? null : null;
 }
 
