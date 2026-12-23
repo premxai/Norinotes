@@ -66,6 +66,12 @@ describe("the Jobs page: saving, location filters, what you'll do", () => {
     const inAustin = await list("location=austin");
     expect(inAustin).toContain(austin.job.id);
     expect(inAustin).not.toContain(remote.job.id);
+    const chicago = await seedJob(api.db, { title: "Chicago Engineer", location: "Chicago, IL", remote: false });
+    for (const state of ["TX", "texas"]) {
+      expect(await list(`location=${state}`)).toContain(austin.job.id);
+      expect(await list(`location=${state}`)).not.toContain(chicago.job.id);
+    }
+    expect(await list("location=CA")).not.toContain(chicago.job.id);
     const remoteOnly = await list("remote=true");
     expect(remoteOnly).toContain(remote.job.id);
     expect(remoteOnly).not.toContain(austin.job.id);

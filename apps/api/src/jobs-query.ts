@@ -68,6 +68,20 @@ function wordsSql(words: readonly string[]): SQL | undefined {
   }));
 }
 
+const STATES: Record<string, string> = Object.fromEntries((
+  "alabama:al,alaska:ak,arizona:az,arkansas:ar,california:ca,colorado:co,connecticut:ct,delaware:de,florida:fl,georgia:ga,hawaii:hi,idaho:id,illinois:il,indiana:in,iowa:ia,kansas:ks,kentucky:ky,louisiana:la,maine:me,maryland:md,massachusetts:ma,michigan:mi,minnesota:mn,mississippi:ms,missouri:mo,montana:mt,nebraska:ne,nevada:nv,new hampshire:nh,new jersey:nj,new mexico:nm,new york:ny,north carolina:nc,north dakota:nd,ohio:oh,oklahoma:ok,oregon:or,pennsylvania:pa,rhode island:ri,south carolina:sc,south dakota:sd,tennessee:tn,texas:tx,utah:ut,vermont:vt,virginia:va,washington:wa,west virginia:wv,wisconsin:wi,wyoming:wy"
+).split(",").map((pair) => pair.split(":") as [string, string]));
+
+/** The place contains this text; a state is found by its name or its code ("Texas" and "TX"), and "CA" is not in "Chicago". */
+function placeSql(place: string): SQL | undefined {
+  const name = place.trim().toLowerCase();
+  const isCode = Object.values(STATES).includes(name);
+  const code = isCode ? name : STATES[name];
+  const full = isCode ? Object.keys(STATES).find((state) => STATES[state] === name)! : place;
+  // The code in capitals, as listings write it: "in" and "or" are also words.
+  return or(sql`${jobs.location} ilike ${likePattern(full)}`, code ? sql`${jobs.location} ~ ${`\\m${code.toUpperCase()}\\M`}` : undefined);
+}
+
 /** The posting names this as a skill. The text index narrows the specs; the skill names decide. */
 const skillSql = (skill: string) => sql`${jobs.id} IN (SELECT ${jobSpecs.jobId} FROM ${jobSpecs}
   WHERE to_tsvector('simple', ${jobSpecs.spec}) @@ plainto_tsquery('simple', ${skill})
@@ -75,7 +89,7 @@ const skillSql = (skill: string) => sql`${jobs.id} IN (SELECT ${jobSpecs.jobId} 
 
 /** For a search that found nothing: each word is close to one in the title or company ("enginer"). Short words must be right. */
 const closeWordsSql = (words: readonly string[]) => and(...words.map((word) => word.length < 5 ? wordsSql([word])
-  : sql`greatest(word_similarity(${word}, ${jobs.title}), word_similarity(${word}, ${companies.name}), word_similarity(${word}, coalesce(${jobs.location}, ''))) >= 0.5`));
+  : sql`greatest(word_similarity(${word}, ${jobs.title}), word_similarity(${word}, ${companies.name}), word_similarity(${word}, coalesce(${jobs.location}, ''))) >= 0.4`));
 
 /** Does one of the user's enabled lanes fit this job? */
 const laneExists = (userId: string) => sql`EXISTS (SELECT 1 FROM ${lanes} WHERE ${lanes.userId} = ${userId} AND ${lanes.enabled} AND ${laneFitsSql()})`;
@@ -144,7 +158,7 @@ async function findJobs(db: Db, userId: string, p: JobListParams, now: Date, log
   if (p.status === "open" && !ownList && !discovery) conds.push(isNull(jobs.closedAt));
   const scope = engineJobSql(p.engineAts);
   if (scope && (p.view === "best" || discovery)) conds.push(scope);
-  if (p.location) conds.push(sql`${jobs.location} ilike ${likePattern(p.location)}`);
+  if (p.location) conds.push(placeSql(p.location));
   if (!discovery && p.remote) conds.push(eq(jobs.remote, true));
   if (!discovery && p.onsite) conds.push(eq(jobs.remote, false));
   if (p.ats) conds.push(eq(jobs.atsType, p.ats));

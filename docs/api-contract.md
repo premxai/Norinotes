@@ -118,7 +118,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
 - GET `/api/jobs?view=applied`: jobs with an application of the person's, newest application first, open or closed,
   whatever their age or roles; each item's `applicationStatus` says where it is. `limit` is 1-200 (default 50).
 - Jobs page: GET `/api/jobs` also takes `view=saved` (the user's saved jobs, newest saved first, open or closed, whatever
-  their age or lanes; `q` still applies), `location=<text>` (location contains it) and `remote=true`. Every item has
+  their age or lanes; `q` still applies), `location=<text>` (location contains it; a US state by name or code) and `remote=true`. Every item has
   `saved: boolean`, and so does `job` on GET `/api/jobs/:id`. POST and DELETE `/api/jobs/:id/save` return `{ saved }`
   (a save is a bookmark: it does not add the job to the other lists, unlike a job added by link). GET
   `/api/jobs/locations` returns `{ locations: [{ name, count }] }`, the 30 most common open-job locations.
