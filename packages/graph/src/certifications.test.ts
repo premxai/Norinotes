@@ -348,3 +348,13 @@ it("distinguishes licence identifiers from trailing state codes", () => {
   expect(stateOf("RN ID")).toBe("Idaho");
   expect(stateOf("RN TX")).toBe("Texas");
 });
+
+it("keeps dates on an ambiguous licence separate from a known state in either order", () => {
+  const entries = ["CA RN", "RN-ID #12345 expires 08/2027"];
+  for (const lines of [entries, [...entries].reverse()]) {
+    const list = certs(["LICENSES", ...lines].join("\n"));
+    expect(list).toHaveLength(2);
+    expect(list.find((p) => p.title.includes("California"))?.endDate).toBeNull();
+    expect(list.find((p) => p.title === "Registered Nurse (RN)")?.endDate).toBe("2027-08");
+  }
+});
