@@ -653,3 +653,45 @@ it("matches unnamed skills and employerless results by their source lines", asyn
   expect(points.filter((p) => p.kind === "skill").map((p) => p.skills.join()).sort()).toEqual(["Go", "Python"]);
   expect(points.filter((p) => p.kind === "achievement")).toMatchObject([{ org: "Acme", text: "Cut costs" }]);
 });
+
+it("matches inline skills by list and prefers the named employer for repeated quotes", async () => {
+  const userId = await newUser();
+  const list = { kind: "skill" as const, title: "Skills", org: null, startDate: null, endDate: null,
+    text: "Python, SQL", skills: ["Python", "SQL"], scope: {}, metrics: [], sourceQuote: "Python; SQL" };
+  const result = { ...list, kind: "achievement" as const, title: "Savings", text: "Cut costs", sourceQuote: "Cut costs" };
+  const named = { ...result, org: "Acme" };
+  await replaceResumePoints(t.db, userId, [list, result, named]);
+  for (const sourceQuote of ["Skills: Python; SQL", "Python"]) {
+    await replaceResumePoints(t.db, userId, [
+      { ...list, sourceQuote, text: "Experienced with SQL and Python", skills: ["SQL", "Python"] },
+      { ...named, text: "Reduced costs" },
+    ], { refine: true });
+    const { points } = await getGraph(t.db, userId);
+    expect(points.filter((p) => p.kind === "skill")).toHaveLength(1);
+    expect(points.filter((p) => p.kind === "achievement")).toHaveLength(2);
+    expect(points.find((p) => p.org === "Acme")?.text).toBe("Reduced costs");
+  }
+});
+
+it("prefers the quoted skill category over another listing the same tools", async () => {
+  const userId = await newUser();
+  const list = (title: string) => ({ kind: "skill" as const, title, org: null, startDate: null, endDate: null,
+    text: "Python, SQL", skills: ["Python", "SQL"], scope: {}, metrics: [], sourceQuote: title + ": Python, SQL" });
+  await replaceResumePoints(t.db, userId, [list("Backend"), list("Analytics")]);
+  await replaceResumePoints(t.db, userId, [list("Analytics")], { refine: true });
+  const { points } = await getGraph(t.db, userId);
+  expect(points.map((p) => p.title).sort()).toEqual(["Analytics", "Backend"]);
+  await replaceResumePoints(t.db, userId, [list("Reporting")], { refine: true });
+  const updated = await getGraph(t.db, userId);
+  expect(updated.points.map((p) => p.title).sort()).toEqual(["Analytics", "Backend", "Reporting"]);
+});
+
+it("keeps distinct licence numbers in one state during refinement", async () => {
+  const userId = await newUser();
+  const rn = (text: string, endDate: string | null) => ({ kind: "certification" as const, title: "Registered Nurse (RN), California",
+    text, sourceQuote: text, endDate, org: null, startDate: null, skills: ["RN"], scope: {}, metrics: [] });
+  await replaceResumePoints(t.db, userId, [rn("CA RN #12345", "2022"), rn("CA RN #34567", "2028")]);
+  await replaceResumePoints(t.db, userId, [rn("CA RN #34567", null)], { refine: true });
+  const { points } = await getGraph(t.db, userId);
+  expect(points.map((p) => [p.text, p.endDate]).sort()).toEqual([["CA RN #12345", "2022"], ["CA RN #34567", "2028"]]);
+});

@@ -235,13 +235,14 @@ const STATES: Record<string, string> = {
 const STATE_NAMES = Object.values(STATES).sort((a, b) => b.length - a.length);
 const STATE_RE = new RegExp(`${NB}(${STATE_NAMES.map((s) => s.replace(/ /g, "\\s+")).join("|")})${NA}`, "i");
 const LICENCE_ACR = "RN|LPN|LVN|NP|FNP|APRN|CNA|CRNA|CPA|PE|LCSW";
-const STATE_ABBR_AFTER = new RegExp(`${NB}(?:${LICENCE_ACR})(?:-[A-Z]{1,2})?(?:\\s*[,(\\-–:/]\\s*\\(?|\\s+(?!ID\\s*(?:#|:?\\s*\\d|[Nn](?:[Oo]|[Uu][Mm][Bb][Ee][Rr])\\.?\\s*[:#]?\\s*\\d)))([A-Z]{2})\\)?${NA}`);
+const STATE_ABBR_AFTER = new RegExp(`${NB}(?:${LICENCE_ACR})(?:-[A-Z]{1,2})?(?:\\s*[,(\\-–:/]\\s*\\(?|\\s+)([A-Z]{2})\\)?${NA}`);
 const STATE_ABBR_BEFORE = new RegExp(`${NB}([A-Z]{2})\\s+(?:${LICENCE_ACR})${NA}`);
 
 export function stateOf(entry: string): string | null {
   const full = STATE_RE.exec(entry)?.[1];
   if (full) return STATE_NAMES.find((s) => s.toLowerCase() === full.replace(/\s+/g, " ").toLowerCase()) ?? null;
-  const abbr = STATE_ABBR_AFTER.exec(entry)?.[1] ?? STATE_ABBR_BEFORE.exec(entry)?.[1];
+  const licence = entry.replace(/\bID\b(?=\s*(?:no\.?|number)?[\s:#.-]*(?:#|\d))/gi, "identifier");
+  const abbr = STATE_ABBR_AFTER.exec(licence)?.[1] ?? STATE_ABBR_BEFORE.exec(licence)?.[1];
   return abbr ? STATES[abbr] ?? null : null;
 }
 
@@ -511,9 +512,22 @@ function merge(into: Found, from: Found): void {
 
 const baseId = (id: string) => (id.startsWith("CFA") ? "CFA" : id);
 
+export function licenceNumber(text: string) {
+  const labels = /(?:#|\b(?:id\b(?:\s+(?:no\.?|number))?|no\b\.?|number\b)\s*[:#]?|\blicen[cs]e\s*:)\s*([a-z0-9]+(?:[-./_][a-z0-9]+)*)(?=$|[\s,;)]|\.(?:\s|$))/gi;
+  const ids = new Set([...text.matchAll(labels)].map((m) => m[1]!.toUpperCase()).filter((id) => /\d/.test(id)));
+  return ids.size === 1 ? [...ids][0] : undefined;
+}
+
 function addFound(found: Found[], f: Found): void {
   // The same credential at different levels of detail ("CFA" and "CFA Level II") is one point; the one with the level wins.
-  const same = found.find((x) => baseId(x.id) === baseId(f.id) && (x.state === f.state || !x.state || !f.state));
+  // A bare header credential can repeat a state licence; an undetermined licence's dates cannot qualify it.
+  const bare = (x: Found) => !x.state && !x.draft.startDate && !x.draft.endDate && !licenceNumber(x.draft.text);
+  const same = found.find((x) => {
+    if (baseId(x.id) !== baseId(f.id)) return false;
+    const a = licenceNumber(x.draft.text), b = licenceNumber(f.draft.text);
+    if (a && b && a !== b) return false;
+    return x.state === f.state || bare(x) || bare(f);
+  });
   if (!same) { found.push(f); return; }
   if (f.id.includes("|") && !same.id.includes("|")) { same.id = f.id; same.draft.title = f.draft.title; }
   merge(same, f);
@@ -588,7 +602,15 @@ export type CertSections = { certifications: string[]; others: { lines: string[]
 function collect(s: CertSections): Found[] {
   const found = sectionEntries(s.certifications);
   for (const o of s.others) for (const f of elsewhere(o.lines, o.head)) addFound(found, f);
-  return found;
+  return found.filter((f) => {
+    if (f.state) return true;
+    const number = licenceNumber(f.draft.text);
+    if (!number) return true;
+    const matches = found.filter((x) => x.state && x.id === f.id && licenceNumber(x.draft.text) === number);
+    if (matches.length !== 1) return true;
+    merge(matches[0]!, f);
+    return false;
+  });
 }
 
 /** Certification drafts: the licences section first (named credentials and any other entry), then credentials named elsewhere. */

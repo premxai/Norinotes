@@ -11,7 +11,7 @@ import { and, careerPoints, eq, inArray, isNull, users, sql, type Db } from "@no
 import { PointSource, type CareerPoint } from "@norinote/shared";
 import type { DraftPoint } from "./heuristic.js";
 import type { Metric } from "./text.js";
-import { certificationIds, stateOf } from "./certifications.js";
+import { certificationIds, licenceNumber, stateOf } from "./certifications.js";
 import { findSkills } from "./skills.js";
 import { refreshEdges } from "./edges.js";
 
@@ -70,7 +70,13 @@ function sameEvidence(p: Row, d: DraftPoint) {
   const sameTitle = normalized(p.title) === normalized(d.title);
   const sameOwner = normalized(p.org) === normalized(d.org) && p.startDate === d.startDate;
   const sameQuote = !!p.sourceQuote && normalized(p.sourceQuote) === normalized(d.sourceQuote);
-  if (p.kind === "skill") return sameQuote || (sameTitle && normalized(p.text) === normalized(d.text));
+  if (p.kind === "skill") {
+    const skills = new Set(p.skills.map(normalized));
+    const detailed = new Set(d.skills.map(normalized));
+    const sameSkills = skills.size > 0 && skills.size === detailed.size && [...skills].every((s) => detailed.has(s));
+    const generic = [p.title, d.title].some((s) => normalized(s) === "skills");
+    return sameQuote || (sameSkills && (sameTitle || generic)) || (sameTitle && normalized(p.text) === normalized(d.text));
+  }
   if (p.kind === "achievement") {
     if (p.org && d.org && normalized(p.org) !== normalized(d.org)) return false;
     if (!sameQuote && (normalized(p.org) !== normalized(d.org) || normalized(p.text) !== normalized(d.text))) return false;
@@ -79,6 +85,8 @@ function sameEvidence(p: Row, d: DraftPoint) {
   if (p.kind === "certification") {
     const state = (c: DraftPoint | Row) => stateOf(c.title) ?? stateOf(c.sourceQuote ?? "");
     if (state(p) !== state(d)) return false;
+    const number = (c: DraftPoint | Row) => licenceNumber(c.text) ?? licenceNumber(c.sourceQuote ?? "") ?? licenceNumber(c.title);
+    if (number(p) !== number(d)) return false;
     if (p.org && d.org && normalized(p.org) !== normalized(d.org)) return false;
     if (!compatibleDates(p.startDate, d.startDate)) return false;
     const ids = certificationIds(p.title);
@@ -96,11 +104,26 @@ function groundedSkills(d: DraftPoint, localText = "") {
 }
 
 function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
-  const extra = [...detailed];
+  const targets = new Map<DraftPoint, Row>();
+  const extra = detailed.filter((d) => {
+    if (d.kind !== "achievement" && d.kind !== "skill") return true;
+    const matches = saved.filter((p) => sameEvidence(p, d));
+    if (!matches.length) return true;
+    let candidates = matches;
+    const fields = d.kind === "skill" ? ["sourceQuote", "title"] as const : ["org", "startDate", "endDate"] as const;
+    for (const field of fields) {
+      if (!d[field]) continue;
+      const exact = candidates.filter((p) => normalized(p[field]) === normalized(d[field]));
+      if (exact.length) candidates = exact;
+    }
+    // Keep ambiguous originals rather than adding an unassignable copy.
+    if (candidates.length !== 1) return false;
+    targets.set(d, candidates[0]!);
+    return true;
+  });
   const replaced: string[] = [];
   const merged = saved.flatMap((p) => {
-    const index = extra.findIndex((d) => sameEvidence(p, d) &&
-      (p.kind !== "achievement" || !saved.some((other) => other.id !== p.id && sameEvidence(other, d))));
+    const index = extra.findIndex((d) => targets.has(d) ? targets.get(d) === p : sameEvidence(p, d));
     if (index < 0) return [];
     replaced.push(p.id);
     const d = extra.splice(index, 1)[0]!;
