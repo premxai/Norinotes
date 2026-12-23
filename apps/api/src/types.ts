@@ -36,6 +36,7 @@ export type ApiDeps = {
    */
   liveInputs?: LiveInputBus;
   /** fetch for reading a job's form in the Review preview (tests: a fake Greenhouse). Default: global fetch. */
+  authFetch?: typeof fetch;
   previewFetch?: typeof fetch;
 };
 
@@ -46,7 +47,7 @@ export type Ctx = Required<Omit<ApiDeps, "limiter" | "metrics" | "telegram">> & 
 
 export type SessionUser = { id: string; email: string; emailVerifiedAt: Date | null; createdAt: Date };
 
-export type AppEnv = { Variables: { user: SessionUser; sessionId: string } };
+export type AppEnv = { Variables: { user: SessionUser; sessionId: string; accessToken: string } };
 export type AppContext = Context<AppEnv>;
 
 /** Queues a job and swallows failure: for follow-up work (rebuild a shortlist) that must not fail the user's request. */

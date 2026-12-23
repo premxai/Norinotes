@@ -6,7 +6,7 @@ import { api } from "@/lib/api";
 
 /**
  * Official Google OAuth button for `/signup` and `/signin`.
- * Automatically appears when the API has `GOOGLE_CLIENT_ID` + `GOOGLE_CLIENT_SECRET` configured.
+ * Automatically appears when the API has `SUPABASE_GOOGLE_ENABLED` configured.
  */
 export function GoogleButton({ mode, next }: { mode: "signup" | "signin"; next?: string | null }) {
   const [enabled, setEnabled] = useState(false);

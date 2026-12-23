@@ -5,8 +5,8 @@
 //   NEXT_PUBLIC_API_URL=http://localhost:4100 NEXT_DIST_DIR=.next-qa npm run build
 //   NEXT_DIST_DIR=.next-qa npx next start -p 3401
 //   node tests/qa-auth.mjs [--base http://localhost:3401] [--api http://localhost:4100] [--browsers chromium,firefox,webkit]
-//     [--e2e <api log file>]   also sign up, sign out, sign in and reset for real; the API must run with
-//                              WEB_URL=<base> and print its email links to that log (no RESEND_API_KEY)
+//     [--e2e <local test mailbox text file>]   also sign up, sign out, sign in and reset for real; use only a disposable local Supabase and
+//                              a test SMTP sink writing plain-text email links to that file, never API logs
 // Writes test-results/qa-auth/report.json and screenshots; exits 1 if any check fails.
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -36,8 +36,8 @@ const PAGES = [
   { path: "/signup", sizes: ALL_SIZES },
   { path: "/signin", sizes: ALL_SIZES },
   { path: "/forgot-password", sizes: [[390, 844], [1440, 900]] },
-  { path: "/reset-password?token=qa-token-123456", sizes: [[390, 844], [1440, 900]] },
-  { path: "/verify-email?token=qa-token-123456", sizes: [[390, 844], [1440, 900]] },
+  { path: "/reset-password#token=qa-token-123456", sizes: [[390, 844], [1440, 900]] },
+  { path: "/verify-email#token=qa-token-123456", sizes: [[390, 844], [1440, 900]] },
 ];
 const OFFLINE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(API)
   ? `Couldn't reach the API at ${API}.`
@@ -67,7 +67,7 @@ async function mockApi(context, answers = {}) {
     const a = answers[key] ?? fallback;
     if (a === "abort") return route.abort("connectionrefused");
     // A successful sign-in or sign-up signs the browser in, as the API's cookie would.
-    if ((key === "POST /auth/login" || key === "POST /auth/signup") && a.status < 300) signedIn = true;
+    if ((key === "POST /auth/login") && a.status < 300) signedIn = true;
     return route.fulfill({ status: a.status, headers: { ...cors, "content-type": "application/json" }, body: JSON.stringify(a.body) });
   });
   return calls;
@@ -176,20 +176,6 @@ async function flows(browser) {
     check(path, "empty token offers recovery", await heading(page, "This link has expired"), await h1(page));
     await context.close();
   }
-  {
-    const { context, page } = await open(browser, "/signup", {
-      "POST /auth/signup": { status: 201, body: { verificationSent: false } },
-      "POST /auth/resend-verification": { status: 503, body: { error: "Email unavailable" } },
-    });
-    await page.fill("#signup-email", "qa@example.test");
-    await page.fill("#signup-password", "test-pass-123");
-    await page.click("button[type=submit]");
-    check("signup", "account created without false delivery claim", await heading(page, "Account created"), await h1(page));
-    await page.getByRole("button", { name: "Send it again" }).click();
-    await page.getByText("Email unavailable").waitFor();
-    check("signup", "resend failure keeps retry available", await page.getByRole("button", { name: "Send it again" }).isEnabled(), null);
-    await context.close();
-  }
   const W = "chromium flows";
   // Sign-up: checks on submit, focus on the first problem.
   {
@@ -207,7 +193,6 @@ async function flows(browser) {
     await context.close();
   }
   for (const [label, answer, expect, link] of [
-    ["email taken", { status: 409, body: { error: "An account with this email already exists. Sign in instead." } }, "An account with this email already exists.", "/signin"],
     ["too many tries", { status: 429, body: { error: "Too many accounts created from this address. Try again later." } }, "Too many accounts created from this address. Try again later.", null],
     ["offline", "abort", OFFLINE, null],
   ]) {
@@ -227,8 +212,27 @@ async function flows(browser) {
     await page.fill("#signup-password", "test-pass-123");
     await page.click("text=Create account");
     check(W, "sign-up: success asks to check your email", await heading(page, "Check your email"), null);
-    await page.click("text=Continue setting up");
-    check(W, "sign-up: then onboarding", await landsOn(page, "/onboarding"), page.url());
+    await page.getByRole("link", { name: "Sign in", exact: true }).first().click();
+    check(W, "sign-up: then sign in", await landsOn(page, "/signin"), page.url());
+    await context.close();
+  }
+  for (const path of ["/reset-password#token=", "/verify-email#token="]) {
+    const { context, page } = await open(browser, path);
+    check(path, "empty token offers recovery", await heading(page, "This link has expired"), await h1(page));
+    await context.close();
+  }
+  for (const status of [429, 503]) {
+    const { context, page } = await open(browser, "/signup", {
+      "POST /auth/signup": { status: 201, body: { ok: true } },
+      "POST /auth/resend-verification": { status, body: { error: "Email unavailable" } },
+    });
+    await page.fill("#signup-email", "qa@example.test");
+    await page.fill("#signup-password", "test-pass-123");
+    await page.click("button[type=submit]");
+    const retry = page.getByRole("button", { name: "Send it again" });
+    await retry.click();
+    await page.getByText("Email unavailable").waitFor();
+    check("signup", `retry available after ${status}`, await retry.isEnabled(), null);
     await context.close();
   }
   // Sign-in: wrong password; then where success goes (onboarding, dashboard, a safe ?next=, never an unsafe one).
@@ -284,7 +288,7 @@ async function flows(browser) {
     await context.close();
   }
   {
-    const { context, page, calls } = await open(browser, "/reset-password?token=qa-token-123456", { "POST /auth/reset-password": { status: 400, body: { error: "This reset link is invalid or has expired. Ask for a new one." } } });
+    const { context, page, calls } = await open(browser, "/reset-password#token=qa-token-123456", { "POST /auth/reset-password": { status: 400, body: { error: "This reset link is invalid or has expired. Ask for a new one." } } });
     check(W, "reset: the token is removed from the address bar", !page.url().includes("token"), page.url());
     await page.fill("#reset-password", "new-pass-456");
     await page.click("text=Save password");
@@ -294,7 +298,7 @@ async function flows(browser) {
     await context.close();
   }
   {
-    const { context, page } = await open(browser, "/reset-password?token=qa-token-123456");
+    const { context, page } = await open(browser, "/reset-password#token=qa-token-123456");
     await page.fill("#reset-password", "new-pass-456");
     await page.click("text=Save password");
     check(W, "reset: success ends at sign-in", (await heading(page, "Password changed")) && (await page.locator("main a").first().getAttribute("href")) === "/signin", await h1(page));
@@ -305,7 +309,7 @@ async function flows(browser) {
     ["ok", { status: 200, body: { ok: true } }, "Email confirmed"],
     ["expired", { status: 400, body: { error: "This confirmation link is invalid or has expired." } }, "This link has expired"],
   ]) {
-    const { context, page } = await open(browser, "/verify-email?token=qa-token-123456", { "POST /auth/verify-email": answer });
+    const { context, page } = await open(browser, "/verify-email#token=qa-token-123456", { "POST /auth/verify-email": answer });
     check(W, `verify: ${label}`, (await heading(page, title)) && !page.url().includes("token"), { title: await h1(page), url: page.url() });
     await context.close();
   }
@@ -336,7 +340,7 @@ async function flows(browser) {
 
 async function axe(browser) {
   const runs = [
-    ["/signup", null], ["/signin", null], ["/forgot-password", null], ["/reset-password?token=qa-token-123456", null], ["/verify-email?token=qa-token-123456", null],
+    ["/signup", null], ["/signin", null], ["/forgot-password", null], ["/reset-password#token=qa-token-123456", null], ["/verify-email#token=qa-token-123456", null],
     ["/signup", "error"],
   ];
   for (const [w, h] of [[1440, 900], [390, 844]]) {
@@ -479,7 +483,7 @@ async function performance(browser) {
 /** One real run against a local API (no mocks): sign up, sign out, sign in, forgot and reset with the emailed link. */
 async function endToEnd(browser) {
   const W = "chromium end to end";
-  if (!existsSync(E2E_LOG)) return fail(W, "API log readable", E2E_LOG);
+  if (!existsSync(E2E_LOG)) return fail(W, "Test mailbox readable", E2E_LOG);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   const page = await context.newPage();
   const email = `qa-${Date.now()}@example.test`;
@@ -487,20 +491,26 @@ async function endToEnd(browser) {
   await page.fill("#signup-email", email);
   await page.fill("#signup-password", "first-pass-123");
   await page.click("text=Create account");
-  await page.click("text=Continue setting up");
+  await wait(800);
+  const verify = [...readFileSync(E2E_LOG, "utf8").matchAll(/https?:\/\/\S+\/verify-email#token=[\w%-]+/g)].at(-1)?.[0];
+  if (!verify || !verify.startsWith(BASE + "/")) return fail(W, "missing local confirmation link");
+  await page.goto(verify);
+  check(W, "confirm the signup email", await heading(page, "Email confirmed"), await h1(page));
+  await page.getByRole("link", { name: "Continue" }).click();
+  await landsOn(page, "/signin");
+  await page.fill("#signin-email", email);
+  await page.fill("#signin-password", "first-pass-123");
+  await page.click("button[type=submit]");
   check(W, "sign up, check your email, then onboarding", await landsOn(page, "/onboarding"), page.url());
-  const confirmation = [...readFileSync(E2E_LOG, "utf8").matchAll(/https?:\/\/\S+\/verify-email\?token=[\w%-]+/g)].at(-1)?.[0];
-  if (confirmation?.startsWith(BASE + "/verify-email?")) await page.goto(confirmation);
-  check(W, "confirm the signup email", !!confirmation && await heading(page, "Email confirmed"), await h1(page));
   await page.evaluate((api) => fetch(`${api}/api/auth/logout`, { method: "POST", credentials: "include" }), API);
   await page.goto(`${BASE}/forgot-password`, { waitUntil: "load" });
   await page.fill("#forgot-email", email);
   await page.click("text=Send link");
   await page.locator("text=Check your inbox").waitFor({ timeout: 6000 }).catch(() => {});
   await wait(800);
-  const link = [...readFileSync(E2E_LOG, "utf8").matchAll(/https?:\/\/\S+\/reset-password\?token=[\w%-]+/g)].at(-1)?.[0];
+  const link = [...readFileSync(E2E_LOG, "utf8").matchAll(/https?:\/\/\S+\/reset-password#token=[\w%-]+/g)].at(-1)?.[0];
   check(W, "the API emailed a reset link", !!link, null);
-  if (link) {
+  if (link?.startsWith(BASE + "/")) {
     await page.goto(link, { waitUntil: "load" });
     await wait(1000);
     await page.fill("#reset-password", "second-pass-456");

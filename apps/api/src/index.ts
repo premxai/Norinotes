@@ -2,7 +2,8 @@ import { attachLiveStream } from "./live-stream.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { serve, type ServerType } from "@hono/node-server";
-import { connect, databaseUrl, loadDotEnv, migrate } from "@norinote/db";
+import { fileStoreFromEnv } from "@norinote/shared/files";
+import { startFileCleanup, connect, databaseUrl, loadDotEnv, migrate } from "@norinote/db";
 import { liveInputBusFor } from "@norinote/apply";
 import { createQueue } from "@norinote/queue";
 import { createApp } from "./app.js";
@@ -20,17 +21,19 @@ export type RunningApi = { port: number; stop(): Promise<void> };
 /** Connects the database, runs migrations, starts the queue and serves on PORT. */
 export async function startApi(env: Record<string, string | undefined> = process.env): Promise<RunningApi> {
   const config = loadConfig(env);
+  if (config.production && !(config.publishableKey && config.secretKey && config.supabaseUrl)) throw new Error("Supabase Auth configuration required");
   const url = databaseUrl(env);
   const handle = await connect({ url, pgliteDir: env.PGLITE_DIR || path.resolve("data/pglite") });
   await migrate(handle);
 
   const queue = createQueue(url ? { connectionString: url } : { adapter: "memory" });
   await queue.start();
-  if (config.production && !(config.resendApiKey && config.mailFrom)) console.warn("[api] RESEND_API_KEY or MAIL_FROM is not set: verification and password-reset emails will not be delivered.");
   if (!url) console.warn("[api] DATABASE_URL is not set: embedded database and in-memory queue. A separate worker process will not see these jobs.");
 
   const liveInputs = liveInputBusFor(url);
-  const app = createApp({ db: handle.db, enqueue: (name, payload, opts) => queue.enqueue(name, payload, opts), config, liveInputs });
+  const files = fileStoreFromEnv(env);
+  const stopCleanup = startFileCleanup({ db: handle.db, target: "api", root: config.artifactsDir, files, production: config.production });
+  const app = createApp({ files, db: handle.db, enqueue: (name, payload, opts) => queue.enqueue(name, payload, opts), config, liveInputs });
   const server: ServerType = serve({ fetch: app.fetch, port: config.port });
   const stopStreams = attachLiveStream(server, app, config, liveInputs);
   console.log(`[api] listening on :${config.port}`);
@@ -39,6 +42,7 @@ export async function startApi(env: Record<string, string | undefined> = process
     port: config.port,
     async stop() {
       stopStreams();
+      await stopCleanup();
       await new Promise<void>((resolve) => server.close(() => resolve()));
       await queue.stop();
       await liveInputs.close();

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { systemLlmUsage } from "@norinote/db";
+import { eq, systemLlmUsage, users } from "@norinote/db";
 import { makeApi, seedApplication, seedJob, type Api } from "./testkit.js";
 
 let api: Api;
@@ -7,21 +7,20 @@ beforeAll(async () => { api = await makeApi(); });
 afterAll(() => api.close());
 
 describe("GET /api/ops/overview", () => {
-  it("requires operator authentication and respects OPS_ADMIN_EMAILS / OPS_TOKEN", async () => {
+  it("requires operator authentication and respects OPS_ADMIN_IDS / OPS_TOKEN", async () => {
     expect((await api.call("GET", "/api/ops/overview")).status).toBe(401);
 
     const regular = await api.signup("regular-user@example.com");
     const admin = await api.signup("founder@norinote.xyz");
-    const pending = await api.signup("pending@example.com", "correct horse battery", "Pending", { verified: false });
-    vi.stubEnv("OPS_ADMIN_EMAILS", "founder@norinote.xyz,pending@example.com");
+    const pending = await api.signup("pending@example.test", undefined, undefined, { verified: false });
+
+    vi.stubEnv("OPS_ADMIN_IDS", [admin.user.id, pending.user.id].join(","));
     vi.stubEnv("OPS_TOKEN", "ops-secret-token-xyz");
     try {
       const denied = await api.call("GET", "/api/ops/overview", { cookie: pending.cookie });
       expect(denied.status).toBe(403);
       expect(denied.json.error).toMatch(/Confirm your email/);
-      const mail = api.mails.find((m) => m.to === pending.user.email)!;
-      const token = decodeURIComponent(/token=([^\s&]+)/.exec(mail.text)?.[1] ?? "");
-      expect((await api.call("POST", "/api/auth/verify-email", { body: { token } })).status).toBe(200);
+      await api.db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, pending.user.id));
       expect((await api.call("GET", "/api/ops/overview", { cookie: pending.cookie })).status).toBe(200);
       expect((await api.call("GET", "/api/ops/overview", { cookie: regular.cookie })).status).toBe(403);
       expect((await api.call("GET", "/api/ops/overview", { cookie: admin.cookie })).status).toBe(200);
@@ -49,7 +48,9 @@ describe("GET /api/ops/overview", () => {
       calls: 42,
     }).onConflictDoNothing();
 
+    vi.stubEnv("OPS_ADMIN_IDS", admin.user.id);
     const res = await api.call("GET", "/api/ops/overview?days=7", { cookie: admin.cookie });
+    vi.unstubAllEnvs();
     expect(res.status).toBe(200);
     expect(res.json.onboarding.steps.map((s: { step: string }) => s.step)).toEqual(["resume", "contact", "preferences", "done"]);
     expect(res.json.windowDays).toBe(7);

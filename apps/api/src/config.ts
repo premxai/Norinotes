@@ -30,7 +30,7 @@ export type ApiConfig = {
   /** SESSION_SECRET: signs Telegram button data and derives the Telegram webhook secret. A fixed value in development. */
   sessionSecret: string | undefined;
   maxResumeBytes: number;
-  /** RESEND_API_KEY and MAIL_FROM: both set means account emails are really sent. */
+  /** RESEND_API_KEY and MAIL_FROM: transactional mail only; account emails use Supabase. */
   resendApiKey: string | undefined;
   /** Job systems "Apply for me" batches may send through (BATCH_ATS, comma separated, e.g. "greenhouse"). Empty = all. */
   batchAts: string[];
@@ -39,9 +39,10 @@ export type ApiConfig = {
   mailFrom: string | undefined;
   /** BRANDFETCH_CLIENT_ID: public id for company logos on job cards. Unset = no logo URLs (cards show a letter tile). */
   brandfetchClientId: string | undefined;
-  /** GOOGLE_CLIENT_ID & GOOGLE_CLIENT_SECRET: both set enables "Continue with Google" OAuth. */
-  googleClientId: string | undefined;
-  googleClientSecret: string | undefined;
+  supabaseUrl: string | undefined;
+  publishableKey: string | undefined;
+  secretKey: string | undefined;
+  googleEnabled: boolean;
 };
 
 const clean = (v: string | undefined): string | undefined => v?.trim() || undefined;
@@ -59,7 +60,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     webUrl: (clean(env.WEB_URL) ?? "http://localhost:3400").replace(/\/+$/, ""),
     landingUrl: (clean(env.LANDING_URL) ?? (production ? undefined : "http://localhost:3400"))?.replace(/\/+$/, "") ?? null,
     apiUrl: clean(env.API_URL)?.replace(/\/+$/, "") ?? null,
-    cookieName: clean(env.SESSION_COOKIE_NAME) ?? "norinote_session",
+    cookieName: production ? "__Host-norinote_session" : clean(env.SESSION_COOKIE_NAME) ?? "norinote_session",
     secureCookies: production,
     sessionDays: 30,
     trustProxy: env.TRUST_PROXY === "true",
@@ -76,7 +77,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     engineAts: (clean(env.ENGINE_ATS) ?? "").split(",").map((s) => s.trim().toLowerCase()).filter(Boolean),
     mailFrom: clean(env.MAIL_FROM),
     brandfetchClientId: clean(env.BRANDFETCH_CLIENT_ID),
-    googleClientId: clean(env.GOOGLE_CLIENT_ID),
-    googleClientSecret: clean(env.GOOGLE_CLIENT_SECRET),
+    supabaseUrl: clean(env.SUPABASE_URL)?.replace(/\/+$/, ""),
+    publishableKey: clean(env.SUPABASE_PUBLISHABLE_KEY),
+    secretKey: clean(env.SUPABASE_SECRET_KEY),
+    googleEnabled: env.SUPABASE_GOOGLE_ENABLED === "true",
   };
 }

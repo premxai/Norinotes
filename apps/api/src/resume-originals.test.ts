@@ -13,6 +13,7 @@ beforeAll(async () => {
       objects.set(key, bytes);
     },
     async get(key) { return objects.get(key) ?? null; },
+    async deleteObject(key) { objects.delete(key); },
     async deletePrefix(prefix) {
       if (offline) throw new Error("Offline");
       const before = objects.size;

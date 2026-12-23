@@ -24,7 +24,7 @@ elsewhere.
 
 | What | Why | Kept |
 |---|---|---|
-| **Your account:** email address, name, and your password (stored only as a scrypt hash, never as you typed it) | Signing in, and emails about your account | Until you delete the account |
+| **Your account:** email address, name, and your password (hashed by Supabase Auth, never as you typed it) | Signing in, and emails about your account | Until you delete the account |
 | **Sessions:** a cookie that keeps you signed in, and the kind of device and browser it was made on | Keeping you signed in, and listing your devices on the Account page so you can sign them out | 30 days, or until you sign out |
 | **Original resume files:** each upload is a private, encrypted version | Downloading your originals from Resume | Until you delete that version or your account |
 | **Resume text** | Building your career graph, and tailoring | Until you replace the text or delete the account. Deleting an original file does not remove extracted text or graph facts. |
@@ -43,7 +43,7 @@ your personal Gmail or email inbox. We also use what's above to keep Nori secure
 sessions list and limits on sign-in attempts.
 
 **In your browser.** The site keeps a few settings in your browser's local storage, such as the theme and which inbox
-messages you've seen. They stay on your device and aren't sent to us. The only cookie is the session cookie above:
+messages you've seen. They stay on your device and aren't sent to us. We use the session cookie above and a temporary cookie for Google sign-in:
 there are no analytics, advertising or tracking cookies, so there's nothing to accept. Because we don't track you
 across other sites, there's nothing for a browser's Do Not Track signal to change.
 
@@ -55,11 +55,11 @@ data processing terms.
 | Company | What for | Where |
 |---|---|---|
 | OpenAI | Reading your resume and job posts, matching, tailoring, and drafting answers (see section 7) | United States |
-| Supabase | The database and stored files | United States (California) |
+| Supabase | Authentication, database and stored files | United States (California) |
 | Fly.io | Running the API and the worker that applies | United States (California) |
 | Vercel | Hosting this website | Global network |
 | Cloudflare | Receiving mail for Nori's private inbox, and the domain's DNS | Global network |
-| Resend | Sending account emails (verification and password resets) and forwarding employer replies from your private Nori inbox to your personal email | United States |
+| Resend | Forwarding employer replies from your private Nori inbox to your personal email | United States |
 | Telegram | Messages between you and Nori, only if you connect it | Telegram's own servers |
 
 **Company logos** on job cards load from Brandfetch's image server, which sees your IP address and that the request
@@ -101,7 +101,7 @@ within 45 days, and we may ask you to confirm it's you.
 
 ## 6. Security
 
-Passwords are stored only as scrypt hashes. The session cookie can't be read by scripts on the page. Everything
+Supabase Auth stores password hashes and manages sign-in. The session cookie can't be read by scripts on the page. Everything
 between your browser, Nori and its providers is sent encrypted (HTTPS). Files are kept in a private store that
 only Nori's servers can read, and the API gives each file only to the account it belongs to.
 

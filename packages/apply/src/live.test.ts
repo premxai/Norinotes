@@ -49,6 +49,7 @@ describe("live frames", () => {
     const store: FileStore = {
       put: async (key, body) => { stored.set(key, body); },
       get: async (key) => stored.get(key) ?? null,
+      deleteObject: async (key) => { stored.delete(key); },
       deletePrefix: async (prefix) => { let n = 0; for (const k of [...stored.keys()]) if (k.startsWith(prefix)) { stored.delete(k); n++; } return n; },
     };
     const sink = createLiveFrameSink({ root: dir, store, keepMs: 150 });
