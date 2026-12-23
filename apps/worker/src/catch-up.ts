@@ -106,6 +106,9 @@ export async function refineResume(db: Db, userId: string): Promise<boolean> {
     const [claim] = await tx.select({ id: profiles.userId }).from(profiles).where(current).for("update");
     if (!claim) return false;
     const [owner] = await tx.select({ corrected: users.resumeCorrected }).from(users).where(eq(users.id, userId)).for("update");
+    // Lock queued rows too: preparation must not start between the check and the evidence trigger.
+    await tx.select({ id: applications.id }).from(applications)
+      .where(and(eq(applications.userId, userId), isNull(applications.submittedAt))).orderBy(applications.id).for("update");
     // An application may have started during inference. Leave the retry marker in place.
     const [active] = await tx.select({ id: applications.id }).from(applications)
       .where(and(eq(applications.userId, userId), protectedApplication)).limit(1);
