@@ -56,19 +56,27 @@ export const MAX_POINTS = 80;
 
 const normalized = (s: string | null) => s?.toLowerCase().replace(/^[•*-]\s*/, "").replace(/\s+/g, " ").trim();
 
+function compatibleDates(a: string | null, b: string | null) {
+  return !a || !b || a === b || a.startsWith(b + "-") || b.startsWith(a + "-");
+}
+
+function refinedDate(saved: string | null, detailed: string | null) {
+  return !detailed || saved?.startsWith(detailed + "-") ? saved : detailed;
+}
+
 function sameEvidence(p: Row, d: DraftPoint) {
   if (p.kind !== d.kind) return false;
   const sameTitle = normalized(p.title) === normalized(d.title);
   const sameOwner = normalized(p.org) === normalized(d.org) && p.startDate === d.startDate;
   if (p.kind === "achievement") {
     if (normalized(p.org) !== normalized(d.org) || normalized(p.text) !== normalized(d.text)) return false;
-    return (!p.startDate || !d.startDate || p.startDate === d.startDate) && (!p.endDate || !d.endDate || p.endDate === d.endDate);
+    return compatibleDates(p.startDate, d.startDate) && compatibleDates(p.endDate, d.endDate);
   }
   if (p.kind === "certification") {
     const state = (c: DraftPoint | Row) => stateOf(c.title) ?? stateOf(c.sourceQuote ?? "");
     if (state(p) !== state(d)) return false;
     if (p.org && d.org && normalized(p.org) !== normalized(d.org)) return false;
-    if (p.startDate && d.startDate && p.startDate !== d.startDate) return false;
+    if (!compatibleDates(p.startDate, d.startDate)) return false;
     const ids = certificationIds(p.title);
     return sameTitle || (ids.length === 1 && certificationIds(d.title).includes(ids[0]!));
   }
@@ -84,7 +92,7 @@ function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
     if (index < 0) return [];
     replaced.push(p.id);
     const d = extra.splice(index, 1)[0]!;
-    return { ...d, org: d.org ?? p.org, startDate: d.startDate ?? p.startDate, endDate: d.endDate ?? p.endDate,
+    return { ...d, org: d.org ?? p.org, startDate: refinedDate(p.startDate, d.startDate), endDate: refinedDate(p.endDate, d.endDate),
       skills: [...new Set([...p.skills, ...d.skills])] };
   });
   return { replaced, drafts: [...merged, ...extra.slice(0, Math.max(0, MAX_POINTS - saved.length))] };

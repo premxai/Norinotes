@@ -599,12 +599,12 @@ it("keeps repeated achievements with their employers and fills in credential exp
   const result = { kind: "achievement" as const, title: text, org: "First", startDate: "2020", endDate: null,
     text, skills: [], scope: {}, metrics: [], sourceQuote: text };
   const credential = { ...result, kind: "certification" as const, title: "BLS", org: null, text: "BLS", sourceQuote: "BLS" };
-  await replaceResumePoints(t.db, userId, [result, { ...result, org: "Second" }, credential]);
-  await replaceResumePoints(t.db, userId, [{ ...result, org: "Second", startDate: null },
+  await replaceResumePoints(t.db, userId, [result, { ...result, org: "Second", endDate: "2023-02" }, credential]);
+  await replaceResumePoints(t.db, userId, [{ ...result, org: "Second", startDate: null, endDate: "2023" },
     { ...credential, title: "Basic Life Support (BLS)", org: "American Heart Association", endDate: "2022" }], { refine: true });
   const { points } = await getGraph(t.db, userId);
   expect(points.filter((p) => p.kind === "achievement").map((p) => p.org).sort()).toEqual(["First", "Second"]);
-  expect(points.find((p) => p.org === "Second")?.startDate).toBe("2020");
+  expect(points.find((p) => p.org === "Second")).toMatchObject({ startDate: "2020", endDate: "2023-02" });
   expect(points.filter((p) => p.kind === "certification").map((p) => p.endDate)).toEqual(["2022"]);
 });
 
