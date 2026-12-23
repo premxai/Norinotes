@@ -16,9 +16,9 @@
  */
 import type { Page } from "playwright";
 import { runScript, ERRORS_SCRIPT, PASSWORD_SCRIPT } from "../dom.js";
-import { fillFields, type FillOutcome } from "../fill.js";
+import { appendReceipts, fillFields, uploadBlocked, uploadsConfirmed, type FillOutcome } from "../fill.js";
 import { detectCaptcha, discoverFields, findSubmitButton, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "../form.js";
-import { BLOCKED_RE, BOT_CHECK_RE, CAPTCHA_REASON, BLOCKED_REASON, declineCookies, submitFlow } from "../flow.js";
+import { BLOCKED_RE, CAPTCHA_REASON, BLOCKED_REASON, declineCookies, submitFlow } from "../flow.js";
 import type { Driver, DriverContext, FillResult, SubmitResult } from "../types.js";
 import { accountWall } from "../account-wall.js";
 import { parseHttpUrl } from "./util.js";
@@ -276,7 +276,20 @@ async function waitForFields(page: Page, ms = 10_000): Promise<void> {
 }
 
 /** What clicking "Apply" landed on: the wizard, a sign-in wall, or a page with neither. */
-type Entry = "wizard" | "wall" | "missing";
+type Entry = "wizard" | "wall" | "missing" | "captcha" | "blocked";
+
+async function accessBlock(page: Page, ctx?: DriverContext, status?: number): Promise<"captcha" | "blocked" | null> {
+  const title = await page.title().catch(() => "");
+  const text = String(await page.evaluate("document.body?.innerText ?? ''").catch(() => "")).trim();
+  const short = text.length < 2000 ? text : "";
+  // Workday returns a bare “Security Check” heading with HTTP 429 and a Turnstile frame.
+  if (await detectCaptcha(page)) {
+    if (await ctx?.handoff?.("captcha")) return accessBlock(page);
+    return "captcha";
+  }
+  if (status === 401 || status === 403 || status === 429 || BLOCKED_RE.test(title) || BLOCKED_RE.test(short)) return "blocked";
+  return null;
+}
 
 /**
  * Open the application from the posting: the wizard's own address first (Workday serves it under the posting), then the
@@ -286,16 +299,20 @@ async function openApplication(page: Page, ctx: DriverContext): Promise<Entry> {
   const direct = workdayApplyUrl(ctx.applyUrl);
   if (direct) {
     ctx.onEvent("navigate", `Opening the Workday application ${direct}`, { url: direct });
-    await page.goto(direct, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
+    const response = await page.goto(direct, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
     await settle(page);
+    const gate = await accessBlock(page, ctx, response?.status());
+    if (gate) return gate;
     await declineCookies(page);
     if (await onSignIn(page)) return "wall";
     if (await onWizard(page)) return "wizard";
   }
 
   if (!WORKDAY_HOST.test(new URL(page.url()).hostname)) {
-    await page.goto(ctx.applyUrl, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
+    const response = await page.goto(ctx.applyUrl, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => null);
     await settle(page);
+    const gate = await accessBlock(page, ctx, response?.status());
+    if (gate) return gate;
   }
   await declineCookies(page);
   if (await onSignIn(page)) return "wall";
@@ -305,21 +322,26 @@ async function openApplication(page: Page, ctx: DriverContext): Promise<Entry> {
     ctx.onEvent("apply", "Opening the Workday application");
     await apply.click({ timeout: 5000 }).catch(() => {});
     await page.waitForTimeout(1200);
+    const gate = await accessBlock(page, ctx);
+    if (gate) return gate;
     const manual = page.locator('[data-automation-id="applyManually"]').or(page.getByRole("link", { name: /apply manually/i })).first();
     if (await manual.isVisible().catch(() => false)) await manual.click({ timeout: 5000 }).catch(() => {});
     await settle(page);
+    const manualGate = await accessBlock(page, ctx);
+    if (manualGate) return manualGate;
     if (await onSignIn(page)) return "wall";
     if (await onWizard(page)) return "wizard";
   }
   return "missing";
 }
 
-async function enterAccount(page: Page, ctx: DriverContext): Promise<boolean> {
+async function enterAccount(page: Page, ctx: DriverContext): Promise<boolean | "captcha" | "blocked"> {
   const site = workdaySite(ctx.applyUrl);
   if (!site || !/^[a-z0-9-]+$/i.test(site.tenant)) return false;
   const shared = site.host.endsWith(".myworkdaysite.com");
   if (shared ? !/^wd\d+\.myworkdaysite\.com$/.test(site.host) : !/^[a-z0-9-]+\.wd\d+\.myworkdayjobs\.com$/.test(site.host)) return false;
-  return accountWall(page, ctx, {
+  let gate: "captcha" | "blocked" | null = null;
+  const signedIn = await accountWall(page, ctx, {
     host: shared ? site.tenant + "." + site.host : site.host,
     matches: (url, activation) => !shared || /^\/(?:[a-z]{2}-[a-z]{2}\/)?recruiting\/([^/]+)\//i.exec(url.pathname)?.[1] === site.tenant ||
       (activation && /^\/(?:[a-z]{2}-[a-z]{2}\/)?([^/]+)\/verify\/?$/i.exec(url.pathname)?.[1] === site.tenant),
@@ -330,22 +352,25 @@ async function enterAccount(page: Page, ctx: DriverContext): Promise<boolean> {
     code: 'input[autocomplete="one-time-code"], input[data-automation-id="verificationCode"], input[name="verificationCode"]',
     onSignIn,
     resume: async () => {
-      await page.reload({ waitUntil: "domcontentloaded", timeout: 15_000 });
+      const response = await page.reload({ waitUntil: "domcontentloaded", timeout: 15_000 });
       await settle(page);
+      gate = await accessBlock(page, ctx, response?.status());
+      if (gate) return "missing";
       if (await onSignIn(page)) return "wall";
       if (await onWizard(page)) return "wizard";
-      return openApplication(page, ctx);
+      const entry = await openApplication(page, ctx);
+      if (entry !== "captcha" && entry !== "blocked") return entry;
+      gate = entry;
+      return "missing";
     },
   });
+  return gate ?? signedIn;
 }
 
 /** Save and Continue, or the footer's Continue: the button that moves the wizard on (never the one that sends it). */
 async function nextControl(page: Page) {
   if (await findSubmitButton(page)) return null;
-  for (const sel of ['[data-automation-id="pageFooterNextButton"]', '[data-automation-id="bottom-navigation-next-button"]']) {
-    const b = page.locator(sel).first();
-    if (await b.isVisible().catch(() => false)) return b;
-  }
+  // Workday reuses the Next automation ID for final submission.
   const named = page.getByRole("button", { name: /^(save and continue|continue|next|save)$/i }).first();
   return (await named.isVisible().catch(() => false)) ? named : null;
 }
@@ -371,6 +396,7 @@ async function movedOn(page: Page, before: { step: number; signature: string }):
 
 async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> {
   const started = Date.now();
+  ctx.uploadChecks ??= new Map();
   const sections: string[] = [];
   const all: FillOutcome = { filled: [], pending: [], files: [], strategies: {}, unresolved: [], healed: false, timings: { filesMs: 0, textMs: 0, choicesMs: 0, validateMs: 0 } };
   const done = (extra: Partial<FillResult> = {}): FillResult =>
@@ -378,37 +404,32 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
   const needs = (kind: NonNullable<FillResult["needsUser"]>["kind"], reason: string): FillResult =>
     done({ status: "needs_user", needsUser: { kind, reason }, strategies: all.strategies });
 
-  async function accessBlock() {
-    const blockedBySite = await page.evaluate("document.body ? document.body.innerText : ''").then(String).catch(() => "");
-    const title = await page.title().catch(() => "");
-    if (BOT_CHECK_RE.test(title) || (blockedBySite.length < 2000 && BOT_CHECK_RE.test(blockedBySite))) {
-      ctx.onEvent("captcha", "A bot check showed instead of the Workday form", undefined, "warn");
-      return needs("captcha", CAPTCHA_REASON);
-    }
-    if (BLOCKED_RE.test(title) || (blockedBySite.length < 2000 && BLOCKED_RE.test(blockedBySite))) {
-      ctx.onEvent("needs_user", "The site turned automated access away", undefined, "warn");
-      return needs("blocked", BLOCKED_REASON);
-    }
-  }
+  const stop = (kind: "captcha" | "blocked") => {
+    const reason = kind === "captcha" ? CAPTCHA_REASON : BLOCKED_REASON;
+    ctx.onEvent(kind === "captcha" ? "captcha" : "needs_user", reason, undefined, "warn");
+    return needs(kind, reason);
+  };
 
   ctx.onEvent("navigate", `Opening ${ctx.applyUrl}`, { url: ctx.applyUrl });
-  await page.goto(ctx.applyUrl, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
+  const response = await page.goto(ctx.applyUrl, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => null);
   await settle(page);
+  const blocked = await accessBlock(page, ctx, response?.status());
+  if (blocked) return stop(blocked);
   await declineCookies(page);
-  const blocked = await accessBlock();
-  if (blocked) return blocked;
 
   let entry = await openApplication(page, ctx);
-  const applyBlock = await accessBlock();
-  if (applyBlock) return applyBlock;
+  if (entry === "captcha" || entry === "blocked") return stop(entry);
   if (entry === "wall") {
     ctx.onEvent("sign_in", "Workday asks for an account or a sign-in before the application");
     const signedIn = await enterAccount(page, ctx).catch(() => false);
-    if (!signedIn && !ctx.handoff && await detectCaptcha(page)) return needs("captcha", CAPTCHA_REASON);
+    if (typeof signedIn === "string") return stop(signedIn);
+    const gate = await accessBlock(page);
+    if (gate) return stop(gate);
     const passed = signedIn || (ctx.handoff ? await ctx.handoff("account") : false);
     if (!passed) return needs("account", WORKDAY_SIGN_IN_REASON);
     ctx.onEvent("sign_in_done", "Signed in; opening the application again");
     entry = signedIn && await onWizard(page) ? "wizard" : await openApplication(page, ctx);
+    if (entry === "captcha" || entry === "blocked") return stop(entry);
     if (entry === "wall") return needs("account", WORKDAY_SIGN_IN_REASON);
   }
   if (entry === "missing") {
@@ -416,34 +437,35 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
     return needs("unsupported", WORKDAY_REASON);
   }
 
+  let ready = false;
   const seen = new Set<string>();
   for (let pageNo = 1; pageNo <= PAGE_CAP; pageNo++) {
-    if (await detectCaptcha(page)) {
-      ctx.onEvent("captcha", "A captcha challenge is showing; leaving it for the person", undefined, "warn");
-      if (!(await ctx.handoff?.("captcha"))) return needs("captcha", CAPTCHA_REASON);
-    }
+    const wall = await accessBlock(page, ctx);
+    if (wall) return stop(wall);
     if (await onSignIn(page) && !(await ctx.handoff?.("account"))) return needs("account", WORKDAY_SIGN_IN_REASON);
     const step = await readWorkdayStep(page);
     if (step.name) sections.push(step.name);
     let fields = await workdayFields(page);
-    if (!fields.length) {
+    if (!fields.length && !/^review$/i.test(step.name)) {
       // A page still drawing its fields is not a page without a form.
       await waitForFields(page);
       fields = await workdayFields(page);
     }
-    if (!fields.length && !step.index && !step.name) break;
-    ctx.onEvent("workday_step", `Workday step ${step.index || pageNo}${step.total ? ` of ${step.total}` : ""}${step.name ? `: ${step.name}` : ""}`, { step, sections });
-    if (!fields.length) break;
+    if (fields.length || step.index || step.name) ctx.onEvent("workday_step", `Workday step ${step.index || pageNo}${step.total ? ` of ${step.total}` : ""}${step.name ? `: ${step.name}` : ""}`, { step, sections });
+    if (!fields.length || /^review$/i.test(step.name)) {
+      ready = /^review$/i.test(step.name) || !!(await findSubmitButton(page));
+      break;
+    }
     ctx.onEvent("discovered", `Found ${fields.length} fields on ${step.name || `step ${pageNo}`}`, {
       fields: fields.map((f) => ({ label: f.label, kind: f.kind, required: f.required, widget: f.widget, key: f.key })),
     });
-    if (step.name && /^review$/i.test(step.name)) break;
+
     // Fill this page, then the fields an answer revealed (the address after the country, a follow-up question).
     for (let round = 0; round < 3; round++) {
       const out = await fillFields(page, ctx, fields, ctx.strategyHints ?? {});
-      all.filled.push(...out.filled);
+      appendReceipts(all, out);
+      if (out.uploadFailed) return uploadBlocked(done());
       all.pending.push(...out.pending);
-      all.files.push(...out.files);
       all.unresolved.push(...out.unresolved);
       Object.assign(all.strategies, out.strategies);
       all.healed ||= out.healed;
@@ -455,7 +477,7 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
       ctx.onEvent("revealed_fields", `${revealed.length} follow-up field(s) appeared`, { labels: revealed.map((f) => f.label) });
       fields = revealed;
     }
-    const pending = all.pending.filter((p) => !all.filled.some((x) => x.label === p.text));
+    const pending = all.pending.filter((p) => p.type === "file" || !all.filled.some((x) => x.label === p.text));
     if (pending.length) {
       all.pending = pending;
       const n = pending.length;
@@ -467,29 +489,44 @@ async function fillWorkday(page: Page, ctx: DriverContext): Promise<FillResult> 
       ctx.onEvent("validation_error", `Workday stopped on this page: ${error}`, { error }, "warn");
       return done({ status: "needs_user", needsUser: { kind: "other", reason: `Workday did not accept this page: ${error.slice(0, 200)}` }, strategies: all.strategies });
     }
-    if (await findSubmitButton(page)) break;
+    if (await findSubmitButton(page)) { ready = true; break; }
     const next = await nextControl(page);
     if (!next) break;
     const control = await ctx.checkpoint?.();
     if (control === "cancel") return needs("other", "You stopped the live view.");
-    if (control === "resume") { pageNo--; continue; }
+    if (control === "resume") {
+      const current = await readWorkdayStep(page);
+      if (step.index && current.index > step.index) {
+        if (!await uploadsConfirmed(ctx, true)) return uploadBlocked(done());
+        ctx.uploadChecks.clear();
+      }
+      pageNo--;
+      continue;
+    }
     const before = { step: step.index, signature: `${step.name}|${(await page.locator('[data-automation-id^="formField-"]').count().catch(() => 0))}` };
     ctx.onEvent("next_page", `Workday: going on from ${step.name || `step ${pageNo}`}`);
+    if (!await uploadsConfirmed(ctx)) return uploadBlocked(done());
     await next.click({ timeout: 8000 }).catch(() => {});
-    const moved = await Promise.race([
-      movedOn(page, before).then((m) => m),
-      page.waitForTimeout(STEP_WAIT_MS).then(() => false),
-    ]);
+    const until = Date.now() + STEP_WAIT_MS;
+    let moved = false;
+    do {
+      const gate = await accessBlock(page, ctx);
+      if (gate) return stop(gate);
+      moved = await movedOn(page, before) || !!(await findSubmitButton(page));
+      if (moved || await pageErrors(page)) break;
+      await page.waitForTimeout(250);
+    } while (Date.now() < until);
     if (!moved) {
       const error2 = await pageErrors(page);
       if (error2) return done({ status: "needs_user", needsUser: { kind: "other", reason: `Workday did not accept this page: ${error2.slice(0, 200)}` }, strategies: all.strategies });
       ctx.onEvent("stuck", "The Workday wizard did not move on", undefined, "warn");
       break;
     }
+    ctx.uploadChecks?.clear();
   }
 
   if (await detectCaptcha(page)) return needs("captcha", CAPTCHA_REASON);
-  if (!all.filled.length) {
+  if (!ready || !all.filled.length) {
     ctx.onEvent("unsupported_form", WORKDAY_REASON, { url: page.url() }, "warn");
     return done({ status: "needs_user", needsUser: { kind: "unsupported", reason: WORKDAY_REASON }, strategies: all.strategies });
   }
@@ -515,7 +552,8 @@ export async function readWorkdayForm(page: Page, url: string): Promise<Discover
   const site = workdaySite(url);
   if (!site) return [];
   const posting = postingUrl(site);
-  await page.goto(posting, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
+  const response = await page.goto(posting, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => null);
+  if (!response || await accessBlock(page, undefined, response.status())) return [];
   await page.locator("body").first().waitFor({ state: "attached", timeout: 15_000 }).catch(() => {});
   const slug = site.jobPath.replace(/^(job|details)\//i, "");
   const host = site.host;

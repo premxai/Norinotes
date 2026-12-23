@@ -14,6 +14,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createBrowserPool, ripplingDriver, type BrowserPool, type DriverContext } from "./index.js";
+import { ripplingFields } from "./drivers/rippling.js";
 import { chromiumInstalled, startFormServer, type FormServer } from "./test-helpers.js";
 
 const run = chromiumInstalled();
@@ -57,6 +58,53 @@ describe.skipIf(!run)("Rippling boards, replayed locally", () => {
     return { ctx, events };
   }
   const by = (fill: Awaited<ReturnType<typeof ripplingDriver.fill>>, re: RegExp) => fill.fields.find((f) => re.test(f.label));
+
+  it("reads a delayed Apply now without pressing the final Apply behind a hidden file input", async () => {
+    const { value } = await pool.run("rp-open", async (page) => {
+      await page.route("https://example.test/**", (route) => route.fulfill({ contentType: "text/html", body: `
+        <button>Menu</button>
+        <template><form onsubmit="event.preventDefault(); document.title='submitted'">
+          <input type=file hidden><label>Email<input type=email></label><button>Apply</button>
+        </form></template>
+        <script>setTimeout(() => {
+          const b = document.createElement('button');
+          b.textContent = 'Apply now';
+          b.onclick = () => document.body.replaceChildren(document.querySelector('template').content.cloneNode(true));
+          document.body.append(b);
+        }, 700)</script>` }));
+      const fields = await ripplingDriver.readForm!(page, "https://example.test/job");
+      return { fields, title: await page.title() };
+    });
+    expect(value.title).not.toBe("submitted");
+    expect(value.fields.some((f) => f.label === "Email")).toBe(true);
+  });
+
+  it("never clicks Apply while reading an open form, a sign-in page, a CAPTCHA or a denied page", async () => {
+    await pool.run("rp-read", async (page) => {
+      for (const state of ["open", "login", "captcha", "denied"]) {
+        await page.route(`https://example.test/${state}`, (route) => route.fulfill({
+          status: state === "denied" ? 403 : 200, contentType: "text/html",
+          body: `${state === "captcha" ? "Performing security verification" : ""}<button onclick="document.title='clicked'">Apply now</button>
+            <form><input type=file hidden><input type="${state === "login" ? "password" : "email"}" aria-label="Email">
+            <button type=submit>Apply</button></form>`,
+        }));
+        const fields = await ripplingDriver.readForm!(page, `https://example.test/${state}`);
+        expect(await page.title()).not.toBe("clicked");
+        expect(fields.length > 0).toBe(state === "open");
+      }
+    });
+  });
+
+  it("keeps repeat keys stable across reloads without colliding with numbered labels", async () => {
+    await pool.run("rp-repeat", async (page) => {
+      await page.setContent("<textarea></textarea><textarea></textarea><textarea></textarea>");
+      for (const nonce of ["first", "second"]) {
+        const fields = await ripplingFields(page, ["Details", "Details", "Details 2"]
+          .map((label, i) => ({ selector: `textarea:nth-child(${i + 1})`, key: nonce + i, label, kind: "text", required: false })));
+        expect(fields.map((f) => f.key)).toEqual(["details", "details--2", "details-2"]);
+      }
+    });
+  });
 
   it("Mytra (standard form): the widget labels are read properly and every field the profile knows is filled", async () => {
     const { ctx, events } = ctxFor("rippling-mytra-c6abb44a", { "field:resume": "@resume" });

@@ -9,16 +9,20 @@
 import path from "node:path";
 import type { Page, Response } from "playwright";
 import type { DriverContext, FillResult, PendingQuestion, SubmitResult } from "./types.js";
-import { fillFields, type FillOutcome } from "./fill.js";
-import { detectCaptcha, discoverFields, findSubmitButton, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "./form.js";
+import { confirmUpload, appendReceipts, fillFields, uploadBlocked, uploadsConfirmed, type FillOutcome } from "./fill.js";
+import { detectCaptcha, discoverFields, findSubmitButton, manualUploadReason, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "./form.js";
 import {
-  runScript, CONFIRMATION_SCRIPT, CODE_INPUTS_SCRIPT, ERRORS_SCRIPT, PASSWORD_SCRIPT, FORM_VISIBLE_SCRIPT, EMAIL_CODE_SCRIPT,
+  runScript, CONFIRM_RE, CONFIRMATION_SCRIPT, CODE_INPUTS_SCRIPT, ERRORS_SCRIPT, PASSWORD_SCRIPT, FORM_VISIBLE_SCRIPT, EMAIL_CODE_SCRIPT,
 } from "./dom.js";
 
 export type FlowOptions = {
   name: string;
   submitRejection?: RegExp;
+  /** A click must yield a fresh receipt; never replay it on an ambiguous timeout. */
+  requireConfirmation?: boolean;
   preferredForms?: string[];
+  /** Replace generic Apply matching when only a specific entry point opens the form safely. */
+  revealForm?: (page: Page) => Promise<void>;
   /** The form's own address when it can be derived from the posting URL (skips the job page). */
   formUrl: (url: string) => string | null;
   /** Site-specific step before discovery (e.g. leave an embedding career page for the hosted form). */
@@ -35,7 +39,6 @@ export type FlowOptions = {
 const NAV_TIMEOUT = 30_000;
 const FIRST_FIELD_TIMEOUT = 15_000;
 const PAGE_CAP = 5;
-const CONFIRM_RE = /thank you|thanks for applying|application (has been |was )?(submitted|received)|we('ve| have) received your application/i;
 /**
  * A bot check that waits for a human (Cloudflare Turnstile's "Performing security verification", "Just a moment..."). The
  * person can pass it in Nori's live view; Nori never solves or gets around it.
@@ -168,15 +171,20 @@ async function revealForm(page: Page, ctx: DriverContext, preferred: string[]): 
 }
 
 /** Upload the resume through an "Attach" button + file chooser when no file input was found. */
-async function attachResumeFallback(page: Page, ctx: DriverContext): Promise<boolean> {
+async function attachResumeFallback(page: Page, ctx: DriverContext): Promise<boolean | null> {
   const attach = page.locator("[data-norinote-form]").getByRole("button", { name: /attach|upload/i }).first();
-  if (!(await attach.isVisible().catch(() => false))) return false;
+  if (!(await attach.isVisible().catch(() => false))) return null;
   try {
-    const [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 5000 }), attach.click()]);
-    await chooser.setFiles(ctx.resumePdfPath);
+    await attach.evaluate((el) => (el as unknown as { setAttribute(key: string, value: string): void }).setAttribute("data-norinote-attach", ""));
+    const upload = await confirmUpload(page, "[data-norinote-attach]", ctx.resumePdfPath, async () => {
+      const [chooser] = await Promise.all([page.waitForEvent("filechooser", { timeout: 5000 }), attach.click()]);
+      await chooser.setFiles(ctx.resumePdfPath);
+    });
+    ctx.uploadChecks?.set("[data-norinote-attach]", upload);
     ctx.onEvent("field_filled", "Attached resume through file chooser", { label: "Resume/CV", kind: "file" });
     return true;
   } catch {
+    ctx.onEvent("field_error", "The site did not confirm the resume upload", { label: "Resume/CV", kind: "file" }, "warn");
     return false;
   }
 }
@@ -196,6 +204,7 @@ const handOff = (ctx: DriverContext, kind: "captcha" | "account"): Promise<boole
 export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions): Promise<FillResult> {
   const started = Date.now();
   const timings: Record<string, number> = {};
+  ctx.uploadChecks ??= new Map();
   const preferred = opts.preferredForms ?? PREFERRED_FORM_SELECTORS;
   const firstField = opts.firstField ?? FIELD_SEL;
   const derived = opts.formUrl(ctx.applyUrl);
@@ -221,7 +230,7 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
     }
     if (opts.beforeDiscover) await opts.beforeDiscover(page, ctx);
     await declineCookies(page);
-    await revealForm(page, ctx, preferred);
+    await (opts.revealForm ?? revealForm)(page, ctx, preferred);
     timings.openMs = Date.now() - t;
 
     if (await runScript<boolean>(page, PASSWORD_SCRIPT)) {
@@ -231,7 +240,7 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
       await goto(page, ctx, target, firstField);
       if (opts.beforeDiscover) await opts.beforeDiscover(page, ctx);
       await declineCookies(page);
-      await revealForm(page, ctx, preferred);
+      await (opts.revealForm ?? revealForm)(page, ctx, preferred);
       if (await runScript<boolean>(page, PASSWORD_SCRIPT)) return needsUser("account", ACCOUNT_REASON);
     }
     const captcha = await detectCaptcha(page);
@@ -261,6 +270,7 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
       ctx.onEvent("captcha", "The page shows a bot check instead of the form; leaving it for the user", undefined, "warn");
       if (!(await handOff(ctx, "captcha"))) return needsUser("captcha", CAPTCHA_REASON);
       fields = await discoverFields(page, preferred);
+      if (opts.enrich) fields = await opts.enrich(page, fields);
       if (fields.length) break;
     }
     if (BLOCKED_RE.test(await bodyText(page))) {
@@ -277,11 +287,13 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
   const all: FillOutcome = { filled: [], pending: [], files: [], strategies: {}, unresolved: [], healed: false, timings: { filesMs: 0, textMs: 0, choicesMs: 0, validateMs: 0 } };
   const seenAll = new Set<string>();
   for (let pageNo = 1, round = 0; ; round++) {
+    const manual = manualUploadReason(fields);
+    if (manual) return needsUser("other", manual, { formUrl, fields: all.filled, files: all.files });
     for (const f of fields) seenAll.add(f.selector);
     const out = await fillFields(page, ctx, fields, ctx.strategyHints ?? {});
-    all.filled.push(...out.filled);
+    if (out.uploadFailed) return uploadBlocked(needsUser("other", "", { fields: [...all.filled, ...out.filled] }));
+    appendReceipts(all, out);
     all.pending.push(...out.pending);
-    all.files.push(...out.files);
     all.unresolved.push(...out.unresolved);
     Object.assign(all.strategies, out.strategies);
     all.healed ||= out.healed;
@@ -289,7 +301,10 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
     if (out.pending.length) break;
     // An answer can reveal follow-up fields (Greenhouse shows Race after the Hispanic/Latino answer): fill those too.
     if (round < 3) {
-      const revealed = (await discoverFields(page, preferred)).filter((f) => !seenAll.has(f.selector) && !all.filled.some((x) => x.label === f.label));
+      // A replacement upload control can have a new selector and widget text but the same enriched label.
+      let current = await discoverFields(page, preferred);
+      if (opts.enrich) current = await opts.enrich(page, current);
+      const revealed = current.filter((f) => !seenAll.has(f.selector) && !all.filled.some((x) => x.label === f.label));
       if (revealed.length) {
         ctx.onEvent("revealed_fields", `${revealed.length} follow-up field(s) appeared`, { labels: revealed.map((f) => f.label) });
         fields = revealed;
@@ -311,7 +326,9 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
     }
     const before = new Set(fields.map((f) => f.selector));
     ctx.onEvent("next_page", `Going to page ${pageNo} of the form`);
+    if (!await uploadsConfirmed(ctx)) return uploadBlocked(needsUser("other", "", { fields: all.filled }));
     await next.click({ timeout: 4000 });
+    ctx.uploadChecks?.clear();
     await page.waitForFunction(`document.querySelectorAll(${JSON.stringify(FIELD_SEL)}).length > 0`, undefined, { timeout: 8000 }).catch(() => {});
     fields = await discoverFields(page, preferred);
     if (opts.enrich) fields = await opts.enrich(page, fields);
@@ -323,12 +340,16 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
   timings.choicesMs = all.timings.choicesMs;
   timings.validateMs = all.timings.validateMs;
   const { filled, files } = all;
-  let pending: PendingQuestion[] = dedupePending(all.pending);
+  const pending: PendingQuestion[] = dedupePending(all.pending);
 
-  if (!files.length && ctx.resumePdfPath && (await attachResumeFallback(page, ctx))) {
+  const attachment = !files.length && ctx.resumePdfPath && !fields.some((f) => f.manualUpload) && !pending.some((p) => p.type === "file")
+    ? await attachResumeFallback(page, ctx) : null;
+  if (attachment === false || !await uploadsConfirmed(ctx)) {
+    return uploadBlocked(needsUser("other", "", { fields: filled }));
+  }
+  if (attachment) {
     files.push({ label: "Resume/CV", path: ctx.resumePdfPath });
     filled.push({ label: "Resume/CV", value: path.basename(ctx.resumePdfPath), kind: "file" });
-    pending = pending.filter((p) => !(p.type === "file" && /resume|cv/i.test(p.text)));
   }
   timings.readyMs = Date.now() - started;
   ctx.onEvent("timing", `Form ready in ${(timings.readyMs / 1000).toFixed(1)} s`, { ...timings, fields: filled.length });
@@ -424,7 +445,7 @@ function waitForSubmitResponse(page: Page, ms: number): Promise<Response | null>
 }
 
 /** Send the filled form that `fillFlow` left on this page. */
-export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<FlowOptions, "name" | "submitRejection">): Promise<SubmitResult> {
+export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<FlowOptions, "name" | "submitRejection" | "requireConfirmation">): Promise<SubmitResult> {
   const started = Date.now();
   if (!submitAllowed(ctx)) {
     ctx.onEvent("submit_refused", "Not submitting: dry run, or ALLOW_REAL_SUBMIT is not \"true\"", undefined, "warn");
@@ -441,6 +462,8 @@ export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<Flow
   try {
     const startUrl = page.url();
     const confirmedBefore = CONFIRM_RE.test(await bodyText(page));
+    const priorReceipt = opts.requireConfirmation && confirmedBefore
+      ? await runScript<string | null>(page, CONFIRMATION_SCRIPT).catch(() => null) : null;
     const response = waitForSubmitResponse(page, 25_000);
     await clickSubmit(page, ctx);
     clicked = true;
@@ -468,7 +491,7 @@ export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<Flow
       if (!(await handOff(ctx, "captcha"))) return await rejected() ? blocked() : held;
       // Solved: most sites send the form from the captcha's own callback. When the form is still there, send it once more.
       state = await raceAfterSubmit(page, startUrl, 10_000, confirmedBefore, waitForSubmitResponse(page, 10_000), opts.submitRejection);
-      if (state === "timeout" && (await page.locator("[data-norinote-form]").count().catch(() => 0)) > 0) {
+      if (!opts.requireConfirmation && state === "timeout" && (await page.locator("[data-norinote-form]").count().catch(() => 0)) > 0) {
         if (await rejected()) return blocked();
         const again = waitForSubmitResponse(page, 25_000);
         await clickSubmit(page, ctx);
@@ -480,6 +503,11 @@ export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<Flow
 
     if (await rejected()) return blocked();
     const confirmationText = (await runScript<string | null>(page, CONFIRMATION_SCRIPT).catch(() => null)) ?? undefined;
+    if (opts.requireConfirmation && (state !== "confirmed" || !confirmationText || confirmationText === priorReceipt)) {
+      const reason = "Submit was clicked but not confirmed. Check your email or the employer’s site before trying again.";
+      ctx.onEvent("submit_unconfirmed", reason, undefined, "warn");
+      return { status: "needs_user", submitClicked: true, usedCode, finalUrl: page.url(), ...base(started), needsUser: { kind: "other", reason } };
+    }
     if (!confirmationText && state === "errors") {
       return { status: "failed", submitClicked: true, usedCode, error: "Form reported validation errors after submit", finalUrl: page.url(), ...base(started) };
     }

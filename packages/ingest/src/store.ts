@@ -1,5 +1,5 @@
 import { isUsPlace, type AtsType } from "@norinote/shared";
-import { and, companies, eq, inArray, isFreshJob, jobs, sql } from "@norinote/db";
+import { DISCOVERY_AGE_HOURS, and, companies, eq, inArray, isFreshJob, jobs, sql } from "@norinote/db";
 import type { Db } from "@norinote/db";
 import { dedupeKey } from "./dedupe.js";
 import { hostKey } from "./hosts.js";
@@ -39,7 +39,7 @@ export type UpsertResult = {
 export type UpsertOptions = {
   /**
    * Store the description whatever the job's age. Default false: a job that is not fresh when written (posted more than
-   * 7 days ago (`MAX_JOB_AGE_HOURS`), or undated and listed on the board's first read; see `isFreshJob`) is stored without its description,
+   * 14 days ago (`DISCOVERY_AGE_HOURS`), or undated and listed on the board's first read; see `isFreshJob`) is stored without its description,
    * and a known one keeps the text it has. A pasted link sets this, so an older job gets (or gets back) its text.
    */
   keepText?: boolean;
@@ -54,7 +54,7 @@ export type UpsertOptions = {
  *
  * Every row records whether it is a US job (`us`, from its location); a job outside the US is never fresh.
  *
- * Only fresh jobs carry their description (unless `opts.keepText`): users are shown nothing older than 7 days, and
+ * Only fresh jobs carry their description (unless `opts.keepText`): discovery needs the second week of text, and
  * the text is almost all of a job's size. A job that is not fresh is written with an empty description, and since an
  * empty incoming description never overwrites a stored one, later reads neither refill nor wipe it.
  */
@@ -82,7 +82,7 @@ export async function upsertJobs(db: Db, companyId: string, atsType: AtsType, in
       const location = j.location ? clean(j.location).trim() || null : null;
       const stored = have.get(j.externalId);
       const us = isUsPlace(location, j.remote);
-      const fresh = opts.keepText || isFreshJob({ postedAt: j.postedAt ?? stored?.postedAt ?? null, firstSeenAt: stored?.firstSeenAt ?? now, firstReadAt, us }, now);
+      const fresh = opts.keepText || isFreshJob({ postedAt: j.postedAt ?? stored?.postedAt ?? null, firstSeenAt: stored?.firstSeenAt ?? now, firstReadAt, us }, now, DISCOVERY_AGE_HOURS);
       if (!fresh && j.descriptionText.trim()) trimmed++;
       return {
         companyId,

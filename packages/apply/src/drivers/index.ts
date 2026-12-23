@@ -46,7 +46,10 @@ export function detectDriver(url: string, drivers: readonly Driver[] = DRIVERS):
  * company pages (an Ashby posting kept on a company careers site has no job system in its address).
  */
 export function driverForPosting(applyUrl: string, atsType: string | null | undefined, drivers: readonly Driver[] = DRIVERS): Driver | null {
-  return detectDriver(applyUrl, drivers) ?? (atsType ? drivers.find((d) => d.name === atsType && d.followsCompanySite) ?? null : null);
+  const detected = detectDriver(applyUrl, drivers);
+  if (detected) return detected;
+  if (atsType === "ashby" && !ashbyOffSite(applyUrl)) return null;
+  return drivers.find((d) => d.name === atsType && d.followsCompanySite) ?? null;
 }
 
 export const UNSUPPORTED_FORM_REASON = "This form type is not supported yet";

@@ -5,6 +5,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest
 import { createBrowserPool, detectDriver, profileFromRows, workdayApplyUrl, workdayDriver, workdaySite, WORKDAY_REASON, WORKDAY_SIGN_IN_REASON, type BrowserPool, type DriverContext } from "./index.js";
 import { chromiumInstalled, startFixtureServer, type FixtureServer } from "./test-helpers.js";
 import { matchesTenant } from "./account-wall.js";
+import { detectCaptcha } from "./form.js";
+import { readWorkdayForm } from "./drivers/workday.js";
 import * as flow from "./flow.js";
 
 const run = chromiumInstalled();
@@ -175,6 +177,80 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
     expect(events.some((e) => e.step === "sign_in")).toBe(true);
   }, 90_000);
 
+  it("keeps the frame-less security handoff scoped to Workday hosts", async () => {
+    await pool.run("wd-security", async (page) => {
+      await page.route("**/*", (route) => route.fulfill({ contentType: "text/html", body: "<h1>Security Check</h1>" }));
+      for (const host of ["acme.wd1.myworkdayjobs.com", "wd5.myworkdaysite.com", "jobs.lever.co", "boards.greenhouse.io", "myworkdayjobs.com.example.org"]) {
+        await page.goto("https://" + host);
+        expect(await detectCaptcha(page)).toBe(host.startsWith("acme.") || host.startsWith("wd5.") ? "text:workday security check" : null);
+      }
+      await page.goto("https://acme.wd1.myworkdayjobs.com");
+      await page.setContent("<h1>Verifying you are human</h1>");
+      expect(await detectCaptcha(page)).toBe("text:bot check");
+      await page.setContent("<p>Performing security verification</p>" + "x".repeat(1600));
+      expect(await detectCaptcha(page)).toBe("text:bot check");
+      await page.setContent("<p>Do you have a security check clearance?</p>");
+      expect(await detectCaptcha(page)).toBeNull();
+    });
+  });
+
+  it("does not query the questionnaire through a Workday security check", async () => {
+    const url = "https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1";
+    const requests: string[] = [];
+    await pool.run("wd-read", async (page) => {
+      await page.route("**/*", (route) => {
+        requests.push(route.request().url());
+        return route.fulfill({ contentType: "text/html", body: "<h1>Security Check</h1>" });
+      });
+      expect(await readWorkdayForm(page, url)).toEqual([]);
+    });
+    expect(requests).toEqual([url]);
+  });
+
+  it.each([true, false])("rechecks the page after handoff (cleared: %s)", async (cleared) => {
+    const applyUrl = "https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1";
+    const result = await pool.run("wd-handoff", async (page) => {
+      await page.route("**/*", (route) => route.fulfill({ contentType: "text/html",
+        body: route.request().url() === applyUrl ? "<input><h1>Security Check</h1>" : signInPage() }));
+      return workdayDriver.fill(page, { ...ctx, applyUrl, handoff: async (kind) => {
+        if (kind !== "captcha") return false;
+        if (cleared) await page.setContent("<input>Job posting");
+        return true;
+      } });
+    });
+    expect(result.value.needsUser?.kind).toBe(cleared ? "account" : "captcha");
+  });
+
+  it.each(["posting", "apply", "refusal"])("stops at a 429 on %s without probing past it", async (stage) => {
+    const applyUrl = "https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1";
+    const requests: string[] = [];
+    const result = await pool.run("wd-gate", async (page) => {
+      await page.route("**/*", (route) => {
+        requests.push(route.request().url());
+        const gated = stage !== "apply" || requests.length > 1;
+        return route.fulfill({ status: gated ? 429 : 200, contentType: "text/html",
+          body: "<input>" + (gated && stage !== "refusal" ? "<h1>Security Check</h1>" : "") });
+      });
+      return workdayDriver.fill(page, { ...ctx, applyUrl });
+    });
+    expect(result.value.needsUser?.kind).toBe(stage === "refusal" ? "blocked" : "captcha");
+    expect(requests).toHaveLength(stage === "apply" ? 2 : 1);
+  });
+
+  it.each(["delayed", "unknown"])("handles a %s wizard transition without clicking an unknown footer", async (mode) => {
+    const applyUrl = "https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1";
+    const result = await pool.run("wd-footer", async (page) => {
+      const body = mode === "delayed"
+        ? myInformationPage(true).replace("location.href='/review'", "setTimeout(() => document.body.innerHTML='<h1>Security Check</h1>', 500)")
+        : myInformationPage(true).replace("Save and Continue", "Finalize");
+      await page.route("**/*", (route) => route.fulfill({ contentType: "text/html", body }));
+      const fill = await workdayDriver.fill(page, { ...ctx, applyUrl });
+      expect(page.url()).toBe(workdayApplyUrl(applyUrl));
+      return fill;
+    });
+    expect(result.value.needsUser?.kind).toBe(mode === "delayed" ? "captcha" : "unsupported");
+  });
+
   it("reports a block on Apply even when the posting loaded", async () => {
     const applyUrl = "https://acme.wd1.myworkdayjobs.com/External/job/NYC/Engineer_R1";
     const run = await pool.run("wd-block", async (page) => {
@@ -200,7 +276,7 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
 
   afterEach(() => { vi.restoreAllMocks(); });
 
-  it.each(["link", "code", "existing", "declined", "stale", "rejected", "foreign", "shared", "shared-foreign", "expired", "expired-short", "expired-rejected"])("respects consent in the %s flow without exposing credentials", async (mode) => {
+  it.each(["link", "blocked-resume", "code", "existing", "declined", "stale", "rejected", "foreign", "shared", "shared-foreign", "expired", "expired-short", "expired-rejected"])("respects consent in the %s flow without exposing credentials", async (mode) => {
     vi.spyOn(flow, "submitAllowed").mockImplementation(({ dryRun }) => !dryRun);
     const expired = mode.startsWith("expired");
     const create = mode !== "existing" && !expired;
@@ -221,6 +297,9 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
       const activation = vi.spyOn(request, "get").mockImplementation(() => get(server.origin + "/verify"));
       await page.route("**/*", (route) => {
         const path = new URL(route.request().url()).pathname;
+        if (verified && mode === "blocked-resume") {
+          return route.fulfill({ contentType: "text/html", status: path === "/confirm" ? 200 : 403, body: "<input>" });
+        }
         const signup = create && !verified;
         const form = `<input type="email"><input type="password">
           ${signup ? '<input type="password"><label><input type="checkbox">Accept terms</label>' : ""}
@@ -254,7 +333,7 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
         waitForVerification: async () => mode === "code" ? { type: "code", code: "123456" } : { type: "link", link },
         onEvent: (...args) => { events.push(JSON.stringify(args)); },
       });
-      expect(activation).toHaveBeenCalledTimes(mode === "link" || mode === "stale" || mode === "shared" ? 1 : 0);
+      expect(activation).toHaveBeenCalledTimes(mode === "link" || mode === "blocked-resume" || mode === "stale" || mode === "shared" ? 1 : 0);
       expect(page.context().pages()).toHaveLength(1);
       return result;
     }, { personal: true });
@@ -271,6 +350,10 @@ describe.skipIf(!run)("Workday, replayed locally", () => {
     }
     expect(reserved).toBe(true);
     expect(verified).toBe(true);
+    if (mode === "blocked-resume") {
+      expect(fill.value.needsUser?.kind).toBe("blocked");
+      return;
+    }
     expect(fill.value.status).toBe("filled");
     expect(fill.value.fields.find((field) => field.label === "Given Name(s)")?.value).toBe("Ada");
     expect(events.join(" ")).not.toContain(password);

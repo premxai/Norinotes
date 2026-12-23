@@ -3,7 +3,7 @@ import type { SQL } from "drizzle-orm";
 import { AiUnavailableError, complete, embed } from "@norinote/ai";
 import {
   and, evidenceState, applications, asc, careerPointEmbeddings, careerPoints, verifiedFact, companies, cosineDistance, desc, eq, freshJobSql, inArray, isNotNull, isNull, jobEmbeddings, jobSpecs, jobs, lanes,
-  MAX_JOB_AGE_HOURS, notInArray, or, shortlist, sql, type Db,
+  MAX_JOB_AGE_HOURS, notInArray, or, outcomeEvents, shortlist, sql, type Db,
 } from "@norinote/db";
 import { profileEmbedding } from "@norinote/graph";
 import { isSkippedCompany } from "@norinote/shared";
@@ -162,13 +162,21 @@ function notActedOnSql(userId: SqlUser, unscoredOnly = false) {
     sql`NOT EXISTS (SELECT 1 FROM ${applications} WHERE ${applications.userId} = ${userId} AND ${applications.jobId} = ${jobs.id})`,
   );
 }
-/** A skip also covers other locations of the same role already posted at dismissal time. */
-export function notDismissedRoleSql(userId: SqlUser) {
+/** A skip covers other locations already posted at dismissal time. In discovery, only the
+ * person's own skip propagates across cities, never a sibling dismissed alongside it. */
+export function notDismissedRoleSql(userId: SqlUser, options?: { matchDescription: boolean }) {
   return sql`NOT EXISTS (
   SELECT 1 FROM ${shortlist} AS dismissed JOIN ${jobs} AS sibling ON sibling.id = dismissed.job_id
   WHERE dismissed.user_id = ${userId} AND dismissed.status = 'dismissed'
     AND ${jobs.firstSeenAt} <= dismissed.dismissed_at
     AND sibling.company_id = ${jobs.companyId}
+    ${options?.matchDescription ? sql`AND (
+      btrim(sibling.description_text) = btrim(${jobs.descriptionText})
+      OR (sibling.location IS DISTINCT FROM ${jobs.location} AND EXISTS (
+        SELECT 1 FROM ${outcomeEvents} e WHERE e.user_id = dismissed.user_id AND e.job_id = sibling.id
+          AND e.source = 'person' AND e.kind IN ('dismissed', 'maybe_skipped')
+      ))
+    )` : sql``}
     AND btrim(regexp_replace(lower(sibling.title), '[^a-z0-9]+', ' ', 'g'))
       = btrim(regexp_replace(lower(${jobs.title}), '[^a-z0-9]+', ' ', 'g'))
 )`;

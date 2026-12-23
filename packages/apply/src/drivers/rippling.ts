@@ -14,7 +14,7 @@
 import type { Page } from "playwright";
 import { fillFlow, submitFlow, type FlowOptions } from "../flow.js";
 import { runScript } from "../dom.js";
-import { comboboxOptionTexts, discoverFields, PREFERRED_FORM_SELECTORS, questionId, type DiscoveredField } from "../form.js";
+import { comboboxOptionTexts, detectCaptcha, discoverFields, PREFERRED_FORM_SELECTORS, questionId, type DiscoveredField } from "../form.js";
 import type { Driver } from "../types.js";
 import { parseHttpUrl } from "./util.js";
 
@@ -94,7 +94,7 @@ const LABELS_SCRIPT = String.raw`function (sels) {
  */
 export async function ripplingFields(page: Page, fields: DiscoveredField[]): Promise<DiscoveredField[]> {
   const info = await runScript<{ label: string; autocomplete: boolean; required: boolean }[]>(page, LABELS_SCRIPT, fields.map((f) => f.selector)).catch(() => []);
-  const seen = new Set<string>();
+  const occurrences = new Map<string, number>();
   for (const [i, f] of fields.entries()) {
     const e = info[i];
     const bad = !f.label || BAD_LABEL.test(f.label);
@@ -115,10 +115,11 @@ export async function ripplingFields(page: Page, fields: DiscoveredField[]): Pro
     } else if (bad && e?.label) {
       f.label = e.label.replace(/\*+$/, "").trim() || f.label;
     }
-    // A stable key: the question's own id from its label, unique within the form. A repeat label keeps the first key.
+    // A repeat must not fall back to Rippling's random name. Slugs cannot contain a double hyphen.
     const stable = questionId(f.label);
-    f.key = seen.has(stable) ? f.key ?? `${stable}-${i}` : stable;
-    seen.add(stable);
+    const count = (occurrences.get(stable) ?? 0) + 1;
+    occurrences.set(stable, count);
+    f.key = count === 1 ? stable : `${stable}--${count}`;
   }
   return fields;
 }
@@ -129,17 +130,29 @@ export async function ripplingFields(page: Page, fields: DiscoveredField[]): Pro
  * the form asks before the click.
  */
 async function readRipplingForm(page: Page, url: string): Promise<DiscoveredField[]> {
-  await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => {});
-  await page.locator("input:not([type=hidden]), textarea, button").first().waitFor({ state: "attached", timeout: 15_000 }).catch(() => {});
-  const deny = page.getByRole("button", { name: /^(deny|decline|reject)( all)?( cookies)?$/i }).first();
-  if (await deny.isVisible().catch(() => false)) await deny.click({ timeout: 2000 }).catch(() => {});
-  const apply = page.getByRole("button", { name: /^\s*apply\b/i }).first();
-  const formUp = await page.locator("form input:not([type=hidden]), form textarea").first().isVisible().catch(() => false);
-  if (!formUp && await apply.isVisible().catch(() => false)) {
-    await apply.click({ timeout: 5000 }).catch(() => {});
-    await page.locator("form input:not([type=hidden]), form textarea").first().waitFor({ state: "visible", timeout: 15_000 }).catch(() => {});
+  const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 }).catch(() => null);
+  if (!response?.ok()) return [];
+  // The final button is also called "Apply". Never activate a form control during schema discovery.
+  const opener = page.getByRole("button", { name: /^apply now$/i })
+    .and(page.locator("button:visible:not(form *):not([form]):not([type=submit])")).first();
+  const input = page.locator("form :is(input:not([type=hidden]), textarea, select):visible").first();
+  const password = page.locator('input[type=password]:visible').first();
+  const deny = page.getByRole("button", { name: /^(deny|decline|reject)( all)?( cookies)?$/i })
+    .and(page.locator("button:visible:not(form *):not([form])")).first();
+  const blocked = async () => (await password.isVisible()) || !!(await detectCaptcha(page));
+  const ready = input.or(opener).or(password);
+  await ready.or(deny).first().waitFor({ state: "visible", timeout: 15_000 }).catch(() => {});
+  if (await blocked()) return [];
+  if (await deny.isVisible()) {
+    await deny.click({ timeout: 2000 }).catch(() => {});
+    await ready.first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+    if (await blocked()) return [];
   }
-  await page.waitForTimeout(500);
+  if (!(await input.isVisible()) && await opener.isVisible()) {
+    await opener.click({ timeout: 5000 });
+    await input.or(password).first().waitFor({ state: "visible", timeout: 15_000 }).catch(() => {});
+  }
+  if (!(await input.isVisible()) || await blocked()) return [];
   const fields = await discoverFields(page, PREFERRED_FORM_SELECTORS, { comboOptions: true });
   return ripplingFields(page, fields);
 }

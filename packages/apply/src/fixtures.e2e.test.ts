@@ -53,6 +53,107 @@ describe.skipIf(!run)("saved real forms, replayed locally", () => {
     return { ctx, events };
   }
 
+  it.each([
+    [ashbyDriver, "blocked"], [leverDriver, "blocked"], [greenhouseDriver, "blocked"],
+    [ashbyDriver, "unconfirmed"], [ashbyDriver, "chooser-error"], [ashbyDriver, "chooser-success"],
+    [ashbyDriver, "success"], [ashbyDriver, "late-error"],
+  ] as const)("%s verifies the upload, not selection: %s", async (driver, outcome) => {
+    const { ctx, events } = ctxFor("upload", {});
+    const chooser = outcome.startsWith("chooser");
+    const success = outcome.endsWith("success");
+    let transfers = 0;
+    await pool.run("upload", async (page) => {
+      await page.route(ctx.applyUrl, route => route.fulfill({ contentType: "text/html", body: `
+        <form id="application-form" class="ashby-application-form-container">
+          <label>Email<input name="_systemfield_email" type="email"></label>
+          <p>Resume: Test_Applicant_Resume.pdf</p>
+          <div data-field-path="_systemfield_resume">
+            <label for="_systemfield_resume">Resume</label>
+            <div class="ashby-application-form-input-file">
+              ${chooser ? "" : '<input type="file" id="_systemfield_resume">'}
+              <button type="button" id="attach">Attach</button>
+              <div class="_file_test"><span id="chip"></span><span id="state"></span></div>
+            </div>
+          </div>
+          <button type="submit" onclick="event.preventDefault();this.dataset.clicked=1">Submit application</button>
+        </form>
+        <script>
+          const input = document.querySelector('input[type=file]') || document.createElement('input');
+          input.type = 'file';
+          attach.onclick = () => { attach.dataset.clicked = 1; input.click(); };
+          input.onchange = async () => {
+            const file = input.files[0];
+            chip.textContent = file.name;
+            if ("${outcome}" === "unconfirmed") return;
+            state.className = "_loadingIcon_test";
+            state.textContent = "Uploading";
+            const response = await fetch('/upload', { method: 'POST', body: file });
+            state.className = "_icon_test";
+            state.textContent = response.ok ? "✓" : "There was an error uploading your file";
+          };
+          if ("${outcome}" === "late-error") document.querySelector('input[type=email]').oninput =
+            () => state.textContent = "Upload failed";
+        </script>` }));
+      await page.route("**/upload", async route => {
+        transfers++;
+        expect(route.request().postDataBuffer()?.toString()).toContain("%PDF");
+        await route.fulfill({ status: success || outcome === "late-error" ? 200 : 403 });
+      });
+      const fill = await driver.fill(page, ctx);
+      expect(transfers).toBe(outcome === "unconfirmed" ? 0 : 1);
+      expect(await page.locator("[type=submit][data-clicked]").count()).toBe(0);
+      expect(await page.locator("#attach[data-clicked]").count()).toBe(chooser ? 1 : 0);
+      expect(events.some(e => e.step === "field_filled" && e.data?.kind === "file")).toBe(success);
+      if (success) {
+        expect(fill.status).toBe("filled");
+        expect(fill.files).toHaveLength(1);
+      } else {
+        expect(fill.status).toBe("needs_user");
+        expect(fill.files).toEqual([]);
+        expect(fill.pending).toEqual([]);
+        expect(fill.fields.some(f => f.kind === "file")).toBe(false);
+        expect(events.some(e => e.step === "field_error")).toBe(true);
+      }
+    });
+  });
+
+  it("does not advance when a revealed answer invalidates an earlier upload", async () => {
+    const { ctx } = ctxFor("follow-up", {});
+    await pool.run("follow-up", async (page) => {
+      await page.route(ctx.applyUrl, route => route.fulfill({ contentType: "text/html", body: `
+        <form class="ashby-application-form-container">
+          <label>Email<input name="_systemfield_email" type="email" oninput="followup.hidden=false"></label>
+          <div class="field"><label>Resume<input type="file" id="_systemfield_resume"
+            onchange="chip.textContent='Upload complete: '+this.files[0].name"></label> <span id="chip"></span></div>
+          <label id="followup" hidden>First name<input name="first" oninput="chip.textContent='Upload failed'"></label>
+          <button type="button" onclick="this.dataset.clicked=1">Next</button>
+        </form>` }));
+      const fill = await ashbyDriver.fill(page, ctx);
+      expect(await page.locator("#chip").innerText()).toBe("Upload failed");
+      expect(fill).toMatchObject({ status: "needs_user", files: [], pending: [] });
+      expect(await page.locator("[data-clicked]").count()).toBe(0);
+    });
+  });
+
+  it("reuses an untouched confirmed upload when live edits resume", async () => {
+    let checkpoints = 0;
+    const { ctx } = ctxFor("resume", {}, { checkpoint: async () => ++checkpoints === 2 ? "resume" : undefined });
+    await pool.run("resume", async (page) => {
+      await page.route(ctx.applyUrl, route => route.fulfill({ contentType: "text/html", body: `
+        <form class="ashby-application-form-container">
+          <label>Email<input name="_systemfield_email" type="email"></label>
+          <div class="field"><label>Resume<input type="file" id="_systemfield_resume"
+            onchange="chip.textContent='Upload complete: '+this.files[0].name; chip.dataset.count++"></label>
+            <span id="chip" data-count="0"></span></div>
+          <button type="submit">Submit application</button>
+        </form>` }));
+      const fill = await ashbyDriver.fill(page, ctx);
+      expect(fill.status).toBe("filled");
+      expect(fill.files).toHaveLength(1);
+      expect(await page.locator("#chip").getAttribute("data-count")).toBe("1");
+    });
+  });
+
   it("never types an internal decline marker into a required disclosure text box", async () => {
     const { ctx } = ctxFor("orientation", {});
     await pool.run("orientation", async (page) => {
@@ -99,6 +200,36 @@ describe.skipIf(!run)("saved real forms, replayed locally", () => {
     expect(fill.files).toHaveLength(1);
   }, TIMEOUT);
 
+  it.each(["valid", "empty", "stale", "malformed"])("Lever checks the required structured location: %s", async (state) => {
+    const { ctx } = ctxFor("lever-location", {}, { resumePdfPath: "" });
+    const selection = state === "empty" ? "" : state === "malformed" ? "{" :
+      JSON.stringify({ id: "city-id", name: state === "valid" ? "San Francisco, CA" : "Other city" });
+    const { value } = await pool.run("lever-location", async (page) => {
+      await page.route(ctx.applyUrl, (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: `
+        <form id="application-form">
+          <label>Full name<input name="name" required></label>
+          <li data-qa="structured-contact-location-question"><label>
+            <div class="application-label">Current location ✱</div>
+            <input name="location" class="location-input">
+            <input name="selectedLocation" type="hidden" value='${selection}'>
+          </label></li>
+          <div class="dropdown-results"><div onclick="document.querySelector('[name=location]').value=this.textContent">San Francisco, CA</div></div>
+          <button type="submit">Submit application</button>
+        </form>` }));
+      const fill = await leverDriver.fill(page, ctx);
+      await page.evaluate('document.querySelector("[name=selectedLocation]").value = ""');
+      const submit = await leverDriver.submit(page, ctx);
+      return { fill, submit };
+    });
+    expect(value.fill.status).toBe(state === "valid" ? "filled" : "needs_user");
+    if (state !== "valid") {
+      expect(value.fill.needsUser?.reason).toMatch(/location/);
+      expect(value.fill.fields.map(f => f.label)).not.toContain("Current location");
+    }
+    expect(value.submit).toMatchObject({ status: "needs_user", submitClicked: false, needsUser: { reason: expect.stringMatching(/location/) } });
+    expect(server.submits).toBe(0);
+  }, TIMEOUT);
+
   it("Lever custom cards: questions titled by div.application-label are read by their title, not the placeholder", async () => {
     const card = (n: number) => `field:cards[00000000-0000-4000-8000-000000000001][field${n}]`;
     const { ctx, events } = ctxFor("lever-cards-synthetic", {
@@ -125,11 +256,39 @@ describe.skipIf(!run)("saved real forms, replayed locally", () => {
     expect(server.submits).toBe(0);
   }, TIMEOUT);
 
+  it("Ashby: an enabled Submit button does not resolve an unanswered in-office preference", async () => {
+    const url = "https://jobs.ashbyhq.com/example/123";
+    const { ctx } = ctxFor("ashby-office", {}, { applyUrl: url });
+    const question = "Are you excited to work in-office five days a week?";
+    const { value } = await pool.run("ashby-office", async (page) => {
+      await page.route("**/*", (route) => route.request().url() !== url + "/application" ? route.abort() : route.fulfill({
+        contentType: "text/html",
+        body: `<form class="ashby-application-form-container" onclick="if(event.target.tagName==='BUTTON')this.dataset.clicked='true'">
+          <label>Name<input name="_systemfield_name" required></label>
+          <label>Email<input name="_systemfield_email" type="email" required></label>
+          <div data-field-path="office">
+            <label class="ashby-application-form-question-title _required">${question}</label>
+            <input hidden type="checkbox"><button type="button">Yes</button><button type="button">No</button>
+          </div>
+          <button type="submit">Submit Application</button>
+        </form>`,
+      }));
+      const fill = await ashbyDriver.fill(page, ctx);
+      expect(page.url()).toBe(url + "/application");
+      expect(await page.locator("button[type=submit]").isEnabled()).toBe(true);
+      expect(await page.locator("form").getAttribute("data-clicked")).toBeNull();
+      return fill;
+    });
+    expect(value.needsUser?.kind).toBe("questions");
+    expect(value.pending.map((p) => p.text)).toEqual([question]);
+  }, TIMEOUT);
+
   it("Ashby: yes/no buttons, location autocomplete, required questions without an answer stay pending", async () => {
     const { ctx, events } = ctxFor("ashby-notion-1fc309c8", {
       "field:790b5934-74f5-46f5-897a-675b7f37f2f3": "No", "field:e01a85db-feaa-42b3-a9ad-69b1dcbbab3f": "Yes", "field:_systemfield_resume": "@resume",
     });
     const fill = (await pool.run("ashby", (page) => ashbyDriver.fill(page, ctx))).value;
+    expect(fill.files).toHaveLength(1);
     const by = (re: RegExp) => fill.fields.find((f) => re.test(f.label));
     expect(by(/sponsor/i)).toMatchObject({ value: "No" });
     expect(by(/^location$/i)?.value).toMatch(/San Francisco/);

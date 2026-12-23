@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { MAX_JOB_AGE_HOURS,
+import { DISCOVERY_AGE_HOURS,
   applications, companies, EMBEDDING_DIMENSIONS, eq, jobEmbeddings, jobSpecs, jobs, savedJobs, shortlist, users,
 } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
@@ -29,7 +29,7 @@ async function job(companyId: string, postedAt: Date | null, opts: { firstSeenAt
   const id = `sweep-job-${n++}`;
   const [j] = await t.db.insert(jobs).values({
     companyId, atsType: "greenhouse", externalId: id, title: "Engineer", descriptionText: opts.text ?? "A long description.",
-    applyUrl: `https://example.test/${id}`, dedupeKey: id, postedAt, firstSeenAt: opts.firstSeenAt ?? postedAt ?? hoursAgo(1),
+    applyUrl: `https://example.test/${id}`, dedupeKey: id, postedAt, firstSeenAt: opts.firstSeenAt ?? postedAt ?? hoursAgo(1), lastSeenAt: NOW,
   }).returning();
   await t.db.insert(jobSpecs).values({ jobId: j!.id, version: 1, spec: {} as JobSpec, model: "test" });
   await t.db.insert(jobEmbeddings).values({ jobId: j!.id, embedding: Array(EMBEDDING_DIMENSIONS).fill(0.01), model: "test" });
@@ -54,19 +54,28 @@ const FULL: [boolean, boolean, boolean] = [true, true, true];
 const BARE: [boolean, boolean, boolean] = [false, false, false];
 
 describe("sweepStaleJobs", () => {
-  it("trims jobs out of the 7-day window that nobody refers to, and keeps fresh and referenced ones whole", async () => {
+  it("retains second-week data across a missed read until age plus grace expires", async () => {
+    const id = await job(await company(), hoursAgo(10 * 24));
+    await t.db.update(jobs).set({ missingReads: 1, lastSeenAt: hoursAgo(36) }).where(eq(jobs.id, id));
+    await sweepStaleJobs(t.db, { now: NOW });
+    expect(await state(id)).toEqual(FULL);
+    await sweepStaleJobs(t.db, { now: hoursAgo(-5 * 24) });
+    expect(await state(id)).toEqual(BARE);
+  });
+
+  it("trims jobs out of the discovery window that nobody refers to, and keeps fresh and referenced ones whole", async () => {
     const co = await company();
     const firstRead = hoursAgo(24 * 30);
     const ids = {
       fresh: await job(co, hoursAgo(2)),
-      stale: await job(co, hoursAgo(MAX_JOB_AGE_HOURS + 28)),
+      stale: await job(co, hoursAgo(DISCOVERY_AGE_HOURS + 28)),
       undatedFirstRead: await job(co, null, { firstSeenAt: firstRead }),
       undatedLater: await job(co, null, { firstSeenAt: hoursAgo(10) }),
-      insideGrace: await job(co, hoursAgo(MAX_JOB_AGE_HOURS + 3)),
-      saved: await job(co, hoursAgo(MAX_JOB_AGE_HOURS + 28)),
-      applied: await job(co, hoursAgo(MAX_JOB_AGE_HOURS + 28)),
-      shortlisted: await job(co, hoursAgo(MAX_JOB_AGE_HOURS + 28)),
-      dismissed: await job(co, hoursAgo(MAX_JOB_AGE_HOURS + 28)),
+      insideGrace: await job(co, hoursAgo(DISCOVERY_AGE_HOURS + 3)),
+      saved: await job(co, hoursAgo(DISCOVERY_AGE_HOURS + 28)),
+      applied: await job(co, hoursAgo(DISCOVERY_AGE_HOURS + 28)),
+      shortlisted: await job(co, hoursAgo(DISCOVERY_AGE_HOURS + 28)),
+      dismissed: await job(co, hoursAgo(DISCOVERY_AGE_HOURS + 28)),
       // Undated on a board that was never read: never fresh, like an undated job of a first read.
       neverRead: await job(await company(null), null, { firstSeenAt: hoursAgo(10) }),
     };
@@ -91,7 +100,7 @@ describe("sweepStaleJobs", () => {
   });
 
   it("drops the spec and embedding of a job that had no text to blank (a Workday list row)", async () => {
-    const id = await job(await company(), hoursAgo(MAX_JOB_AGE_HOURS + 28), { text: "" });
+    const id = await job(await company(), hoursAgo(DISCOVERY_AGE_HOURS + 28), { text: "" });
     expect(await sweepStaleJobs(t.db, { now: NOW })).toEqual({ jobs: 1, descriptions: 0, specs: 1, embeddings: 1, batches: 1, more: false });
     expect(await state(id)).toEqual(BARE);
   });
@@ -99,7 +108,7 @@ describe("sweepStaleJobs", () => {
   it("works in small batches, stops at maxBatches, and a second run finds nothing", async () => {
     const co = await company();
     const ids: string[] = [];
-    for (let i = 0; i < 5; i++) ids.push(await job(co, hoursAgo(MAX_JOB_AGE_HOURS + 28 + i)));
+    for (let i = 0; i < 5; i++) ids.push(await job(co, hoursAgo(DISCOVERY_AGE_HOURS + 28 + i)));
 
     expect(await sweepStaleJobs(t.db, { now: NOW, batchSize: 2, maxBatches: 1 })).toMatchObject({ jobs: 2, batches: 1, more: true });
     expect(await sweepStaleJobs(t.db, { now: NOW, batchSize: 2 })).toEqual({ jobs: 3, descriptions: 3, specs: 3, embeddings: 3, batches: 2, more: false });
@@ -109,7 +118,7 @@ describe("sweepStaleJobs", () => {
 
   it("stops between batches when asked to", async () => {
     const co = await company();
-    for (let i = 0; i < 3; i++) await job(co, hoursAgo(MAX_JOB_AGE_HOURS + 28));
+    for (let i = 0; i < 3; i++) await job(co, hoursAgo(DISCOVERY_AGE_HOURS + 28));
     const stop = new AbortController();
     stop.abort();
     expect(await sweepStaleJobs(t.db, { now: NOW, batchSize: 1, signal: stop.signal })).toMatchObject({ jobs: 0, more: true });

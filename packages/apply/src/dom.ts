@@ -335,7 +335,13 @@ export const DISCOVER_SCRIPT = String.raw`function (preferred) {
     var autocompleting = combo || !!el.getAttribute('aria-autocomplete') || /location/i.test(el.getAttribute('name') || '');
     if (autocompleting && /location|(^|\W)city\b/i.test(where) && !(combo && el.closest('.select__container'))) f.widget = 'location';
     if (/candidate-location/.test(el.id || '')) f.widget = 'location';
-    if (kind === 'select' && isPhoneCountry(el, rawLabel)) { f.group = 'phone_country'; f.label = 'Phone country code'; f.widget = 'phone-country'; }
+    // Greenhouse's deeply nested dial picker shares the residence key, including on handoff rediscovery.
+    var greenhouseDial = combo && el.id === 'country' && el.closest('.phone-input__country');
+    if (greenhouseDial) {
+      f.key = f.id = 'phone_country';
+      if (f.name === 'country') f.name = 'phone_country';
+    }
+    if (greenhouseDial || (kind === 'select' && isPhoneCountry(el, rawLabel))) { f.group = 'phone_country'; f.label = 'Phone country code'; f.widget = 'phone-country'; }
     fields.push(f);
   });
   return fields;
@@ -421,21 +427,30 @@ export const CAPTCHA_SCRIPT = String.raw`function () {
   }
   var text = (document.body && document.body.innerText) || '';
   if (/verify (that )?you('| a)re (a )?human/i.test(text)) return 'text:verify you are human';
+  // Workday's challenge frame can disappear before the security interstitial clears.
+  var workday = /(^|\.)(myworkdayjobs|myworkdaysite)\.com$/i.test(location.hostname);
+  if (workday &&
+      (/^security check$/i.test(document.title.trim()) || (text.length < 2000 && /^security check$/im.test(text.trim())))) {
+    return 'text:workday security check';
+  }
   // A bot-check page in place of the site (Cloudflare's "Just a moment..."): the person passes it in the live view.
-  var check = /performing security verification|checking (if the site connection is secure|your browser)|just a moment...|are you a robot|press (&|and) hold|complete the security check/i;
-  if (check.test(document.title) || (text.length < 1500 && check.test(text))) return 'text:bot check';
+  var check = /performing security verification|verify(ing)? you are (a )?human|checking (if the site connection is secure|your browser)|just a moment...|are you a robot|press (&|and) hold|complete the security check/i;
+  if (check.test(document.title) || (text.length < (workday ? 2000 : 1500) && check.test(text))) return 'text:bot check';
   return null;
 }`;
+
+export const CONFIRM_RE = /thank you|thanks for applying|application (has been |was )?(submitted|received)|(?:^|[.!?]\s+|\n\s*)we([’']ve| have) received your application\b/i;
 
 /** Smallest visible block that reads like a confirmation message, or null. */
 export const CONFIRMATION_SCRIPT = String.raw`function () {
   ${HELPERS}
-  var re = /thank you|thanks for applying|application (has been |was )?(submitted|received)/i;
+  var re = ${CONFIRM_RE};
   var best = null;
   Array.prototype.slice.call(document.querySelectorAll('h1,h2,h3,h4,p,div,section,span,main')).forEach(function (el) {
     if (!visible(el)) return;
-    var t = clean(el.innerText);
-    if (!t || !re.test(t) || t.length > 1500) return;
+    var raw = el.innerText;
+    var t = clean(raw);
+    if (!t || t.length > 1500 || !(re.test(t) || re.test(raw))) return;
     if (!best || t.length < best.length) best = t;
   });
   return best ? best.slice(0, 500) : null;
@@ -545,7 +560,63 @@ export const VALIDATION_SCRIPT = String.raw`function (sels) {
   return out;
 }`;
 
-/** Text of the block around a field (the filename chip of an upload, the chosen value of a combobox). Arg: selector. */
+/** Keep the field wrapper across input replacement. Never use the native FileList or form-wide filename text as a receipt. */
+export const UPLOAD_STATE_SCRIPT = String.raw`function ({ selector, id, name, previousStep }) {
+  function clean(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
+  // Other fields can scroll a confirmed upload far above the viewport.
+  function visible(e) {
+    if (getComputedStyle(e).visibility === 'hidden') return false;
+    if (e.getClientRects().length) return true;
+    // Workday hides the entire previous panel, but individual markers can also be hidden.
+    if (!previousStep || block.getClientRects().length) return false;
+    for (var node = e; node !== block; node = node.parentElement) {
+      if (getComputedStyle(node).display === 'none') return false;
+    }
+    return true;
+  }
+  var block;
+  if (selector) {
+    var el = document.querySelector(selector);
+    if (!el) throw new Error('upload control disappeared');
+    block = el.closest('[data-field-path], [data-testid=field], .application-question, .field, .field-wrapper, .form-group, .form-field, [data-automation-id^=formField-], .file-upload, .resume, li') || el.parentElement;
+    // Workable shows its upload receipt beside the label, not inside it.
+    if (el.matches('input[data-ui="resume"]') && block.matches('label') && block.parentElement?.matches('div')) {
+      block = block.parentElement;
+    }
+    if (block.querySelectorAll('input[type=file]').length > 1) block = el.parentElement;
+    block.setAttribute('data-norinote-upload', id);
+  } else {
+    block = document.querySelector('[data-norinote-upload="' + id + '"]');
+  }
+  if (!block || (!previousStep && !visible(block))) return 'missing';
+  var input = block.querySelector('input[type=file]');
+  // Losing a selection after confirmation invalidates it. Some widgets reset during upload instead.
+  if (input && input.getAttribute('data-norinote-selected') === id && input.files[0]?.name !== name) return 'failed';
+  function confirmed() {
+    if (!selector && input && input.files.length) input.setAttribute('data-norinote-selected', id);
+    return 'confirmed';
+  }
+  var text = clean(block.innerText);
+  function shown(sel) { return Array.from(block.querySelectorAll(sel)).some(visible); }
+  if (block.querySelector('input[type=file][aria-invalid=true]') ||
+      shown('.resume-upload-failure, .resume-upload-oversize, [data-upload-status=failed]') ||
+      Array.from(block.querySelectorAll('[class*=error i], [id$=-error], .invalid-feedback, [role=alert]')).some(function (e) {
+        return visible(e) && clean(e.innerText) && !/^(success|uploaded successfully)/i.test(clean(e.innerText));
+      }) ||
+      /\b(failed|failure|error|rejected|could not|couldn.t|unable to|too large|unsupported|try again|not uploaded)\b/i.test(text)) return 'failed';
+  if (shown('[aria-busy=true], progress, [role=progressbar], [class*=loadingIcon], .resume-upload-working') ||
+      /\b(uploading|analyzing|processing|in progress|pending)\b/i.test(text)) return 'waiting';
+  if (shown('.resume-upload-success')) return confirmed();
+  if (!text.includes(name)) return 'waiting';
+  if (!block.querySelector('input[type=file]') && shown('button[aria-label*="remove" i], .remove-attachment')) return confirmed();
+  // Ashby renders the name while transferring, then replaces the loading icon with the file icon.
+  if (shown('.ashby-application-form-input-file [class*="_file_"] [class*="_icon_"]') ||
+      shown('[data-upload-status=success], .upload-success, .file-upload-success') ||
+      /\b(uploaded successfully|successfully uploaded|upload (complete|successful|succeeded))\b/i.test(text)) return confirmed();
+  return 'waiting';
+}`;
+
+/** Text of the block around a field (the chosen value of a combobox). Arg: selector. */
 export const FIELD_BLOCK_TEXT_SCRIPT = String.raw`function (sel) {
   ${HELPERS}
   var el = document.querySelector(sel);

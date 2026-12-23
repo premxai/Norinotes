@@ -17,9 +17,14 @@ describe("isUsPlace", () => {
     for (const abroad of [
       "London, United Kingdom", "Bengaluru, India", "Remote - Philippines", "Europe Remote - Parking", "EMEA", "Berlin, Germany", "Toronto, Canada",
       "Tel Aviv - IL", "Berlin, DE", "Bangalore, IN", "Toronto, CA", "Buenos Aires, AR", "Kitchener-Waterloo, ON", "Hannover", "Nicosia",
+      "Marseille", "Milan", "Milan | Marseille", "Marseille (Hybrid)", "Remote - Milan",
     ]) {
       expect(isUsPlace(abroad, false), abroad).toBe(false);
     }
+    expect(isUsPlace("Milan, MI")).toBe(true);
+    expect(isUsPlace("Milan, mi")).toBe(true);
+    expect(parseLocation("Milan, mi").countries).not.toContain("IT");
+    expect(isUsPlace("Milan | New York, NY")).toBe(true);
     expect(isUsPlace("Toronto, CA | San Francisco, CA", false)).toBe(true);
     expect(parseLocation("Tel Aviv - IL")).toMatchObject({ countries: ["IL"], states: [] });
     const mixed = parseLocation("Toronto, CA | San Francisco, CA");
@@ -133,4 +138,13 @@ describe("placeAllowed", () => {
     expect(placeFactor("Remote")).toBe(1);
     expect(placeFactor("San Francisco, CA")).toBe(1);
   });
+});
+
+it("does not interpret Latin American regions as the United States", () => {
+  for (const label of ["Latin America", "Remote - South America", "Central America", "LATAM"]) {
+    expect(isUsPlace(label)).toBe(false);
+    expect(parseLocation(label).regions).toContain("LATAM");
+  }
+  expect(isUsPlace("Remote – North and South America")).toBe(true);
+  expect(isUsPlace("Latin America; United States")).toBe(true);
 });

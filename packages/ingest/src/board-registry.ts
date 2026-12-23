@@ -189,11 +189,23 @@ export const VERIFIED_BOARDS: BoardEntry[] = [
   { atsType: "greenhouse", token: "zuora", name: "Zuora" },
 ];
 
-/**
- * The generated list, the curated early-career boards (board-registry-early-career.ts) and the boards board discovery
- * verified and promoted (board-registry-discovered.ts), without duplicates.
- */
-export const BOARD_REGISTRY: BoardEntry[] = [
-  ...VERIFIED_BOARDS,
-  ...[...EARLY_CAREER_BOARDS, ...DISCOVERED_BOARDS].filter((e) => !VERIFIED_BOARDS.some((b) => b.atsType === e.atsType && b.token === e.token)),
+// Public feeds verified 2026-12-22 with at least two fresh US AI/software postings each.
+// Cribl's old Greenhouse board no longer answered; its Ashby board is a separate feed.
+const ENGINEERING_BOARDS: BoardEntry[] = [
+  { atsType: "greenhouse", token: "block", name: "Block" },
+  { atsType: "ashby", token: "cribl", name: "Cribl" },
+  { atsType: "ashby", token: "factory", name: "Factory" },
+  { atsType: "greenhouse", token: "figureai", name: "Figure" },
+  { atsType: "ashby", token: "happyrobot.ai", name: "HappyRobot" },
+  { atsType: "ashby", token: "langchain", name: "LangChain" },
+  { atsType: "ashby", token: "plaid", name: "Plaid" },
+  { atsType: "ashby", token: "uipath", name: "UiPath" },
 ];
+
+// Prefer curated entries if discovery exports the same feed later.
+const boards = new Map<string, BoardEntry>();
+for (const board of [...VERIFIED_BOARDS, ...EARLY_CAREER_BOARDS, ...ENGINEERING_BOARDS, ...DISCOVERED_BOARDS]) {
+  const key = `${board.atsType}:${board.token}`;
+  if (!boards.has(key)) boards.set(key, board);
+}
+export const BOARD_REGISTRY: BoardEntry[] = [...boards.values()];
