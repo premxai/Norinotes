@@ -15,6 +15,10 @@ import { createLogger, type Logger } from "./log.js";
 import { createPreparer } from "./preparer.js";
 import { renderLoopDeps } from "./render-score.js";
 import { startTelegram } from "./telegram.js";
+import { createWatch, findProblems } from "./watch.js";
+
+/** Each check reads the queue table once (about a second in production). */
+const WATCH_EVERY_MS = 10 * 60_000;
 
 export type WorkerOptions = {
   config?: WorkerConfig;
@@ -63,7 +67,7 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
   });
   setAiLogger((event, fields) => {
     log.warn(event, fields);
-    alert(event, fields);
+    alert.event(event, fields);
   });
 
   let handle: DbHandle | null = null;
@@ -102,7 +106,7 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
   const liveInputs = opts.liveInputs ?? liveInputBusFor(config.databaseUrl);
   const consumers = await registerConsumers({
     db, queue, log, config, apply, liveInputs, fetch: opts.fetch, now,
-    onExhausted: (name) => alert("job.exhausted", { queue: name }),
+    onExhausted: (name, reason) => alert.event("job.exhausted", { queue: name, reason }),
   });
 
   if (opts.warmUp !== false && ownsPool) {
@@ -189,6 +193,17 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
     drainTimer.unref();
   }
 
+  // Watch: stalled collection, waiting or failing work, a silent database. The first look is after one full interval, so
+  // time spent stopped for a deploy is not mistaken for a stall.
+  let watchTimer: ReturnType<typeof setInterval> | null = null;
+  if (opts.scheduler !== false) {
+    const watch = createWatch({
+      find: () => findProblems(db, { now: now(), engineAts: config.engineAts, pgboss: queue.kind === "pgboss" }), log, onProblem: alert.problem,
+    });
+    watchTimer = setInterval(() => { void watch(); }, WATCH_EVERY_MS);
+    watchTimer.unref();
+  }
+
   // Inbox retention: delete messages past INBOX_RETENTION_DAYS (default 90) or the user's own setting, every 6 hours.
   const stopRetention = opts.scheduler !== false ? startInboxRetention(db, { log: (event, fields) => log.info(event, fields) }) : () => undefined;
   // Telegram: daily shortlist, questions and events for linked chats (only with TELEGRAM_BOT_TOKEN). See docs/telegram.md.
@@ -205,6 +220,7 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
     if (discoveryTimer) clearInterval(discoveryTimer);
     if (hintsTimer) clearInterval(hintsTimer);
     if (drainTimer) clearInterval(drainTimer);
+    if (watchTimer) clearInterval(watchTimer);
     await consumers.stopSweep();
     stopRetention();
     stopTelegram();

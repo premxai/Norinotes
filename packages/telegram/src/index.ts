@@ -23,3 +23,5 @@ export type { NotifierDeps, TickStats } from "./notifier.js";
 export { createUpdateHandler, CONNECT_HINT } from "./updates.js";
 export type { TelegramActions, UpdateDeps } from "./updates.js";
 export { esc, clip, fitBand } from "./format.js";
+export { createOperatorAlert } from "./operator-alert.js";
+export type { OperatorAlert, OperatorAlertOptions } from "./operator-alert.js";

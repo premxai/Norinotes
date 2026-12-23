@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { aiConfigured } from "@norinote/ai";
 import { sql } from "@norinote/db";
+import { collectionStalled } from "@norinote/ingest";
 import { safeEqual } from "@norinote/telegram";
 import { clientIp, enforce } from "../security.js";
 import type { AppEnv, Ctx } from "../types.js";
@@ -8,7 +9,8 @@ import type { AppEnv, Ctx } from "../types.js";
 /** Jobs read in the last hour; when at least this many and nearly all came from the rule-based fallback, the AI is down. */
 const MIN_RECENT_SPECS = 5;
 const RULE_BASED_SHARE_DOWN = 0.8;
-const AI_HEALTH_CACHE_MS = 30_000;
+/** The AI and worker answers are kept this long in production. */
+const HEALTH_CACHE_MS = 30_000;
 
 export function healthRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
@@ -31,7 +33,7 @@ export function healthRoutes(ctx: Ctx): Hono<AppEnv> {
     const nowMs = ctx.now().getTime();
     let total: number;
     let ruleBased: number;
-    if (ctx.config.production && aiCache && nowMs - aiCache.at < AI_HEALTH_CACHE_MS) {
+    if (ctx.config.production && aiCache && nowMs - aiCache.at < HEALTH_CACHE_MS) {
       total = aiCache.total;
       ruleBased = aiCache.ruleBased;
     } else {
@@ -52,6 +54,20 @@ export function healthRoutes(ctx: Ctx): Hono<AppEnv> {
         : { ok: !down, configured: true, time: ctx.now().toISOString() },
       down ? 503 : 200
     );
+  });
+  // For an uptime monitor: is the worker alive and reading job boards? A dead worker cannot say so itself.
+  let workerCache: { at: number; stalled: boolean } | null = null;
+  r.get("/worker", async (c) => {
+    enforce(ctx.limiter, `health-worker:${clientIp(c, ctx.config)}`, 30, 60_000, "Too many health checks. Try again in a minute.");
+    const now = ctx.now();
+    if (!ctx.config.production || !workerCache || now.getTime() - workerCache.at >= HEALTH_CACHE_MS) {
+      try {
+        workerCache = { at: now.getTime(), stalled: await collectionStalled(ctx.db, now) };
+      } catch {
+        return c.json({ ok: false }, 503);
+      }
+    }
+    return c.json({ ok: !workerCache.stalled, time: now.toISOString() }, workerCache.stalled ? 503 : 200);
   });
   return r;
 }

@@ -6,6 +6,7 @@ import { fileStoreFromEnv } from "@norinote/shared/files";
 import { startFileCleanup, connect, databaseUrl, loadDotEnv, migrate } from "@norinote/db";
 import { liveInputBusFor } from "@norinote/apply";
 import { createQueue } from "@norinote/queue";
+import { createOperatorAlert } from "@norinote/telegram";
 import { createApp } from "./app.js";
 import { loadConfig } from "./config.js";
 
@@ -33,7 +34,11 @@ export async function startApi(env: Record<string, string | undefined> = process
   const liveInputs = liveInputBusFor(url);
   const files = fileStoreFromEnv(env);
   const stopCleanup = startFileCleanup({ db: handle.db, target: "api", root: config.artifactsDir, files, production: config.production });
-  const app = createApp({ files, db: handle.db, enqueue: (name, payload, opts) => queue.enqueue(name, payload, opts), config, liveInputs });
+  const alert = createOperatorAlert({
+    token: config.telegramBotToken, chatId: env.ALERT_TELEGRAM_CHAT_ID,
+    onFailed: (key, error) => console.log(JSON.stringify({ event: "api.alert_failed", key, error })),
+  });
+  const app = createApp({ alert, files, db: handle.db, enqueue: (name, payload, opts) => queue.enqueue(name, payload, opts), config, liveInputs });
   const server: ServerType = serve({ fetch: app.fetch, port: config.port });
   const stopStreams = attachLiveStream(server, app, config, liveInputs);
   console.log(`[api] listening on :${config.port}`);

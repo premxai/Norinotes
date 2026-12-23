@@ -10,7 +10,7 @@ import {
 import { AiUnavailableError } from "@norinote/ai";
 import { embedCareerPoints, profileEmbedding } from "@norinote/graph";
 import {
-  CreditLimitError, feedHost, fillJobDescription, HINT_SOURCES, HostBackedOffError, loadCandidates, politeDownload, resolveHintNames,
+  CreditLimitError, RateLimitedError, feedHost, fillJobDescription, HINT_SOURCES, HostBackedOffError, loadCandidates, politeDownload, resolveHintNames,
   verifyCandidates, HostBackoff, maxPollsPerHost, nextBoards, pollBoard, resolveLogoDomains, sweepStaleJobs, type DueBoard,
 } from "@norinote/ingest";
 import { createResendForwarder, createStubForwarder, handleInboxReceive, smallModel } from "@norinote/inbox";
@@ -30,7 +30,8 @@ export type ConsumerDeps = {
   db: Db;
   queue: QueueAdapter;
   log: Logger;
-  onExhausted?: (queue: JobName) => void;
+  /** A job failed for good. `reason` is a `safeReason`. Not called when a job site only asked us to slow down. */
+  onExhausted?: (queue: JobName, reason: string) => void;
   config: WorkerConfig;
   apply: ApplyDeps;
   /** The person's clicks and keys during a Finish session. Default: the in-process bus. */
@@ -81,7 +82,7 @@ function instrument<N extends JobName>({ log, onExhausted }: ConsumerDeps, queue
       log.info("job", { ...base, ok: true, ms: Date.now() - started, ...(extra ?? {}) });
     } catch (err) {
       log.error("job", { ...base, ok: false, finalAttempt: ctx.finalAttempt, ms: Date.now() - started, error: safeReason(err) });
-      if (ctx.finalAttempt) onExhausted?.(queue);
+      if (ctx.finalAttempt && !(err instanceof RateLimitedError || err instanceof HostBackedOffError)) onExhausted?.(queue, safeReason(err));
       throw err;
     }
   };
