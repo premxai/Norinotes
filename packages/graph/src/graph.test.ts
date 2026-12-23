@@ -614,8 +614,8 @@ it("does not move expiry between licences from different states", async () => {
     kind: "certification" as const, title: "Registered Nurse (RN), " + state, text: "RN", org: null, startDate: null,
     endDate, skills: ["RN"], scope: {}, metrics: [], sourceQuote: "RN, " + state,
   });
-  await replaceResumePoints(t.db, userId, [licence("Minnesota", "2023"), licence("Texas", "2028")]);
-  await replaceResumePoints(t.db, userId, [licence("Texas", null)], { refine: true });
+  await replaceResumePoints(t.db, userId, [licence("Minnesota", "2023"), { ...licence("Texas", "2028"), title: "Registered Nurse (RN)", sourceQuote: "RN TX" }]);
+  await replaceResumePoints(t.db, userId, [{ ...licence("Texas", null), sourceQuote: "RN TX" }], { refine: true });
   const { points } = await getGraph(t.db, userId);
   expect(points.map((p) => [p.title, p.endDate]).sort()).toEqual([
     ["Registered Nurse (RN), Minnesota", "2023"], ["Registered Nurse (RN), Texas", "2028"],
