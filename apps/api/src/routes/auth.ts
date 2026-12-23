@@ -159,9 +159,14 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
     const pair = await grant(ctx, "/verify", { body: { token_hash: body.token, type: "recovery" }, failure: invalidLink });
     try {
       await updatePassword(pair.access_token, body.password);
-    } finally {
-      await signOut(ctx, pair.access_token, "global");
+    } catch (err) {
+      await signOut(ctx, pair.access_token, "local").catch(() => ctx.log("[accounts] recovery session cleanup failed"));
+      if (err instanceof HttpError && err.status === 400) {
+        throw new HttpError(422, "Password rejected. Request a new link and choose a different password.");
+      }
+      throw new HttpError(503, "Could not confirm the change. Request a new reset link.");
     }
+    await signOut(ctx, pair.access_token, "global");
     return c.json({ ok: true });
   });
 

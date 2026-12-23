@@ -93,6 +93,28 @@ describe("email verification and password reset", () => {
     expect((await api.call("POST", "/api/auth/resend-verification", { body: { email: body.email } })).json).toEqual({ ok: true });
   });
 
+  it("reports provider throttling and outages without revealing an unknown address", async () => {
+    try {
+      for (const [status, expected] of [[429, 429], [503, 503], [400, 200]] as const) {
+        api.provider.setResendStatus(status);
+        expect((await api.call("POST", "/api/auth/resend-verification", { body: { email: "unknown@example.test" } })).status).toBe(expected);
+      }
+    } finally {
+      api.provider.setResendStatus(200);
+    }
+  });
+
+  it("requires a new link after a rejected password without revoking existing sessions", async () => {
+    const { cookie, password, user } = await api.signup("rejected@example.test");
+    await api.call("POST", "/api/auth/forgot-password", { body: { email: user.email } });
+    const token = tokenIn(api.mails.at(-1)!.text);
+    const reset = await api.call("POST", "/api/auth/reset-password", { body: { token, password } });
+    expect(reset.status).toBe(422);
+    expect(reset.json.error).toContain("Request a new link");
+    expect((await api.call("POST", "/api/auth/reset-password", { body: { token, password: "different-pass" } })).status).toBe(400);
+    expect((await api.call("GET", "/api/auth/sessions", { cookie })).json).toMatchObject([{ current: true }]);
+  });
+
   it("resets a password with a one-time token and ends every session", async () => {
     const { cookie } = await api.signup("reset@example.com", "old-password-1");
     const before = api.mails.length;

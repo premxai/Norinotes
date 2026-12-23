@@ -31,6 +31,7 @@ export function fakeProvider(db: Db, mails: Mail[]) {
     mails.push({ to: user.email, subject: type === "signup" ? "Verify" : "Reset", text: `#token=${token}` });
   };
   let challenge = "";
+  let resendStatus = 200;
   const authFetch: typeof fetch = async (url, opts) => {
     const path = String(url).split("/auth/v1")[1];
     const headers = new Headers(opts?.headers);
@@ -83,6 +84,7 @@ export function fakeProvider(db: Db, mails: Mail[]) {
       return issue(prior.user, prior.id);
     }
     if (path === "/recover" || path === "/resend") {
+      if (path === "/resend" && resendStatus !== 200) return new Response(null, { status: resendStatus });
       if (user) mail(user, path === "/recover" ? "recovery" : "signup");
       return Response.json({});
     }
@@ -97,6 +99,7 @@ export function fakeProvider(db: Db, mails: Mail[]) {
     if (path === "/user") {
       const u = session.user;
       if (opts?.method === "PUT") {
+        if (body.password === u.password) return error();
         u.password = body.password;
         for (const [key, code] of codes) if (code.user === u) codes.delete(key);
       }
@@ -114,7 +117,7 @@ export function fakeProvider(db: Db, mails: Mail[]) {
     }
     return error();
   };
-  return { authFetch, authorize: (value: string) => { challenge = value; }, expire: (cookie: string) => {
+  return { authFetch, setResendStatus: (status: number) => { resendStatus = status; }, authorize: (value: string) => { challenge = value; }, expire: (cookie: string) => {
     const token = decodeURIComponent(cookie.split("=")[1]!).split(":")[0]!;
     const s = sessions.get(token)!;
     sessions.delete(token);
