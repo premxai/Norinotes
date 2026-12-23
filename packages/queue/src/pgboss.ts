@@ -73,10 +73,10 @@ export class PgBossQueue implements QueueAdapter {
     if (!isJobName(name)) throw new Error(`Unknown queue "${name}"`);
     const concurrency = Math.max(1, opts.concurrency ?? QUEUE_CONFIG[name].concurrency);
     // One job per handler call; `concurrency` handlers run at once.
-    await this.b.work(name, { batchSize: 1, localConcurrency: concurrency, pollingIntervalSeconds: 2 }, async (jobs) => {
+    await this.b.work(name, { batchSize: 1, includeMetadata: true, localConcurrency: concurrency, pollingIntervalSeconds: 2 }, async (jobs) => {
       for (const job of jobs) {
         const payload = payloadSchemas[name].parse(job.data);
-        await handler(payload as never, { id: job.id, attempt: job.retryCount + 1 });
+        await handler(payload as never, { id: job.id, attempt: job.retryCount + 1, finalAttempt: job.retryCount >= job.retryLimit });
       }
     });
   }

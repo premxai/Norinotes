@@ -2,7 +2,7 @@ import { attachLiveStream } from "./live-stream.js";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { serve, type ServerType } from "@hono/node-server";
-import { connect, loadDotEnv, migrate } from "@norinote/db";
+import { connect, databaseUrl, loadDotEnv, migrate } from "@norinote/db";
 import { liveInputBusFor } from "@norinote/apply";
 import { createQueue } from "@norinote/queue";
 import { createApp } from "./app.js";
@@ -20,7 +20,7 @@ export type RunningApi = { port: number; stop(): Promise<void> };
 /** Connects the database, runs migrations, starts the queue and serves on PORT. */
 export async function startApi(env: Record<string, string | undefined> = process.env): Promise<RunningApi> {
   const config = loadConfig(env);
-  const url = env.DATABASE_URL?.trim() || undefined;
+  const url = databaseUrl(env);
   const handle = await connect({ url, pgliteDir: env.PGLITE_DIR || path.resolve("data/pglite") });
   await migrate(handle);
 
