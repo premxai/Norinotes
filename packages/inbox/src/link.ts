@@ -1,5 +1,5 @@
 import { applications, and, companies, eq, gte, jobs, type Db } from "@norinote/db";
-import type { ApplicationStatus, AtsType, InboxKind } from "@norinote/shared";
+import { postingReference, type ApplicationStatus, type AtsType, type InboxKind } from "@norinote/shared";
 
 const MAIL_PROVIDERS = new Set(["gmail", "googlemail", "yahoo", "outlook", "hotmail", "live", "msn", "icloud", "me", "aol", "proton", "protonmail", "pm", "gmx", "mail", "zoho", "fastmail", "hey"]);
 /** Registrable labels of job-system mail and site domains, and the job system each one belongs to (null: not one we connect to). */
@@ -134,7 +134,7 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** A job-system reference that appears in the mail: the posting's external id, or the board token in a link. */
 function referenceScore(c: AppCandidate, hay: string, links: readonly string[]): { score: number; why: string | null } {
-  const ext = c.externalId.trim();
+  const ext = postingReference(c.atsType, c.externalId).trim();
   // Ids short or plain enough to collide with other numbers ("12") do not count.
   if (ext.length >= 5 || (ext.length >= 4 && /[a-z-]/i.test(ext))) {
     if (new RegExp(`(^|[^A-Za-z0-9])${escapeRe(ext)}([^A-Za-z0-9]|$)`, "i").test(hay)) return { score: 5, why: "job reference" };

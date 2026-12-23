@@ -327,6 +327,17 @@ describe("breezy", () => {
 
 describe("rippling", () => {
   const api = "https://api.rippling.com/platform/api/ats/v1/board/1nhealth/jobs";
+  it("stops dispatching details once the first batch is refused", async () => {
+    const list = Array.from({ length: 30 }, (_, i) => ({ uuid: String(i), name: "Engineer" }));
+    let requests = 0;
+    const fetch = routeFetch({
+      [`${api}/`]: () => { requests++; return reply("", 429, { "retry-after": "900" }); },
+      [api]: () => reply(JSON.stringify(list)),
+    });
+    await expect(rippling.listJobs("1nhealth", { fetch, ...noSleep })).rejects.toMatchObject({ retryAfterMs: 900_000 });
+    expect(requests).toBe(4);
+  });
+
   const id = "7615d61f-adf1-491b-9a4c-6c9dc1681d65";
 
   it("reads the list and each job's detail (company name, description, created date)", async () => {

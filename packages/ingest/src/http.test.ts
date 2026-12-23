@@ -59,12 +59,20 @@ describe("polite requests", () => {
     expect(f).toHaveBeenCalledTimes(2);
   });
 
-  it("caps a huge Retry-After at 60 s", async () => {
+  it("hands a long Retry-After to the scheduler without sleeping or probing early", async () => {
     const sleeps: number[] = [];
     let n = 0;
     const f = routeFetch({ "https://x.test/": () => (++n === 1 ? refuse(503, { "retry-after": "86400" }) : json({})) });
-    await getJson("https://x.test/a", { fetch: withRobots(f), sleep: async (ms) => { sleeps.push(ms); } });
-    expect(sleeps).toEqual([60_000]);
+    await expect(getJson("https://x.test/a", { fetch: withRobots(f), sleep: async (ms) => { sleeps.push(ms); } }))
+      .rejects.toMatchObject({ attempts: 1, retryAfterMs: HOST_BACKOFF_MAX_MS });
+    expect(n).toBe(1);
+    expect(sleeps).toEqual([]);
+  });
+
+  it("propagates a robots.txt Retry-After date without requesting the feed", async () => {
+    const f = routeFetch({ "https://x.test/robots.txt": () => refuse(429, { "retry-after": new Date(125_000).toUTCString() }) });
+    await expect(getJson("https://x.test/a", { fetch: f, now: () => 5000 })).rejects.toMatchObject({ retryAfterMs: 120_000 });
+    expect(f).toHaveBeenCalledTimes(1);
   });
 
   it("backs off with jitter when there is no Retry-After, and gives up after 3 attempts", async () => {
@@ -200,11 +208,11 @@ describe("HostBackoff", () => {
     expect(b.isBackedOff("a")).toBe(false);
   });
 
-  it("a board that answers ends the host's cooldown", () => {
-    const b = new HostBackoff(2);
+  it("a concurrent success cannot cancel the host's cooldown", () => {
+    const b = new HostBackoff(2, { now: () => 0 });
     b.rateLimited("a", 60_000);
     b.ok("a");
-    expect(b.isBackedOff("a")).toBe(false);
+    expect(b.cooldownMs("a")).toBe(60_000);
   });
 
   it("maps job systems to their feed host", () => {

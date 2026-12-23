@@ -71,10 +71,16 @@ export async function upsertJobs(db: Db, companyId: string, atsType: AtsType, in
   const firstReadAt = company?.firstReadAt ?? null;
 
   for (let i = 0; i < list.length; i += CHUNK) {
-    const chunk = list.slice(i, i + CHUNK);
+    const batch = list.slice(i, i + CHUNK);
+    const scoped = (id: string) => `wd:${companyId}:${id}`;
+    const keys = batch.flatMap((j) => atsType === "workday" ? [j.externalId, scoped(j.externalId)] : [j.externalId]);
     const existing = await db.select({ externalId: jobs.externalId, postedAt: jobs.postedAt, firstSeenAt: jobs.firstSeenAt }).from(jobs)
-      .where(and(eq(jobs.atsType, atsType), inArray(jobs.externalId, chunk.map((j) => j.externalId))));
+      .where(and(eq(jobs.atsType, atsType), inArray(jobs.externalId, keys),
+        atsType === "workday" ? eq(jobs.companyId, companyId) : undefined));
     const have = new Map(existing.map((e) => [e.externalId, e]));
+    // Keep this board's legacy rows (and their applications); never claim another employer's requisition.
+    const chunk = atsType === "workday" ? batch.map((j) =>
+      have.has(j.externalId) ? j : { ...j, externalId: scoped(j.externalId) }) : batch;
 
     const changed = sql`excluded.description_text <> '' and excluded.description_text is distinct from ${jobs.descriptionText}`;
     const rows = await db.insert(jobs).values(chunk.map((j) => {
