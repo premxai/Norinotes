@@ -512,11 +512,20 @@ function merge(into: Found, from: Found): void {
 
 const baseId = (id: string) => (id.startsWith("CFA") ? "CFA" : id);
 
+function licenceNumber(f: Found) {
+  return /(?:#|\b(?:id|licen[cs]e|no\.?|number)\s*[:#]?)\s*([a-z]*\d[a-z0-9-]*)\b(?![/.])/i.exec(f.draft.text)?.[1]?.toUpperCase();
+}
+
 function addFound(found: Found[], f: Found): void {
   // The same credential at different levels of detail ("CFA" and "CFA Level II") is one point; the one with the level wins.
   // A bare header credential can repeat a state licence; an undetermined licence's dates cannot qualify it.
   const bare = (x: Found) => !x.state && !x.draft.startDate && !x.draft.endDate;
-  const same = found.find((x) => baseId(x.id) === baseId(f.id) && (x.state === f.state || bare(x) || bare(f)));
+  const same = found.find((x) => {
+    if (baseId(x.id) !== baseId(f.id)) return false;
+    const a = licenceNumber(x), b = licenceNumber(f);
+    if (a && b && a !== b) return false;
+    return x.state === f.state || bare(x) || bare(f);
+  });
   if (!same) { found.push(f); return; }
   if (f.id.includes("|") && !same.id.includes("|")) { same.id = f.id; same.draft.title = f.draft.title; }
   merge(same, f);
@@ -591,7 +600,15 @@ export type CertSections = { certifications: string[]; others: { lines: string[]
 function collect(s: CertSections): Found[] {
   const found = sectionEntries(s.certifications);
   for (const o of s.others) for (const f of elsewhere(o.lines, o.head)) addFound(found, f);
-  return found;
+  return found.filter((f) => {
+    if (f.state) return true;
+    const number = licenceNumber(f);
+    if (!number) return true;
+    const matches = found.filter((x) => x.state && x.id === f.id && licenceNumber(x) === number);
+    if (matches.length !== 1) return true;
+    merge(matches[0]!, f);
+    return false;
+  });
 }
 
 /** Certification drafts: the licences section first (named credentials and any other entry), then credentials named elsewhere. */

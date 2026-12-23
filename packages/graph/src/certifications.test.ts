@@ -358,3 +358,13 @@ it("keeps dates on an ambiguous licence separate from a known state in either or
     expect(list.find((p) => p.title === "Registered Nurse (RN)")?.endDate).toBe("2027-08");
   }
 });
+
+it("only joins a dated licence to a unique matching state and number", () => {
+  const lines = ["CA RN #12345", "RN ID #12345 expires 08/2022"];
+  for (const entries of [lines, [...lines].reverse()]) {
+    expect(certs(["LICENSES", ...entries].join("\n"))).toMatchObject([
+      { title: "Registered Nurse (RN), California", endDate: "2022-08" },
+    ]);
+  }
+  expect(certs(["LICENSES", ...lines, "TX RN #12345"].join("\n"))).toHaveLength(3);
+});
