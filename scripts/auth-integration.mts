@@ -4,7 +4,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { seedApplication, seedJob } from "../apps/api/src/testkit.js";
-import { atsAccounts, resumes, connect, migrate, queryRows, sql } from "@norinote/db";
+import type { FileStore } from "@norinote/shared/files";
+import { loadFixture } from "../packages/graph/src/benchmark/harness.js";
+import { atsAccounts, evidenceState, resumes, connect, migrate, queryRows, sql } from "@norinote/db";
 import { createApp } from "../apps/api/src/app.js";
 import { loadConfig } from "../apps/api/src/config.js";
 
@@ -20,7 +22,7 @@ const root = mkdtempSync(join(tmpdir(), "nori-auth-"));
 let logoutDown = false;
 try {
   await migrate(handle);
-  const app = createApp({
+  const options: Parameters<typeof createApp>[0] = {
     db, config: loadConfig({ NODE_ENV: "test", ARTIFACTS_DIR: root, SUPABASE_URL: "http://127.0.0.1:59999", SUPABASE_PUBLISHABLE_KEY: "local", SUPABASE_SECRET_KEY: secret }),
     enqueue: async () => null, files: null,
     authFetch: async (url, opts) => {
@@ -32,9 +34,22 @@ try {
       if (!res.ok) console.log("GoTrue status",res.status,res.headers.get("x-sb-error-code"));
       return res;
     },
-  });
-  const call = async (path: string, status: number, body?: object, cookie = "", method = body ? "POST" : "GET") => {
-    const res = await app.request("/api/" + path, {
+  };
+  const app = createApp(options);
+  const stored = new Map<string, Uint8Array>();
+  const files: FileStore = {
+    async put(key, bytes) { stored.set(key, bytes); },
+    async get(key) { return stored.get(key) ?? null; },
+    async deleteObject(key) { stored.delete(key); },
+    async deletePrefix(prefix) {
+      const keys = [...stored.keys()].filter((key) => key.startsWith(prefix));
+      for (const key of keys) stored.delete(key);
+      return keys.length;
+    },
+  };
+  const cloudApp = createApp({ ...options, files });
+  const call = async (path: string, status: number, body?: object, cookie = "", method = body ? "POST" : "GET", on = app) => {
+    const res = await on.request("/api/" + path, {
       method, headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body),
     });
     assert.equal(res.status, status, path + " got " + res.status);
@@ -65,12 +80,38 @@ try {
   assert.notEqual((await call("me", 200, undefined, b.cookie)).data.profile.fullName, "Private A");
   assert.notEqual((await call("nori/settings", 200, undefined, b.cookie)).data.settings.dailyLimit, 17);
   assert(!JSON.stringify((await call("auth/export", 200, undefined, b.cookie)).data).includes(a.id));
+  // Saved resume originals: a made-up PDF for each person, on disk and in object storage.
+  const pdf = loadFixture("30-hanging-bullets").file;
+  const upload = async (on: typeof app, cookie: string) => {
+    const form = new FormData();
+    form.append("file", new File([Buffer.from(pdf.bytes)], pdf.name, { type: pdf.mime }));
+    const res = await on.request("/api/profile/resume-file", { method: "POST", headers: { cookie }, body: form });
+    assert.equal(res.status, 200, "resume upload got " + res.status);
+    const list = await on.request("/api/profile/originals", { headers: { cookie } });
+    const [original] = await list.json() as { id: string }[];
+    assert(original);
+    return original.id;
+  };
+  const opens = async (on: typeof app, id: string, cookie: string) => {
+    const res = await on.request("/api/profile/originals/" + id, { headers: { cookie } });
+    const bytes = Buffer.from(await res.arrayBuffer());
+    if (res.status === 200) assert(bytes.equals(Buffer.from(pdf.bytes)), "the original changed");
+    return res.status;
+  };
+  const cloud = await signup("cloud@example.test");
+  const [originalA, originalB] = [await upload(app, a.cookie), await upload(app, b.cookie)];
+  const cloudOriginals = [await upload(cloudApp, cloud.cookie), await upload(cloudApp, b.cookie)] as const;
+  assert.equal(await opens(app, originalA, a.cookie), 200);
+  assert.equal(await opens(app, originalA, b.cookie), 404);
+  assert.equal(await opens(cloudApp, cloudOriginals[0], cloud.cookie), 200);
+  const originalsOf = (id: string) => join(root, "resumes", id, "originals");
+  assert(existsSync(originalsOf(a.id)) && existsSync(originalsOf(b.id)));
   const application = await seedApplication(db, a.id, (await seedJob(db)).job.id);
   const folder = join(root, "resumes", a.id);
   mkdirSync(folder, { recursive: true });
   const pdfPath = join(folder, "private.pdf");
   writeFileSync(pdfPath, "%PDF-synthetic");
-  const [resume] = await db.insert(resumes).values({ applicationId: application.id, content: { name: "A" }, pdfPath }).returning();
+  const [resume] = await db.insert(resumes).values({ applicationId: application.id, content: { name: "A" }, pdfPath, evidenceVersion: (await evidenceState(db, a.id)).version }).returning();
   const [vault] = await db.insert(atsAccounts).values({
     userId: a.id, tenantHost: "example.test", atsType: "workday", email: a.body.email,
     passwordCiphertext: "excluded-secret", iv: "iv", authTag: "tag",
@@ -98,16 +139,26 @@ try {
   await call("auth/session", 200, undefined, a.cookie);
   await call("auth/reset-password", 400, { token: stale, password: randomUUID() });
   await call("auth/forgot-password", 200, { email: b.body.email });
+  // Deleting one account removes its originals, rows and keys, and nobody else's.
+  await call("auth/account", 200, { confirm: cloud.body.email }, cloud.cookie, "DELETE", cloudApp);
+  assert.deepEqual([...stored.keys()].filter((key) => key.includes(cloud.id)), []);
+  assert.equal(await opens(cloudApp, cloudOriginals[1], b.cookie), 200);
   const recovery = await token(b.body.email, "recovery_token");
   // Supabase must end other sessions with the password change itself, even if Nori's own sign-out call fails.
   logoutDown = true;
-  await call("auth/reset-password", 200, { token: recovery, password: randomUUID() });
+  const newPassword = randomUUID();
+  await call("auth/reset-password", 200, { token: recovery, password: newPassword });
   logoutDown = false;
   await call("auth/session", 401, undefined, b.cookie);
+  const { cookie: bCookie } = await call("auth/login", 200, { email: b.body.email, password: newPassword });
   await call("auth/account", 200, { confirm: a.body.email }, a.cookie, "DELETE");
   assert(!existsSync(pdfPath));
+  assert(!existsSync(originalsOf(a.id)) && existsSync(originalsOf(b.id)));
+  assert.deepEqual(await queryRows(db, sql`select distinct user_id from resume_originals`), [{ user_id: b.id }]);
+  assert.equal(await opens(app, originalB, bCookie), 200);
   await call("auth/session", 401, undefined, a.cookie);
   assert.deepEqual(await queryRows(db, sql`select user_id from profiles`), [{user_id:b.id}]);
+  assert.deepEqual(await queryRows(db, sql`select distinct user_id from career_points`), [{user_id:b.id}]);
   const pending = { email: "pending@example.test", password: randomUUID() };
   await call("auth/signup", 201, pending);
   await call("auth/forgot-password", 200, { email: pending.email });
