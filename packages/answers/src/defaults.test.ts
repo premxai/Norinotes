@@ -51,6 +51,17 @@ describe("profile defaults", () => {
     expect(defaultAnswer(q("1", "Do you require sponsorship?", "boolean"), noAuth, ctx)).toBeNull();
   });
 
+  it.each(["Have you got", "Have you currently got", "Have you now got"])("reads '%s' as present possession", (prefix) => {
+    const question = q("current", `${prefix} the right to work without employer support?`, "boolean");
+    const answer = (authorized: boolean | null, needsSponsorship: boolean | null) =>
+      defaultAnswer(question, { ...facts, workAuth: { US: { authorized, needsSponsorship } } }, ctx);
+    expect(answer(true, false)).toBe("Yes");
+    expect(answer(false, false)).toBe("No");
+    expect(answer(true, true)).toBe("No");
+    expect(answer(null, false)).toBeNull();
+    expect(answer(true, null)).toBeNull();
+  });
+
   it("requires authorization as well as no sponsorship for work without employer support", () => {
     const current = q("uk", "Have you got the right to work in the UK without employer support?", "boolean");
     expect(defaultAnswer(current, { ...facts, workAuth: { GB: { authorized: true, needsSponsorship: false } } }, ctx)).toBe("Yes");
