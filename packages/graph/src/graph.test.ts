@@ -593,6 +593,16 @@ it("does not merge distinct roles when disputed dates are hidden", async () => {
   expect((await getGraph(t.db, userId)).points).toHaveLength(1);
 });
 
+it("expands a bare dated project header with the detailed description", async () => {
+  const userId = await newUser();
+  const sourceQuote = "Transit Map | 2023";
+  const project = { kind: "project" as const, title: "Transit Map", org: null, startDate: "2023", endDate: "2023",
+    text: sourceQuote, skills: [], scope: {}, metrics: [], sourceQuote };
+  await replaceResumePoints(t.db, userId, [project]);
+  await replaceResumePoints(t.db, userId, [{ ...project, text: "Built a live bus tracker" }], { refine: true });
+  expect((await getGraph(t.db, userId)).points).toMatchObject([{ text: "Built a live bus tracker", sourceQuote }]);
+});
+
 it("keeps an inline project description when the model summarizes it", async () => {
   const userId = await newUser();
   const text = "Transit Map: Built a live bus tracker using Python";

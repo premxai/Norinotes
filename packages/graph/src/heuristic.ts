@@ -267,6 +267,12 @@ function entryToPoints(kind: "role" | "project", b: Block): DraftPoint[] {
   return points;
 }
 
+export function inlineProjectDescription(p: Pick<DraftPoint, "kind" | "sourceQuote" | "title">) {
+  if (p.kind !== "project" || !p.sourceQuote?.startsWith(p.title)) return false;
+  const rest = p.sourceQuote.slice(p.title.length).replace(DATE_RANGE, "").trim();
+  return /^[:–—|-]\s*.*[a-z]/i.test(rest);
+}
+
 function parseProjects(lines: string[]): DraftPoint[] {
   // Projects usually are "Name | Stack (dates)" followed by bullets; lines with no title word still count as headers here.
   const out: DraftPoint[] = [];

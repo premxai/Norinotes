@@ -5,7 +5,7 @@ import type { CareerPoint } from "@norinote/shared";
 import { catalogCertifications, certificationIds, issuersIn } from "./certifications.js";
 import { parseContact, type Contact } from "./contact.js";
 import { embedCareerPoints } from "./embeddings.js";
-import { achievementLines, achievementText, certificationSections, heuristicPoints, type DraftPoint, type PointKind } from "./heuristic.js";
+import { achievementLines, achievementText, certificationSections, heuristicPoints, inlineProjectDescription, type DraftPoint, type PointKind } from "./heuristic.js";
 import { canonicalSkill, findSkills, normalizeSkills } from "./skills.js";
 import { MAX_POINTS, insertUserPoints, replaceResumePoints } from "./store.js";
 import { extractMetrics, extractScope, normalizeDate, type Metric } from "./text.js";
@@ -310,10 +310,7 @@ function contextual(d: DraftPoint) {
   if (d.kind !== "role" && d.kind !== "project") return true;
   // A pipe-separated tool list can look like "title | employer" to the header parser.
   if (d.sourceQuote && d.text === d.sourceQuote && !d.startDate && d.sourceQuote.split(/[|,;:]/).every((part) => canonicalSkill(part))) return false;
-  // A one-line project can put the description after its name on the same line.
-  const inlineProject = d.kind === "project" && d.sourceQuote?.startsWith(d.title) &&
-    /^(?:\s*[:–—-]|\s+\|)\s*\S/.test(d.sourceQuote.slice(d.title.length));
-  return !!(d.org || d.startDate || d.text !== d.sourceQuote || inlineProject);
+  return !!(d.org || d.startDate || d.text !== d.sourceQuote || inlineProjectDescription(d));
 }
 
 /** Parse without writing so the worker can recheck the upload and owner edits before committing. */
