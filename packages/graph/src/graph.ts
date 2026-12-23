@@ -1,4 +1,4 @@
-import { and, inArray, approvedEvidence, careerPoints, verifiedFact, eq, type Db } from "@norinote/db";
+import { and, inArray, approvedEvidence, careerEdges, careerPoints, verifiedFact, eq, type Db } from "@norinote/db";
 import { skillPeriod, type CareerPoint } from "@norinote/shared";
 import { normalizeSkills, skillParents } from "./skills.js";
 import { refreshEdges } from "./edges.js";
@@ -19,7 +19,10 @@ export type SkillSummary = {
   parents: string[];
 };
 
-export type Graph = { points: CareerPoint[]; skills: SkillSummary[] };
+/** A result (`from`) and the job or project it was part of (`to`). */
+export type PartOf = { from: string; to: string };
+
+export type Graph = { points: CareerPoint[]; skills: SkillSummary[]; partOf: PartOf[] };
 
 const ymd = (m: number) => `${Math.floor(m / 12)}-${String((m % 12) + 1).padStart(2, "0")}`;
 
@@ -78,7 +81,15 @@ export function summarizeSkills(points: CareerPoint[], now = new Date()): SkillS
 export async function getGraph(db: Db, userId: string, now = new Date()): Promise<Graph> {
   const rows = await approvedEvidence(db, userId);
   const points = rows.map(({ p, supports }) => ({ ...toCareerPoint(p), supports })).sort((a, b) => (b.endDate ?? "9999").localeCompare(a.endDate ?? "9999") || (b.startDate ?? "").localeCompare(a.startDate ?? ""));
-  return { points, skills: summarizeSkills(points, now) };
+  // A fact several sources agree on shows as one point; a link to any of its copies is a link to that point.
+  const shown = new Map(rows.flatMap(({ p, supports }) => supports.map((s) => [s.id, p.id] as const)));
+  const links = await db.select({ from: careerEdges.fromPointId, to: careerEdges.toPointId }).from(careerEdges)
+    .where(and(eq(careerEdges.userId, userId), eq(careerEdges.relation, "part_of")));
+  const partOf = new Map(links.flatMap(({ from, to }) => {
+    const link = { from: shown.get(from), to: shown.get(to) };
+    return link.from && link.to ? [[`${link.from}>${link.to}`, { from: link.from, to: link.to }] as const] : [];
+  }));
+  return { points, skills: summarizeSkills(points, now), partOf: [...partOf.values()] };
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

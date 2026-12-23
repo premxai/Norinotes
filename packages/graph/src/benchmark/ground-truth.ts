@@ -29,6 +29,12 @@ export type GtContact = {
   state: string | null;
   country: string | null;
 };
+/** A project as its header states it; `null` where the header says nothing. */
+export type GtProject = { name: string; description: string | null; ownership: string | null; url: string | null; skills: string[] };
+/** One result bullet and the job or project (by title) it was part of, with every tool that bullet names. */
+export type GtResult = { text: string; parent: string; org: string | null; skills: string[] };
+/** How the facts connect. Only fixtures written for it carry this; the rest are not scored on links. */
+export type GtLinks = { projects: GtProject[]; publications: { title: string; year: GtDate }[]; results: GtResult[] };
 export type GtFixture = {
   id: string;
   format: "txt" | "md" | "pdf" | "docx";
@@ -40,6 +46,7 @@ export type GtFixture = {
   education: GtEducation[];
   certifications: GtCert[];
   skills: string[];
+  links?: GtLinks;
 };
 
 const US = "United States";
@@ -496,6 +503,154 @@ export const GROUND_TRUTH: GtFixture[] = [
     education: [{ school: "University of Illinois Chicago", degree: "B.S. in Information Systems", start: "2014", end: "2018" }],
     certifications: [{ title: "Google Cloud Certified Professional Data Engineer", org: null, start: "2023", end: null }],
     skills: ["Python", "SQL", "Airflow", "Snowflake", "dbt", "Git", "Tableau"],
+  },
+  {
+    // One wrapped line per bullet, " . " between fields, a research section with a post and a paper, and tools only the
+    // skills list spells out.
+    id: "30-hanging-bullets", format: "pdf", tags: ["layout", "links"],
+    contact: c("Tessa Marlowe", "tessa.marlowe@example.com", "(510) 555-0148", null, null, null, "Oakland, CA", "Oakland", "CA"),
+    roles: [
+      { employer: "Copperline Support", title: "Machine Learning Engineer", start: "2024-03", end: "2025-06" },
+      { employer: "Birchway Labs", title: "Data Science Intern", start: "2023-05", end: "2023-08" },
+      { employer: "Lakeshore Institute of Technology", title: "Graduate Researcher", start: "2025-09", end: "2025-12" },
+    ],
+    education: [
+      { school: "Lakeshore Institute of Technology", degree: "M.S. Computer Science", start: "2024-08", end: "2026-05" },
+      { school: "Eastfield University", degree: "B.Tech. Information Science", start: "2020-08", end: "2024-05" },
+    ],
+    certifications: [],
+    skills: ["Python", "TypeScript", "Rust", "SQL", "LiteLLM", "AWS Bedrock", "AWS", "MCP", "XGBoost", "Qdrant", "Meilisearch", "BM25", "SageMaker", "Docker", "FastAPI", "SQLite", "LLMs"],
+    links: {
+      projects: [
+        { name: "Kiln", description: "Safety Checks for Batch Jobs", ownership: "owner", url: "https://kiln.example.dev", skills: ["Rust", "SQLite", "MCP"] },
+        { name: "Tern", description: "Search Over Old Manuals", ownership: null, url: "https://ternsearch.example.org", skills: ["Python", "Meilisearch", "Qdrant", "BM25"] },
+      ],
+      publications: [{ title: "Sparse Gates for Small Vision Models", year: "2025" }],
+      results: [
+        { text: "Cut p95 latency from 6s to 2s by owning the LLM request router for support chat: 20K requests/day across 2 models on AWS Bedrock and SageMaker, with LiteLLM fallback.", parent: "Machine Learning Engineer", org: "Copperline Support", skills: ["LLMs", "AWS", "AWS Bedrock", "SageMaker", "LiteLLM"] },
+        { text: "Cut monthly model spend from $30K to $21K with prompt caching.", parent: "Machine Learning Engineer", org: "Copperline Support", skills: [] },
+        { text: "Shipped 3 XGBoost churn classifiers (0.84 AUC, 9,000 accounts).", parent: "Data Science Intern", org: "Birchway Labs", skills: ["XGBoost"] },
+        { text: "Built a crowd simulation that logged 80,000 agent steps to train a small world model; agents learned to queue with zero hand-written rules.", parent: "Graduate Researcher", org: "Lakeshore Institute of Technology", skills: [] },
+        { text: "Checks 4,000 batch jobs/day against fail-closed rules in 2 ms.", parent: "Kiln", org: null, skills: [] },
+        { text: "Serves BM25 and semantic search over 12,000 scanned manuals.", parent: "Tern", org: null, skills: ["BM25"] },
+      ],
+    },
+  },
+  {
+    // The same facts about projects written six different ways.
+    id: "31-messy-projects", format: "txt", tags: ["structure", "links"],
+    contact: c("Omar Lindqvist", "omar.lindqvist@example.com", null, null, null, null, "Denver, CO", "Denver", "CO"),
+    roles: [{ employer: "Slate River Software", title: "Software Engineer", start: "2022-01", end: null }],
+    education: [{ school: "Mesa State University", degree: "B.S. Computer Science", start: "2017", end: "2021" }],
+    certifications: [],
+    skills: ["TypeScript", "Python", "Go", "Svelte", "Hono", "DuckDB", "Temporal", "PostgreSQL", "React", "Redis"],
+    links: {
+      projects: [
+        { name: "Plover", description: "Shift Planner for Small Clinics", ownership: "owner", url: "https://plover.example.app", skills: ["TypeScript", "Svelte", "Hono"] },
+        { name: "Quarry", description: null, ownership: null, url: null, skills: ["Python", "DuckDB"] },
+        { name: "Sandpiper", description: "Job Queue Dashboard", ownership: "lead", url: "https://github.com/example/sandpiper", skills: ["React", "Redis", "Temporal"] },
+        { name: "Fennel", description: "a recipe scaler that runs offline", ownership: null, url: null, skills: [] },
+      ],
+      publications: [],
+      results: [
+        { text: "Moved billing jobs to Temporal and cut failed runs 35%.", parent: "Software Engineer", org: "Slate River Software", skills: ["Temporal"] },
+        { text: "Used by 14 clinics to plan 900 shifts a month.", parent: "Plover", org: null, skills: [] },
+        { text: "Scans 2 GB of logs in 3 seconds with DuckDB.", parent: "Quarry", org: null, skills: ["DuckDB"] },
+        { text: "Cut time to find a stuck job from 20 minutes to 2 minutes.", parent: "Sandpiper", org: null, skills: [] },
+      ],
+    },
+  },
+  {
+    // A plain list of citations: quoted, author-first, wrapped and bulleted.
+    id: "32-publication-list", format: "txt", tags: ["structure", "links"],
+    contact: c("Dr. Ines Falk", "ines.falk@example.com", null, null, null, null, "Madison, WI", "Madison", "WI"),
+    roles: [
+      { employer: "Lindenwood University", title: "Research Associate", start: "2021-09", end: null },
+      { employer: "Harbor Sensing Lab", title: "Research Assistant", start: "2019-01", end: "2021-08" },
+    ],
+    education: [{ school: "Lindenwood University", degree: "Ph.D. Electrical Engineering", start: "2016", end: "2021" }],
+    certifications: [],
+    skills: ["MATLAB", "Python", "PyTorch"],
+    links: {
+      projects: [],
+      publications: [
+        { title: "Low-Power Sensing for River Gauges", year: "2023" },
+        { title: "Calibrating cheap flow meters with learned residuals", year: "2022" },
+        { title: "A field study of battery-free loggers in cold and very remote mountain streams", year: "2020" },
+      ],
+      results: [{ text: "Reduced sensor power draw 45% on 60 river gauges.", parent: "Research Associate", org: "Lindenwood University", skills: [] }],
+    },
+  },
+  {
+    // Two stints at one employer, the same result wording at two employers, and wrapped lines that start with a capital.
+    id: "33-tangled-links", format: "txt", tags: ["concurrent", "links"],
+    contact: c("Paolo Reyes", "paolo.reyes@example.com", null, null, null, null, "Tucson, AZ", "Tucson", "AZ"),
+    roles: [
+      { employer: "Saguaro Freight", title: "Senior Data Engineer", start: "2022-04", end: null },
+      { employer: "Saguaro Freight", title: "Data Engineer", start: "2019-02", end: "2022-03" },
+      { employer: "Pinyon Bank", title: "Data Analyst", start: "2017-06", end: "2019-01" },
+    ],
+    education: [],
+    certifications: [],
+    skills: ["Python", "SQL", "Dagster", "Airflow", "Snowflake", "Kafka", "PostgreSQL"],
+    links: {
+      projects: [],
+      publications: [],
+      results: [
+        { text: "Cut nightly load time 50%.", parent: "Senior Data Engineer", org: "Saguaro Freight", skills: [] },
+        { text: "Moved 220 pipelines from Airflow to Dagster with help from the Finance Data team, saving 12 hours a week.", parent: "Senior Data Engineer", org: "Saguaro Freight", skills: ["Airflow", "Dagster"] },
+        { text: "Streamed 3 million shipment events a day through Kafka into Snowflake.", parent: "Data Engineer", org: "Saguaro Freight", skills: ["Kafka", "Snowflake"] },
+        { text: "Cut nightly load time 50%.", parent: "Data Analyst", org: "Pinyon Bank", skills: [] },
+      ],
+    },
+  },
+  // 34 and 35 were written after the parser was changed for 30-33, to see how it did on layouts it was not tuned for.
+  // Their first scores are in docs/eval/resume-parsing-run3.md; the gaps they showed were then fixed.
+  {
+    id: "34-stack-lines", format: "txt", tags: ["structure", "links"],
+    contact: c("Nadia Okoro", "nadia.okoro@example.com", null, null, null, null, "Portland, OR", "Portland", "OR"),
+    roles: [
+      { employer: "Fernhill Energy", title: "Backend Engineer", start: "2023-06", end: null },
+      { employer: "Dovetail Maps", title: "Junior Engineer", start: "2021-07", end: "2023-05" },
+    ],
+    education: [{ school: "Cascade State University", degree: "B.S. in Computer Science", start: "2017", end: "2021" }],
+    certifications: [],
+    skills: ["Kotlin", "Python", "SQL", "Ktor", "Pulumi", "ClickHouse", "Grafana", "LangGraph"],
+    links: {
+      projects: [
+        { name: "Heron", description: null, ownership: null, url: "https://github.com/example/heron", skills: ["Kotlin", "Ktor"] },
+        { name: "Lantern", description: null, ownership: null, url: null, skills: ["Python", "LangGraph"] },
+      ],
+      publications: [{ title: "Tile Caching for Offline Maps", year: "2022" }, { title: "Measuring Map Drift", year: "2021" }],
+      results: [
+        { text: "Migrated the metering store to ClickHouse, cutting query time from 9s to 800ms", parent: "Backend Engineer", org: "Fernhill Energy", skills: ["ClickHouse"] },
+        { text: "Wrote Pulumi modules used by 6 teams", parent: "Backend Engineer", org: "Fernhill Energy", skills: ["Pulumi"] },
+        { text: "Reduced map tile errors by 70% by adding Grafana alerts", parent: "Junior Engineer", org: "Dovetail Maps", skills: ["Grafana"] },
+        { text: "Relays 5,000 webhooks per minute on one small server", parent: "Heron", org: null, skills: [] },
+        { text: "Answers 80% of building permit questions without a person", parent: "Lantern", org: null, skills: [] },
+      ],
+    },
+  },
+  {
+    id: "35-dash-bullets", format: "pdf", tags: ["layout", "links"],
+    contact: c("Hugo Brandt", "hugo.brandt@example.com", null, null, null, null, "Austin, TX", "Austin", "TX"),
+    roles: [
+      { employer: "Mesquite Robotics", title: "Senior Firmware Engineer", start: "2021-02", end: null },
+      { employer: "Calder Instruments", title: "Firmware Engineer", start: "2018-06", end: "2021-01" },
+    ],
+    education: [{ school: "Llano State University", degree: "B.S. Electrical Engineering", start: null, end: "2018" }],
+    certifications: [],
+    skills: ["C", "C++", "Rust", "Zephyr", "FreeRTOS", "Python"],
+    links: {
+      projects: [{ name: "Tinybus", description: "CAN bus logger for old cars", ownership: "owner", url: null, skills: ["Rust"] }],
+      publications: [],
+      results: [
+        { text: "Led the move of 11 products from FreeRTOS to Zephyr, which cut the time to bring up a new board from 6 weeks to 9 days.", parent: "Senior Firmware Engineer", org: "Mesquite Robotics", skills: ["FreeRTOS", "Zephyr"] },
+        { text: "Lowered field returns 30% with a Python test rig that replays recorded motor faults.", parent: "Senior Firmware Engineer", org: "Mesquite Robotics", skills: ["Python"] },
+        { text: "Halved boot time to 400 ms.", parent: "Firmware Engineer", org: "Calder Instruments", skills: [] },
+        { text: "Logged 1,200 hours of driving data across 9 cars.", parent: "Tinybus", org: null, skills: [] },
+      ],
+    },
   },
 ];
 

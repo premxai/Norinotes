@@ -1,5 +1,5 @@
 import type { CareerPoint } from "@norinote/shared";
-import type { SkillSummary } from "@norinote/graph";
+import type { PartOf, SkillSummary } from "@norinote/graph";
 
 /** The dashboard's graph node and edge (`GraphNode`, `GraphEdge` in apps/landing/lib/api.ts). */
 export type GraphNode = {
@@ -49,10 +49,10 @@ export function skillFromNodeId(id: string): string | null {
 
 /**
  * Career points become nodes (a role, project, achievement as `metric`, education, certification), every distinct skill becomes a skill
- * node, and each point links to the skills it names. Skill-list points (the resume's "Skills" section) add no node of their
+ * node, and each point links to the skills it names. A result also links to the job or project it was part of. Skill-list points (the resume's "Skills" section) add no node of their
  * own: their skills are the skill nodes.
  */
-export function buildGraphView(points: CareerPoint[], skills: SkillSummary[]): { nodes: GraphNode[]; edges: GraphEdge[] } {
+export function buildGraphView(points: CareerPoint[], skills: SkillSummary[], partOf: PartOf[] = []): { nodes: GraphNode[]; edges: GraphEdge[] } {
   const nodes: GraphNode[] = [];
   const edges: GraphEdge[] = [];
   const skillByKey = new Map(skills.map((s) => [s.skill.toLowerCase(), s]));
@@ -83,6 +83,8 @@ export function buildGraphView(points: CareerPoint[], skills: SkillSummary[]): {
     });
     for (const s of p.skills) edges.push({ id: `${p.id}>${skillNodeId(s)}`, src: p.id, dst: skillNodeId(s), type: "used" });
   }
+
+  for (const { from, to } of partOf) edges.push({ id: `${from}>${to}`, src: from, dst: to, type: "part_of" });
 
   for (const key of used) {
     const s = skillByKey.get(key);

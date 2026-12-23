@@ -1,0 +1,22 @@
+Paolo Reyes
+paolo.reyes@example.com | Tucson, AZ
+
+Work Experience
+Saguaro Freight
+Senior Data Engineer . Tucson, AZ
+Apr 2022 - Present
+• Cut nightly load time 50%.
+• Moved 220 pipelines from Airflow to Dagster with help from the
+Finance Data team, saving 12 hours a week.
+Saguaro Freight
+Data Engineer . Tucson, AZ
+Feb 2019 - Mar 2022
+• Streamed 3 million shipment events a day through Kafka into Snowflake.
+Pinyon Bank
+Data Analyst . Phoenix, AZ
+Jun 2017 - Jan 2019
+• Cut nightly load time 50%.
+• Wrote PostgreSQL reports for the branch managers.
+
+Skills
+Python, SQL, Dagster, Airflow, Snowflake, Kafka, PostgreSQL

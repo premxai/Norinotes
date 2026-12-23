@@ -182,7 +182,7 @@ export function titleAlignment(jobTitle: string, target: MatchTarget | null | un
 
 // ---- years in the function ----------------------------------------------------------------------------------------------
 
-type RolePoint = Pick<EvidencePoint, "kind" | "title" | "startDate" | "endDate"> & { skills?: readonly string[] };
+type RolePoint = Pick<EvidencePoint, "kind" | "title" | "startDate" | "endDate"> & { skills?: readonly string[]; scope?: EvidencePoint["scope"] };
 
 /** Weight of a role's years for a job: same family 1; the data and ML cluster, or a close family (0.6+), 0.9; a neighbour (0.4+) 0.5. */
 function yearsWeight(c: RoleClass, job: RoleClass, roleTitle: string, jobTitle: string): number {
@@ -215,7 +215,8 @@ const PROJECT_MAX_YEARS = 1;
 export function familyYears(points: readonly RolePoint[], jobTitle: string, now: Date): number | null {
   const dated = points.map((p) => ({ p, iv: pointInterval(p, now) })).filter((r): r is { p: RolePoint; iv: [number, number] } => r.iv !== null);
   const roles = dated.filter((r) => r.p.kind === "role");
-  const projects = dated.filter((r) => r.p.kind === "project" && (r.p.skills?.length ?? 1) > 0);
+  // A paper's year is when it appeared, not a year of project work.
+  const projects = dated.filter((r) => r.p.kind === "project" && r.p.scope?.type !== "publication" && (r.p.skills?.length ?? 1) > 0);
   if (roles.length === 0 && projects.length === 0) return null;
   const job = roleFamilyOf(jobTitle);
   const tiers: Record<string, Array<[number, number]>> = { "1": [], "0.9": [], "0.5": [] };

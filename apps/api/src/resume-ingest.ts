@@ -80,7 +80,7 @@ export async function ingestResume(ctx: Ctx, userId: string, text: string, conta
   });
 
   const graph = await getGraph(db, userId, ctx.now());
-  const view = buildGraphView(graph.points, graph.skills);
+  const view = buildGraphView(graph.points, graph.skills, graph.partOf);
   const newIds = new Set(points.map((p) => p.id));
   const newSkills = new Set(points.flatMap((p) => p.skills.map((s) => s.toLowerCase())));
   const nodes = view.nodes.filter((n) => newIds.has(n.id) || (n.type === "skill" && newSkills.has(n.label.toLowerCase())));

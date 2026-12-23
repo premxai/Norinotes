@@ -4,7 +4,7 @@
 
 export type Section =
   | "experience" | "education" | "skills" | "projects" | "certifications" | "summary"
-  | "contact" | "publications" | "awards" | "languages" | "volunteer" | "other";
+  | "contact" | "publications" | "talks" | "awards" | "languages" | "volunteer" | "other";
 
 const HEADINGS: [Section, RegExp][] = [
   ["experience", /^(?:(?:professional|work|relevant|industry|related|recent|career|employment|teaching|research|leadership|military|clinical|nursing|healthcare|technical|engineering|sales|retail|hospitality|additional|other|previous|prior)\s+)?experience$|^(?:employment|work|career|professional)(?:\s+(?:history|record|experience|background))?$|^experience\s*(?:&|and)\s*(?:projects|leadership)$|^positions?\s+held$|^internships?$|^(?:selected\s+)?work$|^(?:contract(?:or)?|consulting|freelance)(?:\s+(?:work|engagements?|experience|projects?))?$|^appointments$|^(?:academic|professional)\s+appointments$|^gigs?$/],
@@ -14,7 +14,8 @@ const HEADINGS: [Section, RegExp][] = [
   ["certifications", /^(?:licenses?\s*(?:&|and|\/)\s*)?certifications?(?:\s*(?:&|and|\/)\s*(?:licenses?|training|courses))?$|^licenses?$|^certificates?$|^credentials$|^professional\s+(?:certifications?|development|licenses?)$|^courses?(?:\s*(?:&|and)\s*certifications?)?$|^(?:(?:professional|clinical|relevant|technical|additional|active|current)\s+)?(?:licen[sc]es?|licensure|certifications?|certificates?|credentials?|registrations?)(?:\s*(?:&|and|\/|,)\s*(?:(?:professional\s+)?(?:licen[sc]es?|licensure|certifications?|certificates?|credentials?|registrations?|training|courses)))*$/],
   ["summary", /^(?:professional\s+|career\s+|executive\s+|personal\s+)?(?:summary|profile|objective|statement|overview)$|^about(?:\s+me)?$|^summary\s+of\s+qualifications$|^highlights$|^career\s+highlights$/],
   ["contact", /^(?:contact|contact\s+(?:info(?:rmation)?|details|me)|personal\s+(?:details|information|info)|details|links|find\s+me\s+online|online)$/],
-  ["publications", /^(?:selected\s+)?(?:publications?|papers|research\s+papers|patents|talks|presentations|speaking)(?:\s*(?:&|and)\s*(?:patents|talks|presentations))?$/],
+  ["publications", /^research$|^(?:(?:selected|recent|peer[- ]reviewed|academic)\s+)?(?:research\s*(?:&|and)\s*)?(?:publications?|papers|research\s+papers|preprints)(?:\s*(?:&|and)\s*(?:research|preprints|patents|talks|presentations))?$/],
+  ["talks", /^(?:selected\s+)?(?:patents|talks|presentations|speaking)(?:\s*(?:&|and)\s*(?:patents|talks|presentations))?$/],
   ["awards", /^(?:awards?|honou?rs|achievements|accomplishments|recognition|scholarships)(?:\s*(?:&|and)\s*(?:honou?rs|awards|achievements|recognition))?$/],
   ["languages", /^(?:spoken\s+|foreign\s+)?languages?(?:\s+spoken)?$/],
   ["volunteer", /^(?:volunteer(?:ing)?|community(?:\s+(?:service|involvement))?|volunteer\s+(?:experience|work))$|^(?:leadership\s*(?:&|and)\s*)?(?:activities|extracurriculars?|involvement)$/],
@@ -140,6 +141,6 @@ export function extractScope(line: string): Record<string, unknown> {
   }
   const budget = /\$\s?(\d[\d,]*(?:\.\d+)?)\s?(k|mm|m|b|million|billion)?\s+(?:budget|spend|portfolio|revenue|in\s+revenue|arr)/i.exec(line);
   if (budget) scope.budget = `$${budget[1]}${(budget[2] ?? "").toUpperCase().replace("MILLION", "M").replace("BILLION", "B")}`;
-  if (/\b(?:owned|led|founded|architected|spearheaded|ran)\b/i.test(line)) scope.ownership = "lead";
+  if (/\b(?:owned|led|founded|architected|spearheaded|ran (?:the|a|an) (?:[\w-]+ ){0,3}(?:teams?|department|programs?|practice|business|function|group|office|store|shop))\b/i.test(line)) scope.ownership = "lead";
   return scope;
 }
