@@ -51,8 +51,13 @@ describe("profile defaults", () => {
     expect(defaultAnswer(q("1", "Do you require sponsorship?", "boolean"), noAuth, ctx)).toBeNull();
   });
 
-  it.each(["Have you got", "Have you currently got", "Have you now got"])("reads '%s' as present possession", (prefix) => {
-    const question = q("current", `${prefix} the right to work without employer support?`, "boolean");
+  it.each([
+    "Have you got the right to work without employer support?",
+    "Have you currently got the right to work without employer support?",
+    "Have you now got the right to work without employer support?",
+    "Have you currently got the right to work with no need for employer support?",
+  ])("checks both facts for present possession: %s", (label) => {
+    const question = q("current", label, "boolean");
     const answer = (authorized: boolean | null, needsSponsorship: boolean | null) =>
       defaultAnswer(question, { ...facts, workAuth: { US: { authorized, needsSponsorship } } }, ctx);
     expect(answer(true, false)).toBe("Yes");
