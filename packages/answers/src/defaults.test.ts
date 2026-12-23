@@ -58,6 +58,7 @@ describe("profile defaults", () => {
     "Have you currently got the right to work with no need for employer support?",
     "Have you currently got the right to work without the need for employer support?",
     "Have you currently got the right to work without employer support (e.g. visa sponsorship)?",
+    "Have you currently got the right to work without employer support, such as visa sponsorship?",
   ])("checks both facts for present possession: %s", (label) => {
     const question = q("current", label, "boolean");
     const answer = (authorized: boolean | null, needsSponsorship: boolean | null) =>

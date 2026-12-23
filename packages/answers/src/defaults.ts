@@ -218,7 +218,7 @@ export function needsPersonalAuthAnswer(label: string, support = employerSupport
   if (CITIZENSHIP_QUESTION.test(label) && (AUTH.test(label) || support || /sponsor/.test(label))) return true;
   // Authorization alone does not establish that the applicant holds a visa or a permit.
   if (support === "without") {
-    const question = label.replace(/\s*\((?:e\.?g\.?,? |for example,? )?visa sponsorship\)/g, "");
+    const question = label.replace(/\(visa sponsorship\)|\b(?:e\.?g\.?|for example|such as|including|like),? visa sponsorship\b/g, "");
     if (/\b(visa|work permit)\b/.test(question)) return true;
   }
   // “Have you got” asks about current possession; other “have you” clauses may ask about past help.
