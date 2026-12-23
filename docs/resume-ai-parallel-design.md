@@ -1,7 +1,7 @@
 # Reading each job with its own AI call
 
-Status: a local prototype (`packages/graph/src/entry-read.ts`), not used by the app. **Speed and quality are not measured
-yet**: the OpenAI key on the machine was refused (401) on 23 Dec 2026. Numbers marked "estimate" are guesses to check.
+Status: a local prototype (`packages/graph/src/entry-read.ts`), not used by the app. Measured on 23 Dec 2026, see
+"Measured". Numbers marked "estimate" were guesses made before that.
 
 ## Why
 
@@ -46,6 +46,32 @@ output goes down.
 
 2 to 3 seconds to the first job and about 5 in total. The total is the slowest single call, so one slow reply matters.
 Rate limits can queue calls when many people upload together.
+
+## Measured
+
+Real OpenAI calls with the small model, one at a time. Time is the median, with the fastest and slowest run in brackets.
+
+| resume | way | first detail s | total s | cost $ |
+|---|---|---|---|---|
+| made-up, 5 jobs and projects, 3 runs | one call, whole graph (today) | 24.1 | 24.1 (18.3 to 41.7) | 0.0035 |
+| | one call, new questions | 5.3 | 5.3 (5.2 to 6.0) | 0.0010 |
+| | one call per job, at once | 1.3 | 2.8 (2.6 to 3.4) | 0.0017 |
+| real, 11 jobs and projects, 5 runs | one call, whole graph (today) | 46.4 | 46.4 (36.5 to 237.7) | 0.0066 |
+| | one call, new questions | 15.1 | 15.1 (13.5 to 21.0) | 0.0022 |
+| | one call per job, at once | 1.5 | 3.3 (2.8 to 4.1) | 0.0042 |
+
+No call failed. Reading the answers by hand, one run in full and the rest for agreement:
+
+- No invented fact got through. The quote check dropped the one or two quotes a run that were not exact.
+- It also wrongly dropped a real skill in every real-resume run ("Rust", because "Trust" came first). Fixed since, with a test.
+- Labels are weaker than quotes. "Built X" was read as sole ownership, tools in a project header were sometimes "central"
+  and sometimes "mentioned", and a few "results" were descriptions of the work or bare figures.
+- Some skills were products or parts of the work, not tools.
+- Repeat runs mostly agreed; the number of results was the least steady.
+
+By the rule below, one call per job is worth building. Before the app uses it: tighten the ownership and results
+questions, take skills only from the known list or the rules' own findings, and check again on several resumes. Two
+resumes are too few to state an accuracy.
 
 ## How to measure
 

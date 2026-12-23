@@ -43,9 +43,12 @@ export function groundEntry(reply: EntryReply, text: string): Omit<EntryRead, "i
   let kept = 0;
   const holds = (what: string, quote: string, also = true) => {
     const q = plain(quote);
-    const at = q.length >= 2 ? source.indexOf(q) : -1;
-    // A quote cut inside a number or a word says something else ("50" out of "150").
-    const whole = at > 0 && !(/\w/.test(source[at - 1]!) && /^\w/.test(q)) && !(/\w$/.test(q) && /\w/.test(source[at + q.length]!));
+    // A quote cut inside a number or a word says something else ("50" out of "150"), but the same words may stand whole
+    // further on ("Rust" after "Trust").
+    const wholeAt = (at: number) => !(/\w/.test(source[at - 1]!) && /^\w/.test(q)) && !(/\w$/.test(q) && /\w/.test(source[at + q.length]!));
+    let at = q.length >= 2 ? source.indexOf(q) : -1;
+    while (at > 0 && !wholeAt(at)) at = source.indexOf(q, at + 1);
+    const whole = at > 0;
     if (whole && also) { kept++; return true; }
     dropped.push(`${what}: ${whole ? "quote does not show it" : "not an exact quote"}: ${quote}`);
     return false;

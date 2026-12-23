@@ -17,6 +17,11 @@ it("keeps only claims whose exact words are in the entry", () => {
   expect([kept, dropped.length]).toEqual([3, 3]);
 });
 
+it("finds a quote that stands whole after the same letters inside another word", () => {
+  const { detail } = groundEntry({ ...none, skills: [{ name: "Rust", use: "central", quote: "Rust" }] }, "Kiln - Trust Layer for Jobs . Rust, SQLite");
+  expect(detail.skills).toHaveLength(1);
+});
+
 it("hands over each entry as it finishes and keeps the rest when one fails", async () => {
   setProvider(createFakeProvider({ chat: (req) => {
     if (req.messages.at(-1)!.content.includes("Broken")) return "not json";
