@@ -73,6 +73,10 @@ describe("profile defaults", () => {
     expect(ans("Do you currently hold a " + document + " without the need for employer support?", "boolean")).toBeNull();
   });
 
+  it("does not infer eligibility to transfer sponsorship", () => {
+    expect(ans("Can you transfer your existing visa sponsorship without employer support?", "boolean")).toBeNull();
+  });
+
   it("requires authorization as well as no sponsorship for work without employer support", () => {
     const current = q("uk", "Have you got the right to work in the UK without employer support?", "boolean");
     expect(defaultAnswer(current, { ...facts, workAuth: { GB: { authorized: true, needsSponsorship: false } } }, ctx)).toBe("Yes");
