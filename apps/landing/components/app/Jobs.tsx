@@ -226,15 +226,16 @@ export function Jobs() {
   }, [appsRes.data]);
 
   const rows = useMemo(() => {
-    return (feed.data ?? [])
-      .filter((item) => {
-        if (tab === "saved") return savedOverrides[item.job.id] !== false;
-        return tab === "applied" || !dismissedIds.has(item.job.id);
-      })
-      .sort((a, b) => {
-        if (sortBy === "fit") return (b.match?.score ?? 0) - (a.match?.score ?? 0);
-        return Date.parse(b.job.postedAt ?? b.job.firstSeenAt ?? "") - Date.parse(a.job.postedAt ?? a.job.firstSeenAt ?? "");
-      });
+    const visible = (feed.data ?? []).filter((item) => {
+      if (tab === "saved") return savedOverrides[item.job.id] !== false;
+      return tab === "applied" || !dismissedIds.has(item.job.id);
+    });
+    // Picks can rank jobs without stored match scores. Preserve the server's order.
+    if (tab === "picks") return visible;
+    return visible.sort((a, b) => {
+      if (sortBy === "fit") return (b.match?.score ?? 0) - (a.match?.score ?? 0);
+      return Date.parse(b.job.postedAt ?? b.job.firstSeenAt ?? "") - Date.parse(a.job.postedAt ?? a.job.firstSeenAt ?? "");
+    });
   }, [tab, feed.data, dismissedIds, savedOverrides, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
