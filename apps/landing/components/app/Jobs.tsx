@@ -205,11 +205,11 @@ export function Jobs() {
     setPageNum(1);
   }
 
-  const queryView = tab === "all" ? "new" : tab === "picks" ? "discover" : tab;
+  const queryView = tab === "applied" ? null : tab === "all" ? "new" : tab === "picks" ? "discover" : tab;
   const serverSort = sortBy === "fit" ? "best" : "new";
   const serverMinScore = minFit > 0 ? minFit / 100 : undefined;
   const filtered = debouncedSearch || workMode !== "all" || minFit > 0 || atsFilter !== "all" || sortBy !== "fit";
-  const feed = useJobFeed(queryView, 180, filtered ? {
+  const jobsRes = useJobFeed(queryView, 180, filtered ? {
     sort: serverSort,
     q: debouncedSearch || undefined,
     minScore: serverMinScore,
@@ -217,7 +217,8 @@ export function Jobs() {
     onsite: workMode === "onsite",
     ats: atsFilter === "all" ? undefined : atsFilter,
   } : undefined);
-  const updating = feed.loading || search.trim() !== debouncedSearch;
+  const feed = tab === "applied" ? appsRes : jobsRes;
+  const updating = feed.loading || (tab !== "applied" && search.trim() !== debouncedSearch);
 
   const appByJob = useMemo(() => {
     const map = new Map<string, Application>();
@@ -226,9 +227,20 @@ export function Jobs() {
   }, [appsRes.data]);
 
   const rows = useMemo(() => {
-    const visible = (feed.data ?? []).filter((item) => {
+    // The application feed includes pending jobs beyond the latest 200.
+    const base: JobListItem[] = tab === "applied" ? (appsRes.data ?? []).map((r) => ({
+      job: r.job, match: r.match ?? null, saved: r.saved, applicationStatus: r.application.status,
+    })) : jobsRes.data ?? [];
+    const q = search.trim().toLowerCase();
+    const visible = base.filter((item) => {
       if (tab === "saved") return savedOverrides[item.job.id] !== false;
-      return tab === "applied" || !dismissedIds.has(item.job.id);
+      if (tab !== "applied") return !dismissedIds.has(item.job.id);
+      const { job } = item;
+      if (workMode === "remote" && !job.remote) return false;
+      if (workMode === "onsite" && job.remote) return false;
+      if (minFit && (item.match?.score ?? 0) < minFit / 100) return false;
+      if (atsFilter !== "all" && job.atsType?.toLowerCase() !== atsFilter) return false;
+      return !q || `${job.companyName} ${job.title} ${job.location ?? ""}`.toLowerCase().includes(q);
     });
     // Picks can rank jobs without stored match scores. Preserve the server's order.
     if (tab === "picks") return visible;
@@ -236,7 +248,7 @@ export function Jobs() {
       if (sortBy === "fit") return (b.match?.score ?? 0) - (a.match?.score ?? 0);
       return Date.parse(b.job.postedAt ?? b.job.firstSeenAt ?? "") - Date.parse(a.job.postedAt ?? a.job.firstSeenAt ?? "");
     });
-  }, [tab, feed.data, dismissedIds, savedOverrides, sortBy]);
+  }, [tab, appsRes.data, jobsRes.data, dismissedIds, savedOverrides, sortBy, search, workMode, minFit, atsFilter]);
 
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const safePage = Math.min(pageNum, totalPages);
@@ -559,7 +571,7 @@ export function Jobs() {
           </StatusChip>
         </div>
       )}
-      {feed.error && !pageRows.length && search.trim() === debouncedSearch ? (
+      {feed.error && !pageRows.length && (tab === "applied" || search.trim() === debouncedSearch) ? (
         <div role="alert" className="rounded-[10px] border border-line bg-surface p-5 text-center">
           Couldn’t load jobs. <button className="text-info underline" onClick={() => void feed.refresh()}>Retry</button>
         </div>

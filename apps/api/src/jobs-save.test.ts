@@ -52,8 +52,11 @@ describe("the Jobs page: saving, location filters, what you'll do", () => {
     expect(items[0]!.applicationStatus).toBe("submitted");
     await seedShortlist(api.db, user.id, older.job.id, 0.91);
     await api.call("POST", `/api/jobs/${older.job.id}/save`, { cookie: c2 });
-    const filtered = await api.call("GET", "/api/jobs?view=applied&minScore=0.8&q=Applied", { cookie: c2 });
-    expect(filtered.json).toMatchObject([{ job: { id: older.job.id }, saved: true, match: { score: 0.91 } }]);
+    const list = await api.call("GET", "/api/applications", { cookie: c2 });
+    expect(list.json).toMatchObject([
+      { job: { id: newer.job.id }, saved: false, match: null },
+      { job: { id: older.job.id }, saved: true, match: { score: 0.91 } },
+    ]);
   });
 
   it("filters by location and remote, and lists common locations", async () => {
