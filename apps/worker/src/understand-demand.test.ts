@@ -317,6 +317,21 @@ describe("once the AI service is back", () => {
     expect(await refineResume(t.db, userId)).toBe(true);
   });
 
+  it("allows refinement after cancellation without losing the cancellation label", async () => {
+    const userId = await seedUser(t.db);
+    const [jobId] = await seedBoard(t.db, "refine-cancel", [["Software Engineer", 1]]);
+    await t.db.update(profiles).set({ resumeText: resume, preferences: { resumeReadBasic: true } }).where(eq(profiles.userId, userId));
+    await t.db.insert(applications).values({ userId, jobId: jobId!, status: "preparing" });
+    setProvider(createFakeProvider({ chat: () => detailed }));
+    expect(await refineResume(t.db, userId)).toBe(false);
+    const [app] = await t.db.select().from(applications).where(eq(applications.userId, userId));
+    expect(app!.status).toBe("preparing");
+    await t.db.update(applications).set({ status: "failed", error: "Cancelled by you", resumeId: crypto.randomUUID() }).where(eq(applications.id, app!.id));
+    expect(await refineResume(t.db, userId)).toBe(true);
+    const [after] = await t.db.select().from(applications).where(eq(applications.id, app!.id));
+    expect(after).toMatchObject({ status: "failed", error: "Cancelled by you", resumeId: null });
+  });
+
   it("only charges one model read when catch-up and matching overlap, including expired retries", async () => {
     const userId = await seedUser(t.db, { points: false });
     await t.db.update(profiles).set({ resumeText: resume, preferences: { resumeReadBasic: String(Date.now() - 1000) } }).where(eq(profiles.userId, userId));

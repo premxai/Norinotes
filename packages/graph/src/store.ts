@@ -68,8 +68,11 @@ function sameEvidence(p: Row, d: DraftPoint) {
   if (p.kind !== d.kind) return false;
   const sameTitle = normalized(p.title) === normalized(d.title);
   const sameOwner = normalized(p.org) === normalized(d.org) && p.startDate === d.startDate;
+  const sameQuote = !!p.sourceQuote && normalized(p.sourceQuote) === normalized(d.sourceQuote);
+  if (p.kind === "skill") return sameQuote || (sameTitle && normalized(p.text) === normalized(d.text));
   if (p.kind === "achievement") {
-    if (normalized(p.org) !== normalized(d.org) || normalized(p.text) !== normalized(d.text)) return false;
+    if (p.org && d.org && normalized(p.org) !== normalized(d.org)) return false;
+    if (!sameQuote && (normalized(p.org) !== normalized(d.org) || normalized(p.text) !== normalized(d.text))) return false;
     return compatibleDates(p.startDate, d.startDate) && compatibleDates(p.endDate, d.endDate);
   }
   if (p.kind === "certification") {
@@ -80,7 +83,7 @@ function sameEvidence(p: Row, d: DraftPoint) {
     const ids = certificationIds(p.title);
     return sameTitle || (ids.length === 1 && certificationIds(d.title).includes(ids[0]!));
   }
-  return (p.sourceQuote && normalized(p.sourceQuote) === normalized(d.sourceQuote)) || (sameTitle && sameOwner);
+  return sameQuote || (sameTitle && sameOwner);
 }
 
 function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {

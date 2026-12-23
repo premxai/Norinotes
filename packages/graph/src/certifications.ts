@@ -235,7 +235,7 @@ const STATES: Record<string, string> = {
 const STATE_NAMES = Object.values(STATES).sort((a, b) => b.length - a.length);
 const STATE_RE = new RegExp(`${NB}(${STATE_NAMES.map((s) => s.replace(/ /g, "\\s+")).join("|")})${NA}`, "i");
 const LICENCE_ACR = "RN|LPN|LVN|NP|FNP|APRN|CNA|CRNA|CPA|PE|LCSW";
-const STATE_ABBR_AFTER = new RegExp(`${NB}(?:${LICENCE_ACR})(?:-[A-Z]{1,2})?(?:\\s*[,(\\-–:/]\\s*\\(?|\\s+(?!ID\\s*[#:\\d]))([A-Z]{2})\\)?${NA}`);
+const STATE_ABBR_AFTER = new RegExp(`${NB}(?:${LICENCE_ACR})(?:-[A-Z]{1,2})?(?:\\s*[,(\\-–:/]\\s*\\(?|\\s+(?!ID\\s*(?:#|:?\\s*\\d|[Nn][Oo]\\.?\\s*[:#]?\\s*\\d)))([A-Z]{2})\\)?${NA}`);
 const STATE_ABBR_BEFORE = new RegExp(`${NB}([A-Z]{2})\\s+(?:${LICENCE_ACR})${NA}`);
 
 export function stateOf(entry: string): string | null {
