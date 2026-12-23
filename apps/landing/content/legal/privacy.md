@@ -26,7 +26,8 @@ elsewhere.
 |---|---|---|
 | **Your account:** email address, name, and your password (stored only as a scrypt hash, never as you typed it) | Signing in, and emails about your account | Until you delete the account |
 | **Sessions:** a cookie that keeps you signed in, and the kind of device and browser it was made on | Keeping you signed in, and listing your devices on the Account page so you can sign them out | 30 days, or until you sign out |
-| **Your resume:** the file and its text | Building your career graph, and tailoring | Until you replace it or delete the account |
+| **Original resume files:** each upload is a private, encrypted version | Downloading your originals from Resume | Until you delete that version or your account |
+| **Resume text** | Building your career graph, and tailoring | Until you replace the text or delete the account. Deleting an original file does not remove extracted text or graph facts. |
 | **Your career graph:** your roles, projects, skills and achievements, and facts you add | Matching you to jobs, and writing only from what's true about you | Until you remove them or delete the account |
 | **Your profile:** contact details, work authorisation, salary, start date, notice period, relocation, clearance, and that you're over 18 | Filling in application forms | Until you change them or delete the account |
 | **Voluntary self-identification:** gender, race or ethnicity, veteran status, disability, only if you give them | Answering these questions where an application asks, the way you chose (including "decline to answer") | Until you change them or delete the account |

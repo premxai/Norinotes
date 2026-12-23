@@ -260,6 +260,17 @@ export const authTokens = pgTable("auth_tokens", {
   createdAt: createdAt(),
 }, (t) => [uniqueIndex("auth_tokens_hash_uq").on(t.tokenHash), index("auth_tokens_user_idx").on(t.userId, t.kind)]);
 
+export const resumeOriginals = pgTable("resume_originals", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  version: integer("version").notNull(),
+  filename: text("filename").notNull(),
+  byteSize: integer("byte_size").notNull(),
+  sha256: text("sha256").notNull(),
+  fileKey: text("file_key").notNull(),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("resume_originals_owner_version").on(t.userId, t.version)]).enableRLS();
+
 export const profiles = pgTable("profiles", {
   userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
   /** Name, email, phone, links. */
@@ -272,6 +283,7 @@ export const profiles = pgTable("profiles", {
   /** Equal opportunity defaults (gender, race, veteran, disability), each may be "decline". */
   eeo: jsonb("eeo").$type<Record<string, string>>().notNull().default({}),
   preferences: jsonb("preferences").$type<Record<string, unknown>>().notNull().default({}),
+  resumeUploadCount: integer("resume_upload_count").notNull().default(0),
   resumeText: text("resume_text"),
   /** Applications approved per day (UTC), across lanes and channels. 0 = no limit. */
   dailyCap: integer("daily_cap").notNull().default(0),

@@ -155,6 +155,7 @@ export function ResumeStep() {
               <span className="tablet:hidden">Choose your resume</span>
             </span>
             <span className="text-small text-ink-2">PDF or DOCX, up to 10 MB</span>
+            <span className="text-small text-ink-2">Each upload is saved privately. Download or delete it anytime from Resume.</span>
             <span className={buttonClass("primary", "min-h-12 max-tablet:w-full")}>Choose a file</span>
             <input
               ref={input}

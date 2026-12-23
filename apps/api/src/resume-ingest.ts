@@ -1,7 +1,8 @@
 import { AiUnavailableError, BudgetExceededError } from "@norinote/ai";
-import { and, careerPoints, verifiedFact, eq, profiles, sql } from "@norinote/db";
+import { and, careerPoints, verifiedFact, eq, profiles, resumeOriginals, sql } from "@norinote/db";
 import { RESUME_READ_BASIC, readResume, replaceResumePoints, getGraph, type Contact } from "@norinote/graph";
 import { JOBS } from "@norinote/queue";
+import { saveOriginal, removeOriginal, type Original } from "./resume-originals.js";
 import { buildGraphView } from "./graph-view.js";
 import { HttpError } from "./http.js";
 import { enqueueSoft, type Ctx } from "./types.js";
@@ -34,7 +35,7 @@ function missingContact(current: Record<string, string>, found: Contact) {
  * queues a shortlist rebuild. Returns what the onboarding wizard shows ("found 12 things"). A failing AI service never fails
  * this: the points are read with the basic parser, saved without embeddings, and `note` says so.
  */
-export async function ingestResume(ctx: Ctx, userId: string, text: string, contact: Contact): Promise<IngestResult> {
+export async function ingestResume(ctx: Ctx, userId: string, text: string, contact: Contact, original?: Original): Promise<IngestResult> {
   const { db } = ctx;
   let built;
   try {
@@ -49,21 +50,33 @@ export async function ingestResume(ctx: Ctx, userId: string, text: string, conta
     throw new HttpError(422, "We could not find any experience in that resume. Check that it has your roles and dates, or paste the text instead.");
   }
 
+  const saved = original ? await saveOriginal(ctx, userId, original) : null;
   const points = await db.transaction(async (tx) => {
     await tx.insert(profiles).values({ userId }).onConflictDoNothing();
     const [profile] = await tx.select().from(profiles).where(eq(profiles.userId, userId)).for("update");
     if (!profile) throw new Error("Missing profile");
+    const version = profile.resumeUploadCount + 1;
+    if (saved) {
+      // Drizzle errors can include the bound encryption key. Never log the query.
+      await tx.insert(resumeOriginals).values({ ...saved, version }).catch(() => {
+        throw new HttpError(503, "Could not save the original resume. Please try again.");
+      });
+    }
     const stored = profile.contact as Record<string, string>;
     const fill = missingContact(stored, contact);
     const { [RESUME_READ_BASIC]: _basic, ...preferences } = profile.preferences;
     await tx.update(profiles).set({
+      ...(original ? { resumeUploadCount: version } : {}),
       resumeText: text.slice(0, 200_000),
       contact: { ...stored, ...fill },
       preferences: built.pending ? { ...preferences, [RESUME_READ_BASIC]: true } : preferences,
       ...(!profile.location && contact.location ? { location: contact.location } : {}),
       updatedAt: ctx.now(),
     }).where(eq(profiles.userId, userId));
-    return replaceResumePoints(tx, userId, built.drafts);
+    return replaceResumePoints(tx, userId, built.drafts, { sourceRef: original ? `Resume v${version}` : null });
+  }).catch(async (error: unknown) => {
+    if (saved) await removeOriginal(ctx, saved).catch(() => ctx.log("[api] could not clean up failed resume upload"));
+    throw error;
   });
 
   const graph = await getGraph(db, userId, ctx.now());

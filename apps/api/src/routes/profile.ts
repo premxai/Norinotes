@@ -1,13 +1,14 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { polish, suggestAchievements, deleteAnswer, listAnswers, updateAnswer } from "@norinote/answers";
-import { eq, profiles } from "@norinote/db";
+import { and, desc, eq, profiles, resumeOriginals } from "@norinote/db";
 import { extractResumeText } from "@norinote/graph";
 import { parseContact } from "@norinote/graph";
 import { JOBS } from "@norinote/queue";
 import { accountName, ensureProfile, requireUser } from "../auth/session.js";
 import { HttpError, notFound, parseBody, uuidParam } from "../http.js";
 import { buildUpdate, validateStartDate, ProfilePatch, toProfile } from "../profile-model.js";
+import { openOriginal, removeOriginal } from "../resume-originals.js";
 import { ingestResume } from "../resume-ingest.js";
 import { userView } from "./auth.js";
 import { enqueueSoft, limitUser, type AppEnv, type Ctx } from "../types.js";
@@ -84,11 +85,41 @@ export function profileRoutes(ctx: Ctx): Hono<AppEnv> {
     if (!(file instanceof File)) throw new HttpError(400, "Choose a resume file (PDF, DOCX or text)");
     if (file.size === 0) throw new HttpError(400, "That file is empty");
     if (file.size > ctx.config.maxResumeBytes) throw new HttpError(413, "That file is too large. Resumes up to 10 MB are accepted.");
-    const extracted = await extractResumeText({ name: file.name, mime: file.type, bytes: new Uint8Array(await file.arrayBuffer()) }).catch(() => null);
+    const bytes = new Uint8Array(await file.arrayBuffer());
+    // PDF parsers may transfer the input buffer.
+    const extracted = await extractResumeText({ name: file.name, mime: file.type, bytes: bytes.slice() }).catch(() => null);
     if (!extracted) throw new HttpError(422, "We could not read that file. Upload a text-based PDF or DOCX, or paste the text.");
     if (extracted.error) throw new HttpError(422, `We could not read that file: ${extracted.error}.`);
     if (extracted.text.trim().length < 20) throw new HttpError(422, "We could not find text in that file. Upload a text-based PDF or DOCX, or paste the text.");
-    return c.json(await ingestResume(ctx, user.id, extracted.text.slice(0, 200_000), parseContact(extracted.text, extracted.links)));
+    return c.json(await ingestResume(ctx, user.id, extracted.text.slice(0, 200_000), parseContact(extracted.text, extracted.links), { name: file.name, bytes }));
+  });
+
+  r.get("/profile/originals", auth, async (c) => {
+    const { id, version, filename, byteSize, createdAt } = resumeOriginals;
+    return c.json(await db.select({ id, version, filename, byteSize, createdAt }).from(resumeOriginals)
+      .where(eq(resumeOriginals.userId, c.get("user").id)).orderBy(desc(version)));
+  });
+
+  const ownedOriginal = (userId: string, id: string) => and(eq(resumeOriginals.userId, userId), eq(resumeOriginals.id, id));
+
+  r.get("/profile/originals/:id", auth, async (c) => {
+    const [row] = await db.select().from(resumeOriginals).where(ownedOriginal(c.get("user").id, uuidParam(c)));
+    if (!row) throw notFound();
+    return c.body(new Uint8Array(await openOriginal(ctx, row)), 200, {
+      "Content-Type": "application/octet-stream",
+      "Content-Disposition": `attachment; filename*=UTF-8''${encodeURIComponent(row.filename).replace(/'/g, "%27")}`,
+      "Cache-Control": "private, no-store",
+      "X-Content-Type-Options": "nosniff",
+    });
+  });
+
+  r.delete("/profile/originals/:id", auth, async (c) => {
+    const owner = ownedOriginal(c.get("user").id, uuidParam(c));
+    const [row] = await db.select().from(resumeOriginals).where(owner);
+    if (!row) throw notFound();
+    await removeOriginal(ctx, row);
+    await db.delete(resumeOriginals).where(owner);
+    return c.json({ ok: true });
   });
 
   return r;

@@ -125,12 +125,14 @@ function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
 }
 
 /** Replace the user's resume-sourced points with `drafts` in one transaction. User-added facts stay. */
-export async function replaceResumePoints(db: Db, userId: string, drafts: DraftPoint[], options: { refine?: boolean } = {}): Promise<CareerPoint[]> {
+export async function replaceResumePoints(db: Db, userId: string, drafts: DraftPoint[], options: { refine?: boolean; sourceRef?: string | null } = {}): Promise<CareerPoint[]> {
   return db.transaction(async (tx) => {
     const sourced = and(eq(careerPoints.userId, userId), isResumeSourced);
+    let sourceRef = options.sourceRef ?? null;
     if (options.refine) {
       // A detailed read may omit entire sections. Keep the original evidence for unmatched lines.
       const saved = await tx.select().from(careerPoints).where(and(sourced, isNull(careerPoints.derivedFrom)));
+      sourceRef = saved[0]?.sourceRef ?? null;
       const merged = mergeResumeDrafts(saved, drafts);
       drafts = merged.drafts;
       if (merged.replaced.length) await tx.delete(careerPoints).where(and(sourced, inArray(careerPoints.id, merged.replaced)));
@@ -139,7 +141,7 @@ export async function replaceResumePoints(db: Db, userId: string, drafts: DraftP
     }
     await tx.update(users).set({ resumeCorrected: false }).where(eq(users.id, userId));
     if (!drafts.length) return [];
-    const rows = await tx.insert(careerPoints).values(drafts.map((d) => toInsert(userId, d, "resume"))).returning();
+    const rows = await tx.insert(careerPoints).values(drafts.map((d) => ({ ...toInsert(userId, d, "resume"), sourceRef }))).returning();
     await refreshEdges(tx, rows);
     return rows.map(toCareerPoint);
   });
