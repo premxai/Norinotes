@@ -106,7 +106,7 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
   });
   const yearsError = s.years.trim() && (!/^\d+$/.test(s.years.trim()) || Number(s.years) > 60)
     ? "Enter a whole number from 0 to 60." : null;
-  const salary = s.salary.trim();
+  const salary = s.salary.trim().replace(/^\$\s+/, "$");
   const amount = Number(salary.replace(/[$,]/g, ""));
   const salaryError = salary && (!/^\$?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(salary) || !Number.isFinite(amount))
     ? "Enter a salary like 120,000 or 35.50." : null;

@@ -638,7 +638,7 @@ async function noriFlows(browser) {
     const save = group("Standard questions").getByRole("button", { name: "Save", exact: true });
     await save.click();
     check(W, "invalid salary rejected", await shows(page, "Enter a salary like"), null);
-    await page.fill("#form-salary", "120,000");
+    await page.fill("#form-salary", "$ 120,000");
     await save.click();
     check(W, "fractional weeks rejected without writing", await shows(page, "Enter a whole number from 0 to 104") && calls.filter(c => c.key === "PUT /profile").length === before, null);
     await page.fill("#form-notice", "3");
