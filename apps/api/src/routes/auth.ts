@@ -249,14 +249,15 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
     enforce(ctx.limiter, `password:ip:${clientIp(c, ctx.config)}`, 10, HOUR, "Too many password requests. Try again in an hour.");
     const body = await parseBody(c, Forgot);
     enforce(ctx.limiter, `password:email:${body.email}`, 3, HOUR, "Too many password requests for this address. Try again in an hour.");
-    const [user] = await db.select({ id: users.id, email: users.email }).from(users).where(eq(users.email, body.email)).limit(1);
-    if (user) {
-      try {
-        const token = await issueToken(ctx, user.id, "password_reset", HOUR);
-        await ctx.mailer.send({ to: user.email, ...resetEmail(`${ctx.config.landingUrl ?? ctx.config.webUrl}/reset-password?token=${encodeURIComponent(token)}`) });
-      } catch (err) {
-        ctx.log(`[api] could not send reset email: ${err instanceof Error ? err.message : String(err)}`);
-      }
+    try {
+      // Lock the user before reset tokens, in the same order as password rotation.
+      const token = await db.transaction(async (tx) => {
+        const [user] = await tx.select({ id: users.id }).from(users).where(eq(users.email, body.email)).for("update");
+        return user ? issueToken({ ...ctx, db: tx }, user.id, "password_reset", HOUR) : null;
+      });
+      if (token) await ctx.mailer.send({ to: body.email, ...resetEmail(`${ctx.config.landingUrl ?? ctx.config.webUrl}/reset-password?token=${encodeURIComponent(token)}`) });
+    } catch (err) {
+      ctx.log(`[api] could not send reset email: ${err instanceof Error ? err.message : String(err)}`);
     }
     // The same answer for every address, so this cannot be used to find out who has an account.
     return c.json({ ok: true });
@@ -265,10 +266,16 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
   r.post("/reset-password", async (c) => {
     enforce(ctx.limiter, `reset:ip:${clientIp(c, ctx.config)}`, 20, HOUR, "Too many attempts. Try again in an hour.");
     const body = await parseBody(c, Reset);
+    const [pending] = await db.select({ userId: authTokens.userId }).from(authTokens)
+      .where(and(eq(authTokens.tokenHash, sha256(body.token)), eq(authTokens.kind, "password_reset"), isNull(authTokens.usedAt), gt(authTokens.expiresAt, ctx.now())));
+    const invalid = () => new HttpError(400, "This reset link is invalid or has expired. Ask for a new one.");
+    if (!pending) throw invalid();
+    const passwordHash = await hashPassword(body.password);
     await db.transaction(async (tx) => {
+      await tx.select({ id: users.id }).from(users).where(eq(users.id, pending.userId)).for("update");
       const userId = await consumeToken({ ...ctx, db: tx }, "password_reset", body.token);
-      if (!userId) throw new HttpError(400, "This reset link is invalid or has expired. Ask for a new one.");
-      await tx.update(users).set({ passwordHash: await hashPassword(body.password) }).where(eq(users.id, userId));
+      if (userId !== pending.userId) throw invalid();
+      await tx.update(users).set({ passwordHash }).where(eq(users.id, userId));
       await revokeSessions(tx, userId);
     });
     return c.json({ ok: true });
@@ -299,10 +306,10 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
     if (!row || !(await verifyPassword(body.current, row.hash))) throw new HttpError(403, "Your current password is not right");
     const passwordHash = await hashPassword(body.next);
     await db.transaction(async (tx) => {
-      await tx.delete(authTokens).where(and(eq(authTokens.userId, user.id), eq(authTokens.kind, "password_reset"), isNull(authTokens.usedAt)));
       const [changed] = await tx.update(users).set({ passwordHash })
         .where(and(eq(users.id, user.id), eq(users.passwordHash, row.hash))).returning({ id: users.id });
       if (!changed) throw new HttpError(403, "Your current password is not right");
+      await tx.delete(authTokens).where(and(eq(authTokens.userId, user.id), eq(authTokens.kind, "password_reset"), isNull(authTokens.usedAt)));
       await revokeSessions(tx, user.id, c.get("sessionId"));
     });
     return c.json({ ok: true });

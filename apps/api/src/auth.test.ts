@@ -118,6 +118,19 @@ describe("email verification and password reset", () => {
     expect((await api.call("POST", "/api/auth/login", { body: { email: "reset@example.com", password: "new-password-2" } })).status).toBe(200);
   });
 
+  it("keeps just the latest reset link when two requests overlap", async () => {
+    const { user } = await api.signup("reset-links@example.test");
+    const before = api.mails.length;
+    const request = () => api.call("POST", "/api/auth/forgot-password", { body: { email: user.email } });
+    await Promise.all([request(), request()]);
+    const mails = api.mails.slice(before);
+    expect(mails).toHaveLength(2);
+    const statuses = await Promise.all(mails.map(async (mail) => (await api.call("POST", "/api/auth/reset-password", {
+      body: { token: tokenIn(mail.text), password: "updated-password" },
+    })).status));
+    expect(statuses.sort()).toEqual([200, 400]);
+  });
+
   it("answers forgot-password the same for an unknown address and sends nothing", async () => {
     const before = api.mails.length;
     const res = await api.call("POST", "/api/auth/forgot-password", { body: { email: "ghost@example.com" } });
