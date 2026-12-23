@@ -606,3 +606,17 @@ it("keeps repeated achievements with their employers and fills in credential exp
   expect(points.filter((p) => p.kind === "achievement").map((p) => p.org).sort()).toEqual(["First", "Second"]);
   expect(points.filter((p) => p.kind === "certification").map((p) => p.endDate)).toEqual(["2022"]);
 });
+
+it("does not move expiry between licences from different states", async () => {
+  const userId = await newUser();
+  const licence = (state: string, endDate: string | null) => ({
+    kind: "certification" as const, title: "Registered Nurse (RN), " + state, text: "RN", org: null, startDate: null,
+    endDate, skills: ["RN"], scope: {}, metrics: [], sourceQuote: "RN, " + state,
+  });
+  await replaceResumePoints(t.db, userId, [licence("Minnesota", "2023"), licence("Texas", "2028")]);
+  await replaceResumePoints(t.db, userId, [licence("Texas", null)], { refine: true });
+  const { points } = await getGraph(t.db, userId);
+  expect(points.map((p) => [p.title, p.endDate]).sort()).toEqual([
+    ["Registered Nurse (RN), Minnesota", "2023"], ["Registered Nurse (RN), Texas", "2028"],
+  ]);
+});

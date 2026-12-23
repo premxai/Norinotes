@@ -238,7 +238,7 @@ const LICENCE_ACR = "RN|LPN|LVN|NP|FNP|APRN|CNA|CRNA|CPA|PE|LCSW";
 const STATE_ABBR_AFTER = new RegExp(`${NB}(?:${LICENCE_ACR})(?:-[A-Z]{1,2})?\\s*[,(\\-–:/]\\s*\\(?([A-Z]{2})\\)?${NA}`);
 const STATE_ABBR_BEFORE = new RegExp(`${NB}([A-Z]{2})\\s+(?:${LICENCE_ACR})${NA}`);
 
-function stateOf(entry: string): string | null {
+export function stateOf(entry: string): string | null {
   const full = STATE_RE.exec(entry)?.[1];
   if (full) return STATE_NAMES.find((s) => s.toLowerCase() === full.replace(/\s+/g, " ").toLowerCase()) ?? null;
   const abbr = STATE_ABBR_AFTER.exec(entry)?.[1] ?? STATE_ABBR_BEFORE.exec(entry)?.[1];
