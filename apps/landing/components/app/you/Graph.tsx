@@ -161,7 +161,7 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
 
   const handleSelectNode = useCallback((id: string) => {
     setSelectedId(id);
-    setEditingId(null);
+    setEditingId((current) => current === id ? current : null);
   }, []);
 
   async function addFact() {

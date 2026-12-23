@@ -239,6 +239,9 @@ async function controls(browser) {
     await main.getByTitle("Edit fact").click();
     await main.getByPlaceholder("Title", { exact: true }).fill("Do not transfer");
     const search = main.getByLabel("Search career graph");
+    await search.fill("Fernway");
+    await search.press("Enter");
+    check(W, path + " reselecting the same fact preserves edits", await main.getByPlaceholder("Title", { exact: true }).inputValue() === "Do not transfer");
     await search.fill("Halden");
     await search.press("Enter");
     await main.getByRole("heading", { name: "UX designer" }).waitFor();
