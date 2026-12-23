@@ -42,7 +42,10 @@ export type ApiConfig = {
   supabaseUrl: string | undefined;
   publishableKey: string | undefined;
   secretKey: string | undefined;
+  /** Google sign-in is offered only when this and both Google values are set. */
   googleEnabled: boolean;
+  googleClientId: string | undefined;
+  googleClientSecret: string | undefined;
 };
 
 const clean = (v: string | undefined): string | undefined => v?.trim() || undefined;
@@ -81,5 +84,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     publishableKey: clean(env.SUPABASE_PUBLISHABLE_KEY),
     secretKey: clean(env.SUPABASE_SECRET_KEY),
     googleEnabled: env.SUPABASE_GOOGLE_ENABLED === "true",
+    googleClientId: clean(env.GOOGLE_CLIENT_ID),
+    googleClientSecret: clean(env.GOOGLE_CLIENT_SECRET),
   };
 }

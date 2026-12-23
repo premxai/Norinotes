@@ -1,10 +1,12 @@
-import { createHash, randomBytes } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
 import { deleteAccountFiles, queryRows, sql } from "@norinote/db";
+import { safeEqual } from "@norinote/telegram";
+import { exchangeGoogleCode, googleAuthorizeUrl, googleReady } from "../auth/google.js";
 import { authenticate, clearSessionCookie, accountName, ensureProfile, requireUser, startSession } from "../auth/session.js";
-import { authRequest, authUrl, deleteIdentity, grant, identity, signOut } from "../auth/supabase.js";
+import { authRequest, deleteIdentity, grant, identity, signOut } from "../auth/supabase.js";
 import { HttpError, iso, parseBody } from "../http.js";
 import { readOnboarding } from "../profile-model.js";
 import { clientIp, enforce } from "../security.js";
@@ -37,7 +39,7 @@ export function deviceName(ua: string | null): string {
 }
 
 const invalidLink = new HttpError(400, "This link is invalid or has expired. Request a new one.");
-const oauthState = z.object({ verifier: z.string().length(64), next: z.string().nullable(), expires: z.number() });
+const oauthState = z.object({ state: z.string().length(43), verifier: z.string().length(64), nonce: z.string().length(43), next: z.string().nullable(), expires: z.number() });
 
 export function authRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
@@ -92,23 +94,19 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
   r.get("/session", auth, async (c) => c.json(await view(c.get("user"))));
 
   const oauthCookie = config.secureCookies ? "__Host-norinote_oauth" : "norinote_oauth";
-  const google = !!(config.googleEnabled && config.apiUrl && config.supabaseUrl && config.publishableKey);
+  const google = googleReady(ctx);
   r.get("/providers", (c) => c.json({ google }));
   r.get("/google/start", (c) => {
     limit(c, "oauth", 30, HOUR / 4);
     if (!google) throw new HttpError(503, "Google sign-in is not configured.");
-    // Supabase owns Google's state. Bind its one-time code to this browser via S256 PKCE.
-    const verifier = randomBytes(48).toString("base64url");
+    const secrets = { state: randomBytes(32).toString("base64url"), verifier: randomBytes(48).toString("base64url"), nonce: randomBytes(32).toString("base64url") };
     const next = c.req.query("next")?.slice(0, 500) ?? null;
     const expires = ctx.now().getTime() + 600_000;
-    setCookie(c, oauthCookie, JSON.stringify({ verifier, next, expires }), {
+    // Ties Google's answer to this browser.
+    setCookie(c, oauthCookie, JSON.stringify({ ...secrets, next, expires }), {
       httpOnly: true, sameSite: "Lax", secure: config.secureCookies, path: "/", maxAge: 600,
     });
-    const query = new URLSearchParams({
-      provider: "google", redirect_to: `${config.apiUrl}/api/auth/google/callback`,
-      code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "s256",
-    });
-    return c.redirect(`${authUrl(ctx)}/authorize?${query}`);
+    return c.redirect(googleAuthorizeUrl(ctx, secrets));
   });
 
   r.get("/google/callback", async (c) => {
@@ -119,14 +117,17 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
     const code = c.req.query("code");
     if (!google || !raw || !code || c.req.query("error")) return fail();
     try {
-      const state = oauthState.parse(JSON.parse(raw));
-      if (state.expires <= ctx.now().getTime()) return fail();
-      const pair = await grant(ctx, "/token?grant_type=pkce", {
-        body: { auth_code: code, code_verifier: state.verifier }, agent: c.req.header("user-agent"),
+      const saved = oauthState.parse(JSON.parse(raw));
+      if (saved.expires <= ctx.now().getTime() || !safeEqual(c.req.query("state") ?? "", saved.state)) return fail();
+      const tokens = await exchangeGoogleCode(ctx, code, saved.verifier);
+      // Supabase checks Google's signature, our client ID and the nonce, then finds or creates the account.
+      const pair = await grant(ctx, "/token?grant_type=id_token", {
+        body: { provider: "google", id_token: tokens.id_token, access_token: tokens.access_token, nonce: saved.nonce },
+        agent: c.req.header("user-agent"),
       });
       const user = await startSession(ctx, c, pair);
       const onboarded = readOnboarding(await ensureProfile(db, user.id)).step === "done";
-      const destination = state.next?.startsWith("/") ? new URL(state.next, site) : null;
+      const destination = saved.next?.startsWith("/") ? new URL(saved.next, site) : null;
       const next = destination?.origin === new URL(site).origin
         ? destination.pathname + destination.search + destination.hash : "/queue";
       return c.redirect(site + (onboarded ? next : "/onboarding"));

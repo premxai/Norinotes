@@ -35,10 +35,24 @@ export function fakeProvider(db: Db, mails: Mail[]) {
     // Leave access JWTs valid until expiry, as a real revocation test.
     await db.execute(sql`DELETE FROM auth.sessions WHERE id=${s.id}`);
   };
-  let challenge = "";
+  // What Google remembers about one approved sign-in, and the answers tests can force.
+  let google: URLSearchParams | null = null;
+  let googleStatus = 200;
+  let idTokenStatus = 200;
+  const sent: { exchange?: URLSearchParams; grant?: Record<string, string> } = {};
   let resendStatus = 200;
   let logoutStatus = 204;
   const authFetch: typeof fetch = async (url, opts) => {
+    if (String(url) === "https://oauth2.googleapis.com/token") {
+      const form = sent.exchange = new URLSearchParams(String(opts?.body));
+      if (googleStatus !== 200) return new Response("private google detail", { status: googleStatus });
+      const proof = createHash("sha256").update(form.get("code_verifier") ?? "").digest("base64url");
+      if (!google || form.get("grant_type") !== "authorization_code" || form.get("code") !== "abc" || form.get("client_secret") !== "google-secret"
+        || form.get("client_id") !== google.get("client_id") || form.get("redirect_uri") !== google.get("redirect_uri") || proof !== google.get("code_challenge")) return error();
+      const nonce = google.get("nonce");
+      google = null;
+      return Response.json({ id_token: JSON.stringify({ nonce, at: "google-access" }), access_token: "google-access" });
+    }
     const path = String(url).split("/auth/v1")[1];
     const headers = new Headers(opts?.headers);
     const token = headers.get("authorization")?.slice(7) ?? "";
@@ -60,15 +74,20 @@ export function fakeProvider(db: Db, mails: Mail[]) {
       return Response.json({});
     }
     if (headers.get("apikey") !== "test-public") return error();
-    if (path === "/signup" || path === "/token?grant_type=pkce") {
-      const google = path !== "/signup";
-      if (google && (body.auth_code !== "abc" || createHash("sha256").update(body.code_verifier).digest("base64url") !== challenge)) return error();
-      if (google) challenge = "";
-      const account = { id: randomUUID(), email: google ? "google.user@example.com" : body.email,
-        password: body.password, name: google ? "Grace Hopper" : body.data.name, verified: google };
+    if (path === "/signup" || path === "/token?grant_type=id_token") {
+      const viaGoogle = path !== "/signup";
+      if (viaGoogle) {
+        sent.grant = body;
+        if (idTokenStatus !== 200) return new Response("private supabase detail", { status: idTokenStatus });
+        // Like GoTrue: the token carries the hex SHA-256 of the raw nonce, and at_hash needs the matching access token.
+        const claims = JSON.parse(body.id_token);
+        if (body.provider !== "google" || claims.at !== body.access_token || claims.nonce !== createHash("sha256").update(body.nonce ?? "").digest("hex")) return error();
+      }
+      const account = { id: randomUUID(), email: viaGoogle ? "google.user@example.com" : body.email,
+        password: body.password, name: viaGoogle ? "Grace Hopper" : body.data.name, verified: viaGoogle };
       const prior = users.get(account.email);
       if (prior) {
-        if (!google) return Response.json({});
+        if (!viaGoogle) return Response.json({});
         if (!prior.verified) {
           prior.password = randomUUID();
           prior.verified = true;
@@ -78,7 +97,7 @@ export function fakeProvider(db: Db, mails: Mail[]) {
       }
       users.set(account.email, account);
       await db.execute(sql`INSERT INTO auth.users VALUES(${account.id})`);
-      if (google) return issue(account);
+      if (viaGoogle) return issue(account);
       mail(account, "signup");
       return Response.json({});
     }
@@ -127,7 +146,7 @@ export function fakeProvider(db: Db, mails: Mail[]) {
     }
     return error();
   };
-  return { authFetch, setResendStatus: (status: number) => { resendStatus = status; }, setLogoutStatus: (status: number) => { logoutStatus = status; }, authorize: (value: string) => { challenge = value; }, expire: (cookie: string) => {
+  return { authFetch, setResendStatus: (status: number) => { resendStatus = status; }, setLogoutStatus: (status: number) => { logoutStatus = status; }, sent, setGoogleStatus: (status: number) => { googleStatus = status; }, setIdTokenStatus: (status: number) => { idTokenStatus = status; }, authorize: (location: string) => { google = new URL(location).searchParams; }, expire: (cookie: string) => {
     const token = decodeURIComponent(cookie.split("=")[1]!).split(":")[0]!;
     const s = sessions.get(token)!;
     sessions.delete(token);

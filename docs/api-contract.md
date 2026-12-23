@@ -409,7 +409,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   `needs: "offsite"` in GET `/api/nori/needs-you` ("apply on their site").
 
 ## Google Sign-In (account only)
-- GET `/api/auth/providers` returning `{ google: boolean }` when `SUPABASE_GOOGLE_ENABLED=true` (docs/accounts.md).
+- GET `/api/auth/providers` returning `{ google: boolean }` when `SUPABASE_GOOGLE_ENABLED=true` and both `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set (docs/accounts.md).
 - GET `/api/auth/google/start` and GET `/api/auth/google/callback`: Sign in with Google. This creates/links a Norinote
   account from a verified Google email; it does **not** read Gmail. Employer codes and replies use the private
   `@in.norinote.xyz` inbox (docs/inbox.md).
