@@ -74,13 +74,18 @@ export async function catchUp(deps: CatchUpDeps): Promise<Record<string, string 
   return { ...stub, heuristicJobs: heuristic.length, jobsQueued, resumes, pointsEmbedded: embedded.points, embedUsers: embedded.users, inboxReread: inbox.reread, inboxOutcomes: inbox.outcomes, sourcesQueued };
 }
 
-const pendingResume = sql`${profiles.preferences} ->> ${RESUME_READ_BASIC}::text = 'true'`;
+// Atomically move the existing retry marker forward while a read runs. A crashed worker leaves it retryable.
+const retryAt = sql`${profiles.preferences} ->> ${RESUME_READ_BASIC}::text`;
+const pendingResume = sql`(${retryAt} = 'true' OR CASE WHEN ${retryAt} ~ '^[0-9]{13}$'
+  THEN (${retryAt})::bigint <= extract(epoch from now()) * 1000 ELSE false END)`;
 
-/** Never hold a lock during inference. Claim the result only if this upload is still pending and unedited. */
 export async function refineResume(db: Db, userId: string): Promise<boolean> {
   if (!aiAvailability().available) return false;
-  const [upload] = await db.select({ text: profiles.resumeText }).from(profiles)
-    .where(and(eq(profiles.userId, userId), pendingResume));
+  const deadline = String(Date.now() + 10 * 60_000);
+  const [upload] = await db.update(profiles)
+    .set({ preferences: sql`jsonb_set(${profiles.preferences}, ${`{${RESUME_READ_BASIC}}`}::text[], to_jsonb(${deadline}::text))` })
+    .where(and(eq(profiles.userId, userId), isNotNull(profiles.resumeText), pendingResume))
+    .returning({ text: profiles.resumeText });
   if (!upload?.text) return false;
   const text = upload.text;
   let built;
@@ -94,7 +99,7 @@ export async function refineResume(db: Db, userId: string): Promise<boolean> {
   return db.transaction(async (tx) => {
     const claimed = await tx.update(profiles)
       .set({ preferences: sql`${profiles.preferences} - ${RESUME_READ_BASIC}::text` })
-      .where(and(eq(profiles.userId, userId), eq(profiles.resumeText, text), pendingResume))
+      .where(and(eq(profiles.userId, userId), eq(profiles.resumeText, text), sql`${retryAt} = ${deadline}`))
       .returning({ id: profiles.userId });
     if (!claimed.length || !built.drafts.length) return false;
     const [owner] = await tx.select({ corrected: users.resumeCorrected }).from(users).where(eq(users.id, userId)).for("update");

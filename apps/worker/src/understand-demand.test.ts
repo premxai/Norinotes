@@ -315,13 +315,27 @@ describe("once the AI service is back", () => {
     expect(app!.status).toBe("preparing");
   });
 
+  it("only charges one model read when catch-up and matching overlap, including expired retries", async () => {
+    const userId = await seedUser(t.db, { points: false });
+    await t.db.update(profiles).set({ resumeText: resume, preferences: { resumeReadBasic: String(Date.now() - 1000) } }).where(eq(profiles.userId, userId));
+    let calls = 0;
+    const provider = createFakeProvider({ chat: () => detailed });
+    setProvider({ ...provider, chat: async (req) => {
+      calls++;
+      if (calls === 1) expect(await refineResume(t.db, userId)).toBe(false);
+      return provider.chat(req);
+    } });
+    expect(await refineResume(t.db, userId)).toBe(true);
+    expect(calls).toBe(1);
+  });
+
   it.each(["edit", "upload"])("discards a late detailed read after a newer %s", async (change) => {
     const userId = await seedUser(t.db);
     await t.db.update(profiles).set({ resumeText: resume, preferences: { resumeReadBasic: true } }).where(eq(profiles.userId, userId));
     const provider = createFakeProvider({ chat: () => detailed });
     setProvider({ ...provider, chat: async (req) => {
       if (change === "edit") await t.db.update(careerPoints).set({ title: "Corrected" }).where(eq(careerPoints.userId, userId));
-      else await t.db.update(profiles).set({ resumeText: "New resume" }).where(eq(profiles.userId, userId));
+      else await t.db.update(profiles).set({ resumeText: "New resume", preferences: { resumeReadBasic: true } }).where(eq(profiles.userId, userId));
       return provider.chat(req);
     } });
     expect(await refineResume(t.db, userId)).toBe(false);
