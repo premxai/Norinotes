@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { captchaPrompt, inputRequest, rejectedSubmission } from "./app-state";
+import { handleDevPreview } from "./dev-preview";
+import type { Application, ApplicationDetail, ApplicationRow } from "./api";
 
 describe("applications needing input", () => {
   it("counts approvals, not automatically sending or already approved jobs", () => {
@@ -16,6 +18,32 @@ describe("applications needing input", () => {
     for (const status of ["queued", "preparing", "applying", "submitted", "failed"] as const) {
       expect(inputRequest({ status, receipt: null })).toBeNull();
     }
+  });
+
+  it("opens the new demo job and clears a resolved request from list and detail", () => {
+    const created = handleDevPreview<Application>("/applications", "POST", { jobId: "job-linear" });
+    if (!created.ok) throw new Error(created.error);
+    const detail = (id: string) => handleDevPreview<ApplicationDetail>(`/applications/${id}`);
+    expect(detail(created.data.id)).toMatchObject({ data: { application: created.data, job: { id: "job-linear" } } });
+    const pending = () => {
+      const list = handleDevPreview<ApplicationRow[]>("/applications");
+      if (!list.ok) throw new Error(list.error);
+      return list.data.filter((r) => inputRequest(r.application)).map((r) => r.application.status);
+    };
+    expect(pending()).toEqual(["prepared", "needs_user", "ready_to_finish", "awaiting_code"]);
+    handleDevPreview("/applications/app-ramp/answer", "POST");
+    expect(detail("app-ramp")).toMatchObject({ data: { application: { status: "applying", pendingQuestions: [] } } });
+    expect(pending()).toEqual(["prepared", "ready_to_finish", "awaiting_code"]);
+    expect(handleDevPreview("/nori/needs-you")).toMatchObject({ data: { items: [{ applicationId: "app-notion" }] } });
+    handleDevPreview("/applications/finish", "POST", { ids: ["app-notion"] });
+    const code = handleDevPreview<ApplicationRow[]>("/applications");
+    if (!code.ok) throw new Error(code.error);
+    const id = code.data.find((r) => r.application.status === "awaiting_code")!.application.id;
+    handleDevPreview(`/applications/${id}/code`, "POST");
+    expect(pending()).toEqual(["prepared", "applying"]);
+    const notion = detail("app-notion");
+    if (!notion.ok) throw new Error(notion.error);
+    expect(inputRequest(notion.data.application)).toBe("Solve captcha");
   });
 });
 
