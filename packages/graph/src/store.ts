@@ -60,7 +60,10 @@ function sameEvidence(p: Row, d: DraftPoint) {
   if (p.kind !== d.kind) return false;
   const sameTitle = normalized(p.title) === normalized(d.title);
   const sameOwner = normalized(p.org) === normalized(d.org) && p.startDate === d.startDate;
-  if (p.kind === "achievement") return sameOwner && normalized(p.text) === normalized(d.text);
+  if (p.kind === "achievement") {
+    if (normalized(p.org) !== normalized(d.org) || normalized(p.text) !== normalized(d.text)) return false;
+    return (!p.startDate || !d.startDate || p.startDate === d.startDate) && (!p.endDate || !d.endDate || p.endDate === d.endDate);
+  }
   if (p.kind === "certification") {
     const state = (c: DraftPoint | Row) => stateOf(c.title) ?? stateOf(c.sourceQuote ?? "");
     if (state(p) !== state(d)) return false;
@@ -76,7 +79,8 @@ function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
   const extra = [...detailed];
   const replaced: string[] = [];
   const merged = saved.flatMap((p) => {
-    const index = extra.findIndex((d) => sameEvidence(p, d));
+    const index = extra.findIndex((d) => sameEvidence(p, d) &&
+      (p.kind !== "achievement" || !saved.some((other) => other.id !== p.id && sameEvidence(other, d))));
     if (index < 0) return [];
     replaced.push(p.id);
     const d = extra.splice(index, 1)[0]!;

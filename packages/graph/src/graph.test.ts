@@ -596,14 +596,15 @@ it("does not merge distinct roles when disputed dates are hidden", async () => {
 it("keeps repeated achievements with their employers and fills in credential expiry", async () => {
   const userId = await newUser();
   const text = "Cut latency by 30%";
-  const result = { kind: "achievement" as const, title: text, org: "First", startDate: null, endDate: null,
+  const result = { kind: "achievement" as const, title: text, org: "First", startDate: "2020", endDate: null,
     text, skills: [], scope: {}, metrics: [], sourceQuote: text };
   const credential = { ...result, kind: "certification" as const, title: "BLS", org: null, text: "BLS", sourceQuote: "BLS" };
   await replaceResumePoints(t.db, userId, [result, { ...result, org: "Second" }, credential]);
-  await replaceResumePoints(t.db, userId, [{ ...result, org: "Second" },
+  await replaceResumePoints(t.db, userId, [{ ...result, org: "Second", startDate: null },
     { ...credential, title: "Basic Life Support (BLS)", org: "American Heart Association", endDate: "2022" }], { refine: true });
   const { points } = await getGraph(t.db, userId);
   expect(points.filter((p) => p.kind === "achievement").map((p) => p.org).sort()).toEqual(["First", "Second"]);
+  expect(points.find((p) => p.org === "Second")?.startDate).toBe("2020");
   expect(points.filter((p) => p.kind === "certification").map((p) => p.endDate)).toEqual(["2022"]);
 });
 
