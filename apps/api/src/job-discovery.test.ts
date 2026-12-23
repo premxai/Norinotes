@@ -47,12 +47,54 @@ it("discovers fresh target and adjacent roles regardless of pay, score, hidden r
     { job: { id: adjacent.id }, match: null },
     { job: { id: low.id }, match: { score: 0.05 } },
   ]);
-  expect(await list("&limit=1&sort=best")).toMatchObject([{ job: { id: target.id } }]);
+  expect(await list("&limit=1&sort=best")).toMatchObject([{ job: { id: low.id } }]);
   expect(await list("&remote=true")).toHaveLength(3);
   await api.db.update(profiles).set({ preferences: { remote: "no" } }).where(eq(profiles.userId, userId));
   const local = await list();
   expect(local.some((item) => item.job.id === target.id)).toBe(false);
   expect(local.some((item) => item.job.id === adjacent.id)).toBe(true);
+});
+
+it("ranks direct titles before higher-scored neighbors, using fit then freshness within each tier", async () => {
+  const { userId, list, seed } = await setup("Priority", ["AI Engineer"]);
+  const adjacent = await seed("Adjacent", { title: "Software Engineer, AI Security", hoursAgo: 1 });
+  const direct = await seed("Direct", { title: "Senior AI Engineer", hoursAgo: 4 });
+  const strong = await seed("Strong", { title: "Artificial Intelligence Engineer", hoursAgo: 8 });
+  const unscored = await seed("Unscored", { title: "AI Developer", hoursAgo: 2 });
+  const related = await seed("Related", { title: "ML Engineer", hoursAgo: 3 });
+  await seedShortlist(api.db, userId, adjacent.id, 0.98);
+  await seedShortlist(api.db, userId, strong.id, 0.85);
+  await seedShortlist(api.db, userId, direct.id, 0.67);
+  const ids = async (query: string) => (await list(query)).map((r) => r.job.id);
+  expect(await ids("&sort=best")).toEqual([strong.id, direct.id, unscored.id, adjacent.id, related.id]);
+  expect(await ids("&sort=best&limit=2&group=false")).toEqual([strong.id, direct.id]);
+  expect(await ids("&sort=new&limit=2")).toEqual([adjacent.id, unscored.id]);
+});
+
+it("looks beyond a full page of newer related jobs for direct matches", async () => {
+  const { list, seed } = await setup("Overflow", ["AI Engineer"]);
+  const target = await seed("Direct", { title: "AI Engineer", hoursAgo: 48 });
+  const neighbor = await seed("Neighbor", { title: "Platform Engineer", hoursAgo: 1 });
+  await api.db.execute(sql`
+    INSERT INTO jobs (company_id, ats_type, external_id, title, location, remote, apply_url, dedupe_key)
+    SELECT ${neighbor.companyId}, 'greenhouse', 'wide-' || i, 'Platform Engineer', 'Remote - US', true,
+      'https://example.test/wide/' || i, 'wide-' || i FROM generate_series(1, 1001) i
+  `);
+  expect(await list("&sort=best&limit=1")).toMatchObject([{ job: { id: target.id } }]);
+  expect(await list("&sort=best&limit=1&group=false")).toMatchObject([{ job: { id: target.id } }]);
+});
+
+it("keeps eligible cities when an older scored copy wins the group", async () => {
+  const { list, seed, userId } = await setup("Copies", ["AI Engineer"], ["United States"]);
+  const title = "AI Engineer";
+  const newer = await seed("Seattle", { title, location: "Seattle, WA (Hybrid)", hoursAgo: 1 });
+  const older = await seed("Austin", { title, location: "Austin, TX (Hybrid)", hoursAgo: 12 });
+  await api.db.update(jobs).set({ companyId: newer.companyId }).where(eq(jobs.id, older.id));
+  await seedShortlist(api.db, userId, older.id, 0.8);
+  expect(await list("&sort=best&limit=1")).toMatchObject([{
+    job: { id: older.id }, locations: 2, locationNames: [older.location, newer.location],
+  }]);
+  expect(await list("&sort=new&limit=1")).toMatchObject([{ job: { id: newer.id } }]);
 });
 
 it("adds only dated, recently confirmed second-week picks, including for dismissal", async () => {

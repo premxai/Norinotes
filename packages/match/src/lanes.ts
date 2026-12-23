@@ -115,6 +115,14 @@ const FUNCTION_WORDS = new Set([
   "content", "brand", "design", "engineer",
 ]);
 
+/** For ranking only: the target role itself, not scattered words like "Software Engineer, AI Security". */
+export function directTitleMatch(laneTitle: string, jobTitle: string): boolean {
+  const target = wordsOf(laneTitle);
+  const job = wordsOf(jobTitle);
+  return target.length > 0 && job.some((_, i) =>
+    target.every((word, k) => i + k < job.length && sameWord(job[i + k]!, word)));
+}
+
 /**
  * Does a job title fit a lane title? Both are normalised (`normalizeLaneTitle`), and the lane loses seniority and filler words.
  * 1. Word overlap: the job title has every remaining lane word (at least 75% when there are more than two), plurals tolerated.
