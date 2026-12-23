@@ -11,7 +11,7 @@ import { and, careerPoints, eq, inArray, isNull, users, sql, type Db } from "@no
 import { PointSource, type CareerPoint } from "@norinote/shared";
 import type { DraftPoint } from "./heuristic.js";
 import type { Metric } from "./text.js";
-import { certificationIds, stateOf } from "./certifications.js";
+import { certificationIds, licenceNumber, stateOf } from "./certifications.js";
 import { refreshEdges } from "./edges.js";
 
 export type { PointSource };
@@ -84,6 +84,8 @@ function sameEvidence(p: Row, d: DraftPoint) {
   if (p.kind === "certification") {
     const state = (c: DraftPoint | Row) => stateOf(c.title) ?? stateOf(c.sourceQuote ?? "");
     if (state(p) !== state(d)) return false;
+    const number = (c: DraftPoint | Row) => licenceNumber(c.text) ?? licenceNumber(c.sourceQuote ?? "") ?? licenceNumber(c.title);
+    if (number(p) !== number(d)) return false;
     if (p.org && d.org && normalized(p.org) !== normalized(d.org)) return false;
     if (!compatibleDates(p.startDate, d.startDate)) return false;
     const ids = certificationIds(p.title);
