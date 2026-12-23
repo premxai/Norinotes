@@ -5,6 +5,7 @@ describe("title matching", () => {
   it("keeps target specialties across punctuation when ranking", () => {
     expect(directTitleMatch("Software Engineer, Design Systems", "Senior Software Engineer, Design Systems (Remote)")).toBe(true);
     expect(directTitleMatch("Software Engineer", "Senior – Software Engineering Manager")).toBe(false);
+    expect(directTitleMatch("Software Engineer", "Software Engineer (Head Office)")).toBe(true);
     expect(directTitleMatch("Software Engineer", "(Senior) Software Engineer")).toBe(true);
     expect(directTitleMatch("Software Engineer", "Senior (Software Engineering) Manager")).toBe(false);
     expect(directTitleMatch("Software Engineer", "Technical Recruiter – Software Engineering")).toBe(false);

@@ -121,7 +121,8 @@ export function directTitleMatch(laneTitle: string, jobTitle: string): boolean {
   const substantive = (part: string) => normalizeLaneTitle(part).split(" ").some((word) => word && !STOP.has(word));
   const role = jobTitle.split(/[,;|]|\s[-–—]\s/).find(substantive) ?? jobTitle;
   const management = /\b(?:managers?|directors?|head|vp|vice president)\b/i;
-  if (management.test(role) && !management.test(normalizeLaneTitle(laneTitle))) return false;
+  const mainRole = role.replace(/\([^()]*\)/g, " ");
+  if (management.test(substantive(mainRole) ? mainRole : role) && !management.test(normalizeLaneTitle(laneTitle))) return false;
   // "Backend Software Engineer" names the same role as "Backend Engineer".
   const comparable = (job: string[]) => target.at(-1) === "engineer" && !target.includes("software")
     ? job.filter((w, i) => w !== "software" || job[i + 1] !== "engineer") : job;
