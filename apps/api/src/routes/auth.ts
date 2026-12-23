@@ -1,18 +1,15 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
-import { and, eq, isNull, sessions, users } from "@norinote/db";
-import { profiles } from "@norinote/db";
-import { safeEqual } from "@norinote/telegram";
-import { clearSessionCookie, accountName, consumeToken, createSession, issueToken, requireUser, revokeSessions, setSessionCookie } from "../auth/session.js";
-import { dummyPasswordHash, hashPassword, sha256, verifyPassword } from "../auth/password.js";
+import { deleteAccountFiles, queryRows, sql } from "@norinote/db";
+import { authenticate, clearSessionCookie, accountName, ensureProfile, requireUser, startSession } from "../auth/session.js";
+import { authRequest, authUrl, deleteIdentity, grant, identity, signOut } from "../auth/supabase.js";
 import { HttpError, iso, parseBody } from "../http.js";
-import { resetEmail, verificationEmail } from "../mailer.js";
 import { readOnboarding } from "../profile-model.js";
 import { clientIp, enforce } from "../security.js";
-import type { AppEnv, Ctx, SessionUser } from "../types.js";
-import { accountFiles, deleteAccountFiles } from "./files.js";
+import type { AppContext, AppEnv, Ctx, SessionUser } from "../types.js";
+import { exportAccount } from "../auth/export.js";
 
 const HOUR = 3_600_000;
 const email = z.string().trim().toLowerCase().max(320).pipe(z.email());
@@ -39,300 +36,183 @@ export function deviceName(ua: string | null): string {
   return browser ?? os ?? "Unknown device";
 }
 
-async function sendVerification(ctx: Ctx, userId: string, to: string): Promise<boolean> {
-  try {
-    const token = await issueToken(ctx, userId, "email_verification", 3 * 24 * HOUR);
-    await ctx.mailer.send({ to, ...verificationEmail(`${ctx.config.landingUrl ?? ctx.config.webUrl}/verify-email?token=${encodeURIComponent(token)}`) });
-    return true;
-  } catch (err) {
-    ctx.log(`[api] could not send verification email: ${err instanceof Error ? err.message : String(err)}`);
-    return false;
-  }
-}
+const invalidLink = new HttpError(400, "This link is invalid or has expired. Request a new one.");
+const oauthState = z.object({ verifier: z.string().length(64), next: z.string().nullable(), expires: z.number() });
 
 export function authRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
   const auth = requireUser(ctx);
-  const { db } = ctx;
-
-  // Serialize session issuance with password rotation, without holding a lock during scrypt.
-  function passwordSession(user: typeof users.$inferSelect, userAgent: string | undefined) {
-    return db.transaction(async (tx) => {
-      const [current] = await tx.select({ id: users.id }).from(users)
-        .where(and(eq(users.id, user.id), eq(users.passwordHash, user.passwordHash))).for("update");
-      if (!current) throw new HttpError(401, "Incorrect email or password");
-      return createSession({ ...ctx, db: tx }, user.id, userAgent);
-    });
-  }
+  const { db, config } = ctx;
+  const site = config.landingUrl ?? config.webUrl;
+  const limit = (c: AppContext, action: string, max: number, window = HOUR) =>
+    enforce(ctx.limiter, `${action}:ip:${clientIp(c, config)}`, max, window, "Too many attempts. Try again later.");
+  const view = async (user: SessionUser) => ({ user: userView(user, await accountName(db, user.id)) });
 
   r.post("/signup", async (c) => {
-    enforce(ctx.limiter, `signup:${clientIp(c, ctx.config)}`, 8, HOUR, "Too many accounts created from this address. Try again later.");
-    const body = await parseBody(c, Signup);
-    const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.email, body.email)).limit(1);
-    if (existing) throw new HttpError(409, "An account with this email already exists. Sign in instead.");
-    const passwordHash = await hashPassword(body.password);
-    let created: typeof users.$inferSelect | undefined;
-    try {
-      [created] = await db.insert(users).values({ email: body.email, passwordHash, createdAt: ctx.now() }).returning();
-    } catch {
-      // Two signups with the same address at once: the unique index let one through.
-      throw new HttpError(409, "An account with this email already exists. Sign in instead.");
-    }
-    if (!created) throw new Error("user insert returned nothing");
-    await db.insert(profiles).values({ userId: created.id, contact: body.name ? { name: body.name } : {} }).onConflictDoNothing();
-    const token = await passwordSession(created, c.req.header("user-agent"));
-    setSessionCookie(ctx, c, token);
-    const verificationSent = await sendVerification(ctx, created.id, created.email);
-    return c.json({ verificationSent, user: userView({ id: created.id, email: created.email, emailVerifiedAt: null, createdAt: created.createdAt }, body.name ?? null) }, 201);
+    limit(c, "signup", 8);
+    const { email, password, name } = await parseBody(c, Signup);
+    await authRequest(ctx, "/signup", {
+      body: { email, password, data: { name } },
+      failure: new HttpError(400, "Could not sign up. Check your email and password."),
+    });
+    // Never disclose whether this address already exists, or sign in before confirmation.
+    return c.json({ ok: true }, 201);
   });
 
   r.post("/login", async (c) => {
-    const ip = clientIp(c, ctx.config);
-    enforce(ctx.limiter, `login:ip:${ip}`, 20, 15 * 60_000, "Too many sign-in attempts. Wait a few minutes and try again.");
+    limit(c, "login", 20, HOUR / 4);
     const body = await parseBody(c, Login);
-    enforce(ctx.limiter, `login:email:${body.email}`, 8, 15 * 60_000, "Too many sign-in attempts for this account. Wait a few minutes and try again.");
-    const [user] = await db.select().from(users).where(eq(users.email, body.email)).limit(1);
-    // Same work whether or not the account exists, so timing does not reveal it.
-    const ok = await verifyPassword(body.password, user?.passwordHash ?? (await dummyPasswordHash()));
-    if (!user || !ok) throw new HttpError(401, "Incorrect email or password");
-    const token = await passwordSession(user, c.req.header("user-agent"));
-    setSessionCookie(ctx, c, token);
-    return c.json({ user: userView(user, await accountName(db, user.id)) });
+    enforce(ctx.limiter, `login:email:${body.email}`, 8, HOUR / 4, "Too many sign-in attempts. Try again later.");
+    const pair = await grant(ctx, "/token?grant_type=password", {
+      body, agent: c.req.header("user-agent"), failure: new HttpError(401, "Incorrect email or password"),
+    });
+    return c.json(await view(await startSession(ctx, c, pair)));
   });
 
   r.post("/logout", async (c) => {
-    const token = getCookie(c, ctx.config.cookieName);
-    if (token) await db.delete(sessions).where(eq(sessions.id, sha256(token)));
-    clearSessionCookie(ctx, c);
+    try {
+      await authenticate(ctx, c);
+      await signOut(ctx, c.get("accessToken"), "local");
+    } catch (err) {
+      if (!(err instanceof HttpError && err.status === 401)) throw err;
+    } finally {
+      clearSessionCookie(ctx, c);
+    }
     return c.json({ ok: true });
   });
 
-  r.get("/session", auth, async (c) => {
-    const user = c.get("user");
-    return c.json({ user: userView(user, await accountName(db, user.id)) });
-  });
+  r.get("/session", auth, async (c) => c.json(await view(c.get("user"))));
 
-  // ---- Google OAuth 2.0 ("Continue with Google") -----------------------------------------------------------------
-
-  const OAUTH_COOKIE = "norinote_oauth_state";
-  const googleEnabled = () => Boolean(ctx.config.googleClientId && ctx.config.googleClientSecret);
-  const webBase = () => ctx.config.landingUrl ?? ctx.config.webUrl;
-  const googleCallbackUrl = (reqUrl: string) => {
-    const base = ctx.config.apiUrl ?? new URL(reqUrl).origin;
-    return `${base.replace(/\/+$/, "")}/api/auth/google/callback`;
-  };
-  const safeRedirectPath = (raw: string | undefined): string | null => {
-    if (!raw || !raw.startsWith("/") || raw.startsWith("//") || raw.startsWith("/\\")) return null;
-    return raw;
-  };
-
-  r.get("/providers", (c) => c.json({ google: googleEnabled() }));
-
+  const oauthCookie = config.secureCookies ? "__Host-norinote_oauth" : "norinote_oauth";
+  const google = !!(config.googleEnabled && config.apiUrl && config.supabaseUrl && config.publishableKey);
+  r.get("/providers", (c) => c.json({ google }));
   r.get("/google/start", (c) => {
-    enforce(ctx.limiter, `oauth:ip:${clientIp(c, ctx.config)}`, 30, 15 * 60_000, "Too many sign-in attempts. Wait a few minutes.");
-    if (!googleEnabled()) throw new HttpError(503, "Google sign-in is not configured on this server.");
-    const state = randomBytes(24).toString("hex");
-    const next = safeRedirectPath(c.req.query("next"));
-    const payload = JSON.stringify({ state, next });
-    setCookie(c, OAUTH_COOKIE, payload, {
-      httpOnly: true,
-      sameSite: "Lax",
-      secure: ctx.config.secureCookies,
-      path: "/api/auth/google",
-      maxAge: 600,
+    limit(c, "oauth", 30, HOUR / 4);
+    if (!google) throw new HttpError(503, "Google sign-in is not configured.");
+    // Supabase owns Google's state. Bind its one-time code to this browser via S256 PKCE.
+    const verifier = randomBytes(48).toString("base64url");
+    const next = c.req.query("next")?.slice(0, 500) ?? null;
+    const expires = ctx.now().getTime() + 600_000;
+    setCookie(c, oauthCookie, JSON.stringify({ verifier, next, expires }), {
+      httpOnly: true, sameSite: "Lax", secure: config.secureCookies, path: "/", maxAge: 600,
     });
-    const params = new URLSearchParams({
-      client_id: ctx.config.googleClientId!,
-      redirect_uri: googleCallbackUrl(c.req.url),
-      response_type: "code",
-      scope: "openid email profile",
-      state,
-      prompt: "select_account",
+    const query = new URLSearchParams({
+      provider: "google", redirect_to: `${config.apiUrl}/api/auth/google/callback`,
+      code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "s256",
     });
-    return c.redirect(`https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`, 302);
+    return c.redirect(`${authUrl(ctx)}/authorize?${query}`);
   });
 
   r.get("/google/callback", async (c) => {
-    const failRedirect = (reason: string) => c.redirect(`${webBase()}/signin?oauth_error=${encodeURIComponent(reason)}`, 302);
-    if (!googleEnabled()) return failRedirect("Google sign-in is not configured.");
-
-    const oauthErr = c.req.query("error");
-    if (oauthErr) {
-      deleteCookie(c, OAUTH_COOKIE, { path: "/api/auth/google" });
-      return failRedirect("Google sign-in was cancelled.");
-    }
-
-    const code = c.req.query("code") ?? "";
-    const state = c.req.query("state") ?? "";
-    const rawCookie = getCookie(c, OAUTH_COOKIE);
-    deleteCookie(c, OAUTH_COOKIE, { path: "/api/auth/google" });
-
-    let saved: { state?: string; next?: string | null } = {};
+    limit(c, "callback", 30, HOUR / 4);
+    const raw = getCookie(c, oauthCookie);
+    deleteCookie(c, oauthCookie, { path: "/", secure: config.secureCookies });
+    const fail = () => c.redirect(`${site}/signin?oauth_error=Google%20sign-in%20failed`);
+    const code = c.req.query("code");
+    if (!google || !raw || !code || c.req.query("error")) return fail();
     try {
-      if (rawCookie) saved = JSON.parse(rawCookie) as { state?: string; next?: string | null };
+      const state = oauthState.parse(JSON.parse(raw));
+      if (state.expires <= ctx.now().getTime()) return fail();
+      const pair = await grant(ctx, "/token?grant_type=pkce", {
+        body: { auth_code: code, code_verifier: state.verifier }, agent: c.req.header("user-agent"),
+      });
+      const user = await startSession(ctx, c, pair);
+      const onboarded = readOnboarding(await ensureProfile(db, user.id)).step === "done";
+      const next = state.next && /^\/[a-zA-Z0-9/_-]+$/.test(state.next) && !state.next.startsWith("//") ? state.next : "/queue";
+      return c.redirect(site + (onboarded ? next : "/onboarding"));
     } catch {
-      return failRedirect("Sign-in session expired. Please try again.");
-    }
-    if (!code || !state || !saved.state || !safeEqual(state, saved.state)) {
-      return failRedirect("Sign-in verification failed. Please try again.");
-    }
-
-    try {
-      const tokenRes = await ctx.previewFetch("https://oauth2.googleapis.com/token", {
-        method: "POST",
-        headers: { "content-type": "application/x-www-form-urlencoded" },
-        body: new URLSearchParams({
-          code,
-          client_id: ctx.config.googleClientId!,
-          client_secret: ctx.config.googleClientSecret!,
-          redirect_uri: googleCallbackUrl(c.req.url),
-          grant_type: "authorization_code",
-        }).toString(),
-      });
-      if (!tokenRes.ok) return failRedirect("Could not complete Google sign-in. Try again.");
-      const tokenJson = (await tokenRes.json()) as { access_token?: string };
-      if (!tokenJson.access_token) return failRedirect("Could not complete Google sign-in. Try again.");
-
-      const infoRes = await ctx.previewFetch("https://openidconnect.googleapis.com/v1/userinfo", {
-        headers: { authorization: `Bearer ${tokenJson.access_token}` },
-      });
-      if (!infoRes.ok) return failRedirect("Could not read your Google account email.");
-      const info = (await infoRes.json()) as { email?: string; email_verified?: boolean; name?: string };
-      const normalizedEmail = info.email?.trim().toLowerCase();
-      if (!normalizedEmail || info.email_verified !== true) {
-        return failRedirect("Your Google account needs a verified email address.");
-      }
-
-      const now = ctx.now();
-      let [user] = await db.select().from(users).where(eq(users.email, normalizedEmail)).limit(1);
-      let isNew = false;
-
-      if (!user) {
-        isNew = true;
-        const randomHash = await hashPassword(randomBytes(32).toString("hex"));
-        const [created] = await db
-          .insert(users)
-          .values({ email: normalizedEmail, passwordHash: randomHash, emailVerifiedAt: now, createdAt: now })
-          .returning();
-        if (!created) return failRedirect("Could not create account. Please try again.");
-        user = created;
-        const contact: Record<string, string> = { email: normalizedEmail };
-        const googleName = info.name?.trim();
-        if (googleName) contact.name = googleName;
-        await db.insert(profiles).values({ userId: user.id, contact }).onConflictDoNothing();
-      } else if (!user.emailVerifiedAt) {
-        // The unconfirmed signup may belong to someone other than the mailbox owner.
-        const userId = user.id;
-        const passwordHash = await hashPassword(randomBytes(32).toString("hex"));
-        await db.transaction(async (tx) => {
-          const [claimed] = await tx.update(users).set({ emailVerifiedAt: now, passwordHash })
-            .where(and(eq(users.id, userId), isNull(users.emailVerifiedAt)))
-            .returning({ id: users.id });
-          if (claimed) await revokeSessions(tx, userId);
-        });
-      }
-
-      const sessionToken = await createSession(ctx, user.id, c.req.header("user-agent"));
-      setSessionCookie(ctx, c, sessionToken);
-
-      if (isNew) return c.redirect(`${webBase()}/onboarding`, 302);
-      const [prof] = await db.select().from(profiles).where(eq(profiles.userId, user.id)).limit(1);
-      const onboarded = prof ? readOnboarding(prof).step === "done" : false;
-      const target = onboarded ? (safeRedirectPath(saved.next ?? undefined) ?? "/queue") : "/onboarding";
-      return c.redirect(`${webBase()}${target}`, 302);
-    } catch (err) {
-      ctx.log(`[api] google oauth failed: ${err instanceof Error ? err.message : String(err)}`);
-      return failRedirect("Google sign-in encountered an error. Please try again.");
+      return fail();
     }
   });
 
-  r.post("/forgot-password", async (c) => {
-    enforce(ctx.limiter, `password:ip:${clientIp(c, ctx.config)}`, 10, HOUR, "Too many password requests. Try again in an hour.");
-    const body = await parseBody(c, Forgot);
-    enforce(ctx.limiter, `password:email:${body.email}`, 3, HOUR, "Too many password requests for this address. Try again in an hour.");
-    const [user] = await db.select({ id: users.id, email: users.email }).from(users).where(eq(users.email, body.email)).limit(1);
-    if (user) {
+  for (const action of ["forgot-password", "resend-verification"] as const) {
+    r.post(`/${action}`, async (c) => {
+      limit(c, action, 10);
+      const { email } = await parseBody(c, Forgot);
+      enforce(ctx.limiter, `${action}:${email}`, 3, HOUR, "Too many requests. Try again later.");
+      const recovery = action === "forgot-password";
       try {
-        const token = await issueToken(ctx, user.id, "password_reset", HOUR);
-        await ctx.mailer.send({ to: user.email, ...resetEmail(`${ctx.config.landingUrl ?? ctx.config.webUrl}/reset-password?token=${encodeURIComponent(token)}`) });
+        await authRequest(ctx, recovery ? "/recover" : "/resend", { body: recovery ? { email } : { email, type: "signup" } });
       } catch (err) {
-        ctx.log(`[api] could not send reset email: ${err instanceof Error ? err.message : String(err)}`);
+        if (!(err instanceof HttpError) || err.status === 503) throw err;
       }
-    }
-    // The same answer for every address, so this cannot be used to find out who has an account.
+      return c.json({ ok: true });
+    });
+  }
+
+  r.post("/verify-email", async (c) => {
+    limit(c, "verify", 30);
+    const { token } = await parseBody(c, Verify);
+    const pair = await grant(ctx, "/verify", { body: { token_hash: token, type: "signup" }, failure: invalidLink });
+    // A forwarded confirmation link must not silently switch the browser's account.
+    await signOut(ctx, pair.access_token, "local");
     return c.json({ ok: true });
+  });
+
+  const updatePassword = (token: string, password: string) => authRequest(ctx, "/user", {
+    token, method: "PUT", body: { password }, failure: new HttpError(400, "Could not update password. Try a different password."),
   });
 
   r.post("/reset-password", async (c) => {
-    enforce(ctx.limiter, `reset:ip:${clientIp(c, ctx.config)}`, 20, HOUR, "Too many attempts. Try again in an hour.");
+    limit(c, "reset", 20);
     const body = await parseBody(c, Reset);
-    const userId = await consumeToken(ctx, "password_reset", body.token);
-    if (!userId) throw new HttpError(400, "This reset link is invalid or has expired. Ask for a new one.");
-    await db.update(users).set({ passwordHash: await hashPassword(body.password) }).where(eq(users.id, userId));
-    await revokeSessions(db, userId);
+    const pair = await grant(ctx, "/verify", { body: { token_hash: body.token, type: "recovery" }, failure: invalidLink });
+    try {
+      await updatePassword(pair.access_token, body.password);
+    } finally {
+      await signOut(ctx, pair.access_token, "global");
+    }
     return c.json({ ok: true });
-  });
-
-  r.post("/verify-email", async (c) => {
-    enforce(ctx.limiter, `verify:ip:${clientIp(c, ctx.config)}`, 30, HOUR, "Too many attempts. Try again later.");
-    const body = await parseBody(c, Verify);
-    const userId = await consumeToken(ctx, "email_verification", body.token);
-    if (!userId) throw new HttpError(400, "This confirmation link is invalid or has expired. Request a new one from your account.");
-    await db.update(users).set({ emailVerifiedAt: ctx.now() }).where(eq(users.id, userId));
-    return c.json({ ok: true });
-  });
-
-  r.post("/resend-verification", auth, async (c) => {
-    const user = c.get("user");
-    if (user.emailVerifiedAt) return c.json({ ok: true, verified: true });
-    enforce(ctx.limiter, `verification:email:${user.email}`, 3, HOUR, "Too many requests. Try again in an hour.");
-    if (!(await sendVerification(ctx, user.id, user.email))) throw new HttpError(503, "Couldn’t send the confirmation email. Please try again later.");
-    return c.json({ ok: true, verified: false });
   });
 
   r.post("/change-password", auth, async (c) => {
     const user = c.get("user");
-    enforce(ctx.limiter, `password:user:${user.id}`, 10, HOUR, "Too many attempts. Try again in an hour.");
+    enforce(ctx.limiter, `password:user:${user.id}`, 10, HOUR, "Too many attempts. Try again later.");
     const body = await parseBody(c, Change);
-    const [row] = await db.select({ hash: users.passwordHash }).from(users).where(eq(users.id, user.id)).limit(1);
-    if (!row || !(await verifyPassword(body.current, row.hash))) throw new HttpError(403, "Your current password is not right");
-    const [changed] = await db.update(users).set({ passwordHash: await hashPassword(body.next) })
-      .where(and(eq(users.id, user.id), eq(users.passwordHash, row.hash))).returning({ id: users.id });
-    if (!changed) throw new HttpError(403, "Your current password is not right");
-    await revokeSessions(db, user.id, c.get("sessionId"));
+    const failure = new HttpError(403, "Your current password is not right");
+    const proof = await grant(ctx, "/token?grant_type=password", { body: { email: user.email, password: body.current }, failure });
+    try {
+      const current = identity.safeParse(await authRequest(ctx, "/user", { method: "GET", token: proof.access_token }));
+      if (!current.success || current.data.id !== user.id) throw failure;
+    } finally {
+      await signOut(ctx, proof.access_token, "local");
+    }
+    await updatePassword(c.get("accessToken"), body.next);
+    await signOut(ctx, c.get("accessToken"), "others");
     return c.json({ ok: true });
   });
 
+  const devices = (userId: string) => queryRows<{ id: string; agent: string | null; created: Date; expires: Date | null }>(db,
+    sql`SELECT id, user_agent AS agent, created_at AS created, least(not_after, created_at + ${config.sessionDays}::int * interval '1 day') AS expires FROM auth.sessions
+      WHERE user_id = ${userId} AND created_at + ${config.sessionDays}::int * interval '1 day' > now()
+      AND (not_after IS NULL OR not_after > now()) ORDER BY created_at`);
   r.get("/sessions", auth, async (c) => {
-    const user = c.get("user");
-    const rows = await db.select().from(sessions).where(eq(sessions.userId, user.id)).orderBy(sessions.createdAt);
-    const current = c.get("sessionId");
+    const rows = await devices(c.get("user").id);
     return c.json(rows.map((s) => ({
-      id: s.id, current: s.id === current, device: deviceName(s.userAgent), createdAt: s.createdAt.toISOString(), expiresAt: s.expiresAt.toISOString(),
+      id: s.id, current: s.id === c.get("sessionId"), device: deviceName(s.agent), createdAt: s.created, expiresAt: s.expires,
     })));
   });
-
   r.post("/sessions/revoke-others", auth, async (c) => {
-    const revoked = await revokeSessions(db, c.get("user").id, c.get("sessionId"));
-    return c.json({ revoked });
+    const rows = await devices(c.get("user").id);
+    await signOut(ctx, c.get("accessToken"), "others");
+    return c.json({ revoked: rows.filter((s) => s.id !== c.get("sessionId")).length });
   });
 
-  r.delete("/sessions/:id", auth, async (c) => {
-    const gone = await db.delete(sessions).where(and(eq(sessions.id, c.req.param("id")), eq(sessions.userId, c.get("user").id))).returning({ id: sessions.id });
-    if (gone.length === 0) throw new HttpError(404, "Session not found");
-    if (gone[0]?.id === c.get("sessionId")) clearSessionCookie(ctx, c);
-    return c.json({ ok: true });
+  r.get("/export", auth, async (c) => {
+    enforce(ctx.limiter, `export:${c.get("user").id}`, 5, HOUR, "Too many exports. Try again later.");
+    c.header("Content-Disposition", 'attachment; filename="nori-account.json"');
+    return c.json(await exportAccount(db, c.get("user")));
   });
 
   r.delete("/account", auth, async (c) => {
     const user = c.get("user");
     const body = await parseBody(c, Delete);
     if (body.confirm.trim().toLowerCase() !== user.email) throw new HttpError(400, "Type your account email to confirm");
-    // The files go too: screenshots and traces of filled-in forms, and resumes. Their paths are read before the rows go.
-    const files = await accountFiles(db, user.id, ctx.config.artifactsDir);
-    // Every table that holds the user's data cascades from users.
-    await db.delete(users).where(eq(users.id, user.id));
-    await deleteAccountFiles(ctx, user.id, files);
+    if (!config.secretKey) throw new HttpError(503, "Account deletion is not configured.");
+    // The cascade durably queues erasure before losing the account's file references.
+    await deleteIdentity(ctx, user.id);
+    await deleteAccountFiles({ db, target: "api", root: config.artifactsDir, files: ctx.files, production: config.production }, user.id)
+      .catch(() => ctx.log("[accounts] cleanup deferred"));
     clearSessionCookie(ctx, c);
     return c.json({ ok: true });
   });

@@ -426,7 +426,7 @@ export type BankAnswer = { id: string; questionText: string; answer: string; sou
 export type TelegramEvents = { digest: boolean; questions: boolean; submitted: boolean; needsUser: boolean; inbox: boolean; summary: boolean; strongFit: boolean };
 export type TelegramSettings = { dailyTime: string; timezone: string; count: number; summaryTime: string; quietHours: { enabled: boolean; start: string; end: string }; events: TelegramEvents };
 export type TelegramState = { configured: boolean; botUsername: string | null; linked: boolean; linkedAt: string | null; settings: TelegramSettings };
-export type Session = { id: string; current: boolean; device: string; createdAt: string; expiresAt: string };
+export type Session = { id: string; current: boolean; device: string; createdAt: string; expiresAt: string | null };
 
 /**
  * Where applications went (GET /api/applications/flow): nodes in columns by `stage` (0 started; 1 sent, needs_you,
@@ -643,7 +643,7 @@ export const api = {
     if (next) u.searchParams.set("next", next);
     return u.toString();
   },
-  signup: (email: string, password: string) => call<{ user: User; verificationSent?: boolean }>("/auth/signup", { json: { email, password } }),
+  signup: (email: string, password: string) => call<{ ok: true }>("/auth/signup", { json: { email, password } }),
   login: (email: string, password: string) => call<{ user: User }>("/auth/login", { json: { email, password } }),
   forgot: (email: string) => call<{ ok: true }>("/auth/forgot-password", { json: { email } }),
   reset: (token: string, password: string) => call<{ ok: true }>("/auth/reset-password", { json: { token, password } }),
@@ -672,7 +672,7 @@ export const api = {
   // The dashboard (4a spec sections 7 and 8).
   me: () => call<{ user: User; profile: Profile }>("/me"),
   logout: () => call<{ ok: true }>("/auth/logout", { json: {} }),
-  resendVerification: () => call<{ ok: true; verified?: boolean }>("/auth/resend-verification", { json: {} }),
+  resendVerification: (email?: string) => call<{ ok: true }>("/auth/resend-verification", { json: { email } }),
   shortlistMeta: () => call<{ total: number; widened: string[]; lanesMatched: number; poolUsed: boolean }>("/shortlist/meta"),
   /** Skip a job; a reason may also be added to a job already skipped. `addedToSkipList`: the company went on the skip list. */
   dismiss: (jobId: string, reason?: SkipReason) => call<{ ok: true; reason: SkipReason | null; addedToSkipList: boolean }>(`/shortlist/${encodeURIComponent(jobId)}/dismiss`, { json: reason ? { reason } : {} }),
@@ -802,7 +802,6 @@ export const api = {
   unlinkTelegram: () => call<{ ok: true; linked: false }>("/channels/telegram", { method: "DELETE" }),
   changePassword: (current: string, next: string) => call<{ ok: true }>("/auth/change-password", { json: { current, next } }),
   sessions: () => call<Session[]>("/auth/sessions"),
-  endSession: (id: string) => call<{ ok: true }>(`/auth/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
   endOtherSessions: () => call<{ revoked: number }>("/auth/sessions/revoke-others", { json: {} }),
   deleteAccount: (confirm: string) => call<{ ok: true }>("/auth/account", { method: "DELETE", json: { confirm } }),
   opsOverview: (days: 7 | 14 | 30 = 14, opsToken?: string) =>

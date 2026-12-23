@@ -232,6 +232,13 @@
       "when": 1797913500000,
       "tag": "0032_evidence",
       "breakpoints": true
+    },
+    {
+      "idx": 33,
+      "version": "7",
+      "when": 1798056900000,
+      "tag": "0033_supabase_auth",
+      "breakpoints": true
     }
   ]
 }

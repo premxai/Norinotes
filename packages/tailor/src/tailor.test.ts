@@ -144,7 +144,7 @@ describe("tailorResume", () => {
   it("copies the PDF to object storage under its path inside the artifacts directory", async () => {
     const w = await seedWorld(t.db, "store");
     const put: { key: string; type: string; bytes: number }[] = [];
-    const fileStore = { put: async (key: string, body: Uint8Array, type: string) => { put.push({ key, type, bytes: body.byteLength }); }, get: async () => null, deletePrefix: async () => 0 };
+    const fileStore = { put: async (key: string, body: Uint8Array, type: string) => { put.push({ key, type, bytes: body.byteLength }); }, get: async () => null, deleteObject: async () => {}, deletePrefix: async () => 0 };
     const r = await run(w, { fileStore });
     expect(put).toEqual([{ key: `resumes/${w.userId}/${r.resumeId}.pdf`, type: "application/pdf", bytes: (await readFile(r.pdfPath)).byteLength }]);
   });

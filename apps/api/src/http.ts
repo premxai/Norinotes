@@ -64,7 +64,7 @@ export function errorHandler(log: (line: string) => void) {
     }
     if (err instanceof HTTPException) return c.json({ error: err.message || "Request failed" }, err.status);
     if (err instanceof z.ZodError) return c.json({ error: "Invalid request", detail: describeIssues(err) }, 400);
-    log(`[api] ${c.req.method} ${c.req.path} failed: ${err.name}: ${err.message}`);
+    log(`[api] ${c.req.method} ${c.req.path} failed: ${err.name}`);
     return c.json({ error: "Something went wrong on our side. Try again in a moment." }, 500);
   };
 }

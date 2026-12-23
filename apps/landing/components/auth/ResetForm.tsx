@@ -9,7 +9,7 @@ import { useAuthForm, useLinkToken } from "./useAuthForm";
 
 const EXPIRED = { text: "This reset link is invalid or has expired.", link: { href: "/forgot-password", label: "Ask for a new one" } };
 
-/** /reset-password?token=…: a new password. The API signs out every session, so it ends at sign-in. */
+/** /reset-password#token=…: a new password. The API signs out every session, so it ends at sign-in. */
 export function ResetForm() {
   const form = useAuthForm();
   const token = useLinkToken();
@@ -39,7 +39,7 @@ export function ResetForm() {
     );
 
   if (form.phase === "done")
-    return <ResultPanel title="Password changed" body="You're signed out on every device. Sign in with your new password." action={{ label: "Sign in", href: "/signin" }} />;
+    return <ResultPanel title="Password changed" body="You're signed out on every device. Sign in with your new password." action={{ label: "Sign up", href: "/signup" }} />;
 
   return (
     <div className="flex flex-col gap-6 laptop:gap-8">

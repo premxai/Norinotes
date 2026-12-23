@@ -233,7 +233,9 @@ export const users = pgTable("users", {
   id: id(),
   /** Stored lower-cased. */
   email: text("email").notNull(),
-  passwordHash: text("password_hash").notNull(),
+  /** Pre-cutover accounts only. Never used to authenticate. */
+  passwordHash: text("password_hash"),
+  authId: uuid("auth_id"),
   emailVerifiedAt: ts("email_verified_at"),
   createdAt: createdAt(),
 }, (t) => [uniqueIndex("users_email_uq").on(t.email)]);

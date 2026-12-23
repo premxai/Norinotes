@@ -1,0 +1,37 @@
+# Disposable, synthetic accounts only. No host volumes or real mail delivery.
+services:
+  db:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports: ["127.0.0.1:55432:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 1s
+      retries: 30
+  mail:
+    image: axllent/mailpit:v1.27
+  auth:
+    image: supabase/gotrue:v2.186.0
+    depends_on:
+      db: { condition: service_healthy }
+      mail: { condition: service_started }
+    ports: ["127.0.0.1:59999:9999"]
+    environment:
+      API_EXTERNAL_URL: http://localhost:59999
+      GOTRUE_API_HOST: 0.0.0.0
+      GOTRUE_API_PORT: 9999
+      GOTRUE_DB_DRIVER: postgres
+      GOTRUE_DB_DATABASE_URL: postgres://postgres@db:5432/postgres?sslmode=disable&search_path=auth
+      GOTRUE_SITE_URL: http://localhost:3400
+      GOTRUE_JWT_SECRET: ${LOCAL_AUTH_SECRET:?generate a disposable test secret}
+      GOTRUE_JWT_AUD: authenticated
+      GOTRUE_JWT_DEFAULT_GROUP_NAME: authenticated
+      GOTRUE_JWT_ADMIN_ROLES: service_role
+      GOTRUE_EXTERNAL_EMAIL_ENABLED: "true"
+      GOTRUE_MAILER_AUTOCONFIRM: "false"
+      GOTRUE_SMTP_HOST: mail
+      GOTRUE_SMTP_PORT: 1025
+      GOTRUE_SMTP_ADMIN_EMAIL: test@example.test
+      GOTRUE_SMTP_MAX_FREQUENCY: 1s
+      GOTRUE_RATE_LIMIT_EMAIL_SENT: 100

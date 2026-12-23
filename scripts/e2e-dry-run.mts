@@ -41,6 +41,8 @@ import { getJson, fetchWithRetry, USER_AGENT } from "@norinote/ingest";
 import { unspeccedJobsForUser } from "@norinote/match";
 import { JOBS, MemoryQueue, type Handler, type JobName, type QueueAdapter } from "@norinote/queue";
 import type { PendingQuestion } from "@norinote/shared";
+import { fakeProvider } from "../apps/api/src/auth/fake-provider.js";
+import type { Mail } from "../apps/api/src/mailer.js";
 import { createApp } from "../apps/api/src/app.js";
 import { loadConfig as loadApiConfig } from "../apps/api/src/config.js";
 import { startWorker, type Worker } from "../apps/worker/src/worker.js";
@@ -319,6 +321,9 @@ async function main() {
     if (FORBIDDEN.includes(path.resolve(dbDir).toLowerCase())) throw new Error("refusing to use a protected database folder");
     cpSync(SRC, dbDir, { recursive: true });
     const handle = await connect({ pgliteDir: dbDir });
+    await handle.db.execute(sql`CREATE SCHEMA IF NOT EXISTS auth`);
+    await handle.db.execute(sql`CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY)`);
+    await handle.db.execute(sql`CREATE TABLE IF NOT EXISTS auth.sessions (id uuid PRIMARY KEY, user_id uuid REFERENCES auth.users ON DELETE CASCADE, user_agent text, not_after timestamptz, created_at timestamptz DEFAULT now())`);
     await migrate(handle);
     db = handle.db;
     closeDb = () => handle.close();
@@ -335,11 +340,12 @@ async function main() {
   const queue = new MemoryQueue();
   const secret = randomBytes(32).toString("hex"); // webhook secret for this run only; never printed
   const artifacts = mkdtempSync(path.join(os.tmpdir(), "norinote-e2e-artifacts-"));
-  const apiConfig = loadApiConfig({ NODE_ENV: "development", ARTIFACTS_DIR: artifacts, INBOUND_WEBHOOK_SECRET: secret, INBOUND_EMAIL_DOMAIN: "in.norinote.test" });
+  const authMail: Mail[] = [];
+  const apiConfig = loadApiConfig({ SUPABASE_URL: "https://test.invalid", SUPABASE_PUBLISHABLE_KEY: "test-public", NODE_ENV: "development", ARTIFACTS_DIR: artifacts, INBOUND_WEBHOOK_SECRET: secret, INBOUND_EMAIL_DOMAIN: "in.norinote.test" });
   const apiLog: string[] = [];
   const enqueued: string[] = [];
   app = createApp({
-    db, config: apiConfig,
+    db, config: apiConfig, authFetch: fakeProvider(db, authMail).authFetch,
     // match.user is asked for three times during onboarding (resume, profile, lanes); one run after the last is enough.
     enqueue: (name, payload, opts) => {
       enqueued.push(name);
@@ -354,7 +360,9 @@ async function main() {
   let userId = "";
   let inboxAddress = "";
   await step(2, "User through the API: sign up, profile, resume, lanes, graph, inbox address", async (notes) => {
-    const signup = expectOk(await call("POST", "/api/auth/signup", { body: { email: PERSON.accountEmail, password: PERSON.password, name: PERSON.name } }), "signup");
+    expectOk(await call("POST", "/api/auth/signup", { body: { email: PERSON.accountEmail, password: PERSON.password, name: PERSON.name } }), "signup");
+    expectOk(await call("POST", "/api/auth/verify-email", { body: { token: authMail.at(-1)!.text.split("=")[1] } }), "verify");
+    const signup = expectOk(await call("POST", "/api/auth/login", { body: { email: PERSON.accountEmail, password: PERSON.password } }), "login");
     userId = signup.json.user.id;
     const set = signup.headers.getSetCookie().find((l) => l.startsWith(`${apiConfig.cookieName}=`));
     cookie = set?.split(";")[0] ?? "";

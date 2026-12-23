@@ -7,16 +7,18 @@ beforeAll(async () => { api = await makeApi(); });
 afterAll(() => api.close());
 
 describe("GET /api/ops/overview", () => {
-  it("requires operator authentication and respects OPS_ADMIN_EMAILS / OPS_TOKEN", async () => {
+  it("requires operator authentication and respects OPS_ADMIN_IDS / OPS_TOKEN", async () => {
     expect((await api.call("GET", "/api/ops/overview")).status).toBe(401);
 
     const regular = await api.signup("regular-user@example.com");
     const admin = await api.signup("founder@norinote.xyz");
+    const pending = await api.signup("pending@example.test", undefined, undefined, { verified: false });
 
-    vi.stubEnv("OPS_ADMIN_EMAILS", "founder@norinote.xyz");
+    vi.stubEnv("OPS_ADMIN_IDS", [admin.user.id, pending.user.id].join(","));
     vi.stubEnv("OPS_TOKEN", "ops-secret-token-xyz");
     try {
       expect((await api.call("GET", "/api/ops/overview", { cookie: regular.cookie })).status).toBe(403);
+      expect((await api.call("GET", "/api/ops/overview", { cookie: pending.cookie })).status).toBe(403);
       expect((await api.call("GET", "/api/ops/overview", { cookie: admin.cookie })).status).toBe(200);
       expect((await api.call("GET", "/api/ops/overview", { headers: { "x-ops-token": "wrong" } })).status).toBe(401);
       expect((await api.call("GET", "/api/ops/overview", { headers: { "x-ops-token": "ops-secret-token-xyz" } })).status).toBe(200);
@@ -42,7 +44,9 @@ describe("GET /api/ops/overview", () => {
       calls: 42,
     }).onConflictDoNothing();
 
+    vi.stubEnv("OPS_ADMIN_IDS", admin.user.id);
     const res = await api.call("GET", "/api/ops/overview?days=7", { cookie: admin.cookie });
+    vi.unstubAllEnvs();
     expect(res.status).toBe(200);
     expect(res.json.onboarding.steps.map((s: { step: string }) => s.step)).toEqual(["resume", "contact", "preferences", "done"]);
     expect(res.json.windowDays).toBe(7);

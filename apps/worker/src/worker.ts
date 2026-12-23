@@ -1,5 +1,5 @@
 import path from "node:path";
-import { connect, migrate, type Db, type DbHandle } from "@norinote/db";
+import { startFileCleanup, connect, migrate, type Db, type DbHandle } from "@norinote/db";
 import { checkStillOpen, createBrowserPool, createLiveFrameSink, drainBatches, liveInputBusFor, runSchedules, type ApplyDeps, type BrowserPool, type LiveInputBus, type Preparer } from "@norinote/apply";
 import { JOBS } from "@norinote/queue";
 import { artifactsRoot, fileStoreFromEnv } from "@norinote/shared/files";
@@ -189,6 +189,7 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
   // Inbox retention: delete messages past INBOX_RETENTION_DAYS (default 90) or the user's own setting, every 6 hours.
   const stopRetention = opts.scheduler !== false ? startInboxRetention(db, { log: (event, fields) => log.info(event, fields) }) : () => undefined;
   // Telegram: daily shortlist, questions and events for linked chats (only with TELEGRAM_BOT_TOKEN). See docs/telegram.md.
+  const stopCleanup = startFileCleanup({ db, target: "worker", root: config.artifactsDir ?? artifactsRoot(), files: null, production: false });
   const stopTelegram = opts.scheduler !== false ? startTelegram(db, queue, log) : () => undefined;
 
   log.info("worker.started", { queue: queue.kind, database: handle ? handle.kind : "injected", poolSize: config.browserPoolSize });
@@ -204,6 +205,7 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
     await consumers.stopSweep();
     stopRetention();
     stopTelegram();
+    await stopCleanup();
     if (catchUpTimer) clearInterval(catchUpTimer);
     // The match batch is handed on once running jobs have finished: an understand job ending during the wait adds to it.
     await queue.stop({ beforeClose: () => consumers.flushMatchBatch().catch(() => {}) });

@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { applications, channels, eq, inboxMessages, outcomes, profiles, resumes, runEvents } from "@norinote/db";
+import { deleteAccountFiles, queryRows, sql, applications, channels, eq, inboxMessages, outcomes, profiles, resumes, runEvents } from "@norinote/db";
 import { assignInboxAddress } from "@norinote/inbox";
 import { makeApi, seedApplication, seedJob, seedShortlist, type Api } from "./testkit.js";
 
@@ -52,6 +52,7 @@ describe("resumes", () => {
     const files = {
       async put(key: string, body: Uint8Array) { stored.set(key, body); },
       async get(key: string) { return stored.get(key) ?? null; },
+      async deleteObject(key: string) { stored.delete(key); },
       async deletePrefix(prefix: string) { let n = 0; for (const k of [...stored.keys()]) if (k.startsWith(prefix)) { stored.delete(k); n++; } return n; },
     };
     const remote = await makeApi({ files });
@@ -78,6 +79,7 @@ describe("resumes", () => {
     const files = {
       async put(key: string, body: Uint8Array) { stored.set(key, body); },
       async get(key: string) { return stored.get(key) ?? null; },
+      async deleteObject(key: string) { stored.delete(key); },
       async deletePrefix(prefix: string) { let n = 0; for (const k of [...stored.keys()]) if (k.startsWith(prefix)) { stored.delete(k); n++; } return n; },
     };
     const remote = await makeApi({ files });
@@ -100,16 +102,58 @@ describe("resumes", () => {
     await remote.db.insert(runEvents).values({ applicationId: app.id, step: "apply_retry", level: "warn", message: "retry", data: { tracePath: trace } });
     // Per user, recorded nowhere (an earlier attempt's screenshot).
     const unrecorded = put(`applications/${gone.user.id}/${app.id}-failure-3.png`);
+    const original = put(`resumes/${gone.user.id}/originals/version-one/upload.pdf`);
     // Someone else's.
     const theirs = put(`${other.id}-filled-4.png`);
     const theirsPerUser = put(`applications/${stays.user.id}/${other.id}-filled-5.png`);
     await remote.db.update(applications).set({ receipt: { screenshotPath: theirs } }).where(eq(applications.id, other.id));
 
     expect((await remote.call("DELETE", "/api/auth/account", { cookie: gone.cookie, body: { confirm: "files-gone@example.com" } })).status).toBe(200);
-    for (const f of [shot, trace, unrecorded]) expect(existsSync(f)).toBe(false);
+    for (const f of [shot, trace, unrecorded, original]) expect(existsSync(f)).toBe(false);
     expect([...stored.keys()].sort()).toEqual([`${other.id}-filled-4.png`, `applications/${stays.user.id}/${other.id}-filled-5.png`].sort());
     expect(existsSync(theirs) && existsSync(theirsPerUser)).toBe(true);
     await remote.close();
+  });
+
+  it("retries failed cleanup after the account cascade and checks for late uploads", async () => {
+    const stored = new Set<string>();
+    let offline = true;
+    const files = {
+      async put(key: string) { stored.add(key); },
+      async get() { return null; },
+      async deleteObject(key: string) { stored.delete(key); },
+      async deletePrefix(prefix: string) {
+        if (offline) throw new Error("offline");
+        const before = stored.size;
+        for (const key of stored) if (key.startsWith(prefix)) stored.delete(key);
+        return before - stored.size;
+      },
+    };
+    const remote = await makeApi({ files });
+    try {
+      const { cookie, user } = await remote.signup("retry@example.test");
+      const key = `resumes/${user.id}/originals/version-two/upload.pdf`;
+      stored.add(key);
+      stored.add("rollback/keep.pdf");
+      expect((await remote.call("DELETE", "/api/auth/account", { cookie, body: { confirm: user.email } })).status).toBe(200);
+      expect((await remote.call("GET", "/api/auth/session", { cookie })).status).toBe(401);
+      expect(stored.has(key)).toBe(true);
+      const retry = async () => {
+        await remote.db.execute(sql`UPDATE account_file_cleanup SET retry_at=now()`);
+        await deleteAccountFiles({ db: remote.db, files, root: remote.artifactsDir, target: "api", production: true });
+        return queryRows(remote.db, sql`SELECT owner_id FROM account_file_cleanup WHERE target='api'`);
+      };
+      expect(await retry()).toHaveLength(1);
+      offline = false;
+      expect(await retry()).toHaveLength(1);
+      expect(stored.has(key)).toBe(false);
+      stored.add(key);
+      expect(await retry()).toHaveLength(1);
+      expect(await retry()).toHaveLength(0);
+      expect([...stored]).toEqual(["rollback/keep.pdf"]);
+    } finally {
+      await remote.close();
+    }
   });
 
   it("does not serve a PDF that is recorded outside the artifacts directory", async () => {
@@ -125,20 +169,20 @@ describe("resumes", () => {
 describe("artifacts", () => {
   it("serves a receipt screenshot to the owner of the application only", async () => {
     const { job } = await seedJob(api.db);
-    const shot = write("shots/receipt-1.png");
+    const shot = write(`applications/${a.user.id}/receipt-1.png`);
     const app = await seedApplication(api.db, a.user.id, job.id, { status: "submitted", receipt: { screenshotPath: shot, confirmationText: "Thanks" } });
 
-    const res = await api.app.request("/api/artifacts/shots/receipt-1.png", { headers: { cookie: a.cookie } });
+    const res = await api.app.request(`/api/artifacts/applications/${a.user.id}/receipt-1.png`, { headers: { cookie: a.cookie } });
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("image/png");
     expect(Buffer.from(await res.arrayBuffer()).equals(PNG)).toBe(true);
 
-    expect((await api.call("GET", "/api/artifacts/shots/receipt-1.png", { cookie: b.cookie })).status).toBe(404);
-    expect((await api.call("GET", "/api/artifacts/shots/receipt-1.png")).status).toBe(401);
+    expect((await api.call("GET", `/api/artifacts/applications/${a.user.id}/receipt-1.png`, { cookie: b.cookie })).status).toBe(404);
+    expect((await api.call("GET", `/api/artifacts/applications/${a.user.id}/receipt-1.png`)).status).toBe(401);
 
     // The web builds /api/artifacts/<rest> from this path.
     const detail = await api.call("GET", `/api/applications/${app.id}`, { cookie: a.cookie });
-    expect(detail.json.application.receipt.screenshotPath).toBe("artifacts/shots/receipt-1.png");
+    expect(detail.json.application.receipt.screenshotPath).toBe(`artifacts/applications/${a.user.id}/receipt-1.png`);
   });
 
   it("refuses files nobody recorded, and every path traversal", async () => {

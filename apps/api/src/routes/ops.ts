@@ -1,9 +1,8 @@
 import { Hono, type Context } from "hono";
-import { getCookie } from "hono/cookie";
 import { aiConfigured } from "@norinote/ai";
-import { and, eq, gt, sessions, sql, users } from "@norinote/db";
+import { sql } from "@norinote/db";
 import { safeEqual } from "@norinote/telegram";
-import { sha256 } from "../auth/password.js";
+import { authenticate } from "../auth/session.js";
 import { HttpError, intParam } from "../http.js";
 import type { ApiMetricsSnapshot } from "../metrics.js";
 import { DEFERRED_STEPS } from "../profile-model.js";
@@ -223,32 +222,9 @@ async function requireOperator(ctx: Ctx, c: Context<AppEnv>): Promise<void> {
   const givenToken = c.req.header("x-ops-token")?.trim() ?? "";
   if (opsToken && givenToken && safeEqual(givenToken, opsToken)) return;
 
-  const cookie = getCookie(c, ctx.config.cookieName);
-  if (!cookie) throw new HttpError(401, "Operator authentication required");
-  const now = ctx.now();
-  const [row] = await ctx.db
-    .select({ email: users.email })
-    .from(sessions)
-    .innerJoin(users, eq(users.id, sessions.userId))
-    .where(and(eq(sessions.id, sha256(cookie)), gt(sessions.expiresAt, now)))
-    .limit(1);
-  if (!row) throw new HttpError(401, "Operator authentication required");
-
-  const admins = (process.env.OPS_ADMIN_EMAILS ?? "")
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-
-  if (admins.length > 0) {
-    if (!admins.includes(row.email.toLowerCase())) {
-      throw new HttpError(403, "Operator access required");
-    }
-    return;
-  }
-
-  if (ctx.config.production) {
-    throw new HttpError(403, "Operator access not configured (set OPS_ADMIN_EMAILS or OPS_TOKEN)");
-  }
+  const user = await authenticate(ctx, c);
+  const admins = (process.env.OPS_ADMIN_IDS ?? "").split(",").map((s) => s.trim());
+  if (!user.emailVerifiedAt || !admins.includes(user.id)) throw new HttpError(403, "Operator access required");
 }
 
 const STEP_LABELS: Record<string, string> = {
@@ -320,7 +296,7 @@ export function opsRoutes(ctx: Ctx): Hono<AppEnv> {
           count(*) FILTER (WHERE created_at >= ${since24h}::timestamptz)::int AS new_24h,
           count(*) FILTER (WHERE created_at >= ${since7d}::timestamptz)::int AS new_7d,
           (SELECT count(*)::int FROM profiles WHERE preferences->'onboarding'->>'completedAt' IS NOT NULL) AS onboarded,
-          (SELECT count(DISTINCT user_id)::int FROM sessions WHERE last_seen_at >= ${since7d}::timestamptz) AS active_7d
+          (SELECT count(DISTINCT user_id)::int FROM auth.sessions WHERE updated_at >= ${since7d}::timestamptz) AS active_7d
         FROM users
       `),
       ctx.db.execute(sql`
