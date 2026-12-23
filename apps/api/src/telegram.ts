@@ -1,3 +1,4 @@
+import { notifyApplyObserver } from "./apply-observer.js";
 import { and, applications, companies, eq, isNull, jobs, users } from "@norinote/db";
 import { approveBeforePrepared, dailyCapReached, transitionApplication } from "@norinote/apply";
 import {
@@ -47,11 +48,13 @@ export function telegramActions(ctx: Ctx): TelegramActions {
             const res = await approveBeforePrepared(ctx.db, app.id, { now, message: "Approved from Telegram; it will be sent once prepared", data: { approvedBy: "user", via: "telegram" } });
             if (!res.ok) return { ok: false, message: `Today's limit of ${res.cap.cap} applications is used up. Raise it in Settings, or apply in the app.` };
             await recordApplyIntent(ctx.db, userId, app.id, now);
+            notifyApplyObserver(ctx, userId, app.id);
             return { ok: true, message: `Preparing ${label}. It will be sent when ready.` };
           }
           case "prepared":
           case "needs_user": {
             const res = await approveApplication(ctx, app);
+            if (res.ok || !res.cap) notifyApplyObserver(ctx, userId, app.id);
             if (res.ok) return { ok: true, message: `Applying to ${label}.` };
             if (res.cap) return { ok: false, message: `Today's limit of ${res.cap.cap} applications is used up. Raise it in Settings, or apply in the app.` };
             return { ok: true, message: `Approved ${label}. It needs your answers first; they come in a separate message.` };
@@ -78,7 +81,8 @@ export function telegramActions(ctx: Ctx): TelegramActions {
         const [app] = await ctx.db.select().from(applications)
           .where(and(eq(applications.userId, userId), eq(applications.jobId, jobId), isNull(applications.approvedAt))).limit(1);
         if (app && ["queued", "preparing", "prepared"].includes(app.status)) {
-          await transitionApplication(ctx.db, app.id, "failed", { from: app.status, error: CANCELLED, message: "Skipped from Telegram", by: "user" });
+          const result = await transitionApplication(ctx.db, app.id, "failed", { from: app.status, error: CANCELLED, message: "Skipped from Telegram", by: "user" });
+          if (result.ok) notifyApplyObserver(ctx, userId, app.id);
         }
         return { ok: true, message: "Skipped." };
       } catch (err) {
@@ -89,6 +93,7 @@ export function telegramActions(ctx: Ctx): TelegramActions {
       try {
         const app = await ownedApplication(ctx.db, userId, applicationId);
         const res = await answerApplication(ctx, userId, app, answers);
+        if (res.resumed) notifyApplyObserver(ctx, userId, app.id);
         return { ok: true, status: res.status, resumed: res.resumed };
       } catch (err) {
         ctx.log(`[telegram] answer failed: ${reason(err)}`);
