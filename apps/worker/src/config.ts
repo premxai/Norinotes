@@ -1,3 +1,5 @@
+import { databaseUrl } from "@norinote/db";
+
 /** Worker settings read from the environment. Everything has a default, so `npm run dev:worker` works with no setup. */
 export type WorkerConfig = {
   /** Postgres connection string. Unset = embedded PGlite and an in-memory queue. */
@@ -80,7 +82,7 @@ const int = (v: string | undefined, fallback: number, min = 0): number => {
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): WorkerConfig {
   return {
-    databaseUrl: env.DATABASE_URL?.trim() || undefined,
+    databaseUrl: databaseUrl(env),
     resendApiKey: env.RESEND_API_KEY?.trim() || undefined,
     mailFrom: env.MAIL_FROM?.trim() || undefined,
     browserPoolSize: int(env.BROWSER_POOL_SIZE, 3, 1),

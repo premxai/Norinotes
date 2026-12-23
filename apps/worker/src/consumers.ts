@@ -15,7 +15,7 @@ import {
 } from "@norinote/ingest";
 import { createResendForwarder, createStubForwarder, handleInboxReceive, smallModel } from "@norinote/inbox";
 import { buildShortlist, jobsFittingLanes, loadCurrentSpec, matchNewJobs, targetFamilyOf, understandJob, unspeccedJobsForBoard, unspeccedJobsForUser } from "@norinote/match";
-import { JOBS, QUEUE_CONFIG, type Handler, type JobContext, type JobName, type Payload, type QueueAdapter } from "@norinote/queue";
+import { JOBS, type Handler, type JobContext, type JobName, type Payload, type QueueAdapter } from "@norinote/queue";
 import { boostCompaniesForUser, supplementThinLanes } from "./boost.js";
 import { catchUp } from "./catch-up.js";
 import { readGraphSource } from "./graph-sources.js";
@@ -30,6 +30,7 @@ export type ConsumerDeps = {
   db: Db;
   queue: QueueAdapter;
   log: Logger;
+  onExhausted?: (queue: JobName) => void;
   config: WorkerConfig;
   apply: ApplyDeps;
   /** The person's clicks and keys during a Finish session. Default: the in-process bus. */
@@ -71,7 +72,7 @@ function payloadFields(p: Record<string, unknown>): LogFields {
 }
 
 /** Runs `fn`, writes one log line for the job (ok or error, with duration), and rethrows errors so the queue retries. */
-function instrument<N extends JobName>(log: Logger, queue: N, fn: (payload: Payload<N>, ctx: JobContext) => Promise<LogFields | void>): Handler<N> {
+function instrument<N extends JobName>({ log, onExhausted }: ConsumerDeps, queue: N, fn: (payload: Payload<N>, ctx: JobContext) => Promise<LogFields | void>): Handler<N> {
   return async (payload, ctx) => {
     const started = Date.now();
     const base = { queue, jobId: ctx.id, attempt: ctx.attempt, ...payloadFields(payload as Record<string, unknown>) };
@@ -79,7 +80,8 @@ function instrument<N extends JobName>(log: Logger, queue: N, fn: (payload: Payl
       const extra = await fn(payload, ctx);
       log.info("job", { ...base, ok: true, ms: Date.now() - started, ...(extra ?? {}) });
     } catch (err) {
-      log.error("job", { ...base, ok: false, ms: Date.now() - started, error: err instanceof Error ? err.message : String(err) });
+      log.error("job", { ...base, ok: false, finalAttempt: ctx.finalAttempt, ms: Date.now() - started });
+      if (ctx.finalAttempt) onExhausted?.(queue);
       throw err;
     }
   };
@@ -332,7 +334,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
 
   // ingest.poll-board: one board's feed into `jobs`. A new job is understood (one model call) only when it could be shown
   // to somebody: it fits an enabled lane of some user. The rest wait until a lane that fits them exists (match.user below).
-  await queue.work(JOBS.ingestPollBoard, instrument(log, JOBS.ingestPollBoard, async ({ companyId }, ctx) => {
+  await queue.work(JOBS.ingestPollBoard, instrument(deps, JOBS.ingestPollBoard, async ({ companyId }, ctx) => {
     const [company] = await db.select().from(companies).where(eq(companies.id, companyId)).limit(1);
     if (!company || company.blocked) return { skipped: company ? "blocked" : "missing" };
     // Outside the engine scope (a poll queued before the scope was set, or its back-off retry): drop it, do not read it.
@@ -371,7 +373,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
 
   // understand.job: spec and embedding, once per job; then it joins the next match batch (which is how a user whose lanes
   // just caused a backlog to be read gets those jobs matched as they finish). Rate-limited: at most N at once.
-  await queue.work(JOBS.understandJob, instrument(log, JOBS.understandJob, async ({ jobId }) => {
+  await queue.work(JOBS.understandJob, instrument(deps, JOBS.understandJob, async ({ jobId }) => {
     // List feeds without text (Workday) are read one posting at a time, only now that the job matters. A failed read
     // is not fatal: the job is understood from its title and gets its text the next time.
     let described = "n/a";
@@ -383,7 +385,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
 
   // match.new-jobs: which users the new jobs fit. A strong fit (0.8 or more) for someone who asked Nori to act for them
   // (the schedule, or a linked Telegram) is prepared right away, so it can go out within hours of posting.
-  await queue.work(JOBS.matchNewJobs, instrument(log, JOBS.matchNewJobs, async ({ jobIds }) => {
+  await queue.work(JOBS.matchNewJobs, instrument(deps, JOBS.matchNewJobs, async ({ jobIds }) => {
     const r = await matchNewJobs(db, jobIds, { now: now(), engineAts: config.engineAts, limit: config.shortlistSize });
     const fits = await newStrongFits(db, jobIds);
     let preparedAhead = 0;
@@ -400,7 +402,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   // have not been read yet are queued for understanding (the cost is paid only for jobs somebody can be shown); they
   // reach the user through the match batch as each one finishes. Then the shortlist is built from what is understood now.
   // Without the AI service, unembedded points stay for the next run and jobs and points are compared by skill overlap.
-  await queue.work(JOBS.matchUser, instrument(log, JOBS.matchUser, async ({ userId }) => {
+  await queue.work(JOBS.matchUser, instrument(deps, JOBS.matchUser, async ({ userId }) => {
     try {
       await supplementThinLanes(db, userId, now(), { engineAts: config.engineAts, fetch: deps.fetch });
     } catch (err) {
@@ -430,7 +432,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   // prepare.application: tailored resume and standard answers, ready before the click. An older job may have been
   // stored without its description, or trimmed by the sweep (it was nobody's until now): read the posting again and
   // understand it first, so tailoring and answers have the job to work from. Neither failing stops the preparation.
-  await queue.work(JOBS.prepareApplication, instrument(log, JOBS.prepareApplication, async (payload) => {
+  await queue.work(JOBS.prepareApplication, instrument(deps, JOBS.prepareApplication, async (payload) => {
     const restored = await restoreJob(payload.applicationId);
     await createPrepareHandler(db, apply)(payload);
     // Apply with send (the person approved before it was prepared): on to the employer's form now, in a batch or not
@@ -454,21 +456,19 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   }));
 
   // prepare.resume: the resume for one application on the person's request (a job they send themselves, or a new copy).
-  await queue.work(JOBS.prepareResume, instrument(log, JOBS.prepareResume, async ({ applicationId }) => {
+  await queue.work(JOBS.prepareResume, instrument(deps, JOBS.prepareResume, async ({ applicationId }) => {
     const res = await tailorForApplication(db, applicationId, { artifactsDir: config.artifactsDir, renderLoop: renderLoopDeps(db, config) });
     return { resumeId: res.resumeId, ...(res.ok ? {} : { reason: res.reason ?? "no resume" }) };
   }), { concurrency: 2 });
 
   // apply.run: the browser step; afterwards, questions the form asked get answered from the person's own data when they can be.
   const applyHandler = createApplyHandler(db, { ...apply, inputs: deps.liveInputs ?? sharedMemoryInputBus() });
-  // The queue's own retries for this run (attempt 1 is the first), after which nobody moves the row.
-  const applyAttempts = QUEUE_CONFIG[JOBS.applyRun].retryLimit + 1;
-  await queue.work(JOBS.applyRun, instrument(log, JOBS.applyRun, async (payload, ctx) => {
+  await queue.work(JOBS.applyRun, instrument(deps, JOBS.applyRun, async (payload, ctx) => {
     try {
       await applyHandler(payload);
     } catch (err) {
       // The last attempt threw: the row would sit in `applying` until the 25-minute stale sweep, with Cancel refused.
-      if (ctx.attempt >= applyAttempts) await failAbandonedRun(db, payload.applicationId, err, { now: now() }).catch(() => false);
+      if (ctx.finalAttempt) await failAbandonedRun(db, payload.applicationId, err, { now: now() }).catch(() => false);
       throw err;
     }
     const auto = await autoAnswerPending(db, payload.applicationId);
@@ -479,7 +479,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
 
   // apply.finish: a Finish session in the live view: the person solves a captcha or signs in, Nori fills and sends.
   const finishHandler = createFinishHandler(db, { ...apply, inputs: deps.liveInputs ?? sharedMemoryInputBus() });
-  await queue.work(JOBS.applyFinish, instrument(log, JOBS.applyFinish, async (payload) => {
+  await queue.work(JOBS.applyFinish, instrument(deps, JOBS.applyFinish, async (payload) => {
     await finishHandler(payload);
     return { applications: payload.applicationIds.length };
   }));
@@ -490,10 +490,10 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   const forwarder = config.resendApiKey && config.mailFrom
     ? createResendForwarder({ apiKey: config.resendApiKey, from: config.mailFrom })
     : createStubForwarder((line) => log.info("inbox.forward", { line }));
-  await queue.work(JOBS.inboxReceive, instrument(log, JOBS.inboxReceive, async ({ messageId }) => handleInboxReceive(db, messageId, { model: smallModel, forwarder })));
+  await queue.work(JOBS.inboxReceive, instrument(deps, JOBS.inboxReceive, async ({ messageId }) => handleInboxReceive(db, messageId, { model: smallModel, forwarder })));
 
   // graph.read-source: a source the person named for their career graph (their GitHub, their site); matching runs after review.
-  await queue.work(JOBS.graphReadSource, instrument(log, JOBS.graphReadSource, async ({ sourceId }) => {
+  await queue.work(JOBS.graphReadSource, instrument(deps, JOBS.graphReadSource, async ({ sourceId }) => {
     const res = await readGraphSource(db, sourceId);
     return res ? { status: res.status, factsAdded: res.factsAdded, ...(res.error ? { error: res.error } : {}) } : { status: "missing" };
   }));

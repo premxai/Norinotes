@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { routePath } from "hono/route";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
 import { addJobByUrl, discoverCompany } from "@norinote/ingest";
@@ -63,7 +64,13 @@ export function createApp(deps: ApiDeps): Hono<AppEnv> {
   app.use("/api/*", async (c, next) => {
     const t0 = Date.now();
     await next();
-    ctx.metrics.record(c.req.method, c.req.path, c.res.status, Date.now() - t0);
+    const ms = Date.now() - t0;
+    const route = routePath(c, -1);
+    const status = c.res.status;
+    ctx.metrics.record(c.req.method, route, status, ms);
+    if (status >= 500 || ms >= 2_000) {
+      ctx.log(JSON.stringify({ event: status >= 500 ? "api.error" : "api.slow", method: c.req.method, route, status, ms }));
+    }
   });
   app.use("*", securityHeaders);
   app.use("/api/*", cors({ origin: browserOrigins(config), credentials: true, allowHeaders: ["Content-Type", "X-Ops-Token"], allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], maxAge: 600 }));
@@ -97,6 +104,6 @@ export function createApp(deps: ApiDeps): Hono<AppEnv> {
   app.route("/api/ops", opsRoutes(ctx));
 
   app.notFound((c) => c.json({ error: "Not found" }, 404));
-  app.onError(errorHandler(ctx.log));
+  app.onError(errorHandler);
   return app;
 }

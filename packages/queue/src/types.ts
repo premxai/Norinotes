@@ -25,6 +25,8 @@ export type JobContext = {
   id: string;
   /** 1 on the first try. */
   attempt: number;
+  /** Includes any per-job override. */
+  finalAttempt: boolean;
 };
 
 /** Throw to retry. Resolve to complete. */
