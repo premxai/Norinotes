@@ -304,14 +304,21 @@ async function embedQuietly(db: Db, userId: string, ids: string[]): Promise<{ em
 /** Pending detailed reading, including uploads served immediately by the local parser. */
 export const RESUME_READ_BASIC = "resumeReadBasic";
 
-/** Parse without writing so a background read can recheck the upload and owner edits before committing. */
-export async function readResume(db: Db, userId: string, text: string, options: { localFirst?: boolean } = {}) {
+// A list is useful raw input, not proof that a tool was used in a role.
+function contextual(d: DraftPoint) {
+  if (d.kind === "skill") return false;
+  if (d.kind !== "role" && d.kind !== "project") return true;
+  return !!(d.org || d.startDate || d.text !== d.sourceQuote);
+}
+
+/** Parse without writing so the worker can recheck the upload and owner edits before committing. */
+export async function readResume(db: Db, userId: string, text: string, options: { localFirst?: boolean; refine?: boolean } = {}) {
   const resume = text.replace(/\r\n?/g, "\n").trim();
   if (!resume) throw new Error("Resume text is empty");
-  const local = options.localFirst ? heuristicPoints(resume).slice(0, MAX_POINTS) : null;
-  if (local?.some((d) => d.kind === "role" || d.kind === "project" || d.kind === "education")) {
-    await checkBudget(db, userId);
-    return { drafts: local, source: "heuristic" as const, aiUnavailable: false, pending: true };
+  if (options.localFirst) {
+    const drafts = heuristicPoints(resume).filter(contextual).slice(0, MAX_POINTS);
+    if (drafts.length) await checkBudget(db, userId);
+    return { drafts, source: "heuristic" as const, aiUnavailable: false, pending: true };
   }
 
   let drafts: DraftPoint[] = [];
@@ -335,8 +342,16 @@ export async function readResume(db: Db, userId: string, text: string, options: 
     drafts = [];
   }
   if (!drafts.length) {
-    drafts = local ?? heuristicPoints(resume).slice(0, MAX_POINTS);
+    drafts = heuristicPoints(resume).slice(0, MAX_POINTS);
     source = "heuristic";
+  }
+  if (options.refine) {
+    drafts = drafts.filter(contextual).map((d) => {
+      if (d.kind === "certification") return d;
+      // A skill elsewhere in the file cannot be assigned to this role by inference.
+      const stated = new Set(findSkills(d.sourceQuote ?? ""));
+      return { ...d, skills: d.skills.filter((skill) => stated.has(skill)) };
+    });
   }
   return { drafts, source, aiUnavailable, pending: aiUnavailable && source === "heuristic" };
 }

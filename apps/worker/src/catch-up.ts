@@ -97,7 +97,7 @@ export async function refineResume(db: Db, userId: string): Promise<boolean> {
   const text = upload.text;
   let built;
   try {
-    built = await readResume(db, userId, text);
+    built = await readResume(db, userId, text, { refine: true });
   } catch (err) {
     if (err instanceof BudgetExceededError) return false;
     throw err;

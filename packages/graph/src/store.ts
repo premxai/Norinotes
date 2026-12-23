@@ -61,7 +61,7 @@ function compatibleDates(a: string | null, b: string | null) {
 }
 
 function refinedDate(saved: string | null, detailed: string | null) {
-  return !detailed || saved?.startsWith(detailed + "-") ? saved : detailed;
+  return !detailed || !compatibleDates(saved, detailed) || saved?.startsWith(detailed + "-") ? saved : detailed;
 }
 
 function sameEvidence(p: Row, d: DraftPoint) {
@@ -95,7 +95,10 @@ function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
     if (index < 0) return [];
     replaced.push(p.id);
     const d = extra.splice(index, 1)[0]!;
-    return { ...d, org: d.org ?? p.org, startDate: refinedDate(p.startDate, d.startDate), endDate: refinedDate(p.endDate, d.endDate),
+    const work = p.kind === "role" || p.kind === "project";
+    return { ...d, org: p.org ?? d.org, sourceQuote: p.sourceQuote ?? d.sourceQuote,
+      text: work && p.text && p.text !== p.sourceQuote ? p.text : d.text,
+      startDate: refinedDate(p.startDate, d.startDate), endDate: refinedDate(p.endDate, d.endDate),
       skills: [...new Set([...p.skills, ...d.skills])] };
   });
   return { replaced, drafts: [...merged, ...extra.slice(0, Math.max(0, MAX_POINTS - saved.length))] };
