@@ -42,7 +42,7 @@ it("upgrades populated legacy evidence without changing decisions or existing ar
     await create("answer_bank", "user_id,question_text,answer,source", `'${user}','fixture question','fixture answer','model'`);
     await create("shortlist", "user_id,job_id,fit,fit_map,reasons", `'${user}','${job}',0.75,'[{"fixture":true}]','{fixture}'`);
     const added = {
-      users: ["evidence_version","resume_corrected"],
+      users: ["evidence_version","resume_corrected","auth_id"],
       graph_sources: ["generation","fingerprint","incomplete"],
       career_points: ["revision","periods","claim_id","source_version","item_key","replaces","disputed","corrected"],
       career_edges: [],

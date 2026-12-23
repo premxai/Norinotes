@@ -1,5 +1,5 @@
 import path from "node:path";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
 import { answerBank, applications, eq, jobs, resumes } from "@norinote/db";
 import { createFakeProvider, setProvider } from "@norinote/ai";
@@ -29,7 +29,8 @@ it("scopes the handoff, signed PDF and confirmation to one owner and application
   });
   await saveRecipe(api.db, { fingerprint: "fixture", ats: "greenhouse", companyToken: "fixture",
     fields: [{ label: "Why", labelKey: "why", slot: "custom", type: "textarea", strategy: "text" }] });
-  const pdfPath = path.join(api.artifactsDir, "tailored.pdf");
+  const pdfPath = path.join(api.artifactsDir, "resumes", userId, "tailored.pdf");
+  mkdirSync(path.dirname(pdfPath), { recursive: true });
   writeFileSync(pdfPath, "%PDF-fixture");
   const [pdf] = await api.db.insert(resumes).values({ applicationId: app.id, content: {}, pdfPath }).returning();
   await api.db.update(applications).set({ resumeId: pdf!.id }).where(eq(applications.id, app.id));
