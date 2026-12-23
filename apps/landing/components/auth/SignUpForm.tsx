@@ -56,7 +56,7 @@ export function SignUpForm() {
               setSending(true);
               const r = await api.resendVerification(email.trim());
               setSending(false);
-              setResent(r.ok ? "Sent. Check your inbox." : r.error);
+              setResent(r.ok ? "If your address is awaiting confirmation, check your inbox." : r.error);
             }}
           >
             {sending ? "Sending…" : "Send it again"}

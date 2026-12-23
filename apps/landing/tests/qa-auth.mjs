@@ -39,7 +39,9 @@ const PAGES = [
   { path: "/reset-password#token=qa-token-123456", sizes: [[390, 844], [1440, 900]] },
   { path: "/verify-email#token=qa-token-123456", sizes: [[390, 844], [1440, 900]] },
 ];
-const OFFLINE = "Couldn't reach Nori. Check your connection and try again.";
+const OFFLINE = /^http:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(API)
+  ? `Couldn't reach the API at ${API}.`
+  : "Couldn't reach Nori. Check your connection and try again.";
 
 mkdirSync(OUT, { recursive: true });
 const results = [];
@@ -207,6 +209,25 @@ async function flows(browser) {
     check(W, "sign-up: success asks to check your email", await page.locator("text=Check your email").isVisible({ timeout: 5000 }).catch(() => false), null);
     await page.getByRole("link", { name: "Sign in", exact: true }).first().click();
     check(W, "sign-up: then sign in", await landsOn(page, "/signin"), page.url());
+    await context.close();
+  }
+  for (const path of ["/reset-password#token=", "/verify-email#token="]) {
+    const { context, page } = await open(browser, path);
+    check(path, "empty token offers recovery", await heading(page, "This link has expired"), await h1(page));
+    await context.close();
+  }
+  for (const status of [429, 503]) {
+    const { context, page } = await open(browser, "/signup", {
+      "POST /auth/signup": { status: 201, body: { ok: true } },
+      "POST /auth/resend-verification": { status, body: { error: "Email unavailable" } },
+    });
+    await page.fill("#signup-email", "qa@example.test");
+    await page.fill("#signup-password", "test-pass-123");
+    await page.click("button[type=submit]");
+    const retry = page.getByRole("button", { name: "Send it again" });
+    await retry.click();
+    await page.getByText("Email unavailable").waitFor();
+    check("signup", `retry available after ${status}`, await retry.isEnabled(), null);
     await context.close();
   }
   // Sign-in: wrong password; then where success goes (onboarding, dashboard, a safe ?next=, never an unsafe one).
@@ -469,6 +490,7 @@ async function endToEnd(browser) {
   const verify = [...readFileSync(E2E_LOG, "utf8").matchAll(/https?:\/\/\S+\/verify-email#token=[\w%-]+/g)].at(-1)?.[0];
   if (!verify || !verify.startsWith(BASE + "/")) return fail(W, "missing local confirmation link");
   await page.goto(verify);
+  await page.getByRole("link", { name: "Continue" }).click();
   await landsOn(page, "/signin");
   await page.fill("#signin-email", email);
   await page.fill("#signin-password", "first-pass-123");

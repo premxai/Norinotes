@@ -134,7 +134,7 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
       try {
         await authRequest(ctx, recovery ? "/recover" : "/resend", { body: recovery ? { email } : { email, type: "signup" } });
       } catch (err) {
-        if (!(err instanceof HttpError) || err.status === 503) throw err;
+        if (!(err instanceof HttpError) || err.status === 503 || err.status === 429) throw err;
       }
       return c.json({ ok: true });
     });
