@@ -6,6 +6,7 @@ import { Field } from "@/components/auth/fields";
 import { ChipsInput } from "@/components/onboarding/controls";
 import { api, type Lane, type Profile } from "@/lib/api";
 import { noriReact } from "@/lib/auth-flow";
+import { searchUpdates, type SearchEdits } from "@/lib/search-preferences";
 import { CARD, H2, HINT, LINEAR_BTN, LINEAR_OUTLINE, Status, Switch } from "./YouTabs";
 
 /* /settings/search (dashboard v2 plan section 8): the job search basics the Nori chat doesn't handle. Places and
@@ -58,7 +59,8 @@ function AddCompany() {
 
   async function add(e: FormEvent) {
     e.preventDefault();
-    if (busy || query.trim().length < 2) return;
+    if (busy) return;
+    if (query.trim().length < 2) return setMsg({ text: "Enter a company name or careers page.", tone: "error" });
     setBusy(true);
     setMsg(null);
     const r = await api.addCompany(query.trim());
@@ -101,7 +103,8 @@ export function JobSearch() {
   const [salary, setSalary] = useState("");
   const [skip, setSkip] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [dirty, setDirty] = useState(false);
+  const [edits, setEdits] = useState<SearchEdits>({});
+  const dirty = Object.keys(edits).length > 0;
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; tone: "ok" | "error" } | null>(null);
 
@@ -109,38 +112,41 @@ export function JobSearch() {
     void Promise.all([api.lanes(), api.me(), api.noriSettings()]).then(([l, me, nori]) => {
       if (!l.ok) return setError(l.error);
       if (!me.ok) return setError(me.error);
+      if (!nori.ok) return setError(nori.error);
       const prefs = me.data.profile.preferences;
       setData({ lanes: l.data, prefs });
       setPlaces(unionPlaces(l.data, prefs.locations ?? []));
       setRemote(l.data.length ? l.data.some((x) => x.remote) : prefs.remote !== "no");
       setSalary(prefs.salaryMin ? prefs.salaryMin.toLocaleString("en-US") : "");
-      setSkip(nori.ok ? nori.data.settings.skipCompanies : (prefs.excludeCompanies ?? []));
+      setSkip(nori.data.settings.skipCompanies);
     });
   }, []);
   useLeaveGuard(dirty);
 
-  const edited = () => (setDirty(true), setMsg(null));
+  const edited = (field: keyof SearchEdits) => (setEdits((prev) => ({ ...prev, [field]: true })), setMsg(null));
 
   async function save() {
-    if (!data || busy) return;
+    if (!data || busy || !dirty) return;
+    const updates = searchUpdates(data, edits, { places, remote, salary, skip });
+    if (updates.error !== undefined) return setMsg({ text: updates.error, tone: "error" });
     setBusy(true);
     setMsg(null);
-    if (data.lanes.length) {
-      const r = await api.saveLanes(data.lanes.map((l) => ({ id: l.id, name: l.name, titles: l.titles, locations: places.slice(0, 20), remote, minFit: l.minFit, enabled: l.enabled })));
+    if (updates.lanes.length) {
+      const r = await api.saveLanes(updates.lanes);
       if (!r.ok) return (setBusy(false), setMsg({ text: r.error, tone: "error" }));
       setData((d) => (d ? { ...d, lanes: r.data } : d));
     }
-    const min = Number(salary.replace(/[^\d.]/g, ""));
-    // The API keeps no "unset" for the lowest salary; 0 lets every job through.
-    const p = await api.saveProfile({
-      preferences: { locations: places, remote: remote ? (data.prefs.remote === "only" ? "only" : "ok") : "no", salaryMin: min > 0 ? min : 0 },
-    });
-    if (!p.ok) return (setBusy(false), setMsg({ text: p.error, tone: "error" }));
-    const n = await api.saveNoriSettings({ skipCompanies: skip.slice(0, 1000) });
+    if (Object.keys(updates.preferences).length) {
+      const p = await api.saveProfile({ preferences: updates.preferences });
+      if (!p.ok) return (setBusy(false), setMsg({ text: p.error, tone: "error" }));
+      setData((d) => (d ? { ...d, prefs: p.data.preferences } : d));
+    }
+    if (updates.skipCompanies) {
+      const n = await api.saveNoriSettings({ skipCompanies: updates.skipCompanies });
+      if (!n.ok) return (setBusy(false), setMsg({ text: n.error, tone: "error" }));
+    }
     setBusy(false);
-    if (!n.ok) return setMsg({ text: n.error, tone: "error" });
-    setData((d) => (d ? { ...d, prefs: p.data.preferences } : d));
-    setDirty(false);
+    setEdits({});
     setMsg({ text: "Saved. Nori looks again with these.", tone: "ok" });
     void noriReact({ event: "searching", say: "Looking again with these." });
     window.setTimeout(() => void noriReact({ event: "idle" }), 4000);
@@ -151,6 +157,7 @@ export function JobSearch() {
       <div className={`${CARD} items-start`}>
         <p className="font-semibold text-ink">Couldn&rsquo;t load your job search.</p>
         <p className={HINT}>{error}</p>
+        <button type="button" className={LINEAR_OUTLINE} onClick={() => window.location.reload()}>Retry</button>
       </div>
     );
   if (!data) return <div aria-hidden="true" className="h-[520px] animate-pulse rounded-[10px] border border-line bg-surface" />;
@@ -164,6 +171,7 @@ export function JobSearch() {
         </Link>
       </p>
 
+      <fieldset disabled={busy} className="contents">
       <section aria-labelledby="places-h" className={CARD}>
         <div>
           <h2 id="places-h" className={H2}>
@@ -171,12 +179,12 @@ export function JobSearch() {
           </h2>
           <p className={`${HINT} mt-1`}>Where you&rsquo;d work. Nori only matches jobs here{data.lanes.length > 1 ? ", for every role" : ""}.</p>
         </div>
-        <ChipsInput id="search-places" label="Places" values={places} onChange={(v) => (setPlaces(v.slice(0, 20)), edited())} placeholder="Add a place and press Enter" />
+        <ChipsInput id="search-places" label="Places" values={places} onChange={(v) => (setPlaces(v), edited("places"))} placeholder="Add a place and press Enter" />
         <div className="flex min-h-11 items-center justify-between gap-3">
           <span className="text-[0.9375rem] font-medium text-ink">
             Remote jobs count too
           </span>
-          <Switch on={remote} onChange={(v) => (setRemote(v), edited())} label="Remote jobs count too" />
+          <Switch on={remote} onChange={(v) => (setRemote(v), edited("remote"))} label="Remote jobs count too" />
         </div>
       </section>
 
@@ -185,10 +193,10 @@ export function JobSearch() {
           <h2 id="salary-h" className={H2}>
             Salary
           </h2>
-          <p className={`${HINT} mt-1`}>The least you&rsquo;d take. Jobs that list less are left out; jobs that don&rsquo;t list pay stay in.</p>
+          <p className={`${HINT} mt-1`}>The least you&rsquo;d take. Nori&rsquo;s Picks can still show jobs below this amount or without listed pay.</p>
         </div>
         <div className="max-w-[320px]">
-          <Field id="search-salary" label="Minimum a year (US dollars)" inputMode="numeric" placeholder="95,000" value={salary} onChange={(e) => (setSalary(e.target.value), edited())} />
+          <Field id="search-salary" label="Minimum a year (US dollars)" inputMode="numeric" placeholder="95,000" value={salary} onChange={(e) => (setSalary(e.target.value), edited("salary"))} />
         </div>
       </section>
 
@@ -199,11 +207,12 @@ export function JobSearch() {
           </h2>
           <p className={`${HINT} mt-1`}>Nori never matches or applies to these, wherever the jobs come from.</p>
         </div>
-        <ChipsInput id="search-skip" label="Companies to skip" values={skip} onChange={(v) => (setSkip(v), edited())} placeholder="Add a company to skip" />
+        <ChipsInput id="search-skip" label="Companies to skip" values={skip} onChange={(v) => (setSkip(v), edited("skip"))} placeholder="Add a company to skip" />
       </section>
+      </fieldset>
 
       <div className="flex flex-wrap items-center gap-3">
-        <button type="button" onClick={() => void save()} aria-disabled={busy || undefined} className={LINEAR_BTN}>
+        <button type="button" onClick={() => void save()} disabled={busy || !dirty} className={LINEAR_BTN}>
           {busy ? "Saving…" : "Save"}
         </button>
         {dirty && !msg && <span className={HINT}>Unsaved changes</span>}

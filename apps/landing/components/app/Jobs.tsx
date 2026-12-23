@@ -165,6 +165,7 @@ export function Jobs() {
   const [dismissOpen, setDismissOpen] = useState(false);
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set());
   const [savedOverrides, setSavedOverrides] = useState<Record<string, boolean>>({});
+  const [saving, setSaving] = useState<Set<string>>(new Set());
   const [applyingId, setApplyingId] = useState<string | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
@@ -177,7 +178,7 @@ export function Jobs() {
     setActionMsg(null);
     setDetailTab("overview");
     setDrawerJobId(res.data.job.id);
-    void jobsRes.refresh();
+    void feed.refresh();
   }
 
   // Open drawer automatically if ?job=... is in URL
@@ -204,11 +205,11 @@ export function Jobs() {
     setPageNum(1);
   }
 
-  const queryView = tab === "applied" ? null : tab === "saved" ? "saved" : tab === "all" ? "new" : "discover";
+  const queryView = tab === "all" ? "new" : tab === "picks" ? "discover" : tab;
   const serverSort = sortBy === "fit" ? "best" : "new";
   const serverMinScore = minFit > 0 ? minFit / 100 : undefined;
   const filtered = debouncedSearch || workMode !== "all" || minFit > 0 || atsFilter !== "all" || sortBy !== "fit";
-  const jobsRes = useJobFeed(queryView, 180, filtered ? {
+  const feed = useJobFeed(queryView, 180, filtered ? {
     sort: serverSort,
     q: debouncedSearch || undefined,
     minScore: serverMinScore,
@@ -216,8 +217,7 @@ export function Jobs() {
     onsite: workMode === "onsite",
     ats: atsFilter === "all" ? undefined : atsFilter,
   } : undefined);
-  const feed = tab === "applied" ? appsRes : jobsRes;
-  const updating = feed.loading || (tab !== "applied" && search.trim() !== debouncedSearch);
+  const updating = feed.loading || search.trim() !== debouncedSearch;
 
   const appByJob = useMemo(() => {
     const map = new Map<string, Application>();
@@ -226,38 +226,16 @@ export function Jobs() {
   }, [appsRes.data]);
 
   const rows = useMemo(() => {
-    let base: JobListItem[] = [];
-    if (tab === "applied") {
-      base = (appsRes.data ?? []).map((r) => ({
-        job: r.job,
-        match: null,
-        applicationStatus: r.application.status,
-        saved: false,
-      }));
-    } else {
-      base = jobsRes.data ?? [];
-    }
-
-    const q = search.trim().toLowerCase();
-    return base
+    return (feed.data ?? [])
       .filter((item) => {
-        if (dismissedIds.has(item.job.id)) return false;
-        if (tab !== "picks" && workMode === "remote" && !item.job.remote) return false;
-        if (tab !== "picks" && workMode === "onsite" && item.job.remote) return false;
-        const pct = item.match ? Math.round(item.match.score * 100) : null;
-        if (minFit > 0 && (pct === null || pct < minFit)) return false;
-        if (atsFilter !== "all" && (item.job.atsType ?? "").toLowerCase() !== atsFilter) return false;
-        if (q) {
-          const hay = `${item.job.companyName} ${item.job.title} ${item.job.location ?? ""} ${item.locationNames?.join(" ") ?? ""}`.toLowerCase();
-          if (!hay.includes(q)) return false;
-        }
-        return true;
+        if (tab === "saved") return savedOverrides[item.job.id] !== false;
+        return tab === "applied" || !dismissedIds.has(item.job.id);
       })
       .sort((a, b) => {
         if (sortBy === "fit") return (b.match?.score ?? 0) - (a.match?.score ?? 0);
-        return Date.parse(b.job.postedAt ?? "") - Date.parse(a.job.postedAt ?? "");
+        return Date.parse(b.job.postedAt ?? b.job.firstSeenAt ?? "") - Date.parse(a.job.postedAt ?? a.job.firstSeenAt ?? "");
       });
-  }, [tab, appsRes.data, jobsRes.data, dismissedIds, workMode, minFit, atsFilter, search, sortBy]);
+  }, [tab, feed.data, dismissedIds, savedOverrides, sortBy]);
 
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const safePage = Math.min(pageNum, totalPages);
@@ -296,11 +274,14 @@ export function Jobs() {
     match: Match | null;
   } | null>(null);
   const [preview, setPreview] = useState<JobPreview | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [retry, setRetry] = useState(0);
 
   const [detailId, setDetailId] = useState(drawerJobId);
   if (detailId !== drawerJobId) {
     setDetailId(drawerJobId);
     setDetail(null);
+    setDetailError(null);
     setPreview(null);
   }
 
@@ -308,18 +289,20 @@ export function Jobs() {
     if (!drawerJobId) return;
     let live = true;
     void api.jobDetail(drawerJobId).then((r) => {
-      if (live && r.ok) setDetail(r.data);
+      if (!live) return;
+      if (r.ok) setDetail(r.data);
+      else setDetailError(r.error);
     });
     return () => {
       live = false;
     };
-  }, [drawerJobId]);
+  }, [drawerJobId, retry]);
 
   useEffect(() => {
     if (!drawerJobId || detailTab !== "preview") return;
     let live = true;
     void api.jobPreview(drawerJobId).then((r) => {
-      if (live && r.ok) setPreview(r.data);
+      if (live) setPreview(r.ok ? r.data : { available: false, ats: null, reason: r.error });
     });
     return () => {
       live = false;
@@ -336,12 +319,22 @@ export function Jobs() {
   }
 
   async function toggleSave(jobId: string, currentlySaved: boolean) {
-    const next = !currentlySaved;
-    setSavedOverrides((prev) => ({ ...prev, [jobId]: next }));
-    await api.saveJob(jobId, next);
+    if (saving.has(jobId)) return;
+    setActionMsg(null);
+    setSaving((prev) => new Set(prev).add(jobId));
+    const result = await api.saveJob(jobId, !currentlySaved);
+    setSaving((prev) => {
+      const next = new Set(prev);
+      next.delete(jobId);
+      return next;
+    });
+    if (!result.ok) return setActionMsg(result.error);
+    setSavedOverrides((prev) => ({ ...prev, [jobId]: result.data.saved }));
+    void feed.refresh();
   }
 
   async function dismissJob(jobId: string, reason?: SkipReason) {
+    setActionMsg(null);
     setDismissOpen(false);
     setDrawerJobId(null);
     const result = await api.dismiss(jobId, reason);
@@ -357,7 +350,7 @@ export function Jobs() {
   const hasFilters = Boolean(search.trim()) || workMode !== "all" || minFit > 0 || atsFilter !== "all";
   const drawerJob = detail?.job ?? activeItem?.job ?? null;
   const drawerMatch = detail?.match ?? activeItem?.match ?? null;
-  const canSkip = !!drawerMatch || (tab === "picks" && !!activeItem);
+  const canSkip = !activeItem?.applicationStatus && (!!drawerMatch || (tab === "picks" && !!activeItem));
   const drawerApp = drawerJobId ? appByJob.get(drawerJobId) ?? null : null;
   const drawerSaved = drawerJobId
     ? (savedOverrides[drawerJobId] ?? detail?.job.saved ?? activeItem?.saved ?? false)
@@ -391,7 +384,7 @@ export function Jobs() {
           </p>
         </div>
 
-        <div role="tablist" aria-label="Job sections" className="inline-flex rounded-[8px] border border-line bg-surface p-0.5">
+        <div role="tablist" aria-label="Job sections" className="inline-flex flex-wrap rounded-[8px] border border-line bg-surface p-0.5">
           {(
             [
               ["picks", "Nori's Picks"],
@@ -432,6 +425,7 @@ export function Jobs() {
           <SearchIcon size={14} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-2" />
           <input
             type="search"
+            maxLength={100}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search company, role, city…"
@@ -517,7 +511,7 @@ export function Jobs() {
       </div>
 
       {actionMsg && (
-        <div className="flex items-center justify-between rounded-[8px] border border-danger/30 bg-danger-tint px-3 py-2 text-[13px] text-danger">
+        <div role="alert" className="fixed inset-x-4 bottom-20 z-[70] mx-auto flex max-w-lg items-center justify-between rounded-[8px] border border-danger/30 bg-danger-tint px-3 py-2 text-[13px] text-danger">
           <span>{actionMsg}</span>
           <button type="button" onClick={() => setActionMsg(null)} aria-label="Dismiss">
             <XIcon size={14} />
@@ -564,7 +558,7 @@ export function Jobs() {
           </StatusChip>
         </div>
       )}
-      {feed.error && !pageRows.length && (tab === "applied" || search.trim() === debouncedSearch) ? (
+      {feed.error && !pageRows.length && search.trim() === debouncedSearch ? (
         <div role="alert" className="rounded-[10px] border border-line bg-surface p-5 text-center">
           Couldn’t load jobs. <button className="text-info underline" onClick={() => void feed.refresh()}>Retry</button>
         </div>
@@ -632,6 +626,7 @@ export function Jobs() {
                 role="button"
                 tabIndex={0}
                 onKeyDown={(e) => {
+                  if (e.target !== e.currentTarget) return;
                   if (e.key === "Enter" || e.key === " ") {
                     e.preventDefault();
                     setDrawerJobId(item.job.id);
@@ -671,6 +666,7 @@ export function Jobs() {
                       <button
                         type="button"
                         aria-label={saved ? "Unsave job" : "Save job"}
+                        disabled={saving.has(item.job.id)}
                         onClick={(e) => {
                           e.stopPropagation();
                           void toggleSave(item.job.id, saved);
@@ -739,14 +735,14 @@ export function Jobs() {
                   ) : (
                     <button
                       type="button"
-                      disabled={applyingId === item.job.id}
+                      disabled={!!item.job.closedAt || !!item.applicationStatus || applyingId === item.job.id}
                       onClick={(e) => {
                         e.stopPropagation();
                         void applyNow(item.job.id);
                       }}
                       className="h-7 rounded-[6px] bg-accent px-3 text-[12px] font-medium text-on-accent transition-colors hover:bg-accent-hover disabled:opacity-50"
                     >
-                      {applyingId === item.job.id ? "Starting…" : "Apply"}
+                      {item.applicationStatus ? "Applied" : item.job.closedAt ? "Closed" : applyingId === item.job.id ? "Starting…" : "Apply"}
                     </button>
                   )}
                 </div>
@@ -811,6 +807,13 @@ export function Jobs() {
       {/* =========================================================================================================== */}
       {/* RIGHT SLIDE-OVER JOB DETAIL SIDEBAR                                                                         */}
       {/* =========================================================================================================== */}
+      {drawerJobId && detailError && (
+        <div role="alert" className="fixed inset-x-4 top-16 z-[70] mx-auto flex max-w-lg items-center gap-3 rounded-lg border border-line bg-surface p-3 text-sm text-ink">
+          <span>Couldn’t load job details. {detailError}</span>
+          <button type="button" onClick={() => { setDetailError(null); setRetry((n) => n + 1); }}>Retry</button>
+          <button type="button" onClick={() => setDrawerJobId(null)}>Close</button>
+        </div>
+      )}
       {drawerJobId && drawerJob && (
         <div className="fixed inset-0 z-[60] flex justify-end">
           {/* Backdrop */}
@@ -932,18 +935,19 @@ export function Jobs() {
                 ) : (
                   <button
                     type="button"
-                    disabled={applyingId === drawerJob.id}
+                    disabled={!!drawerJob.closedAt || !!activeItem?.applicationStatus || applyingId === drawerJob.id}
                     onClick={() => void applyNow(drawerJob.id)}
                     className="inline-flex h-9 items-center gap-1.5 rounded-[7px] bg-accent px-4 text-[13px] font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
                   >
                     <SparklesIcon size={14} />
-                    {applyingId === drawerJob.id ? "Preparing…" : "Apply with Nori"}
+                    {activeItem?.applicationStatus ? "Applied" : drawerJob.closedAt ? "Closed" : applyingId === drawerJob.id ? "Preparing…" : "Apply with Nori"}
                   </button>
                 )}
 
                 <button
                   type="button"
                   onClick={() => void toggleSave(drawerJob.id, drawerSaved)}
+                  disabled={saving.has(drawerJob.id)}
                   className={`inline-flex h-9 items-center gap-1.5 rounded-[7px] border px-3 text-[13px] font-medium transition-colors ${
                     drawerSaved ? "border-info/40 bg-info-tint text-info" : "border-line bg-bg text-ink hover:bg-tint"
                   }`}

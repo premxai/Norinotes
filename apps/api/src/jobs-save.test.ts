@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, jobSpecs, jobs } from "@norinote/db";
-import { makeApi, seedApplication, seedJob, type Api } from "./testkit.js";
+import { makeApi, seedApplication, seedJob, seedShortlist, type Api } from "./testkit.js";
 
 let api: Api;
 let cookie: string;
@@ -50,6 +50,10 @@ describe("the Jobs page: saving, location filters, what you'll do", () => {
     const items = (await api.call("GET", "/api/jobs?view=applied", { cookie: c2 })).json as (Item & { applicationStatus: string })[];
     expect(ids(items)).toEqual([newer.job.id, older.job.id]);
     expect(items[0]!.applicationStatus).toBe("submitted");
+    await seedShortlist(api.db, user.id, older.job.id, 0.91);
+    await api.call("POST", `/api/jobs/${older.job.id}/save`, { cookie: c2 });
+    const filtered = await api.call("GET", "/api/jobs?view=applied&minScore=0.8&q=Applied", { cookie: c2 });
+    expect(filtered.json).toMatchObject([{ job: { id: older.job.id }, saved: true, match: { score: 0.91 } }]);
   });
 
   it("filters by location and remote, and lists common locations", async () => {
