@@ -493,6 +493,11 @@ dialog.sheet[open] > * {
   .graph-pulse { animation: none; opacity: 0.5; }
 }
 
+/* Keep the legal labels and code monospaced without downloading another 70 KB font. */
+.legal {
+  --font-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+}
+
 /* Privacy and Terms, printed or saved as a PDF (legal pages spec section 5): the text alone, tables as tables. */
 @media print {
   .nori {
