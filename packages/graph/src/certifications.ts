@@ -514,7 +514,9 @@ const baseId = (id: string) => (id.startsWith("CFA") ? "CFA" : id);
 
 function addFound(found: Found[], f: Found): void {
   // The same credential at different levels of detail ("CFA" and "CFA Level II") is one point; the one with the level wins.
-  const same = found.find((x) => baseId(x.id) === baseId(f.id) && (x.state === f.state || !x.state || !f.state));
+  // A bare header credential can repeat a state licence; an undetermined licence's dates cannot qualify it.
+  const bare = (x: Found) => !x.state && !x.draft.startDate && !x.draft.endDate;
+  const same = found.find((x) => baseId(x.id) === baseId(f.id) && (x.state === f.state || bare(x) || bare(f)));
   if (!same) { found.push(f); return; }
   if (f.id.includes("|") && !same.id.includes("|")) { same.id = f.id; same.draft.title = f.draft.title; }
   merge(same, f);
