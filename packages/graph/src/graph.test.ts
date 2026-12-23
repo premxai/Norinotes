@@ -593,6 +593,20 @@ it("does not merge distinct roles when disputed dates are hidden", async () => {
   expect((await getGraph(t.db, userId)).points).toHaveLength(1);
 });
 
+it.each([
+  ["one header line and a year", { startDate: "2020", sourceQuote: "Software Engineer | Jan 2020 - Present" }],
+  ["the header with its bullets", { startDate: "2020", sourceQuote: "Initech\nSoftware Engineer | Jan 2020 - Present\n- Built Python services." }],
+  ["a longer employer name", { org: "Initech Inc", sourceQuote: "Software Engineer | Jan 2020 - Present" }],
+])("refines a two-line role header once when the model quotes %s, and keeps an earlier stint apart", async (_name, over) => {
+  const userId = await newUser();
+  const role = { kind: "role" as const, title: "Software Engineer", org: "Initech", startDate: "2020-01", endDate: null,
+    text: "Built Python services.", skills: ["Python"], scope: {}, metrics: [], sourceQuote: "Initech Software Engineer | Jan 2020 - Present" };
+  const earlier = { ...role, startDate: "2015-03", endDate: "2017-01", sourceQuote: "Initech Software Engineer | Mar 2015 - Jan 2017" };
+  await replaceResumePoints(t.db, userId, [earlier, role]);
+  await replaceResumePoints(t.db, userId, [{ ...role, ...over }], { refine: true });
+  expect((await getGraph(t.db, userId)).points.map((p) => p.startDate)).toEqual(["2020-01", "2015-03"]);
+});
+
 it("keeps repeated achievements with their employers and fills in credential expiry", async () => {
   const userId = await newUser();
   const text = "Cut latency by 30%";

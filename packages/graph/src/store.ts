@@ -91,7 +91,10 @@ function sameEvidence(p: Row, d: DraftPoint) {
     const ids = certificationIds(p.title);
     return sameTitle || (ids.length === 1 && certificationIds(d.title).includes(ids[0]!));
   }
-  return sameQuote || (sameTitle && sameOwner);
+  // The parser joins a two-line header; a model may quote one of its lines, or the header with its bullets.
+  const saved = normalized(p.sourceQuote), detailed = normalized(d.sourceQuote);
+  const sharedHeader = !!saved && !!detailed && (saved.includes(detailed) || detailed.includes(saved));
+  return sameQuote || (sameTitle && (sameOwner || (sharedHeader && compatibleDates(p.startDate, d.startDate))));
 }
 
 function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
