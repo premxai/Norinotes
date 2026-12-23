@@ -153,10 +153,15 @@ function resolve(ctx: DriverContext, fields: DiscoveredField[]): { todo: Resolve
   const classes = fields.map((f) => classifyField(f));
   // A lone unlabeled file input is almost always the resume upload.
   if (!classes.includes("resume")) {
-    const i = fields.findIndex((f, j) => f.kind === "file" && classes[j] === "custom");
+    const i = fields.findIndex((f, j) => f.kind === "file" && !f.manualUpload && classes[j] === "custom");
     if (i >= 0) classes[i] = "resume";
   }
   for (const [i, field] of fields.entries()) {
+    if (field.manualUpload) {
+      if (field.required) pending.push(pendingFromField(field));
+      else skipped.push(field);
+      continue;
+    }
     const cls = field.kind === "file" || classes[i] !== "resume" ? classes[i]! : "custom";
     // Prepared values can predate consent withdrawal. Resolve disclosures from the current profile only.
     const disclosure = EEO_CLASSES.has(cls) || EEO_SLOTS.has(classifySlot(schema[i]!));

@@ -13,7 +13,7 @@ import { takeCheckedGreenhouseJob } from "./still-open.js";
 export type AtsName = "greenhouse" | "lever" | "ashby" | "workday" | "careers-site" | "smartrecruiters" | "workable" | "icims" | "rippling" | "unknown";
 
 /** One field of a form schema. `key` is stable for the posting: the field's name or id, never a generated id. */
-export type SchemaField = SlotField & { multiple?: boolean };
+export type SchemaField = SlotField & { multiple?: boolean; manualUpload?: boolean };
 
 export type FormSchema = {
   ats: AtsName;
@@ -52,7 +52,11 @@ export function parseJobUrl(url: string): ParsedJobUrl | null {
   }
   if (/\.myworkdayjobs\.com$|\.myworkdaysite\.com$|(^|\.)workday\.com$/.test(host)) return { ats: "workday", token: host.split(".")[0]!, jobId: parts.at(-1) ?? "" };
   if (/(^|\.)smartrecruiters\.com$/.test(host) && parts.length >= 2) return { ats: "smartrecruiters", token: parts[0]!, jobId: parts[1]! };
-  if (/(^|\.)workable\.com$/.test(host)) return { ats: "workable", token: host === "apply.workable.com" ? (parts[0] ?? "") : host.split(".")[0]!, jobId: parts.find((p) => /^[0-9A-F]{6,}$/i.test(p)) ?? parts.at(-1) ?? "" };
+  if (/(^|\.)workable\.com$/.test(host)) {
+    const token = host === "apply.workable.com" ? (parts[0] ?? "") : host.split(".")[0]!;
+    const jobId = host === "apply.workable.com" ? /^\/(?:[^/]+\/)?j\/([^/]+)/.exec(u.pathname)?.[1] : parts[1];
+    return { ats: "workable", token, jobId: jobId ?? parts.at(-1) ?? "" };
+  }
   if (/(^|\.)icims\.com$/.test(host)) return { ats: "icims", token: host.split(".")[0]!, jobId: /\/jobs\/(\d+)/.exec(u.pathname)?.[1] ?? "" };
   if (RIPPLING_HOST.test(host)) {
     const m = /^\/(?:[a-z]{2}-[A-Za-z]{2}\/)?([^/]+)\/jobs\/([0-9a-f-]{36})$/i.exec(u.pathname);
@@ -183,6 +187,7 @@ export function schemaFieldsFromDom(fields: DiscoveredField[]): SchemaField[] {
     else if (f.kind === "checkbox" && (f.options?.length ?? 0) > 1) type = "multiselect";
     else if (f.kind === "select" && f.multiple) type = "multiselect";
     return {
+      ...(f.manualUpload ? { manualUpload: true } : {}),
       key: f.key ?? f.name ?? f.id ?? f.label, name: f.name ?? null, id: f.id ?? null, label: f.label, type, required: f.required,
       options: f.widget === "yesno" ? ["Yes", "No"] : f.options ?? [], autocomplete: f.autocomplete ?? null, placeholder: f.placeholder ?? null,
       section: /^eeo\[|^surveysResponses/.test(f.name ?? "") ? "eeo" : "main",

@@ -656,20 +656,23 @@ describe("applying", () => {
     expect((await getApp(app.id)).receipt?.submitClicked).not.toBe(true);
   });
 
-  it("a stored click wins when the driver reports no click: failed, never retried", async () => {
+  it.each(["failed", "needs_user"] as const)("a stored click is never retried when the driver reports %s without confirmation", async (status) => {
     process.env.ALLOW_REAL_SUBMIT = "true";
     const { driver, calls } = fakeDriver({
       submit: async (ctx) => {
         await ctx.recordSubmitClick();
+        if (status === "needs_user") return { status, submitClicked: true, durationMs: 1, needsUser: { kind: "other", reason: "Submit was clicked but not confirmed." } };
         return { status: "failed", submitClicked: false, durationMs: 1, error: "Target closed" };
       },
     });
     const { app, d } = await prepared(deps({ driver }));
     await approveAndSubmit(t.db, app.id);
-    expect(await runApplication(t.db, app.id, d)).toMatchObject({ status: "failed" });
+    expect(await runApplication(t.db, app.id, d)).toMatchObject({ status });
+    await runApplication(t.db, app.id, d);
     const row = await getApp(app.id);
-    expect(row.error).toMatch(/stopped at the submit click/);
-    expect(row.receipt).toMatchObject({ submitClicked: true });
+    expect(row.error).toMatch(status === "failed" ? /stopped at the submit click/ : /not confirmed/);
+    expect(row.submittedAt).toBeNull();
+    expect(row.receipt).toMatchObject({ submitClicked: true, submitted: false });
     expect((await retryApplication(t.db, app.id)).ok).toBe(false);
     expect(calls.submit).toHaveLength(1);
   });

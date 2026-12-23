@@ -13,7 +13,34 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { createBrowserPool, workableDriver, type BrowserPool, type DriverContext } from "./index.js";
+import { CONFIRM_RE } from "./dom.js";
+import { manualUploadReason } from "./form.js";
+import { parseJobUrl, schemaFieldsFromDom } from "./schema.js";
 import { chromiumInstalled, startFormServer, type FormServer } from "./test-helpers.js";
+
+it("does not mistake conditional instructions for a receipt", () => {
+  expect("If we have received your application, you will get an email.").not.toMatch(CONFIRM_RE);
+  expect("Confirmation\nWe’ve received your application.").toMatch(CONFIRM_RE);
+});
+
+describe("Workable routing", () => {
+  it.each(["/acme/j/ABC123", "/j/ABC123"])("recognises a posting and its direct application URL: %s", (path) => {
+    const url = `https://apply.workable.com${path}`;
+    expect(workableDriver.detect(url)).toBe(true);
+    expect(workableDriver.formUrl(`${url}/?ref=board#tab`)).toBe(`${url}/apply?ref=board`);
+    expect(workableDriver.detect(`${url}/apply/`)).toBe(true);
+    expect(workableDriver.formUrl(`${url}/apply/?ref=board#tab`)).toBe(`${url}/apply/?ref=board`);
+  });
+
+  it("keeps legacy postings but excludes non-job paths and unrelated hosts", () => {
+    expect(workableDriver.detect("https://acme.workable.com/jobs/123-abc")).toBe(true);
+    for (const url of ["https://apply.workable.com/api/j/ABC", "https://apply.workable.com/acme/j/ABC/apply/thanks",
+      "https://acme.workable.com/jobs/123/other", "https://notworkable.com/jobs/123"]) {
+      expect(workableDriver.detect(url)).toBe(false);
+      expect(workableDriver.formUrl(url)).toBeNull();
+    }
+  });
+});
 
 const run = chromiumInstalled();
 const TIMEOUT = 90_000;
@@ -56,6 +83,89 @@ describe.skipIf(!run)("Workable boards, replayed locally", () => {
     return { ctx, events };
   }
   const by = (fill: Awaited<ReturnType<typeof workableDriver.fill>>, re: RegExp) => fill.fields.find((f) => re.test(f.label));
+
+  const boardUrl = "https://jobs.workable.com/view/ab23XYZ/remote-test-role";
+  it("opens the board dialog for preparation and filling without touching search or the avatar", async () => {
+    expect(workableDriver.detect(boardUrl)).toBe(true);
+    expect(workableDriver.detect("https://jobs.workable.com/search")).toBe(false);
+    expect(parseJobUrl(boardUrl)?.jobId).toBe("ab23XYZ");
+    expect(parseJobUrl("https://apply.workable.com/acme/j/ab23XYZ/apply")?.jobId).toBe("ab23XYZ");
+    const { ctx } = ctxFor("board", {}, { applyUrl: boardUrl });
+    const result = (await pool.run("wk-board", async (page) => {
+      await page.route(boardUrl, (route) => route.fulfill({ contentType: "text/html", body: `
+        <form><label>Search<input type="search"></label></form>
+        <button data-ui="sticky-apply-now" hidden>Apply now</button>
+        <button data-ui="overview-apply-now" onclick="document.querySelector('dialog').showModal()">Apply now</button>
+        <dialog><form data-ui="application-form">
+          <label>First name<input required></label><label>Last name<input required></label>
+          <label>Email<input type="email" required></label>
+          <label>Choose file<input type="file" data-ui="avatar"></label>
+          <div><label><span id="prompt">Choose file</span><input id="upload" type="file" data-ui="resume" required
+            onchange="chip.textContent='Upload complete: '+this.files[0].name; chip.dataset.count++; this.id='replace'; promptLabel()"></label>
+            <span id="chip" data-count="0"></span></div>
+          <script>function promptLabel(){document.getElementById('prompt').textContent='Replace file'}</script>
+          <button data-ui="apply-button" type="submit">Submit application</button>
+        </form></dialog>` }));
+      const fields = await workableDriver.readForm!(page, boardUrl);
+      const fill = await workableDriver.fill(page, ctx);
+      const uploads = await page.locator('input[type=file]').evaluateAll((els) => els.map((e) => (e as unknown as { files?: { length: number } }).files?.length));
+      return { fields, fill, uploads, count: await page.locator("#chip").getAttribute("data-count") };
+    })).value;
+    expect(result.fields.map((f) => f.label)).toEqual(["First name", "Last name", "Email", "Photo", "Resume/CV"]);
+    expect(result.fill.status).toBe("filled");
+    expect(result.uploads).toEqual([0, 1]);
+    expect(result.count).toBe("1");
+    expect(result.fill.files).toEqual([{ label: "Resume/CV", path: resumePath }]);
+  }, TIMEOUT);
+
+  it.each([true, false])("never puts a resume into a photo-only form (required: %s)", async (required) => {
+    const { ctx } = ctxFor("avatar", { Photo: "@resume" }, { applyUrl: boardUrl });
+    const result = (await pool.run("wk-avatar", async (page) => {
+      await page.route(boardUrl, (route) => route.fulfill({ contentType: "text/html", body: `
+        <dialog open><form data-ui="application-form">
+          <label>Email<input type="email" required></label>
+          <label>Choose file<input id="avatar" type="file" data-ui="avatar" ${required ? "required" : ""}></label>
+          <button type="button" onclick="document.querySelector('#avatar').click()">Upload photo</button>
+        </form></dialog>` }));
+      const schema = schemaFieldsFromDom(await workableDriver.readForm!(page, boardUrl));
+      expect(Boolean(manualUploadReason(schema))).toBe(required);
+      return workableDriver.fill(page, ctx);
+    })).value;
+    expect(result.files).toEqual([]);
+    expect(result.status).toBe(required ? "needs_user" : "filled");
+    expect(result.pending).toEqual([]);
+    if (required) expect(result.needsUser).toMatchObject({ kind: "other", reason: /Photo.*employer/ });
+  }, TIMEOUT);
+
+  it("does not treat the board search as an application if opening the modal leads to sign-in", async () => {
+    const { ctx } = ctxFor("signin", {}, { applyUrl: boardUrl });
+    const result = (await pool.run("wk-board-login", async (page) => {
+      await page.route(boardUrl, (route) => route.fulfill({ contentType: "text/html", body: `
+        <form><label>Email<input type="email"></label></form>
+        <button data-ui="overview-apply-now" onclick="document.querySelector('dialog').showModal()">Apply now</button>
+        <dialog><input type="password"></dialog>` }));
+      const fields = await workableDriver.readForm!(page, boardUrl);
+      return { fields, fill: await workableDriver.fill(page, ctx) };
+    })).value;
+    expect(result.fields).toEqual([]);
+    expect(result.fill).toMatchObject({ status: "needs_user", needsUser: { kind: "account" }, fields: [], files: [] });
+  }, TIMEOUT);
+
+  it("reads only Workable's application and keeps a second upload distinct from the resume", async () => {
+    const fields = (await pool.run("wk-two-files", async (page) => {
+      const url = `${server.origin}/two-files`;
+      await page.route(url, (route) => route.fulfill({ contentType: "text/html", body: `
+        <form id="application_form"><label>Newsletter<input type="email"></label></form>
+        <form data-ui="application-form">
+          <label>Email<input type="email" required></label>
+          <div>Choose file<input type="file" data-ui="resume" required></div>
+          <label>Portfolio<input type="file"></label>
+        </form>` }));
+      return workableDriver.readForm!(page, url);
+    })).value;
+    expect(fields.map(({ label }) => label)).toEqual(["Email", "Resume/CV", "Portfolio"]);
+    expect(fields[1]?.required).toBe(true);
+  }, TIMEOUT);
 
   it("Berry Street (minimal): the contact fields and the resume upload, nothing else", async () => {
     const { ctx, events } = ctxFor("workable-berry-street-4782C909", { "field:resume": "@resume" });
@@ -119,18 +229,45 @@ describe.skipIf(!run)("Workable boards, replayed locally", () => {
     expect(fill.fields.some((f) => /salary/i.test(f.label))).toBe(false);
   }, TIMEOUT);
 
-  it("submit (local stub only, ALLOW_REAL_SUBMIT=true): clicks once, reads the confirmation", async () => {
+  it.each(["receipt", "received", "disabled without a receipt"])("local submit clicks once: %s", async (outcome) => {
     process.env.ALLOW_REAL_SUBMIT = "true";
-    const { ctx } = ctxFor("workable-berry-street-4782C909", { "field:resume": "@resume" }, { dryRun: false, recordSubmitClick: async () => {} });
+    const before = server.submits;
+    let clicks = 0;
+    const { ctx, events } = ctxFor("workable-berry-street-4782C909", { "field:resume": "@resume" }, { dryRun: false, recordSubmitClick: async () => { clicks++; } });
     const out = (await pool.run("wk-submit", async (page) => {
       const fill = await workableDriver.fill(page, ctx);
+      if (outcome === "received") {
+        await page.evaluate(`window.addEventListener("click", e => {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          document.body.innerHTML = "<h2>Confirmation<br>We have received your application.</h2>";
+        }, true)`);
+      } else if (outcome !== "receipt") {
+        await page.evaluate(`window.addEventListener("click", e => {
+          e.preventDefault();
+          e.stopImmediatePropagation();
+          document.querySelectorAll("button").forEach(b => b.disabled = true);
+        }, true)`);
+      }
       const submit = await workableDriver.submit(page, ctx);
       return { fill, submit };
     })).value;
     expect(out.fill.status).toBe("filled");
+    expect(clicks).toBe(1);
+    if (outcome === "received") {
+      expect(out.submit).toMatchObject({ status: "submitted", confirmationText: "Confirmation We have received your application." });
+      return;
+    }
+    if (outcome !== "receipt") {
+      expect(out.submit).toMatchObject({ status: "needs_user", submitClicked: true, needsUser: { kind: "other" } });
+      expect(events.some(e => e.step === "submit_unconfirmed")).toBe(true);
+      expect(events.some(e => e.step === "submitted")).toBe(false);
+      expect(server.submits).toBe(before);
+      return;
+    }
     expect(out.submit).toMatchObject({ status: "submitted", submitClicked: true });
     expect(out.submit.confirmationText).toMatch(/Thank you for applying/);
-    expect(server.submits).toBe(1);
+    expect(server.submits).toBe(before + 1);
   }, TIMEOUT);
 
   it("does not click submit when the click cannot be recorded (local stub only)", async () => {

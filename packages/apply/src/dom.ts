@@ -439,15 +439,18 @@ export const CAPTCHA_SCRIPT = String.raw`function () {
   return null;
 }`;
 
+export const CONFIRM_RE = /thank you|thanks for applying|application (has been |was )?(submitted|received)|(?:^|[.!?]\s+|\n\s*)we([’']ve| have) received your application\b/i;
+
 /** Smallest visible block that reads like a confirmation message, or null. */
 export const CONFIRMATION_SCRIPT = String.raw`function () {
   ${HELPERS}
-  var re = /thank you|thanks for applying|application (has been |was )?(submitted|received)/i;
+  var re = ${CONFIRM_RE};
   var best = null;
   Array.prototype.slice.call(document.querySelectorAll('h1,h2,h3,h4,p,div,section,span,main')).forEach(function (el) {
     if (!visible(el)) return;
-    var t = clean(el.innerText);
-    if (!t || !re.test(t) || t.length > 1500) return;
+    var raw = el.innerText;
+    var t = clean(raw);
+    if (!t || t.length > 1500 || !(re.test(t) || re.test(raw))) return;
     if (!best || t.length < best.length) best = t;
   });
   return best ? best.slice(0, 500) : null;
@@ -576,6 +579,10 @@ export const UPLOAD_STATE_SCRIPT = String.raw`function ({ selector, id, name, pr
     var el = document.querySelector(selector);
     if (!el) throw new Error('upload control disappeared');
     block = el.closest('[data-field-path], [data-testid=field], .application-question, .field, .field-wrapper, .form-group, .form-field, [data-automation-id^=formField-], .file-upload, .resume, li') || el.parentElement;
+    // Workable shows its upload receipt beside the label, not inside it.
+    if (el.matches('input[data-ui="resume"]') && block.matches('label') && block.parentElement?.matches('div')) {
+      block = block.parentElement;
+    }
     if (block.querySelectorAll('input[type=file]').length > 1) block = el.parentElement;
     block.setAttribute('data-norinote-upload', id);
   } else {
