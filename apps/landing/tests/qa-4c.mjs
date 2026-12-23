@@ -1,7 +1,7 @@
 // Phase 5 QA for dashboard part 4c (dashboard-4c-spec.md section 14): /graph, /settings/search, /settings/profile and /settings at
 // 11 sizes in Chromium, Firefox and WebKit, light and dark; the graph (lighting, filters, find, labels, card, Fix and its
 // errors, Remove, adding a fact, a newer resume, the list view, empty); the job search basics (v2); the form groups;
-// the answers; Connections (Gmail, Telegram's states and the link wait); the account; Send it over the limit; axe; keyboard;
+// the answers; Connections (private inbox, Telegram's states and the link wait); the account; Send it over the limit; axe; keyboard;
 // budgets and a 250-dot graph; and optionally a real run against a local API.
 //   NEXT_PUBLIC_API_URL=http://localhost:4101 NEXT_DIST_DIR=.next-qa npm run build
 //   NEXT_DIST_DIR=.next-qa npx next start -p 3401
@@ -113,8 +113,7 @@ const SESSIONS = () => [
   { id: "s3", current: false, device: "Firefox on Mac", createdAt: at("2026-10-12T09:00:00"), expiresAt: at("2026-11-12T09:00:00") },
 ];
 
-/** `o.empty` (no graph), `o.big` (250 dots), `o.telegram` ("off" | "unlinked" | "linked"), `o.gmail` ("off" | "unlinked" |
-    "expired" | "linked"; linked by default), `o.noAnswers`, `o.cap`. */
+/** `o.empty` (no graph), `o.big` (250 dots), `o.telegram` ("off" | "unlinked" | "linked"), `o.noAnswers`, `o.cap`. */
 async function mockApi(context, o = {}) {
   const cors = { "access-control-allow-origin": BASE, "access-control-allow-credentials": "true", "access-control-allow-headers": "Content-Type", "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS" };
   const calls = [];
@@ -125,8 +124,6 @@ async function mockApi(context, o = {}) {
   let answers = o.noAnswers ? [] : ANSWERS();
   let tg = { configured: o.telegram !== "off", botUsername: "NorinoteBot", linked: o.telegram === "linked", linkedAt: o.telegram === "linked" ? at("2026-11-01T10:00:00") : null, settings: TG_SETTINGS };
   let linking = 0;
-  const gm = o.gmail ?? "linked";
-  let gmail = { available: gm !== "off", connected: gm === "linked", status: gm === "expired" ? "EXPIRED" : gm === "linked" ? "ACTIVE" : null };
   let nori = { spacingMinutes: 4, minFit: 0.7, skipCompanies: ["Brightline"], dailyLimit: 5 };
   let sessions = SESSIONS();
   let seq = 0;
@@ -243,18 +240,12 @@ async function mockApi(context, o = {}) {
       tg = { ...tg, linked: false, linkedAt: null };
       return reply(200, { ok: true, linked: false });
     }
-    if (key === "GET /inbox/gmail") return reply(200, gmail);
-    if (key === "POST /inbox/gmail/connect") return reply(200, { url: `${BASE}/settings/connections?gmail=back` });
-    if (key === "DELETE /inbox/gmail") {
-      gmail = { ...gmail, connected: false, status: null };
-      return reply(200, { ok: true });
-    }
     if (key === "GET /nori/settings") return reply(200, { settings: nori });
     if (key === "PUT /nori/settings") {
       nori = { ...nori, ...json() };
       return reply(200, { settings: nori });
     }
-    if (key === "GET /auth/sessions") return reply(200, sessions);
+    if (key === "GET /auth/sessions") return o.devicesError ? reply(503, { error: "Devices unavailable" }) : reply(200, sessions);
     m = key.match(/^DELETE \/auth\/sessions\/([\w-]+)$/);
     if (m) {
       sessions = sessions.filter((s) => s.id !== m[1]);
@@ -268,11 +259,12 @@ async function mockApi(context, o = {}) {
     if (key === "POST /auth/change-password") return json().current === "wrong-password" ? reply(403, { error: "Your current password is not right" }) : reply(200, { ok: true });
     if (key === "DELETE /auth/account") return json().confirm?.trim().toLowerCase() === user.email ? reply(200, { ok: true }) : reply(400, { error: "Type your account email to confirm" });
     if (key === "POST /auth/resend-verification") return reply(200, { ok: true });
-    if (key === "POST /auth/logout") return reply(200, { ok: true });
+    if (key === "POST /auth/logout") return o.logoutError && calls.filter(c => c.key === key).length === 1 ? reply(503, { error: "Offline" }) : reply(200, { ok: true });
     // Send it over the limit (4c spec section 7), on a prepared application.
     if (key === "GET /applications") return reply(200, []);
     if (key === "GET /inbox") return reply(200, []);
-    if (key === "GET /inbox/address") return reply(200, { address: null, configured: false, settings: { forwardTo: null, forwardEnabled: false, retentionDays: null } });
+    if (key === "GET /inbox/address") return reply(200, { address: "private@example.test", configured: true, settings: { forwardTo: null, forwardEnabled: false, retentionDays: null } });
+    if (key === "PUT /inbox/settings") return reply(200, { settings: json() });
     if (key === "GET /applications/p1") {
       const app = { id: "p1", jobId: "j1", status: "prepared", pendingQuestions: [], receipt: null, error: null, preparedAt: at("2026-11-04T08:00:00"), approvedAt: null, submittedAt: null, createdAt: at("2026-11-04T07:50:00"), updatedAt: at("2026-11-04T08:00:00") };
       return reply(200, { application: app, job: { id: "j1", companyName: "Fernway", companyLogoUrl: null, title: "Product designer", location: "Brooklyn, NY", remote: false, applyUrl: "https://jobs.example.test/j1", postedAt: at("2026-11-03T09:00:00") }, resume: { changes: [] }, events: [] });
@@ -326,7 +318,7 @@ const shows = (page, text, timeout = 4000) => page.getByText(text, { exact: fals
 // ---- the size matrix --------------------------------------------------------------------------------------------------
 
 async function matrix(name, browser) {
-  const ready = { "/graph": "What Nori knows about your work", "/settings/search": "Companies to skip", "/settings/profile": "What forms ask", "/settings/connections": "Gmail, for emailed codes", "/settings": "Where you" };
+  const ready = { "/graph": "What Nori knows about your work", "/settings/search": "Companies to skip", "/settings/profile": "What forms ask", "/settings/connections": "Private Nori Inbox", "/settings": "Where you" };
   const runs = [...ALL_SIZES.map((s) => [s, "light"]), [[390, 844], "dark"], [[1440, 900], "dark"]];
   for (const path of PAGES) {
     for (const [[w, h], scheme] of runs) {
@@ -577,7 +569,7 @@ async function searchFlows(browser) {
   const W = "chromium job search";
   const { context, page, calls } = await open(browser, "/settings/search");
   check(W, "no roles, cap or threshold here", !(await page.locator("main section[aria-label^='Lane:']").count()) && !(await page.getByRole("button", { name: "Add a lane" }).count()) && !(await page.getByText("Lowest fit").count()), null);
-  const toNori = page.locator("main").getByRole("link", { name: "Open Nori" });
+  const toNori = page.locator("main").getByRole("link", { name: "Open Auto-Apply" });
   check(W, "points to Nori for roles, the cap and the threshold", (await toNori.getAttribute("href")) === "/nori" && (await shows(page, "Roles, the daily cap, the threshold score and the schedule are set by talking to Nori.")), null);
   const chips = async (id) => (await page.locator(`section:has(#${id})`).innerText()).replace(/\s+/g, " ");
   check(W, "every role's places, once each", (await chips("search-places")).includes("New York, NY"), await chips("search-places"));
@@ -626,6 +618,41 @@ async function noriFlows(browser) {
     check(W, "contact saved: its fields only", contact.phone === "+1 212 555 0199" && contact.fullName === "Alex Rivera" && !("autoApplyDailyCap" in contact), contact);
     const closed = await page.locator("details", { hasText: "Work authorization" }).locator("summary").innerText();
     check(W, "a closed group's summary", closed.includes("Allowed to work in the US · no sponsorship"), closed);
+    const group = (title) => page.locator("details").filter({ has: page.locator("summary", { hasText: title }) });
+    const saveGroup = async (title) => {
+      const section = group(title);
+      await section.getByRole("button", { name: "Save", exact: true }).click();
+      await section.getByText("Saved.", { exact: true }).waitFor();
+      return JSON.parse(calls.filter(c => c.key === "PUT /profile").at(-1).body);
+    };
+    await group("Work authorization").locator("summary").click();
+    await page.selectOption("#form-status", "visa");
+    await page.fill("#form-visa", "Example visa");
+    await page.check('input[name="form-sponsorship"][value="yes"]');
+    const work = await saveGroup("Work authorization");
+    check(W, "work authorization and sponsorship", work.workAuth.visaType === "Example visa" && work.workAuth.needsSponsorship, work);
+    await group("Standard questions").locator("summary").click();
+    const before = calls.filter(c => c.key === "PUT /profile").length;
+    await page.fill("#form-salary", "120k");
+    await page.fill("#form-notice", "2.5");
+    const save = group("Standard questions").getByRole("button", { name: "Save", exact: true });
+    await save.click();
+    check(W, "invalid salary rejected", await shows(page, "Enter a salary like"), null);
+    await page.fill("#form-salary", "0");
+    await save.click();
+    check(W, "zero cannot be used for autofill", await page.locator("#form-salary:focus").count() === 1, null);
+    await page.fill("#form-salary", "$ 120,000");
+    await save.click();
+    check(W, "fractional weeks rejected without writing", await shows(page, "Enter a whole number from 0 to 104") && calls.filter(c => c.key === "PUT /profile").length === before, null);
+    await page.fill("#form-notice", "3");
+    const answersPatch = await saveGroup("Standard questions");
+    check(W, "salary and notice saved as entered", answersPatch.salaryExpectation.amount === 120000 && answersPatch.noticePeriodWeeks === 3, answersPatch);
+    await group("What you agree to").locator("summary").click();
+    await group("What you agree to").getByText("I agree", { exact: true }).first().click();
+    await group("What you agree to").getByText("Ask me each time").first().click();
+    await group("What you agree to").getByText("I don't agree", { exact: true }).first().click();
+    const consent = await saveGroup("What you agree to");
+    check(W, "explicit decline saved", Object.values(consent.attestations).includes(false), consent);
 
     // The answers.
     const answers = await page.locator("section[aria-labelledby=answers-h] li").allInnerTexts();
@@ -653,30 +680,23 @@ async function noriFlows(browser) {
 async function connectionsFlows(browser) {
   const W = "chromium connections";
   {
-    const { context, page, calls } = await open(browser, "/settings/connections", { telegram: "unlinked", gmail: "linked" });
-    const g = page.locator("section[aria-labelledby=gmail-h]");
-    check(W, "Gmail connected, read-only, only during a code wait", (await g.innerText()).includes("Connected") && (await shows(page, "Only while an application is waiting for a verification code")), await g.innerText());
-    await g.getByRole("button", { name: "Disconnect" }).click();
-    check(W, "Disconnect asks first", await shows(page, "Disconnect Gmail? You’ll type each code yourself."), null);
-    await g.getByRole("button", { name: "Yes, disconnect" }).click();
-    check(W, "Gmail disconnected", (await shows(page, "Gmail disconnected. Nori no longer reads it.")) && calls.some((c) => c.key === "DELETE /inbox/gmail") && (await g.getByRole("button", { name: "Connect Gmail" }).count()) === 1, null);
-    await g.getByRole("button", { name: "Connect Gmail" }).click();
-    check(W, "Connect Gmail goes to Google's page", await page.waitForURL((u) => u.search === "?gmail=back", { timeout: 6000 }).then(() => calls.some((c) => c.key === "POST /inbox/gmail/connect"), () => false), page.url());
-    await context.close();
-  }
-  {
-    const { context, page } = await open(browser, "/settings/connections", { telegram: "unlinked", gmail: "expired" });
-    check(W, "Gmail expired: connect again", (await shows(page, "The connection expired. Connect it again so codes keep arriving.")) && (await shows(page, "Connect Gmail")), null);
-    await context.close();
-  }
-  {
-    const { context, page, calls } = await open(browser, "/settings/connections", { telegram: "unlinked", gmail: "unlinked" });
-    check(W, "Gmail not connected", await shows(page, "Not connected"), null);
-    // Telegram: connect, wait, linked.
+    const { context, page, calls } = await open(browser, "/settings/connections", { telegram: "unlinked" });
+    const inbox = page.locator("section[aria-labelledby=private-inbox-h]");
+    await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+    await inbox.getByRole("button", { name: "Copy" }).click();
+    check(W, "copy the private address", await shows(page, "Copied") && await page.evaluate(() => navigator.clipboard.readText()) === "private@example.test", null);
+    check(W, "open inbox destination", await inbox.getByRole("link", { name: "Open Inbox" }).getAttribute("href") === "/inbox", null);
+    await inbox.getByLabel("Use my private").uncheck();
+    await inbox.getByLabel("Forward employer").check();
+    await inbox.getByRole("button", { name: "Save inbox settings" }).click();
+    check(W, "forwarding requires a destination", await shows(page, "Add the personal email address"), null);
+    await page.fill("#conn-forward-to", "replies@example.test");
+    await inbox.getByRole("button", { name: "Save inbox settings" }).click();
+    check(W, "inbox settings saved", await shows(page, "Inbox settings saved.") && calls.some(c => c.key === "PUT /inbox/settings" && JSON.parse(c.body).forwardTo === "replies@example.test"), null);
     await page.getByRole("button", { name: "Connect Telegram" }).click();
-    const opened = await page.waitForFunction(() => window.__opened.length > 0, null, { timeout: 4000 }).then(() => page.evaluate(() => window.__opened), () => []);
-    check(W, "Connect opens the bot link", opened.includes("https://t.me/NorinoteBot?start=abc123"), opened);
-    check(W, "then waits", await shows(page, "Waiting for you in Telegram…"), null);
+    check(W, "local pairing QR", await page.getByAltText("QR code to connect Telegram").isVisible() || await shows(page, "Scan with your phone"), null);
+    await page.getByText("Using this phone?").click();
+    check(W, "manual pairing command", await shows(page, "/start abc123"), null);
     const zone = JSON.parse(calls.find((c) => c.key === "POST /channels/telegram/link")?.body ?? "{}");
     check(W, "with the browser's time zone", typeof zone.timezone === "string" && zone.timezone.length > 0, zone);
     // Real time, not the page clock: fast-forwarding it left the page's timers frozen afterwards, so Nori's wave (which
@@ -695,19 +715,33 @@ async function connectionsFlows(browser) {
     const tg = JSON.parse(calls.find((c) => c.key === "PUT /channels/telegram")?.body ?? "{}");
     check(W, "Telegram settings saved", tg.events?.questions === false && tg.count === 5 && tg.quietHours?.enabled === true, tg);
     await page.locator("section[aria-labelledby=tg-h]").getByRole("button", { name: "Disconnect" }).click();
-    check(W, "Disconnect", (await shows(page, "Disconnected. Nori won’t message you in Telegram.")) && (await shows(page, "Connect Telegram")), null);
+    await page.getByRole("button", { name: "Keep connected" }).click();
+    await page.getByRole("button", { name: "Disconnect", exact: true }).click();
+    await page.getByRole("button", { name: "Yes, disconnect" }).click();
+    check(W, "Disconnect", (await shows(page, "Disconnected. Scan a new QR code")) && (await shows(page, "Connect Telegram")), null);
     await context.close();
   }
   {
-    const { context, page } = await open(browser, "/settings/connections", { telegram: "off", gmail: "off" });
+    const { context, page } = await open(browser, "/settings/connections", { telegram: "off" });
     check(W, "Telegram switched off", await shows(page, "Telegram isn’t switched on yet."), null);
-    check(W, "Gmail not available here", await shows(page, "Gmail can’t be connected here yet."), null);
+    check(W, "no Gmail access required", await shows(page, "Zero Gmail access"), null);
     await context.close();
   }
 }
 
 async function accountFlows(browser) {
   const W = "chromium account";
+  for (const menu of [false, true]) {
+    const { context, page } = await open(browser, "/settings", { devicesError: true, logoutError: true });
+    check(W, "device load failure offers reload", await shows(page, "Devices unavailable") && await shows(page, "Reload settings"), null);
+    if (menu) await page.getByRole("button", { name: /alex.rivera@example.test/i }).click();
+    const logout = page.locator(menu ? "aside" : "main").getByRole("button", { name: "Sign out", exact: true });
+    await logout.click();
+    check(W, "failed logout stays on settings", await shows(page, "Couldn’t confirm sign-out") && new URL(page.url()).pathname === "/settings", null);
+    await logout.click();
+    await page.waitForURL(BASE + "/");
+    await context.close();
+  }
   {
     const { context, page, calls } = await open(browser, "/settings", { unverified: true });
     check(W, "email, not confirmed, resend", (await shows(page, "Not confirmed yet")) && (await shows(page, "Changing your email isn’t available yet.")), null);
@@ -741,6 +775,9 @@ async function accountFlows(browser) {
     check(W, "deleted, then home", await page.waitForURL((u) => u.pathname === "/", { timeout: 6000 }).then(() => true, () => false), page.url());
     await context.close();
   }
+}
+
+async function limitFlow(browser) {
   {
     // Send it over the limit (4c spec section 7).
     const { context, page } = await open(browser, "/applications/p1");
@@ -753,11 +790,11 @@ async function accountFlows(browser) {
 // ---- accessibility, keyboard, performance -----------------------------------------------------------------------------
 
 async function axe(browser) {
-  const states = [["/graph", {}, null], ["/graph", {}, "card"], ["/graph", {}, "add"], ["/graph", {}, "sources"], ["/graph", { empty: true }, null], ["/settings/search", {}, null], ["/settings/profile", {}, null], ["/settings/connections", { telegram: "linked" }, null], ["/settings/connections", { telegram: "unlinked", gmail: "unlinked" }, null], ["/settings", { unverified: true }, null]];
+  const states = [["/graph", {}, null], ["/graph", {}, "card"], ["/graph", {}, "add"], ["/graph", {}, "sources"], ["/graph", { empty: true }, null], ["/settings/search", {}, null], ["/settings/profile", {}, null], ["/settings/connections", { telegram: "linked" }, null], ["/settings/connections", { telegram: "unlinked" }, null], ["/settings", { unverified: true }, null]];
   for (const scheme of ["light", "dark"]) {
     for (const [w, h] of [[1440, 900], [390, 844]]) {
       for (const [path, o, extra] of states) {
-        const where = `chromium ${path}${o.empty ? " (empty)" : ""}${extra ? ` (${extra})` : ""}${o.telegram ? ` (${o.telegram})` : ""}${o.gmail ? ` (gmail ${o.gmail})` : ""} ${w}x${h} ${scheme} axe`;
+        const where = `chromium ${path}${o.empty ? " (empty)" : ""}${extra ? ` (${extra})` : ""}${o.telegram ? ` (${o.telegram})` : ""} ${w}x${h} ${scheme} axe`;
         const { context, page } = await open(browser, path, o, { viewport: { width: w, height: h }, colorScheme: scheme });
         if (extra === "card") await dot(page, "f-p2").click();
         if (extra === "add" || extra === "sources") await page.getByRole("button", { name: "+ Add a fact" }).first().click();
@@ -1003,11 +1040,12 @@ for (const name of BROWSERS) {
   if (name === "chromium") {
     if (ONLY.includes("flows")) {
       await graphFlows(browser);
-      await searchFlows(browser);
-      await noriFlows(browser);
-      await connectionsFlows(browser);
-      await accountFlows(browser);
+      await limitFlow(browser);
     }
+    if (ONLY.includes("flows") || ONLY.includes("search")) await searchFlows(browser);
+    if (ONLY.includes("flows") || ONLY.includes("profile")) await noriFlows(browser);
+    if (ONLY.includes("flows") || ONLY.includes("connections")) await connectionsFlows(browser);
+    if (ONLY.includes("flows") || ONLY.includes("account")) await accountFlows(browser);
     if (ONLY.includes("axe")) await axe(browser);
     if (ONLY.includes("keyboard")) await keyboard(browser);
     if (ONLY.includes("performance")) await performance(browser);
