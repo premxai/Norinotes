@@ -97,7 +97,10 @@ async function readBoard(token: string, http?: HttpOptions): Promise<ListResult>
   const details = await mapLimit(items.slice(0, MAX_DETAILS), DETAIL_CONCURRENCY, async (it) => {
     if (state.limited) return null;
     const d = await readDetail(token, (str(it.uuid) ?? str(it.id)) as string, http);
-    if (d instanceof RateLimitedError) { state.limited = d; return null; }
+    if (d instanceof RateLimitedError) {
+      if (!state.limited || (d.retryAfterMs ?? -1) > (state.limited.retryAfterMs ?? -1)) state.limited = d;
+      return null;
+    }
     state.company = state.company ?? str(d?.companyName);
     return d;
   });

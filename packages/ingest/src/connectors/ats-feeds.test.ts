@@ -331,11 +331,11 @@ describe("rippling", () => {
     const list = Array.from({ length: 30 }, (_, i) => ({ uuid: String(i), name: "Engineer" }));
     let requests = 0;
     const fetch = routeFetch({
-      [`${api}/`]: () => { requests++; return reply("", 429, { "retry-after": "900" }); },
+      [`${api}/`]: () => ++requests === 1 ? reply("", 429, { "retry-after": "900" }) : reply("", 429),
       [api]: () => reply(JSON.stringify(list)),
     });
     await expect(rippling.listJobs("1nhealth", { fetch, ...noSleep })).rejects.toMatchObject({ retryAfterMs: 900_000 });
-    expect(requests).toBe(4);
+    expect(requests).toBe(10); // first detail plus three in flight with three attempts each
   });
 
   const id = "7615d61f-adf1-491b-9a4c-6c9dc1681d65";
