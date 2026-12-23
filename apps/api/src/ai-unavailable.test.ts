@@ -29,6 +29,8 @@ it("refuses context-free or unreadable replacements without model calls or losin
   expect((await paste(" ".repeat(30))).status).toBe(400);
   expect((await paste(KEYWORDS)).status).toBe(422);
   expect((await paste("EXPERIENCE\nKubernetes")).status).toBe(422);
+  expect((await paste("EXPERIENCE\nPython | Kubernetes | Docker")).status).toBe(422);
+  expect((await paste("PROJECTS\nPython | Kubernetes | Docker")).status).toBe(422);
   for (const text of ["\0" + RESUME, RESUME + "a".repeat(200_000)]) {
     const form = new FormData();
     form.append("file", new File([text], "resume.txt", { type: "text/plain" }));
