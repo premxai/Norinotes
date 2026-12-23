@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createFakeProvider, setAiLogger, setProvider, type ChatRequest } from "@norinote/ai";
-import { MAX_JOB_AGE_HOURS, careerPointEmbeddings, careerPoints, companies, eq, graphSources, jobSpecs, jobs, lanes, profiles, shortlist, users, type Db } from "@norinote/db";
+import { MAX_JOB_AGE_HOURS, applications, careerPointEmbeddings, careerPoints, companies, eq, graphSources, jobSpecs, jobs, lanes, profiles, shortlist, users, type Db } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import type { BrowserPool } from "@norinote/apply";
 import type { JobSpecModelOutput } from "@norinote/match";
@@ -302,6 +302,17 @@ describe("once the AI service is back", () => {
     expect(await refineResume(t.db, userId)).toBe(true);
     const rows = await t.db.select().from(careerPoints).where(eq(careerPoints.userId, userId));
     expect(rows.filter((p) => p.kind === "role").map((p) => p.title).sort()).toEqual(["Backend Engineer", "Software Engineer"]);
+  });
+
+  it("keeps an application started on the local graph intact", async () => {
+    const userId = await seedUser(t.db);
+    const [jobId] = await seedBoard(t.db, "refine", [["Software Engineer", 1]]);
+    await t.db.update(profiles).set({ resumeText: resume, preferences: { resumeReadBasic: true } }).where(eq(profiles.userId, userId));
+    await t.db.insert(applications).values({ userId, jobId: jobId!, status: "preparing" });
+    setProvider(createFakeProvider({ chat: () => detailed }));
+    expect(await refineResume(t.db, userId)).toBe(false);
+    const [app] = await t.db.select().from(applications).where(eq(applications.userId, userId));
+    expect(app!.status).toBe("preparing");
   });
 
   it.each(["edit", "upload"])("discards a late detailed read after a newer %s", async (change) => {

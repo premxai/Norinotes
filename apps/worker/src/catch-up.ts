@@ -6,7 +6,7 @@
  * The first run per database in a process also repairs what the old no-key fake wrote (see repair-ai-stub.ts) first.
  */
 import { AiUnavailableError, BudgetExceededError, aiAvailability } from "@norinote/ai";
-import { and, evidenceRebuilds, careerPointEmbeddings, careerPoints, verifiedFact, eq, graphSources, gt, isNotNull, isNull, lt, ne, profiles, sql, users, type Db } from "@norinote/db";
+import { and, applications, evidenceRebuilds, careerPointEmbeddings, careerPoints, verifiedFact, eq, graphSources, gt, isNotNull, isNull, lt, ne, profiles, sql, users, type Db } from "@norinote/db";
 import { RESUME_READ_BASIC, readResume, replaceResumePoints, embedCareerPoints } from "@norinote/graph";
 import { reclassifyFallbackMessages, smallModel } from "@norinote/inbox";
 import { heuristicOnlyJobs } from "@norinote/match";
@@ -99,6 +99,11 @@ export async function refineResume(db: Db, userId: string): Promise<boolean> {
     if (!claimed.length || !built.drafts.length) return false;
     const [owner] = await tx.select({ corrected: users.resumeCorrected }).from(users).where(eq(users.id, userId)).for("update");
     if (!owner || owner.corrected) return false;
+    // A second automatic graph write must not invalidate applications started since the upload (0032).
+    const open = await tx.select({ status: applications.status, resumeId: applications.resumeId, answers: applications.answers })
+      .from(applications).where(and(eq(applications.userId, userId), isNull(applications.submittedAt),
+        ne(applications.status, "submitted"), sql`${applications.receipt}->>'submitClicked' IS DISTINCT FROM 'true'`)).for("update");
+    if (open.some((a) => a.resumeId || a.status === "preparing" || a.status === "prepared" || Object.keys(a.answers).length)) return false;
     if (built.source === "heuristic") {
       const [existing] = await tx.select({ id: careerPoints.id }).from(careerPoints)
         .where(and(eq(careerPoints.userId, userId), eq(careerPoints.source, "resume"))).limit(1);
