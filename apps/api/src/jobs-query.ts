@@ -109,9 +109,11 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     conds.push(or(sql`${jobs.title} ilike ${pattern}`, sql`${companies.name} ilike ${pattern}`, sql`${jobs.location} ilike ${pattern}`));
   }
   const discoveryPlaces = discovery && p.group ? new Map<string, Set<string>>() : undefined;
+  const discoveryRank = new Map<string, number>();
   if (discovery) {
     const ids = await discoverJobs(db, userId, now, and(...conds), p, discoveryPlaces);
     if (!ids.length) return [];
+    ids.forEach((id, rank) => discoveryRank.set(id, rank));
     conds.push(inArray(jobs.id, ids));
   }
   const minScore = discovery ? undefined : p.minScore;
@@ -194,6 +196,7 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
   }
 
   const rows = [...picked.entries()];
+  if (discovery && p.sort === "best") rows.sort(([a], [b]) => discoveryRank.get(a)! - discoveryRank.get(b)!);
   // Pay is found in the full description of the jobs shown only (a regex over every scanned row made lists slow).
   const payTexts = new Map<string, string | null>();
   if (rows.length) {

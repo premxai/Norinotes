@@ -42,7 +42,8 @@ export const lever: Connector = {
     const res = await getJsonConditional<LeverPosting[]>(`https://api.lever.co/v0/postings/${encodeURIComponent(token)}?mode=json`, http, opts?.etag);
     if (res.status === "notFound") return { jobs: [], complete: true, notFound: true };
     if (res.status === "notModified") return { jobs: [], complete: true, notModified: true, etag: res.etag };
-    return { jobs: Array.isArray(res.data) ? res.data.map((p) => toJob(token, p)) : [], complete: true, etag: res.etag };
+    if (!Array.isArray(res.data)) throw new Error("Lever response is missing the job list");
+    return { jobs: res.data.map((p) => toJob(token, p)), complete: true, etag: res.etag };
   },
   async fetchJob(token, externalId, http) {
     const p = await getJson<LeverPosting>(`https://api.lever.co/v0/postings/${encodeURIComponent(token)}/${encodeURIComponent(externalId)}`, http);

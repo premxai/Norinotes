@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
 import {
   api,
@@ -13,6 +12,7 @@ import {
   type NoriSettings,
 } from "@/lib/api";
 import { usePolling } from "@/lib/use-polling";
+import { NeedActions } from "./NeedActions";
 import { usePanel } from "./AppShell";
 import {
   CheckIcon,
@@ -30,7 +30,7 @@ function clockOf(iso: string) {
 }
 
 export function NoriV2() {
-  const { open, openApplication } = usePanel();
+  const { openApplication } = usePanel();
 
   const settingsRes = usePolling("nori-settings", api.noriSettings, 30_000);
   const scheduleRes = usePolling("nori-schedule", api.noriSchedule, 60_000);
@@ -43,10 +43,9 @@ export function NoriV2() {
   const [chatInput, setChatInput] = useState("");
   const [sendingChat, setSendingChat] = useState(false);
   const [skipDraft, setSkipDraft] = useState("");
+  const [savingSettings, setSavingSettings] = useState(false);
   const [batchBusy, setBatchBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [inlineAns, setInlineAns] = useState<Record<string, string>>({});
-  const [resolvedNeeds, setResolvedNeeds] = useState<Set<string>>(new Set());
   const [handledDecisions, setHandledDecisions] = useState<Record<string, "sent" | "skipped">>({});
 
   const loadChat = useCallback(async () => {
@@ -69,18 +68,25 @@ export function NoriV2() {
   const schedule: NoriSchedule | null = scheduleRes.data?.schedule ?? null;
   const activeBatch: Batch | null =
     batchesRes.data?.batches.find((b) => b.status === "running") ?? batchesRes.data?.batches[0] ?? null;
-  const needsList: NeedsItem[] = (needsRes.data?.items ?? []).filter((n) => !resolvedNeeds.has(n.applicationId));
+  const needsList: NeedsItem[] = needsRes.data?.items ?? [];
   const askDecisions: NoriDecision[] = (decisionsRes.data?.decisions ?? []).filter((d) => d.action === "ask");
   const usedToday = statusRes.data?.usedToday ?? 0;
 
+  const settingsDisabled = savingSettings || !settingsRes.data || !!settingsRes.error;
   async function patchSettings(patch: Partial<NoriSettings>) {
+    if (settingsDisabled) return;
+    setSavingSettings(true);
+    setNotice(null);
     const r = await api.saveNoriSettings(patch);
     if (r.ok) {
-      void settingsRes.refresh();
+      if (patch.skipCompanies?.length && patch.skipCompanies.length > settings.skipCompanies.length) setSkipDraft("");
       void statusRes.refresh();
+      void scheduleRes.refresh();
+      await settingsRes.refresh();
     } else {
       setNotice(r.error);
     }
+    setSavingSettings(false);
   }
 
   async function startRecommendedBatch() {
@@ -89,15 +95,16 @@ export function NoriV2() {
     const r = await api.applyRecommended(10);
     setBatchBusy(false);
     if (!r.ok) return setNotice(r.error);
-    setNotice(`Started batch with ${r.data.added} recommended roles.`);
+    setNotice(r.data.reused ? "This batch is already running." : `Started batch with ${r.data.added} recommended roles.`);
     void batchesRes.refresh();
     void statusRes.refresh();
   }
 
   async function stopRunningBatch(id: string) {
     setBatchBusy(true);
-    await api.stopBatch(id);
+    const r = await api.stopBatch(id);
     setBatchBusy(false);
+    setNotice(r.ok ? "Batch stopped." : r.error);
     void batchesRes.refresh();
   }
 
@@ -108,7 +115,10 @@ export function NoriV2() {
     setSendingChat(true);
     const r = await api.sendNori(clean);
     setSendingChat(false);
-    if (!r.ok) return setNotice(r.error);
+    if (!r.ok) {
+      setChatInput((current) => current || clean);
+      return setNotice(r.error);
+    }
     setMessages((prev) => [...prev, r.data.message, r.data.reply]);
     void settingsRes.refresh();
     void batchesRes.refresh();
@@ -117,29 +127,12 @@ export function NoriV2() {
 
   async function undoAction(undoId: string) {
     const r = await api.undoNori(undoId);
-    if (r.ok) {
-      setNotice(r.data.summary || "Undid last change.");
-      void settingsRes.refresh();
-      void loadChat();
-    }
-  }
-
-  async function answerNeed(item: NeedsItem) {
-    const val = (inlineAns[item.applicationId] ?? "").trim();
-    if (!val) return;
-    const detail = await api.application(item.applicationId);
-    const q = detail.ok ? detail.data.application.pendingQuestions[0] : null;
-    await api.answer(item.applicationId, { [q?.id ?? "answer"]: val });
-    setResolvedNeeds((prev) => new Set(prev).add(item.applicationId));
-    void needsRes.refresh();
-  }
-
-  async function finishNeed(appId: string) {
-    const r = await api.finish([appId]);
-    if (r.ok) {
-      setResolvedNeeds((prev) => new Set(prev).add(appId));
-      open({ kind: "apps", ids: r.data.applicationIds, index: 0 });
-    }
+    if (!r.ok) return setNotice(r.error);
+    setNotice(r.data.summary || (r.data.ok ? "Undid last change." : "Couldn’t undo that change."));
+    void settingsRes.refresh();
+    void scheduleRes.refresh();
+    void batchesRes.refresh();
+    void loadChat();
   }
 
   return (
@@ -150,7 +143,7 @@ export function NoriV2() {
           <div className="flex items-center gap-2">
             <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-ink">Auto-Apply & Nori Copilot</h1>
             <StatusChip tone={settings.paused ? "waiting" : "good"}>
-              {settings.paused ? "Paused" : `Live · ${usedToday}/${settings.dailyLimit} today`}
+              {!settingsRes.data || settingsRes.error ? "Status unavailable" : settings.paused ? "Paused" : `Live · ${usedToday}/${settings.dailyLimit} today`}
             </StatusChip>
           </div>
           <p className="mt-0.5 text-[13px] text-ink-2">
@@ -161,6 +154,7 @@ export function NoriV2() {
         <div className="flex items-center gap-2">
           <button
             type="button"
+            disabled={settingsDisabled}
             onClick={() => void patchSettings({ paused: !settings.paused })}
             className="inline-flex h-8 items-center gap-1.5 rounded-[7px] border border-line bg-surface px-3 text-[13px] font-medium text-ink hover:bg-tint"
           >
@@ -169,7 +163,7 @@ export function NoriV2() {
           </button>
           <button
             type="button"
-            disabled={batchBusy || settings.paused}
+            disabled={batchBusy || settingsDisabled || settings.paused}
             onClick={() => void startRecommendedBatch()}
             className="inline-flex h-8 items-center gap-1.5 rounded-[7px] bg-accent px-3.5 text-[13px] font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50"
           >
@@ -179,8 +173,9 @@ export function NoriV2() {
         </div>
       </div>
 
+      {settingsRes.error && <p role="alert">{settingsRes.error}</p>}
       {notice && (
-        <div className="flex items-center justify-between rounded-[8px] border border-info/25 bg-info-tint px-3 py-2 text-[13px] text-info">
+        <div role="status" className="flex items-center justify-between rounded-[8px] border border-info/25 bg-info-tint px-3 py-2 text-[13px] text-info">
           <span>{notice}</span>
           <button type="button" onClick={() => setNotice(null)}>
             <XIcon size={13} />
@@ -205,6 +200,7 @@ export function NoriV2() {
             {activeBatch.status === "running" && (
               <button
                 type="button"
+                disabled={batchBusy}
                 onClick={() => void stopRunningBatch(activeBatch.id)}
                 className="h-7 rounded-[6px] border border-line bg-bg px-2.5 text-[12px] font-medium text-ink hover:bg-tint"
               >
@@ -319,7 +315,7 @@ export function NoriV2() {
             <h2 className="text-[12px] font-semibold tracking-[0.07em] text-ink-2 uppercase">
               Needs your input ({needsList.length})
             </h2>
-            {needsList.length === 0 ? (
+            {needsRes.error ? <p role="alert">{needsRes.error}</p> : !needsRes.data ? <p>Loading…</p> : needsList.length === 0 ? (
               <div className="rounded-[10px] border border-line bg-surface px-4 py-3 text-[13px] text-ink-2">
                 No parked applications right now — Nori is running unblocked.
               </div>
@@ -336,40 +332,7 @@ export function NoriV2() {
                       </div>
                       <StatusChip tone="needs">{item.needs}</StatusChip>
                     </div>
-                    {item.needs === "questions" ? (
-                      <div className="flex items-center gap-2">
-                        <input
-                          type="text"
-                          value={inlineAns[item.applicationId] ?? ""}
-                          onChange={(e) => setInlineAns((p) => ({ ...p, [item.applicationId]: e.target.value }))}
-                          placeholder="Type answer (remembered in Answer Bank)..."
-                          className="h-8 flex-1 rounded-[7px] border border-line bg-bg px-2.5 text-[13px] text-ink"
-                        />
-                        <button
-                          type="button"
-                          onClick={() => void answerNeed(item)}
-                          className="h-8 rounded-[7px] bg-accent px-3 text-[12px] font-medium text-on-accent"
-                        >
-                          Answer & Resume
-                        </button>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => void finishNeed(item.applicationId)}
-                          className="h-8 rounded-[7px] bg-accent px-3 text-[12px] font-medium text-on-accent"
-                        >
-                          Finish in Live Browser
-                        </button>
-                        <Link
-                          href={`/applications/${item.applicationId}`}
-                          className="inline-flex h-8 items-center rounded-[7px] border border-line px-3 text-[12px] font-medium text-ink no-underline hover:bg-tint"
-                        >
-                          Open run log
-                        </Link>
-                      </div>
-                    )}
+                    <NeedActions item={item} />
                   </div>
                 ))}
               </div>
@@ -427,7 +390,15 @@ export function NoriV2() {
                               type="button"
                               onClick={async () => {
                                 setHandledDecisions((p) => ({ ...p, [d.jobId]: "skipped" }));
-                                await api.dismiss(d.jobId);
+                                const result = await api.dismiss(d.jobId);
+                                if (!result.ok) {
+                                  setHandledDecisions((prev) => {
+                                    const next = { ...prev };
+                                    delete next[d.jobId];
+                                    return next;
+                                  });
+                                  setNotice(result.error);
+                                }
                               }}
                               className="h-7 rounded-[6px] border border-line px-2.5 text-[12px] text-ink-2 hover:text-ink"
                             >
@@ -445,7 +416,8 @@ export function NoriV2() {
         </div>
 
         {/* Right Rail: Guardrails, Schedule, Skip Companies */}
-        <aside className="flex flex-col gap-4">
+        <fieldset disabled={settingsDisabled} className="flex min-w-0 flex-col gap-4">
+          <legend className="sr-only">Auto-Apply settings</legend>
           <section className="flex flex-col gap-3.5 rounded-[10px] border border-line bg-surface p-4">
             <h2 className="text-[15px] font-semibold text-ink">Autopilot guardrails</h2>
 
@@ -557,7 +529,6 @@ export function NoriV2() {
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && skipDraft.trim()) {
                     void patchSettings({ skipCompanies: [...settings.skipCompanies, skipDraft.trim()] });
-                    setSkipDraft("");
                   }
                 }}
                 placeholder="Add company to skip..."
@@ -568,7 +539,6 @@ export function NoriV2() {
                 onClick={() => {
                   if (!skipDraft.trim()) return;
                   void patchSettings({ skipCompanies: [...settings.skipCompanies, skipDraft.trim()] });
-                  setSkipDraft("");
                 }}
                 className="grid size-7 place-items-center rounded-[6px] border border-line bg-bg text-ink hover:bg-tint"
                 aria-label="Add company"
@@ -577,7 +547,7 @@ export function NoriV2() {
               </button>
             </div>
           </section>
-        </aside>
+        </fieldset>
       </div>
     </main>
   );

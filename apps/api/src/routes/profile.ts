@@ -37,6 +37,7 @@ export function profileRoutes(ctx: Ctx): Hono<AppEnv> {
     const [row] = await db.update(profiles).set({ ...update, updatedAt: ctx.now() }).where(eq(profiles.userId, user.id)).returning();
     // Work authorisation and location feed the match gates.
     if (patch.workAuth || patch.securityClearance !== undefined || update.location !== undefined || patch.preferences?.excludeCompanies !== undefined
+        || patch.preferences?.remote !== undefined || patch.preferences?.locations !== undefined
         || patch.preferences?.salaryMin !== undefined || patch.preferences?.salaryFloorUsd !== undefined || patch.preferences?.rejectionCooldownDays !== undefined) await enqueueSoft(ctx, JOBS.matchUser, { userId: user.id, reason: "profile" });
     return c.json(toProfile(row ?? current, user.email));
   });
@@ -88,7 +89,7 @@ export function profileRoutes(ctx: Ctx): Hono<AppEnv> {
     if (!extracted) throw new HttpError(422, "We could not read that file. Upload a text-based PDF or DOCX, or paste the text.");
     if (extracted.error) throw new HttpError(422, `We could not read that file: ${extracted.error}.`);
     if (extracted.text.length > 200_000) throw new HttpError(422, "Shorten your resume to 200,000 characters or fewer.");
-  if (extracted.text.trim().length < 20) throw new HttpError(422, "We could not find text in that file. Upload a text-based PDF or DOCX, or paste the text.");
+    if (extracted.text.trim().length < 20) throw new HttpError(422, "We could not find text in that file. Upload a text-based PDF or DOCX, or paste the text.");
     return c.json(await ingestResume(ctx, user.id, extracted.text, parseContact(extracted.text, extracted.links)));
   });
 

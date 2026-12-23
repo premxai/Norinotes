@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useState } from "react";
 import { FormError } from "@/components/auth/fields";
 import { api } from "@/lib/api";
 
@@ -14,18 +14,27 @@ export function MakeResume({ id, refresh, label = "Make my resume" }: { id: stri
   const [asked, setAsked] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
 
+  const poll = useEffectEvent(refresh);
   // Once asked, look for it every few seconds; the page shows it as soon as the worker has stored it.
   useEffect(() => {
     if (!asked) return;
-    const timer = setInterval(() => void refresh(), 4000);
-    return () => clearInterval(timer);
-  }, [asked, refresh]);
+    const timer = setInterval(() => void poll(), 4000);
+    const timeout = setTimeout(() => {
+      setAsked(false);
+      setFailure("The resume isn’t ready yet. Check back later or try again.");
+    }, 120_000);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(timeout);
+    };
+  }, [asked]);
 
   const ask = async () => {
     setBusy(true);
     setFailure(null);
     try {
-      await api.requestResume(id);
+      const result = await api.requestResume(id);
+      if (!result.ok) return setFailure(result.error);
       setAsked(true);
     } catch (err) {
       setFailure(err instanceof Error ? err.message : "Couldn’t ask for the resume. Try again.");

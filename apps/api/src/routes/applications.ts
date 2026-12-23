@@ -4,7 +4,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Hono } from "hono";
 import { z } from "zod";
-import { and, applications, applyBatches, asc, companies, desc, eq, inArray, inboxMessages, jobs, or, queryRows, resumes, runEvents, shortlist, sql, type Db } from "@norinote/db";
+import { and, applications, applyBatches, asc, companies, desc, eq, inArray, inboxMessages, jobBookmarks, jobs, or, queryRows, resumes, runEvents, shortlist, sql, type Db } from "@norinote/db";
 import { applicationInFlight, runLastSeen, RUN_FRESH_MS, approveAndSubmit, approveBeforePrepared, clearSubmitClick, createApplication, dailyCapReached, LiveInput, liveFrameKey, logEvent, markSent, MAX_FINISH_BATCH, retryApplication, saveAnswers, submitMayHaveHappened, transitionApplication, unansweredQuestions, type ApplicationRow, type ApproveResult } from "@norinote/apply";
 import { saveAnswer } from "@norinote/answers";
 import { loadCalibration } from "@norinote/match";
@@ -12,7 +12,8 @@ import { JOBS } from "@norinote/queue";
 import { requireConfirmedEmail, requireUser } from "../auth/session.js";
 import { HttpError, intParam, notFound, parseBody, uuidParam } from "../http.js";
 import { applicationFlow } from "../application-flow.js";
-import { brandfetchLogo, companyLogoDomain, sendsOnItsOwn, toApplication, toJob, toResume, toRunEvent } from "../serialize.js";
+import { UNSCORED_DISMISSAL } from "../job-discovery.js";
+import { brandfetchLogo, companyLogoDomain, sendsOnItsOwn, toApplication, toJob, toMatch, toResume, toRunEvent } from "../serialize.js";
 import { enqueueRequired, enqueueSoft, limitUser, type AppEnv, type Ctx } from "../types.js";
 
 /** `send: true`: Apply is the approval; the application is prepared and goes straight on to the employer's form. */
@@ -219,15 +220,23 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     }
     // Keep pending requests reachable even after 200 more recent applications.
     const recent = db.select({ id: applications.id }).from(applications).where(mine).orderBy(desc(applications.createdAt)).limit(200);
-    const rows = await db.select({ app: applications, job: jobs, companyName: companies.name, logoDomain: companyLogoDomain, resume: resumes, batch: batchFields }).from(applications)
+    const rows = await db.select({
+      app: applications, job: jobs, companyName: companies.name, logoDomain: companyLogoDomain, resume: resumes, batch: batchFields,
+      savedAt: jobBookmarks.createdAt,
+      match: { fit: shortlist.fit, fitMap: shortlist.fitMap, reasons: shortlist.reasons, createdAt: shortlist.createdAt, laneReason: shortlist.laneReason },
+    }).from(applications)
       .innerJoin(jobs, eq(jobs.id, applications.jobId))
       .innerJoin(companies, eq(companies.id, jobs.companyId))
+      .leftJoin(jobBookmarks, and(eq(jobBookmarks.jobId, jobs.id), eq(jobBookmarks.userId, applications.userId)))
+      .leftJoin(shortlist, and(eq(shortlist.jobId, jobs.id), eq(shortlist.userId, applications.userId)))
       .leftJoin(resumes, and(eq(resumes.id, applications.resumeId), eq(resumes.applicationId, applications.id)))
       .leftJoin(applyBatches, eq(applyBatches.id, applications.batchId))
       .where(and(mine, or(active, inArray(applications.id, recent)))).orderBy(desc(applications.createdAt));
     const sends = await batchSender(db, c.get("user").id, rows);
     return c.json(rows.map((x) => ({
       application: toApplication(x.app, artifacts, { batchRunning: sends(x.batch) }),
+      saved: x.savedAt !== null,
+      match: x.match && x.match.laneReason !== UNSCORED_DISMISSAL ? toMatch(x.job.id, x.match) : null,
       job: toJob({ ...x.job, descriptionText: x.job.descriptionText.slice(0, LIST_DESCRIPTION_CHARS) }, { name: x.companyName, logoUrl: logo(x.logoDomain) }),
       resume: x.resume ? toResume(x.resume) : null,
     })));

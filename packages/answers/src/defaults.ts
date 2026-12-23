@@ -214,8 +214,11 @@ export function employerSupport(label: string): "required" | "not_required" | "w
 }
 export function needsPersonalAuthAnswer(label: string, support = employerSupport(label)): boolean {
   if (CITIZENSHIP_QUESTION.test(label) && (AUTH.test(label) || support || /sponsor/.test(label))) return true;
+  // Authorization alone does not establish that the applicant holds a visa or a permit.
+  if ((support === "without" || /\bwithout the need for\b/.test(label)) && /\b(visa|work permit)\b/.test(label)) return true;
   // “Have you got” asks about current possession; other “have you” clauses may ask about past help.
-  const history = label.replace(/\bwill you ever\b/g, "will you").replace(/\bhave you got\b/g, "do you have");
+  const current = support === "without" ? label.replace(/^have you currently got\b/, "have you got") : label;
+  const history = current.replace(/\bwill you ever\b/g, "will you").replace(/\bhave you got\b/g, "do you have");
   return !!support && /\b(ever|previously|in the past|before|used to|formerly|did you|have you|had you|were you)\b/.test(history);
 }
 

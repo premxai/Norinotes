@@ -38,13 +38,16 @@ describe.each(adapters)("%s adapter: shared behaviour", (_name, make) => {
   it("retries a failing handler and passes the attempt number", async () => {
     const queue = await start();
     const attempts: number[] = [];
+    const final: boolean[] = [];
     await queue.work(JOBS.understandJob, (_p, ctx) => {
       attempts.push(ctx.attempt);
+      final.push(ctx.finalAttempt);
       if (ctx.attempt < 3) throw new Error("boom");
     });
-    await queue.enqueue(JOBS.understandJob, { jobId: "j1" }, { retryLimit: 3, retryDelaySeconds: 0 });
+    await queue.enqueue(JOBS.understandJob, { jobId: "j1" }, { retryLimit: 2, retryDelaySeconds: 0 });
     await waitUntil(() => attempts.length >= 3);
     expect(attempts).toEqual([1, 2, 3]);
+    expect(final).toEqual([false, false, true]);
   });
 
   it("drops a duplicate inside the dedupe window", async () => {
@@ -233,9 +236,9 @@ describe("pg-boss adapter wiring (stand-in for PgBoss, no database)", () => {
     await q.work(JOBS.matchUser, (p, ctx) => { seen.push([p, ctx]); }, { concurrency: 5 });
     const w = f.calls.find((c) => c.fn === "work")!;
     expect(w.args[0]).toBe("match.user");
-    expect(w.args[1]).toMatchObject({ batchSize: 1, localConcurrency: 5 });
-    await f.run([{ id: "j", data: { userId: "u" }, retryCount: 2 }]);
-    expect(seen).toEqual([[{ userId: "u", reason: "manual" }, { id: "j", attempt: 3 }]]);
+    expect(w.args[1]).toMatchObject({ batchSize: 1, includeMetadata: true, localConcurrency: 5 });
+    await f.run([{ id: "j", data: { userId: "u" }, retryCount: 2, retryLimit: 2 }]);
+    expect(seen).toEqual([[{ userId: "u", reason: "manual" }, { id: "j", attempt: 3, finalAttempt: true }]]);
     await expect(f.run([{ id: "j", data: { nope: 1 }, retryCount: 0 }])).rejects.toThrow();
   });
 

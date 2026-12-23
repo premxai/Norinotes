@@ -181,6 +181,10 @@ function usePlayback() {
     const start = performance.now();
     const from = position.current;
     const stop = () => setPlaying(false);
+    const stopForScrollKey = (event: KeyboardEvent) => {
+      if (event.key === " " && event.target instanceof HTMLButtonElement) return;
+      if (["Home", "End", "PageUp", "PageDown", "ArrowUp", "ArrowDown", " "].includes(event.key)) stop();
+    };
     let frame = 0;
     const tick = (now: number) => {
       const value = from + (now - start) / 640;
@@ -190,11 +194,13 @@ function usePlayback() {
     };
     frame = requestAnimationFrame(tick);
     window.addEventListener("wheel", stop, { passive: true });
+    window.addEventListener("keydown", stopForScrollKey);
     window.addEventListener("touchmove", stop, { passive: true });
     document.addEventListener("visibilitychange", stop);
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("wheel", stop);
+      window.removeEventListener("keydown", stopForScrollKey);
       window.removeEventListener("touchmove", stop);
       document.removeEventListener("visibilitychange", stop);
     };
@@ -207,7 +213,7 @@ function usePlayback() {
     if (p >= 99.95) seek(0);
     setPlaying(!playing);
   };
-  return { reel, p, playing, still, size, jump, toggle };
+  return { reel, p, playing, still, size, jump, toggle, pause: () => setPlaying(false) };
 }
 
 /** While the visitor reads the headline, Nori mostly sits still, now and then looks around or waves. */
@@ -261,7 +267,7 @@ function Pointer({ from, to, phase }: { from: { x: number; y: number }; to: { x:
 }
 
 export function AutopilotFilm() {
-  const { reel, p, playing, still, size: { w, h }, jump, toggle } = usePlayback();
+  const { reel, p, playing, still, size: { w, h }, jump, toggle, pause } = usePlayback();
   const mobile = w < 740;
   const hero = useRef<HTMLDivElement>(null);
   const [heroBottom, setHeroBottom] = useState(260);
@@ -489,8 +495,8 @@ export function AutopilotFilm() {
             nori
           </Link>
           <nav>
-            <a href="#pricing">Pricing</a>
-            <a href="#faq">FAQ</a>
+            <a href="#pricing" onClick={pause}>Pricing</a>
+            <a href="#faq" onClick={pause}>FAQ</a>
             <Link href="/signin">Sign in</Link>
           </nav>
         </header>
@@ -518,7 +524,7 @@ export function AutopilotFilm() {
         </div>
 
         {!header && (
-          <a href="#get-started" className={s.skip} onClick={() => jump(100)}>
+          <a href="#get-started" className={s.skip} onClick={pause}>
             Skip the demo ↓
           </a>
         )}
@@ -578,7 +584,7 @@ export function AutopilotFilm() {
               style={{ "--played": `${p}%` } as CSSProperties}
             />
             {index === beats.length - 1 ? (
-              <a href="#get-started">Continue ↓</a>
+              <a href="#get-started" onClick={pause}>Continue ↓</a>
             ) : (
               <button aria-label="Next scene" onClick={() => jump(beats[index + 1]!.at)}>
                 →
