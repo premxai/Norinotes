@@ -88,6 +88,11 @@ it("keeps owner corrections, history and skill edges across replacement and refi
     kind: "role", title: "Software Engineer", org: "Initech", startDate: "2020-01", endDate: null,
     text: "Built Python services.", sourceQuote: header, skills: ["Python"], scope: {}, metrics: [],
   }], { refine: true });
+  // The AI pass may quote more than the header and round the date; the old claim must not come back beside the correction.
+  await replaceResumePoints(api.db, user.id, [{
+    kind: "role", title: "Software Engineer", org: "Initech Inc", startDate: "2020", endDate: null,
+    text: "Built Python services.", sourceQuote: header + "\n- Built Python services.", skills: ["Python"], scope: {}, metrics: [],
+  }], { refine: true });
   expect((await graphOf(cookie)).filter((p) => p.type === "role")).toMatchObject([
     { id: role.id, startDate: "2019-01", props: { title: "Staff Engineer", org: "Correct Corp", skills: ["Rust"], statement: "Built Rust services." } },
   ]);
