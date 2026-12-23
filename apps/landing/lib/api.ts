@@ -398,7 +398,7 @@ export type OutcomeSummary = {
   learning: OutcomeLearning | null;
 };
 /** A row of the applications list (`GET /api/applications`). */
-export type ApplicationRow = { application: Application; job: Job; resume: ResumeView | null };
+export type ApplicationRow = { application: Application; job: Job; resume: ResumeView | null; saved?: boolean; match?: Match | null };
 
 export type InboxKind = "verification_code" | "confirmation" | "recruiter_reply" | "interview" | "rejection" | "offer" | "other";
 export type InboxMessage = {
@@ -465,7 +465,7 @@ export type Needs = "questions" | "code" | "captcha" | "account" | "offsite" | "
 export type BatchApplication = { id: string; jobId: string; title: string; company: string; status: AppStatus; error: string | null; submittedAt: string | null; needs?: Needs };
 export type BatchSkip = { jobId: string; reason: "not_found" | "skipped_company" | "same_company" | "already_applied" | "duplicate_recent" | string };
 /** `questions` is how many; the questions themselves come with the application (GET /applications/:id). */
-export type NeedsItem = { applicationId: string; jobId: string; title: string; company: string; applyUrl: string; needs: Needs; reason: string | null; questions: number; batchId: string | null; updatedAt: string };
+export type NeedsItem = { status: AppStatus; applicationId: string; jobId: string; title: string; company: string; applyUrl: string; needs: Needs; reason: string | null; questions: number; batchId: string | null; updatedAt: string };
 /** Nori chat and schedule (api-contract.md): every change Nori made is listed, with an undoId when it can be undone. */
 export type NoriAction = { kind: string; summary: string; undoId: string | null };
 export type NoriMessage = { id: string; role: "user" | "nori"; text: string; actions: NoriAction[]; createdAt: string };
@@ -794,7 +794,7 @@ export const api = {
   sendNori: (message: string) => call<{ message: NoriMessage; reply: NoriMessage }>("/nori/chat", { json: { message } }),
   undoNori: (undoId: string) => call<{ ok: boolean; summary: string }>(`/nori/chat/undo/${encodeURIComponent(undoId)}`, { json: {} }),
   noriSchedule: () => call<{ schedule: NoriSchedule }>("/nori/schedule"),
-  applyRecommended: (limit?: number) => call<{ batch: Batch; added: number; skipped: BatchSkip[] }>("/nori/batches", { json: { recommended: true, ...(limit ? { limit } : {}) } }),
+  applyRecommended: (limit?: number) => call<{ reused?: boolean; batch: Batch; added: number; skipped: BatchSkip[] }>("/nori/batches", { json: { recommended: true, ...(limit ? { limit } : {}) } }),
   /** Recommended: matches in the person's roles at or above the threshold (GET /jobs?view=best&minScore=). */
   recommended: (minScore: number) => call<JobListItem[]>(`/jobs?view=best&lanes=true&limit=200&minScore=${minScore}`),
   saveTelegram: (settings: Partial<TelegramSettings>) => call<TelegramState>("/channels/telegram", { method: "PUT", json: settings }),

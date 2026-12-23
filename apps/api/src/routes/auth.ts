@@ -46,6 +46,12 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
   const site = config.landingUrl ?? config.webUrl;
   const limit = (c: AppContext, action: string, max: number, window = HOUR) =>
     enforce(ctx.limiter, `${action}:ip:${clientIp(c, config)}`, max, window, "Too many attempts. Try again later.");
+  // Supabase emails a known address at most once a minute and answers 429 in between, but never does for an unknown one.
+  // Holding every address to the same wait keeps that difference from showing who has an account.
+  const MAIL_WAIT = 65_000;
+  // Revokes sessions after the main step already succeeded, so a failure here must not report that step as failed.
+  const revoke = (token: string, scope: "local" | "others" | "global") =>
+    signOut(ctx, token, scope).catch(() => ctx.log(`[accounts] ${scope} session cleanup failed`));
   const view = async (user: SessionUser) => ({ user: userView(user, await accountName(db, user.id)) });
 
   r.post("/signup", async (c) => {
@@ -55,6 +61,7 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
       body: { email, password, data: { name } },
       failure: new HttpError(400, "Could not sign up. Check your email and password."),
     });
+    ctx.limiter.hit(`mail:resend-verification:${email}`, 1, MAIL_WAIT);
     // Never disclose whether this address already exists, or sign in before confirmation.
     return c.json({ ok: true }, 201);
   });
@@ -65,6 +72,7 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
     enforce(ctx.limiter, `login:email:${body.email}`, 8, HOUR / 4, "Too many sign-in attempts. Try again later.");
     const pair = await grant(ctx, "/token?grant_type=password", {
       body, agent: c.req.header("user-agent"), failure: new HttpError(401, "Incorrect email or password"),
+      unconfirmed: new HttpError(403, "Confirm your email first. Open the link we emailed you, or sign up again to get a new one."),
     });
     return c.json(await view(await startSession(ctx, c, pair)));
   });
@@ -74,10 +82,10 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
       await authenticate(ctx, c);
       await signOut(ctx, c.get("accessToken"), "local");
     } catch (err) {
+      // Keep the cookie when Supabase could not be reached: trying again must still revoke this session.
       if (!(err instanceof HttpError && err.status === 401)) throw err;
-    } finally {
-      clearSessionCookie(ctx, c);
     }
+    clearSessionCookie(ctx, c);
     return c.json({ ok: true });
   });
 
@@ -131,6 +139,7 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
     r.post(`/${action}`, async (c) => {
       limit(c, action, 10);
       const { email } = await parseBody(c, Forgot);
+      enforce(ctx.limiter, `mail:${action}:${email}`, 1, MAIL_WAIT, "Please wait a minute before asking for another email.");
       enforce(ctx.limiter, `${action}:${email}`, 3, HOUR, "Too many requests. Try again later.");
       const recovery = action === "forgot-password";
       try {
@@ -147,7 +156,7 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
     const { token } = await parseBody(c, Verify);
     const pair = await grant(ctx, "/verify", { body: { token_hash: token, type: "signup" }, failure: invalidLink });
     // A forwarded confirmation link must not silently switch the browser's account.
-    await signOut(ctx, pair.access_token, "local");
+    await revoke(pair.access_token, "local");
     return c.json({ ok: true });
   });
 
@@ -162,13 +171,14 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
     try {
       await updatePassword(pair.access_token, body.password);
     } catch (err) {
-      await signOut(ctx, pair.access_token, "local").catch(() => ctx.log("[accounts] recovery session cleanup failed"));
+      await revoke(pair.access_token, "local");
       if (err instanceof HttpError && err.status === 400) {
         throw new HttpError(422, "Password rejected. Request a new link and choose a different password.");
       }
       throw new HttpError(503, "Could not confirm the change. Request a new reset link.");
     }
-    await signOut(ctx, pair.access_token, "global");
+    // Supabase already ended every other session with the password change; this ends the recovery session itself.
+    await revoke(pair.access_token, "global");
     return c.json({ ok: true });
   });
 
@@ -185,7 +195,7 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
       await signOut(ctx, proof.access_token, "local");
     }
     await updatePassword(c.get("accessToken"), body.next);
-    await signOut(ctx, c.get("accessToken"), "others");
+    await revoke(c.get("accessToken"), "others");
     return c.json({ ok: true });
   });
 

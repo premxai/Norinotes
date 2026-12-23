@@ -17,12 +17,14 @@ const admin = unsigned + "." + createHmac("sha256", secret).update(unsigned).dig
 const handle = await connect({ url: "postgres://postgres@127.0.0.1:55432/postgres" });
 const { db } = handle;
 const root = mkdtempSync(join(tmpdir(), "nori-auth-"));
+let logoutDown = false;
 try {
   await migrate(handle);
   const app = createApp({
     db, config: loadConfig({ NODE_ENV: "test", ARTIFACTS_DIR: root, SUPABASE_URL: "http://127.0.0.1:59999", SUPABASE_PUBLISHABLE_KEY: "local", SUPABASE_SECRET_KEY: secret }),
     enqueue: async () => null, files: null,
     authFetch: async (url, opts) => {
+      if (logoutDown && String(url).includes("/logout")) return new Response(null, { status: 503 });
       const headers = new Headers(opts?.headers);
       if (headers.get("apikey") === secret) headers.set("authorization", "Bearer " + admin);
       headers.delete("apikey");
@@ -46,7 +48,8 @@ try {
   const signup = async (email: string) => {
     const body = { email, password: randomUUID() };
     await call("auth/signup", 201, body);
-    await call("auth/login", 401, body);
+    await call("auth/login", 403, body);
+    await call("auth/login", 401, { email, password: randomUUID() });
     const code = await token(email, "confirmation_token");
     await call("auth/verify-email", 200, {token: code});
     await call("auth/verify-email", 400, {token: code});
@@ -96,7 +99,10 @@ try {
   await call("auth/reset-password", 400, { token: stale, password: randomUUID() });
   await call("auth/forgot-password", 200, { email: b.body.email });
   const recovery = await token(b.body.email, "recovery_token");
+  // Supabase must end other sessions with the password change itself, even if Nori's own sign-out call fails.
+  logoutDown = true;
   await call("auth/reset-password", 200, { token: recovery, password: randomUUID() });
+  logoutDown = false;
   await call("auth/session", 401, undefined, b.cookie);
   await call("auth/account", 200, { confirm: a.body.email }, a.cookie, "DELETE");
   assert(!existsSync(pdfPath));

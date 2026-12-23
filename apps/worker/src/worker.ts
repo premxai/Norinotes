@@ -8,7 +8,7 @@ import { seedCompanies } from "@norinote/ingest";
 import { createVerificationWaiter, startInboxRetention } from "@norinote/inbox";
 import { createQueue, type QueueAdapter } from "@norinote/queue";
 import { closeSharedBrowser } from "@norinote/tailor";
-import { createAiAlert } from "./ai-alert.js";
+import { createWorkerAlert } from "./worker-alert.js";
 import { loadConfig, type WorkerConfig } from "./config.js";
 import { registerConsumers, type Consumers } from "./consumers.js";
 import { createLogger, type Logger } from "./log.js";
@@ -56,14 +56,14 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
   const log = opts.log ?? createLogger();
   const now = opts.now ?? (() => new Date());
   // One line per AI cooldown (bad key, outage, rate limit) in the worker's own log format. Never the key.
-  const aiAlert = createAiAlert({
+  const alert = createWorkerAlert({
     token: process.env.TELEGRAM_BOT_TOKEN,
     chatId: process.env.ALERT_TELEGRAM_CHAT_ID,
     log,
   });
   setAiLogger((event, fields) => {
     log.warn(event, fields);
-    aiAlert(event, fields);
+    alert(event, fields);
   });
 
   let handle: DbHandle | null = null;
@@ -100,7 +100,10 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
   // pg-boss needs to be running before queues can be worked.
   await queue.start();
   const liveInputs = opts.liveInputs ?? liveInputBusFor(config.databaseUrl);
-  const consumers = await registerConsumers({ db, queue, log, config, apply, liveInputs, fetch: opts.fetch, now });
+  const consumers = await registerConsumers({
+    db, queue, log, config, apply, liveInputs, fetch: opts.fetch, now,
+    onExhausted: (name) => alert("job.exhausted", { queue: name }),
+  });
 
   if (opts.warmUp !== false && ownsPool) {
     // No Chromium installed (or no display libraries) must not stop ingest and matching from running.

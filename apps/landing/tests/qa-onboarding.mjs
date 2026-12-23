@@ -25,7 +25,7 @@ const API = arg("api", "http://localhost:4101");
 const E2E = arg("e2e", null);
 const ENGINES = { chromium, firefox, webkit };
 const BROWSERS = arg("browsers", "chromium,firefox,webkit").split(",");
-const ONLY = arg("only", "matrix,flows,axe,keyboard,spacing,performance,e2e").split(",");
+const ONLY = arg("only", "matrix,controls,flows,axe,keyboard,spacing,performance,e2e").split(",");
 const AXE = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
 const ALL_SIZES = [
@@ -65,7 +65,7 @@ const STEP_API = ["resume", "contact", "authorization", "screening", "attestatio
  * ({ "PUT /onboarding": { status, body } | "abort" }). Records every call with its body.
  */
 async function mockApi(context, o = {}) {
-  const cors = { "access-control-allow-origin": BASE, "access-control-allow-credentials": "true", "access-control-allow-headers": "Content-Type", "access-control-allow-methods": "GET, POST, PUT, DELETE, OPTIONS" };
+  const cors = { "access-control-allow-origin": BASE, "access-control-allow-credentials": "true", "access-control-allow-headers": "Content-Type", "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS" };
   const state = { progress: o.progress ?? "resume", profile: { ...PROFILE, ...o.profile }, rawResume: o.progress && o.progress !== "resume" };
   const calls = [];
   await context.route(`${API}/api/**`, async (route) => {
@@ -79,18 +79,22 @@ async function mockApi(context, o = {}) {
     if (a === "abort") return route.abort("connectionrefused");
     if (a) return reply(a.status, a.body, a.delay ?? 0);
     if (key === "GET /auth/session") return o.signedOut ? reply(401, { error: "Not signed in" }) : reply(200, { user: { id: "u1", email: "qa@example.test" } });
-    if (key === "GET /onboarding") return o.signedOut ? reply(401, { error: "Not signed in" }) : reply(200, { step: state.progress, profile: { ...state.profile, rawResumeText: state.rawResume ? "sample" : null } });
+    if (key === "GET /onboarding") return o.signedOut ? reply(401, { error: "Not signed in" }) : reply(200, { step: state.progress, skipped: [], profile: { ...state.profile, rawResumeText: state.rawResume ? "sample" : null } });
     if (key === "PUT /onboarding") {
       const { step, data } = JSON.parse(body ?? "{}");
       const at = Math.max(STEP_API.indexOf(state.progress === "done" ? "preferences" : state.progress) + (state.progress === "done" ? 1 : 0), STEP_API.indexOf(step) + 1);
       state.progress = at >= STEP_API.length ? "done" : STEP_API[at];
       state.profile = { ...state.profile, ...data };
-      return reply(200, { step: state.progress, profile: state.profile });
+      return reply(200, { step: state.progress, skipped: [], profile: state.profile });
     }
     if (key === "POST /profile/resume-file" || key === "POST /profile/resume") {
       state.rawResume = true;
       return reply(200, { ...INGEST, nodes: o.graph ?? GRAPH }, o.readDelay ?? 600);
     }
+    if (key === "GET /graph/sources") return reply(200, { sources: [] });
+    if (key === "GET /graph/review") return reply(200, { points: [] });
+    if (key === "GET /me") return reply(200, { user: { id: "u1", email: "qa@example.test" }, profile: state.profile });
+    if (key === "GET /applications" || key === "GET /inbox") return reply(200, []);
     if (key === "GET /graph") return reply(200, { nodes: o.graph ?? GRAPH, edges: [] });
     if (key === "GET /lanes") return reply(200, [{ id: "l1", name: "Product designer", titles: ["Product designer", "UX designer"], locations: ["New York, NY"], remote: true }]);
     if (key === "GET /inbox/address") return reply(200, o.inbox ? { address: "alex.r@inbox.norinote.test", configured: true } : { address: null, configured: false });
@@ -200,6 +204,66 @@ async function matrix(name, browser) {
 }
 
 // ---- flows ------------------------------------------------------------------------------------------------------------
+
+// Run separately with --browsers chromium --only controls.
+async function controls(browser) {
+  const W = "chromium resume and graph controls";
+  {
+    const answers = { "GET /graph/sources": { status: 503, body: { error: "Sources unavailable" } } };
+    const { context, page, calls } = await open(browser, "/onboarding/resume", { answers });
+    await page.locator("input[type=file]").setInputFiles(RESUME);
+    await page.getByText("Retry sources").waitFor();
+    delete answers["GET /graph/sources"];
+    await clickText(page, "Retry sources");
+    await page.getByText("Retry sources").waitFor({ state: "hidden" });
+    check(W, "retry reloads sources without another upload", calls.filter((c) => c.key === "GET /graph/sources").length >= 2);
+    await clickText(page, "Use a different file");
+    await clickText(page, "Paste the text instead");
+    await page.fill("#resume-text", "short");
+    await clickText(page, "Read this");
+    await page.getByText(/Paste at least 20/).waitFor();
+    await clickText(page, "Keep current resume");
+    await page.getByLabel("Explore career facts and skills").waitFor();
+    check(W, "cancel preserves the file without another import", calls.filter((c) => c.key.startsWith("POST /profile/resume")).length === 1);
+    await clickText(page, "Use a different file");
+    await clickText(page, "Paste the text instead");
+    await page.fill("#resume-text", "Alex Rivera, Product Designer at Fernway since 2022");
+    await clickText(page, "Read this");
+    await clickText(page, "Continue");
+    check(W, "paste replaces file and continues", await landsOn(page, "/onboarding/contact") && !!lastBody(calls, "POST /profile/resume"));
+    await context.close();
+  }
+  for (const path of ["/graph", "/profile"]) {
+    const { context, page, calls } = await open(browser, path, { progress: "done" });
+    const main = page.locator("main");
+    const fact = main.getByPlaceholder(/Add a verified career fact/);
+    await fact.fill("x".repeat(2001));
+    await fact.press("Enter");
+    await main.getByText(/2,000 characters/).waitFor();
+    check(W, path + " overlong fact is kept intact", (await fact.inputValue()).length === 2001 && !lastBody(calls, "POST /graph/facts"));
+    await clickText(page, "List View");
+    await main.getByTitle("Edit fact").click();
+    await main.getByPlaceholder("Title", { exact: true }).fill("Do not transfer");
+    const search = main.getByLabel("Search career graph");
+    await search.fill("Fernway");
+    await search.press("Enter");
+    check(W, path + " reselecting the same fact preserves edits", await main.getByPlaceholder("Title", { exact: true }).inputValue() === "Do not transfer");
+    await search.fill("Halden");
+    await search.press("Enter");
+    await main.getByRole("heading", { name: "UX designer" }).waitFor();
+    check(W, path + " search closes the old draft and filters the list",
+      !await main.getByLabel("Fact statement").count() && await main.locator("section button[aria-pressed]").count() === 1);
+    await main.getByTitle("Edit fact").click();
+    await main.getByLabel("Fact statement").fill("Designed synthetic examples");
+    await clickText(page, "Save");
+    await main.getByText("Saved node changes.").waitFor();
+    check(W, path + " edit belongs to the searched fact", lastBody(calls, "PATCH /graph/nodes/r2")?.title === "UX designer");
+    page.once("dialog", (dialog) => dialog.dismiss());
+    await main.getByTitle("Delete fact").click();
+    check(W, path + " cancel deletion", !calls.some((c) => c.key.startsWith("DELETE")));
+    await context.close();
+  }
+}
 
 async function flows(browser) {
   const W = "chromium flows";
@@ -590,6 +654,7 @@ for (const name of BROWSERS) {
   }
   if (ONLY.includes("matrix")) await matrix(name, browser);
   if (name === "chromium") {
+    if (ONLY.includes("controls")) await controls(browser);
     if (ONLY.includes("flows")) await flows(browser);
     if (ONLY.includes("axe")) await axe(browser);
     if (ONLY.includes("keyboard")) await keyboard(browser);

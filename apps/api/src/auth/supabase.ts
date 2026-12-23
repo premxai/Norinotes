@@ -17,7 +17,7 @@ export function authUrl(ctx: Ctx) {
   return `${supabaseUrl}/auth/v1`;
 }
 
-type Options = { body?: unknown; token?: string; agent?: string; method?: "GET" | "PUT" | "POST"; failure?: HttpError };
+type Options = { body?: unknown; token?: string; agent?: string; method?: "GET" | "PUT" | "POST"; failure?: HttpError; unconfirmed?: HttpError };
 
 // Never include provider responses, credentials or request bodies in errors.
 async function request(ctx: Ctx, path: string, key: string | undefined, method: string, opts: Options) {
@@ -41,7 +41,11 @@ export async function authRequest(ctx: Ctx, path: string, opts: Options = {}): P
   const res = await request(ctx, path, ctx.config.publishableKey, opts.method ?? "POST", opts);
   if (res.status === 429) throw new HttpError(429, "Too many requests. Try again later.");
   if (res.status >= 500) throw unavailable();
-  if (!res.ok) throw opts.failure ?? unauthorized();
+  if (!res.ok) {
+    // Supabase only says this after the password matched, so it tells a stranger nothing.
+    if (opts.unconfirmed && ((await res.json().catch(() => null)) as { error_code?: string } | null)?.error_code === "email_not_confirmed") throw opts.unconfirmed;
+    throw opts.failure ?? unauthorized();
+  }
   return res.status === 204 ? null : res.json().catch(() => { throw unavailable(); });
 }
 

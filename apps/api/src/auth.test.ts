@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { eq, profiles, sessions, users } from "@norinote/db";
+import { RateLimiter } from "./security.js";
 import { makeApi, type Api } from "./testkit.js";
 import { cookieOf } from "./testkit.js";
 
@@ -15,7 +16,10 @@ describe("signup, session, logout, login", () => {
     expect(res.status).toBe(201);
     expect(cookieOf(res.headers)).toBeNull();
     const body = { email: "grace@example.com", password: "hopper-1906-cobol" };
-    expect((await api.call("POST", "/api/auth/login", { body })).status).toBe(401);
+    const early = await api.call("POST", "/api/auth/login", { body });
+    expect(early.status).toBe(403);
+    expect(early.json.error).toMatch(/Confirm your email first/);
+    expect((await api.call("POST", "/api/auth/login", { body: { ...body, password: "wrong-password" } })).json.error).toBe("Incorrect email or password");
     const token = tokenIn(api.mails.at(-1)!.text);
     expect((await api.call("POST", "/api/auth/verify-email", { body: { token } })).status).toBe(200);
     const login = await api.call("POST", "/api/auth/login", { body });
@@ -62,6 +66,22 @@ describe("signup, session, logout, login", () => {
     expect(short.json.error).toBe("Invalid request");
   });
 
+  it("keeps the cookie when sign-out cannot be confirmed, so a retry revokes the session", async () => {
+    const { cookie } = await api.signup("logout-retry@example.test");
+    api.provider.setLogoutStatus(503);
+    try {
+      const failed = await api.call("POST", "/api/auth/logout", { cookie });
+      expect(failed.status).toBe(503);
+      expect(failed.headers.getSetCookie()).toEqual([]);
+    } finally {
+      api.provider.setLogoutStatus(204);
+    }
+    const retried = await api.call("POST", "/api/auth/logout", { cookie });
+    expect(retried.status).toBe(200);
+    expect(retried.headers.getSetCookie().join()).toMatch(/norinote_session=;/);
+    expect((await api.call("GET", "/api/auth/session", { cookie })).status).toBe(401);
+  });
+
   it("logs out (the cookie stops working) and logs back in", async () => {
     const { cookie, password } = await api.signup("loop@example.com");
     const out = await api.call("POST", "/api/auth/logout", { cookie });
@@ -90,14 +110,43 @@ describe("email verification and password reset", () => {
     expect((await api.call("POST", "/api/auth/verify-email", { body: { token } })).status).toBe(200);
     expect((await api.call("POST", "/api/auth/login", { body })).json.user.emailVerifiedAt).toBeTruthy();
     expect((await api.call("POST", "/api/auth/verify-email", { body: { token } })).status).toBe(400);
-    expect((await api.call("POST", "/api/auth/resend-verification", { body: { email: body.email } })).json).toEqual({ ok: true });
+      });
+
+  it("makes every address wait the same before another email, so throttling reveals nothing", async () => {
+    const known = await api.signup("wait-known@example.test");
+    for (const email of [known.user.email, "wait-unknown@example.test"]) {
+      const statuses: number[] = [];
+      for (let i = 0; i < 2; i++) statuses.push((await api.call("POST", "/api/auth/forgot-password", { body: { email } })).status);
+      expect(statuses).toEqual([200, 429]);
+    }
+    await api.call("POST", "/api/auth/signup", { body: { email: "wait-new@example.test", password: "long enough pw" } });
+    for (const email of [known.user.email, "wait-new@example.test"]) {
+      expect((await api.call("POST", "/api/auth/resend-verification", { body: { email } })).status).toBe(429);
+    }
+  });
+
+  it("reports success once the main step is done, even if session cleanup fails", async () => {
+    const { cookie, user, password } = await api.signup("cleanup@example.test");
+    await api.call("POST", "/api/auth/forgot-password", { body: { email: user.email } });
+    const token = tokenIn(api.mails.at(-1)!.text);
+    await api.call("POST", "/api/auth/signup", { body: { email: "cleanup-2@example.test", password } });
+    const confirmation = tokenIn(api.mails.at(-1)!.text);
+    api.provider.setLogoutStatus(503);
+    try {
+      expect((await api.call("POST", "/api/auth/verify-email", { body: { token: confirmation } })).status).toBe(200);
+      expect((await api.call("POST", "/api/auth/reset-password", { body: { token, password: "replacement-pass" } })).status).toBe(200);
+    } finally {
+      api.provider.setLogoutStatus(204);
+    }
+    expect((await api.call("GET", "/api/auth/session", { cookie })).status).toBe(401);
+    expect((await api.call("POST", "/api/auth/login", { body: { email: user.email, password: "replacement-pass" } })).status).toBe(200);
   });
 
   it("reports provider throttling and outages without revealing an unknown address", async () => {
     try {
       for (const [status, expected] of [[429, 429], [503, 503], [400, 200]] as const) {
         api.provider.setResendStatus(status);
-        expect((await api.call("POST", "/api/auth/resend-verification", { body: { email: "unknown@example.test" } })).status).toBe(expected);
+        expect((await api.call("POST", "/api/auth/resend-verification", { body: { email: `unknown-${status}@example.test` } })).status).toBe(expected);
       }
     } finally {
       api.provider.setResendStatus(200);
@@ -173,8 +222,14 @@ describe("sessions, password change, account deletion", () => {
 
   it("changes the password after checking the current one", async () => {
     const { cookie } = await api.signup("change@example.com", "first-password-1");
+    const other = await api.call("POST", "/api/auth/login", { body: { email: "change@example.com", password: "first-password-1" } });
+    await api.call("POST", "/api/auth/forgot-password", { body: { email: "change@example.com" } });
+    const token = tokenIn(api.mails.at(-1)!.text);
     expect((await api.call("POST", "/api/auth/change-password", { cookie, body: { current: "wrong-one-here", next: "second-password-2" } })).status).toBe(403);
     expect((await api.call("POST", "/api/auth/change-password", { cookie, body: { current: "first-password-1", next: "second-password-2" } })).status).toBe(200);
+    expect((await api.call("GET", "/api/auth/session", { cookie })).status).toBe(200);
+    expect((await api.call("GET", "/api/auth/session", { cookie: cookieOf(other.headers)! })).status).toBe(401);
+    expect((await api.call("POST", "/api/auth/reset-password", { body: { token, password: "third-password-3" } })).status).toBe(400);
     expect((await api.call("POST", "/api/auth/login", { body: { email: "change@example.com", password: "second-password-2" } })).status).toBe(200);
   });
 
@@ -202,10 +257,14 @@ describe("rate limits", () => {
   });
 
   it("limits signups per address and password resets per email", async () => {
-    const fresh = await makeApi();
+    let clock = Date.now();
+    const fresh = await makeApi({ limiter: new RateLimiter(() => clock) });
     for (let i = 0; i < 8; i++) expect((await fresh.call("POST", "/api/auth/signup", { body: { email: `s${i}@example.com`, password: "long enough pw" } })).status).toBe(201);
     expect((await fresh.call("POST", "/api/auth/signup", { body: { email: "s9@example.com", password: "long enough pw" } })).status).toBe(429);
-    for (let i = 0; i < 3; i++) expect((await fresh.call("POST", "/api/auth/forgot-password", { body: { email: "s1@example.com" } })).status).toBe(200);
+    for (let i = 0; i < 3; i++) {
+      expect((await fresh.call("POST", "/api/auth/forgot-password", { body: { email: "s1@example.com" } })).status).toBe(200);
+      clock += 70_000;
+    }
     expect((await fresh.call("POST", "/api/auth/forgot-password", { body: { email: "s1@example.com" } })).status).toBe(429);
     await fresh.close();
   });
@@ -284,7 +343,7 @@ describe("Google OAuth", () => {
 
       const pending = { email: "google.user@example.com", password: "pending-password" };
       expect((await gApi.call("POST", "/api/auth/signup", { body: pending })).status).toBe(201);
-      expect((await gApi.call("POST", "/api/auth/login", { body: pending })).status).toBe(401);
+      expect((await gApi.call("POST", "/api/auth/login", { body: pending })).status).toBe(403);
 
       const startRes = await gApi.app.request("http://localhost:4000/api/auth/google/start?next=/overview");
       expect(startRes.status).toBe(302);

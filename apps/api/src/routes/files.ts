@@ -97,7 +97,7 @@ export function resumeRoutes(ctx: Ctx): Hono<AppEnv> {
     if (!stored) throw notFound("This resume has no PDF yet");
     const target = path.resolve(stored);
     if (!ownedPath(ctx.config.artifactsDir, target, c.get("user").id)) throw notFound("Resume not found");
-    return sendFile(target, true, "resume.pdf", ctx.config.artifactsDir, ctx.files);
+    return sendFile(target, c.req.query("download") !== "1", "resume.pdf", ctx.config.artifactsDir, ctx.files);
   });
 
   return r;

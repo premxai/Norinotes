@@ -21,7 +21,7 @@ export const WORKABLE_USER_AGENT = "NorinoteBot/1.0 (+https://norinote.xyz/bot)"
 
 /** Total tries for one request (the first plus retries) when a board answers 429 or 503. */
 export const MAX_ATTEMPTS = 3;
-/** A server's Retry-After is honoured up to this long; a longer wait is not worth stalling a poll for. */
+/** Longer waits are handed to the host scheduler instead of stalling a request. */
 export const MAX_RETRY_AFTER_MS = 60_000;
 const BACKOFF_BASE_MS = 1000;
 
@@ -81,14 +81,17 @@ const robotsStates = new WeakMap<typeof fetch, Map<string, RobotsState>>();
 /** The robots.txt group a user agent reads as: the token before the slash, lowercased. */
 const agentToken = (ua: string) => `${ua.split("/")[0] ?? ""}`.toLowerCase();
 
-async function loadRobots(origin: string, doFetch: typeof fetch, timeoutMs: number, ua: string): Promise<Robots> {
+async function loadRobots(origin: string, doFetch: typeof fetch, timeoutMs: number, ua: string, clock: () => number): Promise<Robots> {
   const url = `${origin}/robots.txt`;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await doFetch(url, { headers: { "user-agent": ua, accept: "text/plain" }, signal: ctrl.signal });
     const drop = () => void res.body?.cancel().catch(() => {});
-    if (res.status === 429 || res.status === 503) { drop(); throw new RateLimitedError(url, res.status, 1); }
+    if (res.status === 429 || res.status === 503) {
+      drop();
+      throw new RateLimitedError(url, res.status, 1, parseRetryAfter(res.headers.get("retry-after"), clock(), HOST_BACKOFF_MAX_MS));
+    }
     if (res.status >= 500) { drop(); throw new RobotsUnavailableError(origin, `HTTP ${res.status}`); }
     if (!res.ok || /html/i.test(res.headers.get("content-type") ?? "")) { drop(); return NO_ROBOTS; }
     return parseRobots((await res.text()).slice(0, 512 * 1024), agentToken(ua));
@@ -123,7 +126,7 @@ export async function obeyRobots(url: string, doFetch: typeof fetch, opts: HttpO
   } else {
     let pending = inFlight.get(u.origin);
     if (!pending) {
-      pending = loadRobots(u.origin, doFetch, opts.timeoutMs ?? FETCH_TIMEOUT_MS, ua).then(
+      pending = loadRobots(u.origin, doFetch, opts.timeoutMs ?? FETCH_TIMEOUT_MS, ua, clock).then(
         (value) => { entries.set(u.origin, { at: clock(), value }); return value; },
         (error: Error) => { entries.set(u.origin, { at: clock(), error }); throw error; },
       ).finally(() => inFlight.delete(u.origin));
@@ -174,8 +177,10 @@ async function requestWithRetry<T>(url: string, init: RequestInit, opts: HttpOpt
     } finally {
       clearTimeout(timer);
     }
-    if (attempt >= MAX_ATTEMPTS) throw new RateLimitedError(url, refused.status, attempt, refused.asked);
-    await sleep(refused.asked === null ? backoffMs(attempt, opts.random) : Math.min(refused.asked, MAX_RETRY_AFTER_MS));
+    if (attempt >= MAX_ATTEMPTS || (refused.asked ?? 0) > MAX_RETRY_AFTER_MS) {
+      throw new RateLimitedError(url, refused.status, attempt, refused.asked);
+    }
+    await sleep(refused.asked ?? backoffMs(attempt, opts.random));
   }
 }
 
@@ -270,10 +275,9 @@ export class HostBackoff {
     return false;
   }
 
-  /** Record a board that answered (any result other than rate limiting); the host is healthy again, so any cooldown ends. */
+  /** An in-flight success resets the streak but cannot cancel a parallel request's cooldown. */
   ok(host: string): void {
     this.streak.set(host, 0);
-    this.until.delete(host);
   }
 
   /** A new poll cycle: strike streaks and cycle-long offs reset; a Retry-After cooldown still ahead is kept. */

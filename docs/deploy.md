@@ -19,6 +19,28 @@ goes straight onto the real names; the old ones are deleted once the new stack w
 Code is in the public repository `premxai/Norinotes`. One frontend is deployed: `apps/landing`. It serves the site and
 the dashboard (route group `(app)`: `/overview`, `/jobs`, `/applications`, `/inbox`, `/graph`, `/settings`).
 
+## Repeat releases: stop if any check fails
+
+1. Run `ALLOW_REAL_SUBMIT=false node scripts/gate.mjs` on the exact revision. This disables real submissions in tests only.
+   Check for conflicting runtime overrides on both apps before deploying or rolling back. Do not use the provisioning
+   smoke script on production: it writes data. Keep synthetic tests isolated from employer submissions and messaging.
+2. Confirm at least one allowlisted operator has a verified email or a working operator token before rollout.
+   Record the current Fly image references, Vercel deployment and schema revision. Both services migrate on startup:
+   review pending SQL for data loss and rollback compatibility **before** restarting either. Check connection headroom
+   for overlapping machines. Production requires a shared DATABASE_URL; absent credentials now stop startup.
+3. Verify the latest successful Supabase backup timestamp, retention and recovery target. Database backups do not
+   include Storage object bytes: verify a separate private backup of the artifacts bucket. Rehearse recovery on an
+   isolated, synthetic stack with workers, outbound integrations and schedules disabled. Restore a seeded database
+   and its matching object snapshot to a new target, verify row counts, owner-only file access and checksums,
+   and record elapsed time and recovery point. Never restore over the live project as a test.
+4. After approval deploy API first, then worker. Check `/api/health`, `/api/health/ai`, worker polling and the
+   Vercel site. Check that submission settings agree across both services. On regression stop rollout and restore the previous compatible
+   images and frontend; do not reverse migrations automatically.
+5. Monitor HTTP 5xx (`api.error`), requests taking at least two seconds (`api.slow`) and operator p95 latency.
+   Configure an independent uptime monitor for both health paths and alert on stale worker polling. The optional
+   worker Telegram notifier reports AI cooldowns and final handler failures once per reason or queue per hour.
+   Check `worker.alert_failed` and job logs; reconcile employer receipts before considering retries.
+
 ## DNS
 
 `norinote.xyz` was bought on Spaceship and uses Spaceship's nameservers. Move the nameservers to a free Cloudflare
@@ -92,6 +114,9 @@ Set once per app with `fly secrets set NAME=value -a <app>`, never in the toml f
 | `SESSION_SECRET` (long random string) | yes | yes |
 | `OPENAI_API_KEY` | yes | yes |
 | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` ([cutover checklist](accounts.md)) | yes | |
+| `RESEND_API_KEY` | operator status only | yes (forwarding) |
+| `OPS_ADMIN_IDS` (Supabase Auth UUIDs of verified accounts) or `OPS_TOKEN` | for operator access | |
+| `ALERT_TELEGRAM_CHAT_ID` (private operator chat) | | for alerts |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` | yes | yes |
 | `INBOUND_WEBHOOK_SECRET` | yes | |
 | `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | yes | yes |
@@ -111,10 +136,10 @@ history. `DATABASE_URL_POOLER` in that file is the pooler string for local scrip
 
 ```powershell
 Get-Content .env.production | Where-Object { $_ -match '^[A-Z0-9_]+=.+' -and $_ -notmatch '^DATABASE_URL_POOLER=' } | flyctl secrets import -a norinote-api
-$w = 'DATABASE_URL','SESSION_SECRET','OPENAI_API_KEY','TELEGRAM_BOT_TOKEN','TELEGRAM_BOT_USERNAME','S3_ENDPOINT','S3_ACCESS_KEY_ID','S3_SECRET_ACCESS_KEY'; Get-Content .env.production | Where-Object { $_ -match '^([A-Z0-9_]+)=.+' -and $w -contains $Matches[1] } | flyctl secrets import -a norinote-worker
+$w = 'DATABASE_URL','SESSION_SECRET','OPENAI_API_KEY','TELEGRAM_BOT_TOKEN','TELEGRAM_BOT_USERNAME','RESEND_API_KEY','ALERT_TELEGRAM_CHAT_ID','S3_ENDPOINT','S3_ACCESS_KEY_ID','S3_SECRET_ACCESS_KEY'; Get-Content .env.production | Where-Object { $_ -match '^([A-Z0-9_]+)=.+' -and $w -contains $Matches[1] } | flyctl secrets import -a norinote-worker
 ```
 
-## Order
+## First-time provisioning only
 
 1. Create the accounts and apps: Cloudflare (add the site, check the copied records, switch the nameservers at
    Spaceship), Supabase project in us-west-1 (the `artifacts` bucket and an S3 key; the first migration enables

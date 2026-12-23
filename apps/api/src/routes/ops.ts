@@ -224,7 +224,8 @@ async function requireOperator(ctx: Ctx, c: Context<AppEnv>): Promise<void> {
 
   const user = await authenticate(ctx, c);
   const admins = (process.env.OPS_ADMIN_IDS ?? "").split(",").map((s) => s.trim());
-  if (!user.emailVerifiedAt || !admins.includes(user.id)) throw new HttpError(403, "Operator access required");
+  if (!admins.includes(user.id)) throw new HttpError(403, "Operator access required");
+  if (!user.emailVerifiedAt) throw new HttpError(403, "Confirm your email first, then reload this page or use an operator token.");
 }
 
 const STEP_LABELS: Record<string, string> = {
@@ -830,7 +831,7 @@ export function opsRoutes(ctx: Ctx): Hono<AppEnv> {
         latencyMs: null,
         detail: `${queuedApps} active · ${stuckRuns.length > 0 ? `${stuckRuns.length} stuck` : fillSuccessRate7d !== null ? `${fillSuccessRate7d}% 7d fill rate` : "idle"}`,
       },
-      { id: "resend", name: "Resend Email", category: "messaging", status: resendOk ? "operational" : "off", latencyMs: null, detail: resendOk ? "Auth & reply forwarding active" : "RESEND_API_KEY unset" },
+      { id: "resend", name: "Resend Email", category: "messaging", status: resendOk ? "operational" : "off", latencyMs: null, detail: resendOk ? "Reply forwarding active" : "RESEND_API_KEY unset" },
       {
         id: "inbound",
         name: "Cloudflare Inbound",

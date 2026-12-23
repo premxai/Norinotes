@@ -3,7 +3,7 @@ import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { serve, type ServerType } from "@hono/node-server";
 import { fileStoreFromEnv } from "@norinote/shared/files";
-import { startFileCleanup, connect, loadDotEnv, migrate } from "@norinote/db";
+import { startFileCleanup, connect, databaseUrl, loadDotEnv, migrate } from "@norinote/db";
 import { liveInputBusFor } from "@norinote/apply";
 import { createQueue } from "@norinote/queue";
 import { createApp } from "./app.js";
@@ -22,7 +22,7 @@ export type RunningApi = { port: number; stop(): Promise<void> };
 export async function startApi(env: Record<string, string | undefined> = process.env): Promise<RunningApi> {
   const config = loadConfig(env);
   if (config.production && !(config.publishableKey && config.secretKey && config.supabaseUrl)) throw new Error("Supabase Auth configuration required");
-  const url = env.DATABASE_URL?.trim() || undefined;
+  const url = databaseUrl(env);
   const handle = await connect({ url, pgliteDir: env.PGLITE_DIR || path.resolve("data/pglite") });
   await migrate(handle);
 

@@ -30,8 +30,14 @@ export function fakeProvider(db: Db, mails: Mail[]) {
     codes.set(token, { user, type });
     mails.push({ to: user.email, subject: type === "signup" ? "Verify" : "Reset", text: `#token=${token}` });
   };
+  const end = async (s: { id: string; refresh: string }) => {
+    s.refresh = "";
+    // Leave access JWTs valid until expiry, as a real revocation test.
+    await db.execute(sql`DELETE FROM auth.sessions WHERE id=${s.id}`);
+  };
   let challenge = "";
   let resendStatus = 200;
+  let logoutStatus = 204;
   const authFetch: typeof fetch = async (url, opts) => {
     const path = String(url).split("/auth/v1")[1];
     const headers = new Headers(opts?.headers);
@@ -76,7 +82,10 @@ export function fakeProvider(db: Db, mails: Mail[]) {
       mail(account, "signup");
       return Response.json({});
     }
-    if (path === "/token?grant_type=password") return user?.verified && user.password === body.password ? issue(user) : error();
+    if (path === "/token?grant_type=password") {
+      if (!user || user.password !== body.password) return error();
+      return user.verified ? issue(user) : Response.json({ error_code: "email_not_confirmed" }, { status: 400 });
+    }
     if (path === "/token?grant_type=refresh_token") {
       const prior = [...sessions.values()].find((s) => s.refresh === body.refresh_token);
       if (!prior) return error();
@@ -102,22 +111,23 @@ export function fakeProvider(db: Db, mails: Mail[]) {
         if (body.password === u.password) return error();
         u.password = body.password;
         for (const [key, code] of codes) if (code.user === u) codes.delete(key);
+        // GoTrue ends the user's other sessions with the password change (scripts/auth-integration.mts checks this).
+        for (const s of sessions.values()) if (s.user === u && s.id !== session.id) await end(s);
       }
       return Response.json({ id: u.id, email: u.email, email_confirmed_at: u.verified ? new Date().toISOString() : null, user_metadata: { name: u.name } });
     }
     if (path?.startsWith("/logout?scope=")) {
+      if (logoutStatus !== 204) return new Response(null, { status: logoutStatus });
       const scope = path.split("=")[1];
       for (const s of sessions.values()) {
         if (s.user !== session.user || (scope === "local" && session.id !== s.id) || (scope === "others" && session.id === s.id)) continue;
-        s.refresh = "";
-        // Leave access JWTs valid until expiry, as a real revocation test.
-        await db.execute(sql`DELETE FROM auth.sessions WHERE id=${s.id}`);
+        await end(s);
       }
       return new Response(null, { status: 204 });
     }
     return error();
   };
-  return { authFetch, setResendStatus: (status: number) => { resendStatus = status; }, authorize: (value: string) => { challenge = value; }, expire: (cookie: string) => {
+  return { authFetch, setResendStatus: (status: number) => { resendStatus = status; }, setLogoutStatus: (status: number) => { logoutStatus = status; }, authorize: (value: string) => { challenge = value; }, expire: (cookie: string) => {
     const token = decodeURIComponent(cookie.split("=")[1]!).split(":")[0]!;
     const s = sessions.get(token)!;
     sessions.delete(token);

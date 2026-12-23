@@ -19,7 +19,7 @@ DECLARE
 BEGIN
   -- Only exact legacy object names carrying the owning application UUID.
   SELECT array(SELECT DISTINCT name FROM (
-    SELECT a.id, regexp_replace(f.file_path, '^.*/', '') AS name
+    SELECT a.id, regexp_replace(f.file_path, '^.*[/\\]', '') AS name
     FROM public.applications a
     CROSS JOIN LATERAL (
       SELECT a.receipt->>'screenshotPath' AS file_path UNION ALL SELECT a.receipt->>'tracePath'

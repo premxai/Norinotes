@@ -171,6 +171,11 @@ const heading = (page, text) => page.locator("main h1", { hasText: text }).first
 const landsOn = (page, path) => page.waitForURL((u) => u.pathname === path, { timeout: 8000 }).then(() => true, () => false);
 
 async function flows(browser) {
+  for (const path of ["/reset-password?token=", "/verify-email?token="]) {
+    const { context, page } = await open(browser, path);
+    check(path, "empty token offers recovery", await heading(page, "This link has expired"), await h1(page));
+    await context.close();
+  }
   const W = "chromium flows";
   // Sign-up: checks on submit, focus on the first problem.
   {
@@ -206,7 +211,7 @@ async function flows(browser) {
     await page.fill("#signup-email", "qa@example.test");
     await page.fill("#signup-password", "test-pass-123");
     await page.click("text=Create account");
-    check(W, "sign-up: success asks to check your email", await page.locator("text=Check your email").isVisible({ timeout: 5000 }).catch(() => false), null);
+    check(W, "sign-up: success asks to check your email", await heading(page, "Check your email"), null);
     await page.getByRole("link", { name: "Sign in", exact: true }).first().click();
     check(W, "sign-up: then sign in", await landsOn(page, "/signin"), page.url());
     await context.close();
@@ -490,6 +495,7 @@ async function endToEnd(browser) {
   const verify = [...readFileSync(E2E_LOG, "utf8").matchAll(/https?:\/\/\S+\/verify-email#token=[\w%-]+/g)].at(-1)?.[0];
   if (!verify || !verify.startsWith(BASE + "/")) return fail(W, "missing local confirmation link");
   await page.goto(verify);
+  check(W, "confirm the signup email", await heading(page, "Email confirmed"), await h1(page));
   await page.getByRole("link", { name: "Continue" }).click();
   await landsOn(page, "/signin");
   await page.fill("#signin-email", email);

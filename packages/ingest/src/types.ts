@@ -47,6 +47,8 @@ export type ListResult = {
   complete: boolean;
   notFound?: boolean;
   notModified?: boolean;
+  /** A later page was rate limited. null means the host supplied no Retry-After. */
+  rateLimitedAfterMs?: number | null;
   /** ETag (or Last-Modified) to send next time, when the system supports conditional requests. */
   etag?: string | null;
 };

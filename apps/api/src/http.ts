@@ -56,15 +56,12 @@ export function intParam(raw: string | undefined, fallback: number, min: number,
 export const iso = (d: Date | null | undefined): string | null => (d ? d.toISOString() : null);
 
 /** One handler for every error: `{ error, detail? }`, never a stack trace or a secret. */
-export function errorHandler(log: (line: string) => void) {
-  return (err: Error, c: Context) => {
-    if (err instanceof HttpError) {
-      for (const [k, v] of Object.entries(err.headers ?? {})) c.header(k, v);
-      return c.json({ error: err.message, ...(err.detail ? { detail: err.detail } : {}) }, err.status);
-    }
-    if (err instanceof HTTPException) return c.json({ error: err.message || "Request failed" }, err.status);
-    if (err instanceof z.ZodError) return c.json({ error: "Invalid request", detail: describeIssues(err) }, 400);
-    log(`[api] ${c.req.method} ${c.req.path} failed: ${err.name}`);
-    return c.json({ error: "Something went wrong on our side. Try again in a moment." }, 500);
-  };
+export function errorHandler(err: Error, c: Context) {
+  if (err instanceof HttpError) {
+    for (const [k, v] of Object.entries(err.headers ?? {})) c.header(k, v);
+    return c.json({ error: err.message, ...(err.detail ? { detail: err.detail } : {}) }, err.status);
+  }
+  if (err instanceof HTTPException) return c.json({ error: err.message || "Request failed" }, err.status);
+  if (err instanceof z.ZodError) return c.json({ error: "Invalid request", detail: describeIssues(err) }, 400);
+  return c.json({ error: "Something went wrong on our side. Try again in a moment." }, 500);
 }

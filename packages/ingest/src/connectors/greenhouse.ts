@@ -38,7 +38,8 @@ export const greenhouse: Connector = {
     const res = await getJsonConditional<{ jobs?: GhJob[] }>(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(token)}/jobs?content=true`, http, opts?.etag);
     if (res.status === "notFound") return { jobs: [], complete: true, notFound: true };
     if (res.status === "notModified") return { jobs: [], complete: true, notModified: true, etag: res.etag };
-    return { jobs: (res.data?.jobs ?? []).map((j) => toJob(token, j)), complete: true, etag: res.etag };
+    if (!Array.isArray(res.data?.jobs)) throw new Error("Greenhouse response is missing the job list");
+    return { jobs: res.data.jobs.map((j) => toJob(token, j)), complete: true, etag: res.etag };
   },
   async fetchJob(token, externalId, http) {
     const j = await getJson<GhJob>(`https://boards-api.greenhouse.io/v1/boards/${encodeURIComponent(token)}/jobs/${encodeURIComponent(externalId)}?content=true`, http);

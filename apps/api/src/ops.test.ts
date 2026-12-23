@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { systemLlmUsage } from "@norinote/db";
+import { eq, systemLlmUsage, users } from "@norinote/db";
 import { makeApi, seedApplication, seedJob, type Api } from "./testkit.js";
 
 let api: Api;
@@ -17,8 +17,12 @@ describe("GET /api/ops/overview", () => {
     vi.stubEnv("OPS_ADMIN_IDS", [admin.user.id, pending.user.id].join(","));
     vi.stubEnv("OPS_TOKEN", "ops-secret-token-xyz");
     try {
+      const denied = await api.call("GET", "/api/ops/overview", { cookie: pending.cookie });
+      expect(denied.status).toBe(403);
+      expect(denied.json.error).toMatch(/Confirm your email/);
+      await api.db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, pending.user.id));
+      expect((await api.call("GET", "/api/ops/overview", { cookie: pending.cookie })).status).toBe(200);
       expect((await api.call("GET", "/api/ops/overview", { cookie: regular.cookie })).status).toBe(403);
-      expect((await api.call("GET", "/api/ops/overview", { cookie: pending.cookie })).status).toBe(403);
       expect((await api.call("GET", "/api/ops/overview", { cookie: admin.cookie })).status).toBe(200);
       expect((await api.call("GET", "/api/ops/overview", { headers: { "x-ops-token": "wrong" } })).status).toBe(401);
       expect((await api.call("GET", "/api/ops/overview", { headers: { "x-ops-token": "ops-secret-token-xyz" } })).status).toBe(200);
