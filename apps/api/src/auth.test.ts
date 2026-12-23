@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { eq, sessions, users } from "@norinote/db";
+import { eq, profiles, sessions, users } from "@norinote/db";
 import { makeApi, type Api } from "./testkit.js";
 import { cookieOf } from "./testkit.js";
 
@@ -253,6 +253,26 @@ describe("request guards", () => {
 });
 
 describe("Google OAuth", () => {
+  it("keeps a verified owner's password and only returns to local filtered pages", async () => {
+    const g = await makeApi({ config: { googleEnabled: true, apiUrl: "https://api.example", landingUrl: "https://site.example" } });
+    try {
+      const owner = await g.signup("google.user@example.com");
+      await g.db.update(profiles).set({ preferences: { onboarding: { step: "done" } } }).where(eq(profiles.userId, owner.user.id));
+      for (const next of ["/jobs?view=saved&q=eng#results", "//other.test/a", "/\\other.test"]) {
+        const start = await g.app.request("/api/auth/google/start?next=" + encodeURIComponent(next));
+        g.provider.authorize(new URL(start.headers.get("location")!).searchParams.get("code_challenge")!);
+        const cookie = start.headers.get("set-cookie")!.split(";")[0]!;
+        const callback = await g.app.request("/api/auth/google/callback?code=abc", { headers: { cookie } });
+        expect(callback.headers.get("location")).toBe("https://site.example" + (next.startsWith("/jobs") ? next : "/queue"));
+        expect((await g.call("GET", "/api/auth/session", { cookie: cookieOf(callback.headers)! })).json.user.id).toBe(owner.user.id);
+      }
+      const login = await g.call("POST", "/api/auth/login", { body: { email: owner.user.email, password: owner.password } });
+      expect(login.json.user.id).toBe(owner.user.id);
+    } finally {
+      await g.close();
+    }
+  });
+
   it("reports provider availability and completes verified Google sign-up with CSRF state checks", async () => {
     expect((await api.call("GET", "/api/auth/providers")).json).toEqual({ google: false });
 
