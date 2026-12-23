@@ -65,23 +65,28 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
   const [factDraft, setFactDraft] = useState("");
   const [addingFact, setAddingFact] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [editing, setEditing] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [savingNode, setSavingNode] = useState(false);
+  const latestLoad = useRef(0);
   const [editDraft, setEditDraft] = useState({ title: "", org: "", statement: "" });
   const [showSources, setShowSources] = useState(false);
   const [sourceKind, setSourceKind] = useState<GraphSource["kind"]>("github");
+  const [sourceBusy, setSourceBusy] = useState(false);
   const [sourceVal, setSourceVal] = useState("");
 
   const loadAll = useCallback(async (initial = false) => {
+    const request = ++latestLoad.current;
     const [g, s, review] = await Promise.all([api.graph(), api.graphSources(), api.reviewPoints()]);
-    setPending(review.ok ? review.data.points : []);
+    if (request !== latestLoad.current) return;
+    if (review.ok) setPending(review.data.points);
+    if (s.ok) setSources(s.data.sources);
     if (!g.ok) {
       setError(g.error);
       return;
     }
-    setError(null);
+    setError(!review.ok ? review.error : !s.ok ? s.error : null);
     setGraph(g.data);
     if (initial) setSelectedId((id) => id ?? g.data.nodes[0]?.id ?? null);
-    if (s.ok) setSources(s.data.sources);
   }, []);
 
   useEffect(() => {
@@ -122,11 +127,12 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
   const searchMatches = useMemo(() => {
     if (!q) return new Set<string>();
     return new Set(
-      nodes
+      visibleNodes
         .filter((n) => `${titleOf(n)} ${n.props.org ?? ""} ${n.props.statement ?? ""}`.toLowerCase().includes(q))
         .map((n) => n.id)
     );
-  }, [nodes, q]);
+  }, [visibleNodes, q]);
+  const listedNodes = q ? visibleNodes.filter((n) => searchMatches.has(n.id)) : visibleNodes;
 
   // Adjacency lookup for inspector
   const neighborsOf = useCallback(
@@ -144,6 +150,7 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
   );
 
   const selectedNode = selectedId ? (byId.get(selectedId) ?? null) : null;
+  const editing = !!selectedNode && editingId === selectedNode.id;
   const resumeResult = selectedNode?.type === "metric" && selectedNode.origin?.kind === "resume";
   const connectedNodes = useMemo(() => {
     if (!selectedNode) return [];
@@ -154,17 +161,18 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
 
   const handleSelectNode = useCallback((id: string) => {
     setSelectedId(id);
-    setEditing(false);
+    setEditingId((current) => current === id ? current : null);
   }, []);
 
   async function addFact() {
-    if (factDraft.trim().length < 3) return;
+    if (addingFact || factDraft.trim().length < 3) return;
+    if (factDraft.trim().length > 2000) return setStatusMsg("Keep your fact to 2,000 characters or fewer.");
     setAddingFact(true);
     const r = await api.addFact(factDraft.trim());
     setAddingFact(false);
     if (!r.ok) return setStatusMsg(r.error);
     setFactDraft("");
-    setStatusMsg("Verified fact added to your Career Graph — matching refreshed.");
+    setStatusMsg(r.data.note ?? "Verified fact added to your Career Graph. Matching will refresh.");
     await loadAll();
   }
 
@@ -172,33 +180,44 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
     if (!selectedNode) return;
     const statement = editDraft.statement.trim();
     if (resumeResult && !statement) return setStatusMsg("Enter the complete result.");
+    if (!resumeResult && !editDraft.title.trim()) return setStatusMsg("Enter a title.");
+    if (periods.some((p) => p.endDate && !p.startDate)) return setStatusMsg("Enter a start month for each end month.");
+    setSavingNode(true);
     const r = await api.editNode(selectedNode.id, {
-      title: resumeResult ? (statement.length <= 200 ? statement : "Achievement") : editDraft.title.trim() || titleOf(selectedNode),
+      title: resumeResult ? (statement.length <= 200 ? statement : "Achievement") : editDraft.title.trim(),
       org: editDraft.org.trim() || null,
       statement, periods: periods.filter((p) => p.startDate),
     });
-    if (!r.ok) return setStatusMsg(r.error);
-    setEditing(false);
-    setStatusMsg("Saved node changes.");
-    await loadAll();
+    if (r.ok) {
+      setEditingId(null);
+      await loadAll();
+    }
+    setStatusMsg(r.ok ? "Saved node changes." : r.error);
+    setSavingNode(false);
   }
 
   async function deleteSelected() {
-    if (!selectedNode) return;
+    if (!selectedNode || !window.confirm(`Delete “${titleOf(selectedNode)}” from your Career Graph?`)) return;
+    setSavingNode(true);
     const r = await api.removeNode(selectedNode.id);
-    if (!r.ok) return setStatusMsg(r.error);
-    setSelectedId(null);
-    setEditing(false);
-    setStatusMsg("Removed fact from Career Graph.");
-    await loadAll();
+    if (r.ok) {
+      setSelectedId((id) => id === selectedNode.id ? null : id);
+      setEditingId(null);
+      await loadAll();
+    }
+    setStatusMsg(r.ok ? "Removed fact from Career Graph." : r.error);
+    setSavingNode(false);
   }
 
   async function addSource() {
-    if (!sourceVal.trim()) return;
+    if (sourceBusy || !sourceVal.trim()) return;
+    setSourceBusy(true);
     const r = await api.addGraphSource(sourceKind, sourceVal.trim());
+    setSourceBusy(false);
     if (!r.ok) return setStatusMsg(r.error);
     setSourceVal("");
-    setStatusMsg("Connected source — Nori will extract verified facts.");
+    setStatusMsg(sourceKind === "linkedin" ? "LinkedIn link saved. Nori won’t read this link."
+      : "Source connected. Review suggestions before Nori uses them.");
     await loadAll();
   }
 
@@ -302,6 +321,7 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
           <div className="relative min-w-[240px] flex-1">
             <input
               type="text"
+              disabled={addingFact}
               value={factDraft}
               onChange={(e) => setFactDraft(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && void addFact()}
@@ -360,11 +380,12 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
               onKeyDown={(e) => {
                 if (e.key === "Enter" && searchMatches.size > 0) {
                   const firstId = [...searchMatches][0]!;
-                  setSelectedId(firstId);
+                  handleSelectNode(firstId);
                   graphRef.current?.flyTo(firstId);
                 }
               }}
-              placeholder="Highlight node or skill..."
+              aria-label="Search career graph"
+              placeholder={viewMode === "list" ? "Find node or skill..." : "Highlight node or skill..."}
               className="h-7 w-full rounded-[6px] border border-line bg-bg pr-2.5 pl-8 text-[12px] text-ink placeholder:text-ink-2/70 focus:border-accent focus:outline-none"
             />
           </div>
@@ -373,7 +394,7 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
 
       {statusMsg && (
         <div className="flex items-center justify-between rounded-[8px] border border-info/25 bg-info-tint px-3 py-2 text-[13px] text-info">
-          <span>{statusMsg}</span>
+          <span role="status">{statusMsg}</span>
           <button type="button" onClick={() => setStatusMsg(null)} aria-label="Dismiss">
             <XIcon size={14} />
           </button>
@@ -381,7 +402,9 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
       )}
 
       {error && (
-        <div className="rounded-[8px] border border-danger/30 bg-danger-tint px-3 py-2 text-[13px] text-danger">{error}</div>
+        <div className="rounded-[8px] border border-danger/30 bg-danger-tint px-3 py-2 text-[13px] text-danger" role="alert">
+          {error} <button type="button" className="underline" onClick={() => void loadAll(true)}>Retry</button>
+        </div>
       )}
 
       {/* Collapsible Connected Sources Panel */}
@@ -392,7 +415,7 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
               <h2 className="text-[15px] font-semibold text-ink">Connected graph sources</h2>
               <p className="text-[12px] text-ink-2">GitHub repos and public portfolio sites are read automatically; LinkedIn links are stored for forms.</p>
             </div>
-            <button type="button" onClick={() => setShowSources(false)} className="text-ink-2 hover:text-ink">
+            <button type="button" aria-label="Close sources" onClick={() => setShowSources(false)} className="text-ink-2 hover:text-ink">
               <XIcon size={15} />
             </button>
           </div>
@@ -401,6 +424,8 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
               <button
                 key={k}
                 type="button"
+                disabled={sourceBusy}
+                aria-pressed={sourceKind === k}
                 onClick={() => setSourceKind(k)}
                 className={`h-7 rounded-[6px] border px-2.5 text-[12px] font-medium ${
                   sourceKind === k ? "border-info/40 bg-info-tint text-info" : "border-line text-ink-2 hover:text-ink"
@@ -411,6 +436,8 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
             ))}
             <input
               type="text"
+              aria-label="Source username or link"
+              disabled={sourceBusy}
               value={sourceVal}
               onChange={(e) => setSourceVal(e.target.value)}
               placeholder={sourceKind === "github" ? "username (e.g. elena-vance)" : "https://..."}
@@ -418,6 +445,7 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
             />
             <button
               type="button"
+              disabled={sourceBusy || !sourceVal.trim()}
               onClick={() => void addSource()}
               className="h-7 rounded-[6px] bg-accent px-3 text-[12px] font-medium text-on-accent hover:bg-accent-hover"
             >
@@ -426,12 +454,15 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
           </div>
           <label className="block text-sm">
             Upload a LinkedIn export for review (PDF or ZIP)
-            <input type="file" accept=".pdf,.zip" className="block max-w-full py-2" onChange={async (event) => {
+            <input type="file" disabled={sourceBusy} accept=".pdf,.zip" className="block max-w-full py-2" onChange={async (event) => {
               const file = event.target.files?.[0];
               event.target.value = "";
               if (!file) return;
+              setSourceBusy(true);
               const result = await api.uploadLinkedIn(file);
+              setSourceBusy(false);
               if (!result.ok) return setStatusMsg(result.error);
+              setStatusMsg("LinkedIn export read. Review any new suggestions above.");
               await loadAll();
             }} />
           </label>
@@ -441,7 +472,8 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
                 <div className="min-w-0">
                   <p className="truncate text-[13px] font-medium text-ink">{s.value}</p>
                   <p className="text-[12px] text-ink-2">
-                    {s.incomplete && "Partial scan · "}{s.kind.toUpperCase()} · {s.factsAdded > 0 ? `${s.factsAdded} facts` : s.status}
+                    {s.incomplete && "Partial scan · "}{s.kind.toUpperCase()} · {s.status === "done" && s.kind !== "linkedin" ? `${s.factsAdded} suggested on last scan` : s.status}
+                    {s.status === "failed" && s.error && `: ${s.error}`}
                   </p>
                 </div>
                 <button
@@ -456,6 +488,7 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
                   }}><RefreshIcon size={14} /></button>
                 <button type="button"
                   onClick={async () => {
+                    if (!window.confirm(`Remove ${s.value} and its evidence from your Career Graph?`)) return;
                     const result = await api.removeGraphSource(s.id);
                     if (!result.ok) return setStatusMsg(result.error);
                     setStatusMsg("Source removed. Nori will no longer use its evidence.");
@@ -487,17 +520,16 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
         ) : (
           /* List View Alternative */
           <section className="flex flex-col divide-y divide-line overflow-hidden rounded-[10px] border border-line bg-surface">
-            {visibleNodes.map((n) => {
+            {graph && !listedNodes.length && <p className="p-4 text-sm text-ink-2">No matching nodes.</p>}
+            {listedNodes.map((n) => {
               const meta = KIND_MAP.get(kindOf(n)) ?? KINDS[1]!;
               const active = selectedId === n.id;
               return (
                 <button
                   key={n.id}
                   type="button"
-                  onClick={() => {
-                    setSelectedId(n.id);
-                    setEditing(false);
-                  }}
+                  aria-pressed={active}
+                  onClick={() => handleSelectNode(n.id)}
                   className={`flex items-start justify-between gap-3 px-4 py-3 text-left transition-colors ${
                     active ? "bg-tint" : "hover:bg-tint/50"
                   }`}
@@ -545,9 +577,10 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
                           org: selectedNode.props.org ?? "",
                           statement: selectedNode.props.statement ?? "",
                         });
-                        setEditing((e) => !e);
+                        setEditingId(editing ? null : selectedNode.id);
                       }}
                       className="grid size-7 place-items-center rounded-[6px] text-ink-2 hover:bg-tint hover:text-ink"
+                      disabled={savingNode}
                       title="Edit fact"
                     >
                       <EditIcon size={14} />
@@ -556,6 +589,7 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
                       type="button"
                       onClick={() => void deleteSelected()}
                       className="grid size-7 place-items-center rounded-[6px] text-ink-2 hover:bg-danger-tint hover:text-danger"
+                      disabled={savingNode}
                       title="Delete fact"
                     >
                       <TrashIcon size={14} />
@@ -570,7 +604,7 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
                   <History id={s.id} /></div>)}
               </details>}
               {editing ? (
-                <div className="flex flex-col gap-2.5">
+                <fieldset disabled={savingNode} className="flex min-w-0 flex-col gap-2.5">
                   {!resumeResult && <input
                     type="text"
                     value={editDraft.title}
@@ -597,6 +631,7 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
                     </fieldset>;
                   })}
                   <textarea
+                    aria-label="Fact statement"
                     rows={4}
                     value={editDraft.statement}
                     onChange={(e) => setEditDraft((d) => ({ ...d, statement: e.target.value }))}
@@ -613,13 +648,13 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setEditing(false)}
+                      onClick={() => setEditingId(null)}
                       className="h-8 rounded-[6px] border border-line px-3 text-[12px] text-ink-2 hover:text-ink"
                     >
                       Cancel
                     </button>
                   </div>
-                </div>
+                </fieldset>
               ) : (
                 <>
                   <div>
@@ -670,8 +705,9 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
                       key={cn.id}
                       type="button"
                       onClick={() => {
-                        setSelectedId(cn.id);
-                        setEditing(false);
+                        setKindFilter("all");
+                        setQuery("");
+                        handleSelectNode(cn.id);
                         graphRef.current?.flyTo(cn.id);
                       }}
                       className="inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-2.5 py-1 text-[12px] text-ink hover:border-accent"
