@@ -87,6 +87,15 @@ describe("linking", () => {
     applyUrl: "https://boards.greenhouse.io/acme/jobs/1", externalId: "1", updatedAt: new Date("2026-10-01"), ...o,
   });
 
+  it("only breaks a shared Workday reference tie with a unique employer match", () => {
+    const a = cand({ id: "a", companyName: "Globex", externalId: "R-1204", atsType: "workday" });
+    const b = cand({ id: "b", companyName: "Initech", externalId: "wd:00000000-0000-4000-8000-000000000000:R-1204", atsType: "workday" });
+    const email = { from: "no-reply@myworkday.com", fromName: "Careers", subject: "Application R-1204", text: "" };
+    expect(linkApplication([a, b], email, "confirmation").ambiguous).toBe(true);
+    expect(linkApplication([a, b], { ...email, subject: "Initech application R-1204" }, "confirmation"))
+      .toMatchObject({ app: { id: "b" }, ambiguous: false });
+  });
+
   it("uses the job reference, the careers domain and the board link", () => {
     const a = cand({ id: "ref", companyName: "Globex", externalId: "R-1204", atsType: "workday", atsToken: "globex" });
     const b = cand({ id: "other", companyName: "Globex", externalId: "R-9999", atsType: "workday", atsToken: "globex" });

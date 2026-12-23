@@ -106,6 +106,12 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
   });
   const yearsError = s.years.trim() && (!/^\d+$/.test(s.years.trim()) || Number(s.years) > 60)
     ? "Enter a whole number from 0 to 60." : null;
+  const salary = s.salary.trim().replace(/^\$\s+/, "$");
+  const amount = Number(salary.replace(/[$,]/g, ""));
+  const salaryError = salary && (!/^\$?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(salary) || !Number.isFinite(amount) || amount <= 0)
+    ? "Enter a salary like 120,000 or 35.50, or leave it blank." : null;
+  const noticeError = s.notice.trim() && (!/^\d+$/.test(s.notice.trim()) || Number(s.notice) > 104)
+    ? "Enter a whole number from 0 to 104." : null;
 
   const [a, setA] = useState(() => attestationAnswers(profile.attestations));
   const answered = Object.values(a).filter(Boolean).length;
@@ -219,16 +225,17 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
         busy={busy === "std"}
         said={said.std ?? null}
         onSave={() => {
-          if (yearsError) return;
-          const amount = Number(s.salary.replace(/[^\d.]/g, ""));
-          const weeks = Number.parseInt(s.notice, 10);
+          if (yearsError || salaryError || noticeError) {
+            document.getElementById(yearsError ? "form-years" : salaryError ? "form-salary" : "form-notice")?.focus();
+            return;
+          }
           void save("std", {
             yearsExperience: s.years.trim() ? Number(s.years) : null,
             heardAbout: clean(s.heard),
-            salaryExpectation: s.salary.trim() && amount > 0 ? { amount, currency: "USD", period: s.period } : null,
+            salaryExpectation: salary ? { amount, currency: profile.salaryExpectation?.currency ?? "USD", period: s.period } : null,
             ...(s.start !== (profile.earliestStartDate ?? "") ? { earliestStartDate: clean(s.start) } : {}),
             timezoneOffset: new Date().getTimezoneOffset(),
-            noticePeriodWeeks: Number.isFinite(weeks) && weeks >= 0 ? Math.min(weeks, 104) : null,
+            noticePeriodWeeks: s.notice.trim() ? Number(s.notice) : null,
             securityClearance: s.clearance,
             over18: s.over18 ? s.over18 === "yes" : null,
           });
@@ -242,7 +249,7 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
             <Field id="form-heard" label={<Label optional>Referral source</Label>} placeholder="Job board" maxLength={200} value={s.heard} onChange={(e) => (setS((x) => ({ ...x, heard: e.target.value })), edited("std"))} />
           </div>
           <div className="col-span-2 tablet:col-span-1">
-            <Field id="form-salary" label={<Label optional>Salary expectation</Label>} inputMode="numeric" placeholder="120,000" value={s.salary} onChange={(e) => (setS((x) => ({ ...x, salary: e.target.value })), edited("std"))} />
+            <Field id="form-salary" label={<Label optional>Salary expectation</Label>} inputMode="decimal" placeholder="120,000" value={s.salary} error={salaryError} onChange={(e) => (setS((x) => ({ ...x, salary: e.target.value })), edited("std"))} />
           </div>
           <div className="col-span-2 tablet:col-span-1">
             <SelectField id="form-period" label="Per" value={s.period} onChange={(period) => (setS((x) => ({ ...x, period })), edited("std"))} options={[{ value: "year", label: "A year" }, { value: "month", label: "A month" }, { value: "hour", label: "An hour" }]} />
@@ -251,7 +258,7 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
             <Field id="form-start" label={<Label optional>Earliest start</Label>} type="date" min={today} value={s.start} onChange={(e) => (setS((x) => ({ ...x, start: e.target.value })), edited("std"))} />
           </div>
           <div>
-            <Field id="form-notice" label={<Label optional>Notice (weeks)</Label>} inputMode="numeric" value={s.notice} onChange={(e) => (setS((x) => ({ ...x, notice: e.target.value })), edited("std"))} />
+            <Field id="form-notice" label={<Label optional>Notice (weeks)</Label>} inputMode="numeric" value={s.notice} error={noticeError} onChange={(e) => (setS((x) => ({ ...x, notice: e.target.value })), edited("std"))} />
           </div>
           <div className="col-span-2 tablet:col-span-1">
             <SelectField id="form-clearance" label="Security clearance" value={s.clearance} onChange={(clearance) => (setS((x) => ({ ...x, clearance })), edited("std"))} options={["None", "Public trust", "Secret", "Top secret"].map((o) => ({ value: o, label: o }))} />
@@ -536,7 +543,7 @@ export function Telegram({ initial }: { initial: TelegramState | string }) {
             </fieldset>
             {askingDisconnect ? (
               <div role="alertdialog" aria-labelledby="tg-ask" className="flex flex-wrap items-center gap-2.5 rounded-[8px] bg-tint p-3">
-                <p id="tg-ask" className="flex-[1_1_220px] text-[13px] font-semibold text-ink">
+                <p id="tg-ask" className="w-full text-[13px] font-semibold text-ink">
                   Disconnect Telegram? You&rsquo;ll need to scan a new QR code to connect again.
                 </p>
                 <button type="button" onClick={() => void disconnect()} className={DANGER_BUTTON}>
@@ -551,7 +558,7 @@ export function Telegram({ initial }: { initial: TelegramState | string }) {
                 <button type="button" onClick={() => void save()} aria-disabled={busy || undefined} className={LINEAR_BTN}>
                   {busy ? "Saving…" : "Save"}
                 </button>
-                <button type="button" onClick={() => setAskingDisconnect(true)} className={`${DANGER_BUTTON} ml-auto`}>
+                <button type="button" onClick={() => setAskingDisconnect(true)} className={DANGER_BUTTON}>
                   Disconnect
                 </button>
               </div>

@@ -12,10 +12,17 @@ describe("GET /api/ops/overview", () => {
 
     const regular = await api.signup("regular-user@example.com");
     const admin = await api.signup("founder@norinote.xyz");
-
-    vi.stubEnv("OPS_ADMIN_EMAILS", "founder@norinote.xyz");
+    const pending = await api.signup("pending@example.com", "correct horse battery", "Pending", { verified: false });
+    vi.stubEnv("OPS_ADMIN_EMAILS", "founder@norinote.xyz,pending@example.com");
     vi.stubEnv("OPS_TOKEN", "ops-secret-token-xyz");
     try {
+      const denied = await api.call("GET", "/api/ops/overview", { cookie: pending.cookie });
+      expect(denied.status).toBe(403);
+      expect(denied.json.error).toMatch(/Confirm your email/);
+      const mail = api.mails.find((m) => m.to === pending.user.email)!;
+      const token = decodeURIComponent(/token=([^\s&]+)/.exec(mail.text)?.[1] ?? "");
+      expect((await api.call("POST", "/api/auth/verify-email", { body: { token } })).status).toBe(200);
+      expect((await api.call("GET", "/api/ops/overview", { cookie: pending.cookie })).status).toBe(200);
       expect((await api.call("GET", "/api/ops/overview", { cookie: regular.cookie })).status).toBe(403);
       expect((await api.call("GET", "/api/ops/overview", { cookie: admin.cookie })).status).toBe(200);
       expect((await api.call("GET", "/api/ops/overview", { headers: { "x-ops-token": "wrong" } })).status).toBe(401);

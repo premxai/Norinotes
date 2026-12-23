@@ -51,6 +51,26 @@ describe("profile defaults", () => {
     expect(defaultAnswer(q("1", "Do you require sponsorship?", "boolean"), noAuth, ctx)).toBeNull();
   });
 
+  it("checks both facts for current right to work", () => {
+    const question = q("current", "Have you currently got the right to work without employer support?", "boolean");
+    const answer = (authorized: boolean | null, needsSponsorship: boolean | null) =>
+      defaultAnswer(question, { ...facts, workAuth: { US: { authorized, needsSponsorship } } }, ctx);
+    expect(answer(true, false)).toBe("Yes");
+    expect(answer(false, false)).toBe("No");
+    expect(answer(true, true)).toBe("No");
+    expect(answer(null, false)).toBeNull();
+    expect(answer(true, null)).toBeNull();
+  });
+
+  it.each(["work visa", "work permit"])("never infers possession of a %s from authorization", (document) => {
+    expect(ans("Do you currently hold a " + document + " without the need for employer support?", "boolean")).toBeNull();
+  });
+
+  it("does not infer sponsorship transfers or preferences", () => {
+    expect(ans("Can you transfer your existing visa sponsorship without employer support?", "boolean")).toBeNull();
+    expect(ans("Have you currently got the right to work without employer support and would you like visa sponsorship?", "boolean")).toBeNull();
+  });
+
   it("requires authorization as well as no sponsorship for work without employer support", () => {
     const current = q("uk", "Have you got the right to work in the UK without employer support?", "boolean");
     expect(defaultAnswer(current, { ...facts, workAuth: { GB: { authorized: true, needsSponsorship: false } } }, ctx)).toBe("Yes");

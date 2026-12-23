@@ -11,7 +11,7 @@ import { and, careerPoints, eq, inArray, isNull, users, sql, type Db } from "@no
 import { PointSource, type CareerPoint } from "@norinote/shared";
 import { inlineProjectDescription, type DraftPoint } from "./heuristic.js";
 import type { Metric } from "./text.js";
-import { certificationIds, licenceNumber, stateOf } from "./certifications.js";
+import { certificationIds, licenceNumber, licenceNumbers, stateOf } from "./certifications.js";
 import { findSkills } from "./skills.js";
 import { refreshEdges } from "./edges.js";
 
@@ -92,7 +92,10 @@ function sameEvidence(p: Row, d: DraftPoint) {
     const ids = certificationIds(p.title);
     return sameTitle || (ids.length === 1 && certificationIds(d.title).includes(ids[0]!));
   }
-  return sameQuote || (sameTitle && sameOwner);
+  // The parser joins a two-line header; a model may quote one of its lines, or the header with its bullets.
+  const saved = normalized(p.sourceQuote), detailed = normalized(d.sourceQuote);
+  const sharedHeader = !!saved && !!detailed && (saved.includes(detailed) || detailed.includes(saved));
+  return sameQuote || (sameTitle && (sameOwner || (sharedHeader && compatibleDates(p.startDate, d.startDate))));
 }
 
 // Confirm model skills against this point's quote and its own local bullets, never another role or skills list.
@@ -106,6 +109,16 @@ function groundedSkills(d: DraftPoint, localText = "") {
 function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
   const targets = new Map<DraftPoint, Row>();
   const extra = detailed.filter((d) => {
+    if (d.kind === "certification" && d.sourceQuote && !licenceNumber(d.text) && !licenceNumber(d.title)) {
+      // A whole-line read cannot safely replace one of several numbered entries.
+      const numbers = licenceNumbers(d.sourceQuote);
+      if (numbers.size > 1) {
+        const ids = certificationIds(d.title);
+        return !saved.some((p) => p.kind === "certification" && normalized(p.sourceQuote) === normalized(d.sourceQuote)
+          && numbers.has(licenceNumber(p.text) ?? "") && (normalized(p.title) === normalized(d.title)
+            || certificationIds(p.title).some((id) => ids.includes(id))));
+      }
+    }
     if (d.kind !== "achievement" && d.kind !== "skill") return true;
     const matches = saved.filter((p) => sameEvidence(p, d));
     if (!matches.length) return true;

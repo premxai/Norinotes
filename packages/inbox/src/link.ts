@@ -1,5 +1,5 @@
 import { applications, and, companies, eq, gte, jobs, type Db } from "@norinote/db";
-import type { ApplicationStatus, AtsType, InboxKind } from "@norinote/shared";
+import { postingReference, type ApplicationStatus, type AtsType, type InboxKind } from "@norinote/shared";
 
 const MAIL_PROVIDERS = new Set(["gmail", "googlemail", "yahoo", "outlook", "hotmail", "live", "msn", "icloud", "me", "aol", "proton", "protonmail", "pm", "gmx", "mail", "zoho", "fastmail", "hey"]);
 /** Registrable labels of job-system mail and site domains, and the job system each one belongs to (null: not one we connect to). */
@@ -134,7 +134,7 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** A job-system reference that appears in the mail: the posting's external id, or the board token in a link. */
 function referenceScore(c: AppCandidate, hay: string, links: readonly string[]): { score: number; why: string | null } {
-  const ext = c.externalId.trim();
+  const ext = postingReference(c.atsType, c.externalId).trim();
   // Ids short or plain enough to collide with other numbers ("12") do not count.
   if (ext.length >= 5 || (ext.length >= 4 && /[a-z-]/i.test(ext))) {
     if (new RegExp(`(^|[^A-Za-z0-9])${escapeRe(ext)}([^A-Za-z0-9]|$)`, "i").test(hay)) return { score: 5, why: "job reference" };
@@ -221,6 +221,15 @@ export function linkApplication(candidates: readonly AppCandidate[], email: Link
   const [top, second] = scored;
   const tied = !!second && second.score === top!.score && (second.keyed ? 1 : 0) === (top!.keyed ? 1 : 0) && phase(second.c) === phase(top!.c);
   if (tied && verification) return { app: null, ambiguous: true, why: top!.why };
+  // Two employers can both have R-1204. A reference alone cannot choose between them.
+  if (tied && top!.c.atsType === "workday" && top!.why.includes("job reference")) {
+    const ref = postingReference("workday", top!.c.externalId);
+    const peers = scored.filter((x) => x.score === top!.score && x.keyed === top!.keyed && phase(x.c) === phase(top!.c));
+    if (peers.every(({ c }) => c.atsType === "workday" && postingReference(c.atsType, c.externalId) === ref)) {
+      const named = peers.filter(({ why }) => why.some((w) => ["sender domain", "careers domain", "ATS display name", "subject"].includes(w)));
+      if (named.length === 1) return { app: named[0]!.c, ambiguous: false, why: named[0]!.why };
+    }
+  }
   return { app: top!.c, ambiguous: tied, why: top!.why };
 }
 

@@ -115,6 +115,24 @@ const FUNCTION_WORDS = new Set([
   "content", "brand", "design", "engineer",
 ]);
 
+/** For ranking only: the target role itself, not scattered words like "Software Engineer, AI Security". */
+export function directTitleMatch(laneTitle: string, jobTitle: string): boolean {
+  const target = wordsOf(laneTitle);
+  const substantive = (part: string) => normalizeLaneTitle(part).split(" ").some((word) => word && !STOP.has(word));
+  const role = jobTitle.split(/[,;|]|\s[-–—]\s/).find(substantive) ?? jobTitle;
+  const management = /\b(?:managers?|directors?|head|vp|vice president)\b/i;
+  const mainRole = role.replace(/\([^()]*\)/g, " ");
+  if (management.test(substantive(mainRole) ? mainRole : role) && !management.test(normalizeLaneTitle(laneTitle))) return false;
+  // "Backend Software Engineer" names the same role as "Backend Engineer".
+  const comparable = (job: string[]) => target.at(-1) === "engineer" && !target.includes("software")
+    ? job.filter((w, i) => w !== "software" || job[i + 1] !== "engineer") : job;
+  const words = comparable(wordsOf(jobTitle));
+  // A specialty can continue past a separator, but the match must start in the role.
+  const head = comparable(wordsOf(role.split(/[()]/).find(substantive) ?? role));
+  return target.length > 0 && head.some((w, i) => w === words[i] &&
+    target.every((word, k) => i + k < words.length && sameWord(words[i + k]!, word)));
+}
+
 /**
  * Does a job title fit a lane title? Both are normalised (`normalizeLaneTitle`), and the lane loses seniority and filler words.
  * 1. Word overlap: the job title has every remaining lane word (at least 75% when there are more than two), plurals tolerated.

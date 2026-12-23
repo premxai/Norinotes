@@ -2,7 +2,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
-import { loadDotEnv } from "./env.js";
+import { databaseUrl, loadDotEnv } from "./env.js";
 
 describe("loadDotEnv", () => {
   const file = (body: string) => {
@@ -26,4 +26,10 @@ describe("loadDotEnv", () => {
     expect(loadDotEnv(path.join(tmpdir(), "no-such-dir-norinote", ".env"), env)).toEqual([]);
     expect(env).toEqual({});
   });
+});
+
+it("requires a shared database in production but keeps embedded local development", () => {
+  expect(databaseUrl({})).toBeUndefined();
+  expect(() => databaseUrl({ NODE_ENV: "production", DATABASE_URL: " " })).toThrow(/DATABASE_URL/);
+  expect(databaseUrl({ NODE_ENV: "production", DATABASE_URL: " postgres://db " })).toBe("postgres://db");
 });

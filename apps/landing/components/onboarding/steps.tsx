@@ -451,9 +451,10 @@ export function OnboardingRedirect() {
     }
     router.replace(seen ? "/queue" : DONE_PATH);
   }, [s.status, s.progress, router]);
+  if (s.status === "failed") return <StepLoading />;
   return (
     <p aria-live="polite" className="text-body text-ink-2">
-      {s.status === "failed" ? s.error : "Opening your onboarding…"}
+      Opening your onboarding…
     </p>
   );
 }

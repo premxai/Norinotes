@@ -512,9 +512,14 @@ function merge(into: Found, from: Found): void {
 
 const baseId = (id: string) => (id.startsWith("CFA") ? "CFA" : id);
 
-export function licenceNumber(text: string) {
+export function licenceNumbers(text: string) {
   const labels = /(?:#|\b(?:id\b(?:\s+(?:no\.?|number))?|no\b\.?|number\b)\s*[:#]?|\blicen[cs]e\s*:)\s*([a-z0-9]+(?:[-./_][a-z0-9]+)*)(?=$|[\s,;)]|\.(?:\s|$))/gi;
   const ids = new Set([...text.matchAll(labels)].map((m) => m[1]!.toUpperCase()).filter((id) => /\d/.test(id)));
+  return ids;
+}
+
+export function licenceNumber(text: string) {
+  const ids = licenceNumbers(text);
   return ids.size === 1 ? [...ids][0] : undefined;
 }
 
