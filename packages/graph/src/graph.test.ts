@@ -593,6 +593,16 @@ it("does not merge distinct roles when disputed dates are hidden", async () => {
   expect((await getGraph(t.db, userId)).points).toHaveLength(1);
 });
 
+it("keeps an inline project description when the model summarizes it", async () => {
+  const userId = await newUser();
+  const text = "Transit Map: Built a live bus tracker using Python";
+  const project = { kind: "project" as const, title: "Transit Map", org: null, startDate: null, endDate: null,
+    text, skills: ["Python"], scope: {}, metrics: [], sourceQuote: text };
+  await replaceResumePoints(t.db, userId, [project]);
+  await replaceResumePoints(t.db, userId, [{ ...project, text: "Built a tracker" }], { refine: true });
+  expect((await getGraph(t.db, userId)).points).toMatchObject([{ text, sourceQuote: text }]);
+});
+
 it("can refine a team into the employer named on the same header", async () => {
   const userId = await newUser();
   const sourceQuote = "Software Engineer | Payments | Initech | 2021 - Present";

@@ -106,7 +106,7 @@ function mergeResumeDrafts(saved: Row[], detailed: DraftPoint[]) {
     const work = p.kind === "role" || p.kind === "project";
     const quotedEmployer = d.org && normalized(p.sourceQuote)?.includes(normalized(d.org)!);
     return { ...d, org: work && quotedEmployer ? d.org : p.org ?? d.org, sourceQuote: p.sourceQuote ?? d.sourceQuote,
-      text: work && p.text && p.text !== p.sourceQuote ? p.text : d.text,
+      text: work && p.text && (p.kind === "project" || p.text !== p.sourceQuote) ? p.text : d.text,
       startDate: refinedDate(p.startDate, d.startDate), endDate: refinedDate(p.endDate, d.endDate),
       skills: [...new Set([...p.skills, ...groundedSkills(d, p.text)])] };
   });
