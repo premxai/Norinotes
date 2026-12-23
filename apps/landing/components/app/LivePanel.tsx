@@ -411,8 +411,8 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
             {a.error ?? "This site asked for a captcha or a sign-in."} Press Finish and do that one step yourself in Nori&rsquo;s live view; Nori fills in the rest. Nori never solves captchas or stores passwords.
           </p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => void browser.finish([a.id])} aria-disabled={busy || undefined} className={BTN_PRIMARY}>
-              {busy ? "Opening…" : "Finish"}
+            <button type="button" onClick={() => void browser.finish([a.id])} disabled={busy || browser.busy} className={BTN_PRIMARY}>
+              {browser.busy ? "Opening…" : "Finish"}
             </button>
             {safeHref(detail.job.applyUrl) && (
               <a href={safeHref(detail.job.applyUrl)!} target="_blank" rel="noopener noreferrer" className={BTN_OUTLINE}>

@@ -18,14 +18,22 @@ export function MakeResume({ id, refresh, label = "Make my resume" }: { id: stri
   useEffect(() => {
     if (!asked) return;
     const timer = setInterval(() => void refresh(), 4000);
-    return () => clearInterval(timer);
+    const timeout = setTimeout(() => {
+      setAsked(false);
+      setFailure("The resume isn’t ready yet. Check back later or try again.");
+    }, 120_000);
+    return () => {
+      clearInterval(timer);
+      clearTimeout(timeout);
+    };
   }, [asked, refresh]);
 
   const ask = async () => {
     setBusy(true);
     setFailure(null);
     try {
-      await api.requestResume(id);
+      const result = await api.requestResume(id);
+      if (!result.ok) return setFailure(result.error);
       setAsked(true);
     } catch (err) {
       setFailure(err instanceof Error ? err.message : "Couldn’t ask for the resume. Try again.");

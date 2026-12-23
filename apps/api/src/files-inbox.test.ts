@@ -39,7 +39,14 @@ describe("resumes", () => {
     const res = await api.app.request(`/api/resumes/${resume!.id}.pdf`, { headers: { cookie: a.cookie } });
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("application/pdf");
+    expect(res.headers.get("content-disposition")).toMatch(/^inline;/);
     expect(await res.text()).toBe("%PDF-1.4 fake");
+
+    const download = `/api/resumes/${resume!.id}.pdf?download=1`;
+    const attachment = await api.app.request(download, { headers: { cookie: a.cookie } });
+    expect(attachment.headers.get("content-disposition")).toBe('attachment; filename="resume.pdf"');
+    expect(await attachment.text()).toBe("%PDF-1.4 fake");
+    expect((await api.call("GET", download, { cookie: b.cookie })).status).toBe(404);
 
     expect((await api.call("GET", `/api/resumes/${resume!.id}`, { cookie: b.cookie })).status).toBe(404);
     expect((await api.call("GET", `/api/resumes/${resume!.id}.pdf`, { cookie: b.cookie })).status).toBe(404);
