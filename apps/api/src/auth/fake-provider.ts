@@ -16,7 +16,7 @@ export async function authTestDb() {
   return t;
 }
 
-type Account = { id: string; email: string; password: string; name: string; verified: boolean };
+type Account = { id: string; email: string; password: string; name: string; verified: boolean; signup?: string; conflict?: unknown };
 
 // Test-only GoTrue boundary. Real policy migration, joins and cascades run on PGlite.
 export function fakeProvider(db: Db, mails: Mail[]) {
@@ -42,6 +42,8 @@ export function fakeProvider(db: Db, mails: Mail[]) {
   const sent: { exchange?: URLSearchParams; grant?: Record<string, string> } = {};
   let resendStatus = 200;
   let logoutStatus = 204;
+  let adminStatus = 200;
+  let signupStatus = 200;
   const authFetch: typeof fetch = async (url, opts) => {
     if (String(url) === "https://oauth2.googleapis.com/token") {
       const form = sent.exchange = new URLSearchParams(String(opts?.body));
@@ -73,9 +75,22 @@ export function fakeProvider(db: Db, mails: Mail[]) {
       for (const u of users.values()) if (u.id === id) users.delete(u.email);
       return Response.json({});
     }
+    if (path?.startsWith("/admin/") && headers.get("apikey") === "test-secret") {
+      if (adminStatus !== 200) return new Response(null, { status: adminStatus });
+      if (path === "/admin/generate_link") {
+        const token = randomUUID();
+        codes.set(token, { user: user!, type: body.type });
+        return Response.json({ hashed_token: token });
+      }
+      const target = [...users.values()].find((u) => u.id === path.split("/").pop());
+      if (!target) return new Response(null, { status: 404 });
+      target.conflict = body.app_metadata.signup_conflict ?? undefined;
+      return Response.json({});
+    }
     if (headers.get("apikey") !== "test-public") return error();
     if (path === "/signup" || path === "/token?grant_type=id_token") {
       const viaGoogle = path !== "/signup";
+      if (!viaGoogle && signupStatus !== 200) return new Response(null, { status: signupStatus });
       if (viaGoogle) {
         sent.grant = body;
         if (idTokenStatus !== 200) return new Response("private supabase detail", { status: idTokenStatus });
@@ -84,10 +99,15 @@ export function fakeProvider(db: Db, mails: Mail[]) {
         if (body.provider !== "google" || claims.at !== body.access_token || claims.nonce !== createHash("sha256").update(body.nonce ?? "").digest("hex")) return error();
       }
       const account = { id: randomUUID(), email: viaGoogle ? "google.user@example.com" : body.email,
-        password: body.password, name: viaGoogle ? "Grace Hopper" : body.data.name, verified: viaGoogle };
+        password: body.password, name: viaGoogle ? "Grace Hopper" : body.data.name, verified: viaGoogle, signup: body.data?.signup };
       const prior = users.get(account.email);
       if (prior) {
-        if (!viaGoogle) return Response.json({});
+        // Like GoTrue: a confirmed address gets a made-up user; an unconfirmed one keeps its first password and data.
+        if (!viaGoogle && prior.verified) return Response.json({ id: randomUUID(), identities: [], user_metadata: body.data });
+        if (!viaGoogle) {
+          mail(prior, "signup");
+          return Response.json({ id: prior.id, identities: [{}], user_metadata: { signup: prior.signup } });
+        }
         if (!prior.verified) {
           prior.password = randomUUID();
           prior.verified = true;
@@ -99,7 +119,7 @@ export function fakeProvider(db: Db, mails: Mail[]) {
       await db.execute(sql`INSERT INTO auth.users VALUES(${account.id})`);
       if (viaGoogle) return issue(account);
       mail(account, "signup");
-      return Response.json({});
+      return Response.json({ id: account.id, identities: [{}], user_metadata: { signup: account.signup } });
     }
     if (path === "/token?grant_type=password") {
       if (!user || user.password !== body.password) return error();
@@ -113,7 +133,7 @@ export function fakeProvider(db: Db, mails: Mail[]) {
     }
     if (path === "/recover" || path === "/resend") {
       if (path === "/resend" && resendStatus !== 200) return new Response(null, { status: resendStatus });
-      if (user) mail(user, path === "/recover" ? "recovery" : "signup");
+      if (user && !(path === "/resend" && user.verified)) mail(user, path === "/recover" ? "recovery" : "signup");
       return Response.json({});
     }
     if (path === "/verify") {
@@ -133,7 +153,7 @@ export function fakeProvider(db: Db, mails: Mail[]) {
         // GoTrue ends the user's other sessions with the password change (scripts/auth-integration.mts checks this).
         for (const s of sessions.values()) if (s.user === u && s.id !== session.id) await end(s);
       }
-      return Response.json({ id: u.id, email: u.email, email_confirmed_at: u.verified ? new Date().toISOString() : null, user_metadata: { name: u.name } });
+      return Response.json({ id: u.id, email: u.email, email_confirmed_at: u.verified ? new Date().toISOString() : null, user_metadata: { name: u.name, signup: u.signup }, app_metadata: { signup_conflict: u.conflict } });
     }
     if (path?.startsWith("/logout?scope=")) {
       if (logoutStatus !== 204) return new Response(null, { status: logoutStatus });
@@ -146,7 +166,7 @@ export function fakeProvider(db: Db, mails: Mail[]) {
     }
     return error();
   };
-  return { authFetch, setResendStatus: (status: number) => { resendStatus = status; }, setLogoutStatus: (status: number) => { logoutStatus = status; }, sent, setGoogleStatus: (status: number) => { googleStatus = status; }, setIdTokenStatus: (status: number) => { idTokenStatus = status; }, authorize: (location: string) => { google = new URL(location).searchParams; }, expire: (cookie: string) => {
+  return { authFetch, conflict: (email: string) => !!users.get(email)?.conflict, setSignupStatus: (status: number) => { signupStatus = status; }, setAdminStatus: (status: number) => { adminStatus = status; }, setResendStatus: (status: number) => { resendStatus = status; }, setLogoutStatus: (status: number) => { logoutStatus = status; }, sent, setGoogleStatus: (status: number) => { googleStatus = status; }, setIdTokenStatus: (status: number) => { idTokenStatus = status; }, authorize: (location: string) => { google = new URL(location).searchParams; }, expire: (cookie: string) => {
     const token = decodeURIComponent(cookie.split("=")[1]!).split(":")[0]!;
     const s = sessions.get(token)!;
     sessions.delete(token);

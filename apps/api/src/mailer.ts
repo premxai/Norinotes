@@ -49,6 +49,14 @@ export function createConsoleMailer(opts: { production?: boolean; log?: (line: s
   };
 }
 
+/** For a sign-up with an address that already has an account: the page cannot say so, but its owner can be told. */
+export function existingAccountEmail(site: string, google: boolean): Pick<Mail, "subject" | "text"> {
+  return {
+    subject: "You already have a Nori account",
+    text: `Someone, probably you, tried to sign up for Nori with this email address. It already has an account, so nothing was changed.\n\nSign in:\n${site}/signin\n\nForgot your password? Choose a new one:\n${site}/forgot-password\n\n${google ? "If you joined with Google, choose Continue with Google on the sign-in page.\n\n" : ""}If this was not you, ignore this message. Your account is safe.`,
+  };
+}
+
 export function verificationEmail(link: string): Pick<Mail, "subject" | "text"> {
   return {
     subject: "Confirm your email for Nori",

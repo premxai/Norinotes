@@ -7,5 +7,5 @@ stack up -d db mail
 stack up -d --wait db
 stack exec -T db psql -U postgres -v ON_ERROR_STOP=1 -c 'CREATE SCHEMA auth; CREATE ROLE anon; CREATE ROLE authenticated;'
 stack up -d auth
-curl -fsS --retry 12 --retry-all-errors --retry-delay 1 http://127.0.0.1:59999/health
+curl -fsS --retry 12 --retry-all-errors --retry-delay 1 "http://127.0.0.1:${LOCAL_AUTH_PORT:-59999}/health"
 node --import tsx scripts/auth-integration.mts

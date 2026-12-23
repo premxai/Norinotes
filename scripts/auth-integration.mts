@@ -7,6 +7,7 @@ import { seedApplication, seedJob } from "../apps/api/src/testkit.js";
 import { atsAccounts, resumes, connect, migrate, queryRows, sql } from "@norinote/db";
 import { createApp } from "../apps/api/src/app.js";
 import { loadConfig } from "../apps/api/src/config.js";
+import { RateLimiter } from "../apps/api/src/security.js";
 
 // Emulate only the hosted gateway: remove the path prefix and translate the local secret key to service_role.
 const secret = process.env.LOCAL_AUTH_SECRET!;
@@ -14,15 +15,17 @@ assert(secret && process.env.ALLOW_REAL_SUBMIT === "false");
 const encode = (v: object) => Buffer.from(JSON.stringify(v)).toString("base64url");
 const unsigned = encode({ alg: "HS256", typ: "JWT" }) + "." + encode({ role: "service_role", exp: Math.floor(Date.now()/1000) + 600 });
 const admin = unsigned + "." + createHmac("sha256", secret).update(unsigned).digest("base64url");
-const handle = await connect({ url: "postgres://postgres@127.0.0.1:55432/postgres" });
+const handle = await connect({ url: `postgres://postgres@127.0.0.1:${process.env.LOCAL_DB_PORT ?? 55432}/postgres` });
 const { db } = handle;
 const root = mkdtempSync(join(tmpdir(), "nori-auth-"));
 let logoutDown = false;
+const notices: { to: string; subject: string }[] = [];
+const limiter = new RateLimiter();
 try {
   await migrate(handle);
   const app = createApp({
-    db, config: loadConfig({ NODE_ENV: "test", ARTIFACTS_DIR: root, SUPABASE_URL: "http://127.0.0.1:59999", SUPABASE_PUBLISHABLE_KEY: "local", SUPABASE_SECRET_KEY: secret }),
-    enqueue: async () => null, files: null,
+    limiter, db, config: loadConfig({ NODE_ENV: "test", ARTIFACTS_DIR: root, SUPABASE_URL: `http://127.0.0.1:${process.env.LOCAL_AUTH_PORT ?? 59999}`, SUPABASE_PUBLISHABLE_KEY: "local", SUPABASE_SECRET_KEY: secret }),
+    enqueue: async () => null, files: null, mailer: { send: async (m) => { notices.push(m); } },
     authFetch: async (url, opts) => {
       if (logoutDown && String(url).includes("/logout")) return new Response(null, { status: 503 });
       const headers = new Headers(opts?.headers);
@@ -38,7 +41,7 @@ try {
       method, headers: { cookie, "content-type": "application/json" }, body: JSON.stringify(body),
     });
     assert.equal(res.status, status, path + " got " + res.status);
-    return { cookie: res.headers.get("set-cookie")?.split(";")[0] ?? "", data: await res.json() as { user: { id: string }; profile: { fullName: string }; settings: { dailyLimit: number }; ats_accounts: { id: string }[] } };
+    return { cookie: res.headers.getSetCookie().map((c) => c.split(";")[0]).join("; "), data: await res.json() as { signedIn: boolean; choosePassword?: boolean; resetToken: string; user: { id: string }; profile: { fullName: string }; settings: { dailyLimit: number }; ats_accounts: { id: string }[] } };
   };
   const token = async (email: string, type: "confirmation_token" | "recovery_token") => {
     const [row] = await queryRows<{ token: string }>(db, sql`select ${sql.identifier(type)} as token from auth.users where email=${email}`);
@@ -117,6 +120,66 @@ try {
   await call("auth/reset-password", 400, { token: link, password: randomUUID() });
   await call("auth/login", 401, pending);
   await call("auth/login", 200, { email: pending.email, password });
+  // The wait between emails is Nori's own, so a fresh limiter stands in for the minute passing.
+  const soon = async (path: string, status: number, body: object, cookie = "") => { limiter.reset(); return call(path, status, body, cookie); };
+  const until = async (what: string, ready: () => Promise<boolean> | boolean) => {
+    for (let i = 0; i < 40; i++) { if (await ready()) return; await new Promise((r) => setTimeout(r, 100)); }
+    assert.fail(what);
+  };
+  const disputed = async (email: string) => (await queryRows<{ yes: boolean }>(db, sql`select coalesce((raw_app_meta_data->>'signup_conflict')::boolean, false) as yes from auth.users where email=${email}`))[0]!.yes;
+
+  // Only the browser that signed up is signed in by the link.
+  const same = { email: "Same+Tag@Example.test", password: randomUUID() };
+  const up = await soon("auth/signup", 201, same);
+  const confirmed = await call("auth/verify-email", 200, { token: await token(same.email.toLowerCase(), "confirmation_token") }, up.cookie);
+  assert.equal(confirmed.data.signedIn, true);
+  await call("auth/session", 200, undefined, confirmed.cookie);
+  const elsewhere = { email: "elsewhere@example.test", password: randomUUID() };
+  await soon("auth/signup", 201, elsewhere, up.cookie);
+  assert.equal((await call("auth/verify-email", 200, { token: await token(elsewhere.email, "confirmation_token") })).data.signedIn, false);
+
+  // An existing account: the same answer, and its owner is told by email.
+  await soon("auth/signup", 201, { ...same, password: randomUUID() });
+  await until("existing-account email", () => notices.some((m) => m.to === same.email.toLowerCase() && m.subject === "You already have a Nori account"));
+  await call("auth/login", 200, same);
+
+  // A second sign-up with another password: neither password opens the account, only its inbox does.
+  const early = { email: "disputed@example.test", password: randomUUID() };
+  const late = { ...early, password: randomUUID() };
+  await soon("auth/signup", 201, early);
+  await new Promise((r) => setTimeout(r, 1100));
+  const lateUp = await soon("auth/signup", 201, late);
+  await until("dispute recorded", () => disputed(early.email));
+  const dispute = await call("auth/verify-email", 200, { token: await token(early.email, "confirmation_token") }, lateUp.cookie);
+  assert.equal(dispute.data.signedIn, false);
+  assert.equal(dispute.data.choosePassword, true);
+  await call("auth/login", 401, early);
+  await call("auth/login", 401, late);
+  const chosen = randomUUID();
+  await call("auth/reset-password", 200, { token: dispute.data.resetToken, password: chosen });
+  assert.equal(await disputed(early.email), false);
+  await call("auth/login", 401, early);
+  await call("auth/login", 200, { email: early.email, password: chosen });
+
+  // The same password twice is one person trying again.
+  const twice = { email: "twice@example.test", password: randomUUID() };
+  await soon("auth/signup", 201, twice);
+  await new Promise((r) => setTimeout(r, 1100));
+  await soon("auth/signup", 201, twice);
+  await new Promise((r) => setTimeout(r, 500));
+  assert.equal(await disputed(twice.email), false);
+  await call("auth/verify-email", 200, { token: await token(twice.email, "confirmation_token") });
+  await call("auth/login", 200, twice);
+
+  // An account without a password (as Google makes) can choose one by reset, once per link.
+  await db.execute(sql`update auth.users set encrypted_password = '' where email=${twice.email}`);
+  await call("auth/login", 401, twice);
+  await soon("auth/forgot-password", 200, { email: twice.email });
+  const add = await token(twice.email, "recovery_token");
+  await call("auth/reset-password", 200, { token: add, password: chosen });
+  await call("auth/reset-password", 400, { token: add, password: chosen });
+  await call("auth/login", 200, { email: twice.email, password: chosen });
+  console.log("Sign-up and confirmation edge cases passed");
   console.log("Two-user GoTrue lifecycle passed");
 } finally {
   rmSync(root, { recursive: true, force: true });

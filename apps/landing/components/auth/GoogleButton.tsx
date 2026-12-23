@@ -1,26 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import { buttonClass } from "@/components/Button";
 import { api } from "@/lib/api";
+import { useGoogle } from "./useAuthForm";
 
 /**
  * Official Google OAuth button for `/signup` and `/signin`.
  * Automatically appears when the API has `SUPABASE_GOOGLE_ENABLED`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
  */
 export function GoogleButton({ mode, next }: { mode: "signup" | "signin"; next?: string | null }) {
-  const [enabled, setEnabled] = useState(false);
-
-  useEffect(() => {
-    let live = true;
-    void api.authProviders().then((r) => {
-      if (live && r.ok && r.data.google) setEnabled(true);
-    });
-    return () => {
-      live = false;
-    };
-  }, []);
-
+  const enabled = useGoogle();
   if (!enabled) return null;
 
   const href = api.googleAuthUrl(next);

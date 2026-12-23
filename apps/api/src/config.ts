@@ -16,6 +16,8 @@ export type ApiConfig = {
   /** `secure` flag on the session cookie (production). */
   secureCookies: boolean;
   sessionDays: number;
+  /** The least time an account-email request takes to answer, so its speed does not show who has an account. */
+  mailAnswerMs: number;
   /** Trust X-Forwarded-For / Fly-Client-IP for rate limiting. Only set behind a proxy that overwrites them. */
   trustProxy: boolean;
   /** Domain of the per-user inbound addresses. Undefined in production until INBOUND_EMAIL_DOMAIN is set. */
@@ -66,6 +68,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     cookieName: production ? "__Host-norinote_session" : clean(env.SESSION_COOKIE_NAME) ?? "norinote_session",
     secureCookies: production,
     sessionDays: 30,
+    mailAnswerMs: production ? 1500 : 0,
     trustProxy: env.TRUST_PROXY === "true",
     inboundEmailDomain: clean(env.INBOUND_EMAIL_DOMAIN) ?? (production ? undefined : "inbox.norinote.local"),
     inboundWebhookSecret: clean(env.INBOUND_WEBHOOK_SECRET),

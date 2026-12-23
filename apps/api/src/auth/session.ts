@@ -21,7 +21,8 @@ function save(ctx: Ctx, c: AppContext, pair: Tokens) {
 
 async function verified(ctx: Ctx, token: string) {
   const parsed = identity.safeParse(await authRequest(ctx, "/user", { method: "GET", token }));
-  if (!parsed.success) throw unauthorized();
+  // A password chosen before the inbox owner confirmed must not open the account (setSignupConflict).
+  if (!parsed.success || parsed.data.app_metadata?.signup_conflict) throw unauthorized();
   // Only decode after Supabase validated this exact JWT. Check revocation even before JWT expiry.
   let sessionId: string;
   try {

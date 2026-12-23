@@ -6,7 +6,8 @@ export const tokens = z.object({ access_token: z.string().min(1), refresh_token:
 export type Tokens = z.infer<typeof tokens>;
 export const identity = z.object({
   id: z.uuid(), email: z.email(), email_confirmed_at: z.string().datetime({ offset: true }),
-  user_metadata: z.object({ name: z.unknown().optional() }).nullish(),
+  user_metadata: z.object({ name: z.unknown().optional(), signup: z.unknown().optional() }).nullish(),
+  app_metadata: z.object({ signup_conflict: z.unknown().optional() }).nullish(),
 });
 export const unauthorized = () => new HttpError(401, "Not signed in");
 const unavailable = () => new HttpError(503, "Account service unavailable. Try again later.");
@@ -59,8 +60,28 @@ export async function signOut(ctx: Ctx, token: string, scope: "local" | "others"
   await authRequest(ctx, `/logout?scope=${scope}`, { token });
 }
 
-// The only operation using the API-only secret. No user-supplied paths.
-export async function deleteIdentity(ctx: Ctx, id: string) {
-  const res = await request(ctx, `/admin/users/${z.uuid().parse(id)}`, ctx.config.secretKey, "DELETE", {});
+// The only operations using the API-only secret. No user-supplied paths.
+async function adminRequest(ctx: Ctx, path: string, method: string, body?: unknown): Promise<unknown> {
+  const res = await request(ctx, `/admin/${path}`, ctx.config.secretKey, method, { body });
   if (!res.ok) throw unavailable();
+  return res.json().catch(() => null);
+}
+
+export async function deleteIdentity(ctx: Ctx, id: string) {
+  await adminRequest(ctx, `users/${z.uuid().parse(id)}`, "DELETE");
+}
+
+/**
+ * Marks an unconfirmed account that was signed up for again with a different password. Supabase keeps the first
+ * password, which may belong to a stranger, so the account stays shut until its inbox owner chooses one.
+ */
+export async function setSignupConflict(ctx: Ctx, id: string, conflict: boolean) {
+  await adminRequest(ctx, `users/${z.uuid().parse(id)}`, "PUT", { app_metadata: { signup_conflict: conflict || null } });
+}
+
+/** A one-use reset token, without an email. Only for someone who has just proved they own the inbox. */
+export async function resetToken(ctx: Ctx, email: string): Promise<string> {
+  const link = z.object({ hashed_token: z.string().min(10) }).safeParse(await adminRequest(ctx, "generate_link", "POST", { type: "recovery", email }));
+  if (!link.success) throw unavailable();
+  return link.data.hashed_token;
 }
