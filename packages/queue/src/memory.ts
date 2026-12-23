@@ -163,7 +163,7 @@ export class MemoryQueue implements QueueAdapter {
   }
 
   private async run(job: MemJob, reg: Registration): Promise<void> {
-    const ctx: JobContext = { id: job.id, attempt: job.attempts + 1 };
+    const ctx: JobContext = { id: job.id, attempt: job.attempts + 1, finalAttempt: job.attempts >= job.retryLimit };
     try {
       await reg.handler(job.data as never, ctx);
       job.state = "completed";

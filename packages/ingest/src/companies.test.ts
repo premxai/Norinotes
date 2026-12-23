@@ -91,6 +91,17 @@ describe("seedCompanies: registry metadata", () => {
 });
 
 describe("nextBoards", () => {
+  it("fills the run from healthy hosts during a shared API or cluster cooldown", async () => {
+    await t.db.insert(companies).values([
+      { atsType: "greenhouse", atsToken: "a", name: "A", priority: 100 },
+      { atsType: "workday", atsToken: "b|wd1|Jobs", host: "wd1.myworkdayjobs.com", name: "B", priority: 90 },
+      { atsType: "workday", atsToken: "c|wd2|Jobs", host: "wd2.myworkdayjobs.com", name: "C", priority: 80 },
+    ]);
+    const due = await nextBoards(t.db, { now, limit: 1, excludedHosts: ["boards-api.greenhouse.io", "wd1.myworkdayjobs.com"] });
+    expect(due.map((b) => b.name)).toEqual(["C"]);
+    expect(await nextBoards(t.db, { now })).toHaveLength(3);
+  });
+
   const add = (token: string, over: Partial<typeof companies.$inferInsert> = {}) =>
     t.db.insert(companies).values({ atsType: "greenhouse", atsToken: token, name: token, ...over });
   const tokens = async (opts: Partial<Parameters<typeof nextBoards>[1]> = {}) => (await nextBoards(t.db, { now, limit: 50, ...opts })).map((b) => b.token);

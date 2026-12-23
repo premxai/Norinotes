@@ -141,7 +141,14 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
   if (opts.backoff?.isBackedOff(host)) throw new HostBackedOffError(host, opts.backoff.cooldownMs(host));
 
   // A stored validator is only trusted while the board is healthy; a board coming back from a bad spell is read in full.
-  const etag = row && (row.status === "active" || row.status === "candidate") ? row.etag : null;
+  let etag = row && (row.status === "active" || row.status === "candidate") ? row.etag : null;
+  if (row && etag) {
+    // A 304 cannot supply the second complete read needed to confirm a removal.
+    const [pending] = await db.select({ id: jobs.id }).from(jobs).where(and(
+      eq(jobs.companyId, row.id), isNull(jobs.closedAt), sql`${jobs.missingReads} > 0`,
+    )).limit(1);
+    if (pending || (row.emptySince && now.getTime() - row.emptySince.getTime() >= EMPTY_DISABLE_MS)) etag = null;
+  }
   let listed;
   try {
     listed = toListResult(await getConnector(atsType).listJobs(token, { ...opts.http, fetch: opts.fetch }, { etag }));
@@ -154,7 +161,8 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
     } else if (row) await recordFailure(db, row, now);
     throw err;
   }
-  opts.backoff?.ok(host);
+  if (listed.rateLimitedAfterMs !== undefined) opts.backoff?.rateLimited(host, listed.rateLimitedAfterMs);
+  else opts.backoff?.ok(host);
 
   const feedJobs = listed.jobs.filter((j) => !isBlockedCompany({ name: j.companyName }));
   const name = row?.name ?? feedJobs[0]?.companyName ?? prettifyToken(token);

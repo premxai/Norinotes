@@ -72,6 +72,8 @@ export type NextBoardsOptions = {
   limit?: number;
   /** Most boards returned for one host group (see `hostKey`), so one slow system cannot fill a whole run. Default 10. */
   perHostLimit?: number;
+  /** Hosts serving a cooldown must not consume this run's board budget. */
+  excludedHosts?: readonly string[];
   /** `only` returns just candidates (validation polls), `exclude` returns none of them. Default both. */
   candidates?: "include" | "only" | "exclude";
   /** Only these job systems (the engine scope, ENGINE_ATS). Default every supported one. */
@@ -96,9 +98,14 @@ export async function nextBoards(db: Db, opts: NextBoardsOptions): Promise<DueBo
   const perHost = opts.perHostLimit ?? 10;
   const mode = opts.candidates ?? "include";
   const now = opts.now.toISOString();
-  const supported = [...SUPPORTED_ATS_TYPES].filter((t) => !opts.atsTypes?.length || opts.atsTypes.includes(t));
+  const excluded = opts.excludedHosts ?? [];
+  const supported = SUPPORTED_ATS_TYPES.filter((t) =>
+    (!opts.atsTypes?.length || opts.atsTypes.includes(t)) && !excluded.includes(hostKey(t)));
   if (supported.length === 0) return [];
   const systems = sql.join(supported.map((t) => sql`${t}`), sql`, `);
+  const hostScope = excluded.length
+    ? sql`and coalesce(c.host, c.ats_type) not in (${sql.join(excluded.map((h) => sql`${h}`), sql`, `)})`
+    : sql``;
   const scope = mode === "only" ? sql`and c.status = 'candidate'` : mode === "exclude" ? sql`and c.status <> 'candidate'` : sql``;
   const rows = await queryRows<Row>(db, sql`
     select id, ats_type, ats_token, name, status, eff as priority, host, next_poll_at, last_polled_at from (
@@ -112,6 +119,7 @@ export async function nextBoards(db: Db, opts: NextBoardsOptions): Promise<DueBo
       ) c
       where c.blocked = false
         and c.ats_type in (${systems})
+        ${hostScope}
         and ((c.status in ('candidate', 'active', 'probation') and (c.next_poll_at is null or c.next_poll_at <= ${now}::timestamptz))
           or (c.status in ('dead', 'disabled') and c.next_poll_at is not null and c.next_poll_at <= ${now}::timestamptz))
         ${scope}

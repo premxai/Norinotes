@@ -31,7 +31,7 @@ describe("Resend mailer", () => {
 describe("createMailer", () => {
   it("falls back to the console unless both the key and the sender are set", async () => {
     const lines: string[] = [];
-    await createMailer({ production: true, resendApiKey: "re_test" }, (l) => lines.push(l)).send({ to: "a@b.co", subject: "Hi", text: "token=secret" });
+    await expect(createMailer({ production: true, resendApiKey: "re_test" }, (l) => lines.push(l)).send({ to: "a@b.co", subject: "Hi", text: "token=secret" })).rejects.toThrow("No mail provider configured");
     expect(lines).toEqual(['[mail] not delivered (no mail provider configured): to=a@b.co subject="Hi"']);
   });
 });

@@ -13,6 +13,8 @@ import { useAuthForm, useQueryParam, useSignedInRedirect } from "./useAuthForm";
 export function SignUpForm() {
   const form = useAuthForm();
   const [resent, setResent] = useState<string | null>(null);
+  const [deliveryFailed, setDeliveryFailed] = useState(false);
+  const [sending, setSending] = useState(false);
   const [email, setEmail] = useState(carried.email);
   const [password, setPassword] = useState("");
   const emailRef = useRef<HTMLInputElement>(null);
@@ -36,15 +38,18 @@ export function SignUpForm() {
     carried.email = email.trim();
     if (pro) carried.plan = "pro";
     form.succeed();
-    void noriReact({ event: "email-sent", say: "Check your inbox." });
+    setDeliveryFailed(r.data.verificationSent === false);
+    if (r.data.verificationSent !== false) void noriReact({ event: "email-sent", say: "Check your inbox." });
   }
 
   if (form.phase === "done")
     return (
       <div className="flex flex-col gap-4">
         <ResultPanel
-          title="Check your email"
-          body={`We sent a link to ${email.trim()}. Open it to confirm your email: Nori sends applications once it's confirmed. You can set up while you wait.`}
+          title={deliveryFailed ? "Account created" : "Check your email"}
+          body={deliveryFailed
+            ? `We couldn’t send a confirmation link to ${email.trim()}. Try again below or continue setting up and resend it from Settings.`
+            : `We sent a link to ${email.trim()}. Open it to confirm your email: Nori sends applications once it's confirmed. You can set up while you wait.`}
           action={{ label: "Continue setting up", href: "/onboarding" }}
         />
         <p role="status" className="text-center text-small text-ink-2">
@@ -52,13 +57,18 @@ export function SignUpForm() {
           <button
             type="button"
             className="font-semibold text-ink underline decoration-1 underline-offset-[3px]"
+            disabled={sending}
             onClick={async () => {
+              setSending(true);
               const r = await api.resendVerification();
-              setResent(r.ok ? "Sent. Check your inbox." : r.error);
+              setSending(false);
+              if (r.ok) setDeliveryFailed(false);
+              setResent(r.ok ? (r.data.verified ? "Email already confirmed." : "Sent. Check your inbox.") : r.error);
             }}
           >
-            {resent ?? "Send it again"}
+            {sending ? "Sending…" : "Send it again"}
           </button>
+          {resent && <span className="block">{resent}</span>}
         </p>
       </div>
     );

@@ -1,5 +1,5 @@
 import { htmlToText } from "../html.js";
-import { WORKABLE_USER_AGENT } from "../http.js";
+import { RateLimitedError, WORKABLE_USER_AGENT } from "../http.js";
 import type { Connector, HttpOptions, ListResult, NormalizedJob } from "../types.js";
 import { parseDate, prettifyToken, REMOTE_RE, safeUrl } from "../util.js";
 import { feedError, getFeed, joinParts, parseJsonBody, str, uniq } from "./feed-kit.js";
@@ -81,12 +81,14 @@ async function readBoard(token: string, http?: HttpOptions): Promise<ListResult>
       if (res.status === 404) return page === 0 ? { jobs: [], complete: true, notFound: true } : result(false);
       if (res.status !== 200) throw feedError(url, res.status);
       data = parseJsonBody<WkPage>(url, res.body);
+      if (!Array.isArray(data?.jobs)) throw new Error("Workable response is missing the job list");
     } catch (err) {
       if (page === 0) throw err;
+      if (err instanceof RateLimitedError) return { ...result(false), rateLimitedAfterMs: err.retryAfterMs };
       return result(false); // a later page failed: report what we have, but never let the caller close jobs on it
     }
     name = name ?? str(data.name);
-    for (const raw of data.jobs ?? []) {
+    for (const raw of data.jobs) {
       const job = toJob(token, raw);
       if (!job) continue;
       const have = byId.get(job.externalId);

@@ -1,6 +1,6 @@
 import { and, applications, companies, cosineDistance, desc, eq, inArray, isNull, jobs, jobEmbeddings, jobSpecs, shortlist, sql, type Db } from "@norinote/db";
 import {
-  adjacentTitles, deriveTemporaryLane, findSkillsInText, loadMatchProfile, locationFits, meanVector, needsUsCitizenshipOrClearance,
+  adjacentTitles, deriveTemporaryLane, directTitleMatch, previewTitleFilter, findSkillsInText, loadMatchProfile, locationFits, meanVector, needsUsCitizenshipOrClearance,
   notDismissedRoleSql, roleFamilyOf, significantTitleWords, SPEC_VERSION, targetFamilyOf, titleMatches, type JobLike, type MatchProfile, type RoleFamily,
 } from "@norinote/match";
 import { isSkippedCompany, normalizeOfficeLocation } from "@norinote/shared";
@@ -124,16 +124,21 @@ function workplace(job: JobLike, description: string, mode: string | null) {
 // Walk fresh metadata by recency. Only read descriptions for possible locations;
 // neither a page of unrelated jobs nor a shortlist limit can exhaust the search.
 export async function discoverJobs(db: Db, userId: string, now: Date, filters: SQL | undefined,
-  options: { group: boolean; limit: number; clearance: string; remote?: boolean; onsite?: boolean },
+  options: { sort?: "best" | "new"; group: boolean; limit: number; clearance: string; remote?: boolean; onsite?: boolean },
   locationsById?: Map<string, Set<string>>) {
   const profile = await loadMatchProfile(db, userId, now);
   const lanes = profile.lanes.length ? profile.lanes : [deriveTemporaryLane(profile.points, profile.location, now)].filter((l) => l !== null);
   if (!lanes.length) return [];
   const skills = coreSkills(profile.points);
-  const searches = lanes.flatMap((lane) => lane.titles.map((title) => ({ lane, ...roleSearch(title, profile.points) })));
+  const searches = lanes.flatMap((lane) => lane.titles.map((title) => ({ lane, target: title, ...roleSearch(title, profile.points) })));
   if (!searches.length) return [];
   const meaning = sql<boolean[]>`array[${sql.join(searches.map((s) => s.meaning), sql`, `)}]`;
-  const ids = new Set<string>();
+  const best = options.sort === "best";
+  const directFilter = best ? previewTitleFilter(lanes) : undefined;
+  const direct = new Set<string>();
+  const related = new Set<string>();
+  const full = () => (best ? direct : related).size >= options.limit;
+  const scored = sql`(${shortlist.id} is not null and ${shortlist.laneReason} is distinct from ${UNSCORED_DISMISSAL})`;
   const groups = new Map<string, string>();
   const employers = new Set<string>();
   const posted = sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`;
@@ -141,16 +146,23 @@ export async function discoverJobs(db: Db, userId: string, now: Date, filters: S
   let cursor: SQL | undefined;
   // After filling the feed, only check the selected employers for older copies.
   const collectPlaces = options.group && locationsById;
-  while (ids.size < options.limit || collectPlaces) {
+  // Walk scored rows first, then resume the indexed recency scan for unscored jobs.
+  let rankByFit = best;
+  while (!full() || collectPlaces) {
+    const copies = inArray(jobs.companyId, [...employers]);
+    const remaining = full() ? copies : related.size >= options.limit && directFilter
+      ? sql`(${copies} or ${directFilter})` : undefined;
     const page = await db.select({
       id: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, company: companies.name,
-      companyId: jobs.companyId, posted: sql<string>`${posted}::text`,
+      score: shortlist.fit, companyId: jobs.companyId, posted: sql<string>`${posted}::text`,
     }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
       .leftJoin(applications, and(eq(applications.jobId, jobs.id), eq(applications.userId, userId)))
-      .where(and(filters, cursor, ids.size >= options.limit ? inArray(jobs.companyId, [...employers]) : undefined,
+      .leftJoin(shortlist, and(eq(shortlist.jobId, jobs.id), eq(shortlist.userId, userId)))
+      .where(and(filters, cursor, remaining,
+        best ? (rankByFit ? scored : sql`not ${scored}`) : undefined,
         isNull(applications.id), notDismissedRoleSql(userId, { matchDescription: true }),
-        sql`not exists (select 1 from ${shortlist} where ${shortlist.jobId} = ${jobs.id} and ${shortlist.userId} = ${userId} and ${shortlist.status} = 'dismissed')`))
-      .orderBy(desc(posted), desc(jobs.id)).limit(batch);
+        sql`${shortlist.status} is distinct from 'dismissed'`))
+      .orderBy(...(rankByFit ? [desc(shortlist.fit)] : []), desc(posted), desc(jobs.id)).limit(batch);
     const candidates = page.flatMap((job) => {
       if (profile.skipCompanies && isSkippedCompany(profile.skipCompanies, job.company)) return [];
       const local = { ...job, location: normalizeOfficeLocation(job.location), remote: false };
@@ -158,7 +170,9 @@ export async function discoverJobs(db: Db, userId: string, now: Date, filters: S
         (nationwide(job.location) || locationFits(lane, local)) && route(job.title));
       if (!possible.length) return [];
       const titles = possible.filter((s) => s.route(job.title) === "title");
-      return titles.length || skills.size >= 2 ? [{ job, local, possible, titles }] : [];
+      const targets = best ? titles.filter((s) => directTitleMatch(s.target, job.title)) : [];
+      if (!targets.length && related.size >= options.limit && !employers.has(job.companyId)) return [];
+      return titles.length || skills.size >= 2 ? [{ job, local, possible, titles, targets }] : [];
     });
     const details = candidates.length ? await db.select({
       id: jobs.id, text: jobs.descriptionText, meaning, mode: sql<string | null>`${jobSpecs.spec} #>> '{location,remote}'`,
@@ -166,28 +180,38 @@ export async function discoverJobs(db: Db, userId: string, now: Date, filters: S
       .leftJoin(jobEmbeddings, eq(jobEmbeddings.jobId, jobs.id))
       .where(inArray(jobs.id, candidates.map(({ job }) => job.id))) : [];
     const byId = new Map(details.map((row) => [row.id, row]));
-    for (const { job, local, possible, titles } of candidates) {
+    for (const { job, local, possible, titles, targets } of candidates) {
       const detail = byId.get(job.id);
       if (!detail) continue;
       const mode = workplace(job, detail.text, detail.mode);
       if ((profile.remotePreference === "only" || options.remote) && mode === "onsite") continue;
       if ((profile.remotePreference === "no" || options.onsite) && mode === "remote") continue;
       let strongSkills: boolean | undefined;
-      const eligible = possible.some((search) => {
-        if (mode === "remote" && !search.lane.remote) return false;
-        if (mode !== "remote" && !locationFits(search.lane, local)) return false;
+      const inPlace = (search: typeof searches[number]) => mode === "remote" ? search.lane.remote : locationFits(search.lane, local);
+      const isDirect = targets.some(inPlace);
+      const eligible = isDirect || possible.some((search) => {
+        if (!inPlace(search)) return false;
         if (titles.includes(search)) return true;
         strongSkills ??= findSkillsInText(detail.text).filter((s) => skills.has(s)).length >= 2;
         return strongSkills && (search.descriptionFits(detail.text, job.title) ||
           (search.route(job.title) === "description" && detail.meaning[searches.indexOf(search)]));
       });
       if (!eligible || (options.clearance === "hide" && needsUsCitizenshipOrClearance({ title: job.title, descriptionText: detail.text }))) continue;
+      const ids = isDirect ? direct : related;
       if (options.group) {
         // Generic titles can cover distinct openings at the very same employer.
         const key = job.companyId + "|" + job.title.trim().toLowerCase() + "|" + detail.text.trim();
         const representative = groups.get(key);
         if (representative) {
-          if (job.location) locationsById?.get(representative)?.add(job.location);
+          const places = locationsById?.get(representative);
+          if (job.location) places?.add(job.location);
+          // A different city can qualify under a more specific lane.
+          if (isDirect && !full() && related.delete(representative)) {
+            direct.add(job.id);
+            groups.set(key, job.id);
+            locationsById?.delete(representative);
+            if (places) locationsById?.set(job.id, places);
+          }
           continue;
         }
         if (ids.size >= options.limit) continue;
@@ -195,12 +219,20 @@ export async function discoverJobs(db: Db, userId: string, now: Date, filters: S
         employers.add(job.companyId);
         locationsById?.set(job.id, new Set(job.location ? [job.location] : []));
       }
-      ids.add(job.id);
-      if (!collectPlaces && ids.size === options.limit) break;
+      if (ids.size < options.limit) ids.add(job.id);
+      if (!collectPlaces && full()) break;
     }
     const last = page.at(-1);
-    if (!last || page.length < batch) break;
-    cursor = sql`(${posted}, ${jobs.id}) < (${last.posted}::timestamptz, ${last.id}::uuid)`;
+    if (!last || page.length < batch) {
+      if (!rankByFit) break;
+      rankByFit = false;
+      cursor = undefined;
+      continue;
+    }
+    const older = sql`(${posted}, ${jobs.id}) < (${last.posted}::timestamptz, ${last.id}::uuid)`;
+    cursor = rankByFit
+      ? sql`(${shortlist.fit} < ${last.score} or (${shortlist.fit} = ${last.score} and ${older}))`
+      : older;
   }
-  return [...ids];
+  return [...direct, ...related].slice(0, options.limit);
 }

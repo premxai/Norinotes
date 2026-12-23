@@ -27,6 +27,7 @@ function SourceLinks({ contact, refresh }: { contact: Contact; refresh: () => vo
   const [sources, setSources] = useState<GraphSource[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
@@ -36,9 +37,10 @@ function SourceLinks({ contact, refresh }: { contact: Contact; refresh: () => vo
       const result = await api.graphSources();
       if (!live) return;
       if (!result.ok) {
-        setError(result.error);
+        setLoadError(result.error);
         return;
       }
+      setLoadError("");
       const next = result.data.sources;
       setSources(next);
       const finished = next.some((s) =>
@@ -62,11 +64,11 @@ function SourceLinks({ contact, refresh }: { contact: Contact; refresh: () => vo
     setRevision((n) => n + 1);
   }
 
-  if (!contact.github && !contact.website && !contact.linkedin && !sources.length) return null;
+  if (!contact.github && !contact.website && !contact.linkedin && !sources.length && !loadError) return null;
   return (
     <section className="flex flex-col gap-2 text-small text-ink-2">
       <h2 className="font-semibold text-ink">Profile links</h2>
-      {(contact.github || contact.website) && <p>Connect your public GitHub repositories or portfolio to add facts to this graph. You can continue while Nori reads them.</p>}
+      {(contact.github || contact.website) && <p>Connect your public GitHub repositories or portfolio to suggest facts for your approval. Review them on your dashboard.</p>}
       {([["github", contact.github], ["site", contact.website]] as const).map(([kind, value]) => {
         if (!value) return null;
         const key = sourceKey(kind, value);
@@ -82,10 +84,15 @@ function SourceLinks({ contact, refresh }: { contact: Contact; refresh: () => vo
       })}
       {sources.filter((s) => s.kind !== "linkedin").map((s) => (
         <p key={s.id} className="wrap-anywhere" role="status">
-          {s.kind === "github" ? "GitHub · " : ""}{s.value} — {s.status === "done" ? `${s.factsAdded} ${s.factsAdded === 1 ? "fact" : "facts"} added` : s.status === "failed" ? "Couldn’t read this source. Retry from your dashboard." : "Reading…"}
+          {s.kind === "github" ? "GitHub · " : ""}{s.value} — {s.status === "done" ? `${s.factsAdded} ${s.factsAdded === 1 ? "suggestion" : "suggestions"} from the last scan` : s.status === "failed" ? "Couldn’t read this source. Retry from your dashboard." : "Reading…"}
         </p>
       ))}
       {contact.linkedin && <p className="wrap-anywhere">{contact.linkedin} — LinkedIn is saved for forms only, never read.</p>}
+      {loadError && (
+        <p role="alert">
+          {loadError} <button type="button" className={action} onClick={() => setRevision((n) => n + 1)}>Retry sources</button>
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
     </section>
   );
@@ -160,7 +167,7 @@ export function ResumeGraph({ contact, reduced, busy, onContinue, onReplace }: {
         </div>
       )}
       <SourceLinks contact={contact} refresh={refresh} />
-      <button type="button" onClick={onReplace} className={`self-start py-1.5 text-[0.9375rem] ${action}`}>
+      <button type="button" disabled={busy} onClick={onReplace} className={`self-start py-1.5 text-[0.9375rem] ${action}`}>
         Use a different file
       </button>
       {selected && !error && <StepFooter onContinue={onContinue} busy={busy} />}

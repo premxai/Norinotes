@@ -227,7 +227,7 @@ async function requireOperator(ctx: Ctx, c: Context<AppEnv>): Promise<void> {
   if (!cookie) throw new HttpError(401, "Operator authentication required");
   const now = ctx.now();
   const [row] = await ctx.db
-    .select({ email: users.email })
+    .select({ email: users.email, verified: users.emailVerifiedAt })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.userId))
     .where(and(eq(sessions.id, sha256(cookie)), gt(sessions.expiresAt, now)))
@@ -243,6 +243,7 @@ async function requireOperator(ctx: Ctx, c: Context<AppEnv>): Promise<void> {
     if (!admins.includes(row.email.toLowerCase())) {
       throw new HttpError(403, "Operator access required");
     }
+    if (!row.verified) throw new HttpError(403, "Confirm your email first, then reload this page or use an operator token.");
     return;
   }
 

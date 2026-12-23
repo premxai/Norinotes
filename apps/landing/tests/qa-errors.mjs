@@ -25,7 +25,7 @@ const BASE = arg("base", "http://localhost:3401");
 const API = arg("api", "http://localhost:4101");
 const ENGINES = { chromium, firefox, webkit };
 const BROWSERS = arg("browsers", "chromium,firefox,webkit").split(",");
-const ONLY = arg("only", "status,matrix,flows,axe,keyboard,performance,global").split(",");
+const ONLY = arg("only", "status,matrix,flows,mobile,axe,keyboard,performance,global").split(",");
 const AXE = require.resolve("axe-core/axe.min.js");
 const ALL_SIZES = [
   [360, 640], [390, 844], [430, 932], [768, 1024], [1024, 768], [1280, 720], [1366, 640], [1440, 900], [1920, 1080], [2560, 1440], [720, 450],
@@ -54,14 +54,20 @@ async function mockApi(context, o = {}) {
     const key = `${req.method()} ${new URL(req.url()).pathname.replace(/^\/api/, "")}`;
     const reply = (status, json) => route.fulfill({ status, headers: { ...cors, "content-type": "application/json" }, body: JSON.stringify(json) }).catch(() => {});
     if (key === "GET /auth/session") return reply(200, { user });
-    if (key === "GET /onboarding") return reply(200, { step: "done", profile: { fullName: "Alex Rivera", preferences: {}, workAuth: {}, eeo: {} } });
+    if (key === "GET /onboarding") return reply(200, { step: "done", skipped: [], profile: { fullName: "Alex Rivera", preferences: {}, workAuth: {}, eeo: {} } });
     if (key === "GET /me") return reply(200, { user, profile: { fullName: "Alex Rivera" } });
     if (key === "GET /agent/status") return reply(200, { dailyCap: 5, usedToday: 2, liveSubmit: false });
     if (key === "GET /lanes") return reply(200, o.badLanes && broken ? [{ id: "l1", name: "Product design" }] : [{ id: "l1", name: "Product design", titles: ["Product designer"], locations: ["New York, NY"], remote: true, minFit: 0.7, enabled: true }]);
     if (key === "GET /inbox") return reply(200, o.badInbox && broken ? { messages: "not a list" } : []);
     if (key === "GET /inbox/address") return reply(200, { address: "alex@inbox.norinote.test", configured: true, settings: { forwardTo: null, forwardEnabled: false, retentionDays: null } });
     if (key === "GET /graph") return reply(200, { nodes: [], edges: [] });
-    if (key === "GET /shortlist" || key === "GET /applications") return reply(200, []);
+    if (key === "GET /graph/sources") return reply(200, { sources: [] });
+    if (key === "GET /graph/review") return reply(200, { points: [] });
+    if (key === "GET /queue") return reply(200, {
+      calibration: { used: 0, target: 5, unlocked: false }, dailyCap: { used: 0, limit: 5 },
+      autopilot: { enabled: false, paused: true }, laneA: [], laneB: [],
+    });
+    if (key === "GET /jobs" || key === "GET /shortlist" || key === "GET /applications") return reply(200, []);
     return reply(200, {});
   });
   return { fixed: () => (broken = false) };
@@ -106,7 +112,9 @@ const realErrors = (errors, p) => errors.filter((e) => !/favicon/i.test(e) && !(
 async function statuses() {
   const where = "http";
   const codes = {};
-  for (const path of ["/nowhere-at-all", "/overview/old", "/you/settings", "/applications/a1/extra", "/inbox/m1/extra", "/overview", "/settings/search", "/applications/a1"]) {
+  const missing = ["/nowhere-at-all", "/overview/old", "/you/settings", "/applications/a1/extra", "/inbox/m1/extra", "/queue/old", "/profile/old", "/nori/old", "/resume/old/extra"];
+  const pages = ["/overview", "/settings/search", "/applications/a1", "/queue", "/profile", "/nori", "/nori/nori.json", "/nori/rows/idle.webp", "/resume"];
+  for (const path of [...missing, ...pages]) {
     const r = await fetch(BASE + path, { redirect: "manual" });
     codes[path] = r.status;
     if (path === "/nowhere-at-all") {
@@ -115,8 +123,8 @@ async function statuses() {
       check(where, "the 404's title", html.includes("<title>Page not found · Nori</title>"), html.match(/<title>[^<]*<\/title>/)?.[0]);
     }
   }
-  check(where, "unknown addresses answer 404, outside and under each section", ["/nowhere-at-all", "/overview/old", "/you/settings", "/applications/a1/extra", "/inbox/m1/extra"].every((p) => codes[p] === 404), codes);
-  check(where, "real pages still answer 200 (static routes win over the catch-alls)", ["/overview", "/settings/search", "/applications/a1"].every((p) => codes[p] === 200), codes);
+  check(where, "unknown addresses answer 404, outside and under each section", missing.every((p) => codes[p] === 404), codes);
+  check(where, "real pages still answer 200 (static routes win over the catch-alls)", pages.every((p) => codes[p] === 200), codes);
 }
 
 // ---- the size matrix ----------------------------------------------------------------------------------------------------
@@ -156,7 +164,7 @@ async function matrix(name, browser) {
       check(where, `one h1: ${p.h1}`, L.h1s === 1 && L.text.includes(p.h1), { h1s: L.h1s, text: L.text.slice(0, 120) });
       if (L.h1) check(where, "the heading in the first screen", L.h1.y + L.h1.h <= L.vh, L.h1);
       check(where, "no error text on the page", !LEAKS.test(L.text), L.text.slice(0, 300));
-      if (p.shell) check(where, `the ${scheme} theme`, scheme === "dark" ? L.bg === "rgb(15, 26, 21)" : L.bg === "rgb(251, 244, 234)", L.bg);
+      if (p.shell) check(where, `the ${scheme} theme`, scheme === "dark" ? L.bg === "rgb(11, 13, 17)" : L.bg === "rgb(250, 250, 250)", L.bg);
       if (!L.tucked && L.nori) {
         const covered = L.fixed.filter((c) => c.x < L.nori.x + L.nori.w - 6 && L.nori.x < c.x + c.w - 6 && c.y < L.nori.y + L.nori.h - 6 && L.nori.y < c.y + c.h - 6).map((c) => c.name);
         check(where, "Nori clear of the heading, buttons and navigation", covered.length === 0, covered);
@@ -176,6 +184,39 @@ async function matrix(name, browser) {
 }
 
 // ---- flows --------------------------------------------------------------------------------------------------------------
+
+async function mobile(browser) {
+  const where = "mobile dashboard";
+  const { context, page } = await open(browser, "/queue/old", {}, { viewport: { width: 360, height: 640 } });
+  const menu = page.getByRole("button", { name: "Open navigation menu" });
+  const drawer = page.getByRole("dialog", { name: "Mobile navigation" });
+  page.setDefaultTimeout(6000);
+  check(where, "missing Queue page stays in the workspace", await page.locator('main a[href="/queue"]').isVisible() && await menu.isVisible(), page.url());
+  await menu.click();
+  await drawer.waitFor();
+  check(where, "focus inside drawer", await drawer.evaluate((el) => el.contains(document.activeElement)));
+  await page.keyboard.press("Escape");
+  await drawer.waitFor({ state: "hidden" });
+  check(where, "Escape returns focus to menu", await menu.evaluate((el) => el === document.activeElement));
+  for (const path of ["/queue", "/applications", "/inbox", "/profile"]) {
+    await menu.click();
+    await drawer.locator(`nav a[href="${path}"]`).click();
+    await drawer.waitFor({ state: "hidden" });
+    await page.waitForURL(BASE + path);
+    await wait(700);
+    const layout = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, title: document.title, heading: document.querySelector("h1")?.textContent }));
+    check(where, path + " fits the phone", layout.width <= 360 && layout.heading !== BROKE, layout);
+    await menu.click();
+    await drawer.locator('a[aria-current="page"]').click();
+    await drawer.waitFor({ state: "hidden" });
+  }
+  await menu.click();
+  await drawer.waitFor();
+  await page.setViewportSize({ width: 1024, height: 768 });
+  await drawer.waitFor({ state: "hidden" });
+  check(where, "desktop navigation after rotation", await page.getByRole("navigation", { name: "Dashboard" }).isVisible());
+  await context.close();
+}
 
 async function flows(browser) {
   const W = "chromium flows";
@@ -373,6 +414,7 @@ for (const name of BROWSERS) {
   if (ONLY.includes("matrix")) await matrix(name, browser);
   if (name === "chromium") {
     if (ONLY.includes("flows")) await flows(browser);
+    if (ONLY.includes("mobile")) await mobile(browser);
     if (ONLY.includes("axe")) await axe(browser);
     if (ONLY.includes("keyboard")) await keyboard(browser);
     if (ONLY.includes("performance")) await performance(browser);

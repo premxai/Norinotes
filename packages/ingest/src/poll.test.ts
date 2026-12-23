@@ -7,6 +7,7 @@ import leverBoard from "./__fixtures__/lever-board.json";
 import { CONNECTORS } from "./connectors/index.js";
 import { BlockedByHostError } from "./connectors/workday.js";
 import { dedupeKey } from "./dedupe.js";
+import { fillJobDescription } from "./detail.js";
 import { HostBackoff, RateLimitedError } from "./http.js";
 import { HostBackedOffError, pollBoard } from "./poll.js";
 import { RobotsDisallowedError } from "./robots.js";
@@ -52,6 +53,63 @@ const feedJob = (externalId: string, over: Partial<NormalizedJob> = {}): Normali
 const serving = (read: () => ListResult): Partial<Connector> => ({ ready: true, listJobs: async () => read() });
 
 describe("pollBoard", () => {
+  it("keeps Workable's first page but honours a later page's cooldown across boards", async () => {
+    const backoff = new HostBackoff(2, { now: () => 0 });
+    const fetch = routeFetch({
+      "https://apply.workable.com/api/": (url) => url.includes("&token=")
+        ? new Response(null, { status: 429, headers: { "retry-after": "900" } })
+        : json({ jobs: [{ title: "Engineer", shortcode: "ABC" }], nextPage: "page2" }),
+    });
+    const opts = { fetch, backoff, now: t1, http: noSleep };
+    expect(await pollBoard(t.db, { atsType: "workable", token: "a" }, opts)).toMatchObject({ complete: false, added: 1 });
+    await expect(pollBoard(t.db, { atsType: "workable", token: "b" }, opts)).rejects.toMatchObject({ retryAfterMs: 900_000 });
+  });
+
+  it("keeps identical Workday requisitions separate without replacing legacy job IDs", async () => {
+    const a = { atsType: "workday", token: "a|wd1|External" } as const;
+    const b = { ...a, token: "b|wd2|External" };
+    const job = feedJob("R-123", { atsType: "workday", descriptionText: "" });
+    await withConnector("workday", {
+      ...serving(() => ({ jobs: [job, job], complete: true })),
+      fetchJob: async (token, id) => {
+        expect([token, id]).toEqual([b.token, "R-123"]);
+        return { ...job, descriptionText: "Details" };
+      },
+    }, async () => {
+      const first = await pollBoard(t.db, a, { now: t1 });
+      await t.db.update(jobs).set({ externalId: "R-123" });
+      const second = await pollBoard(t.db, b, { now: t2 });
+      expect(second).toMatchObject({ added: 1, total: 1 });
+      expect(await fillJobDescription(t.db, second.newJobIds[0]!)).toBe("filled");
+      for (const source of [a, b]) {
+        expect(await pollBoard(t.db, source, { now: t3 })).toMatchObject({ added: 0, updated: 1 });
+      }
+      const rows = await allJobs();
+      expect(rows).toHaveLength(2);
+      expect(rows.find((r) => r.externalId === "R-123")?.id).toBe(first.newJobIds[0]);
+      expect(new Set(rows.map((r) => r.companyId)).size).toBe(2);
+    });
+  });
+
+  it.each(["greenhouse", "lever", "ashby", "workable", "rippling", "workday"] as const)(
+    "does not interpret a %s error envelope as a complete empty feed", async (atsType) => {
+      const fetch = routeFetch({ "https://": () => json({ error: "unavailable" }) });
+      const token = atsType === "workday" ? "acme|wd5|External" : "acme";
+      await expect(pollBoard(t.db, { atsType, token }, { fetch, now: t1 })).rejects.toThrow(/job list/);
+      expect(await company()).toBeUndefined();
+    },
+  );
+
+  it("confirms removals even when the smaller feed's ETag does not change", async () => {
+    await pollBoard(t.db, board, { now: t1, fetch: ghFetch(ghBoard) });
+    const fetch = routeFetch({ [GH]: (_, init) => new Headers(init?.headers).has("if-none-match")
+      ? new Response(null, { status: 304 })
+      : json(withJobs(4001), 200, { etag: '"smaller"' }) });
+    expect((await pollBoard(t.db, board, { now: t2, fetch })).closed).toBe(0);
+    expect((await pollBoard(t.db, board, { now: t3, fetch })).closed).toBe(2);
+    expect((await pollBoard(t.db, board, { now: t4, fetch })).notModified).toBe(true);
+  });
+
   it("adds new jobs, creates the company row and reports newJobIds", async () => {
     const res = await pollBoard(t.db, board, { now: t1, fetch: ghFetch(recent(ghBoard)) });
     expect(res).toMatchObject({ added: 3, updated: 0, closed: 0, total: 3, skipped: null, complete: true, notFound: false, notModified: false });

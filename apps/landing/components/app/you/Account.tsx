@@ -1,6 +1,6 @@
 "use client";
 
-import { useRouter } from "next/navigation";
+import { SignOutButton } from "../SignOutButton";
 import { useEffect, useState } from "react";
 import { Field, PasswordField } from "@/components/auth/fields";
 import { api, type Session, type User } from "@/lib/api";
@@ -12,31 +12,30 @@ import { CARD, DANGER_FILL, H2, HINT, LINEAR_BTN, LINEAR_OUTLINE, Status, TEXT_B
 /* /you/account: email, password, devices, theme, delete and sign out (4c spec section 6). */
 
 export function Account() {
-  const router = useRouter();
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [user, setUser] = useState<User | null>(null);
   // Every section is drawn from the first render, in boxes that keep their size as the data arrives, so nothing moves
   // (4c spec section 11). Drawn only once the data was in, the password form counted as a 0.38 shift on phones.
   useEffect(() => {
-    void api.session().then((r) => r.ok && setUser(r.data.user));
+    void api.session().then((r) => r.ok ? setUser(r.data.user) : setLoadError(r.error));
   }, []);
   return (
     <>
-      <Email user={user} />
+      {loadError ? <LoadError message={loadError} /> : <Email user={user} />}
       <Password />
       <Devices />
       <ThemeChoice />
-      <DeleteAccount email={user?.email ?? null} onDeleted={() => router.push("/")} />
-      <button
-        type="button"
-        onClick={async () => {
-          await api.logout();
-          router.push("/");
-        }}
-        className={`${LINEAR_OUTLINE} self-start`}
-      >
-        Sign out
-      </button>
+      {user && <DeleteAccount email={user.email} onDeleted={() => window.location.replace("/")} />}
+      <SignOutButton className={`${LINEAR_OUTLINE} self-start`} />
     </>
+  );
+}
+
+function LoadError({ message }: { message: string }) {
+  return (
+    <div role="alert" className="text-[13px] text-danger">
+      {message} <button type="button" className={TEXT_BUTTON} onClick={() => window.location.reload()}>Reload settings</button>
+    </div>
   );
 }
 
@@ -118,10 +117,14 @@ function Password() {
 }
 
 function Devices() {
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [list, setList] = useState<Session[] | null>(null);
   const [said, setSaid] = useState<{ text: string; tone: "ok" | "error" } | null>(null);
   useEffect(() => {
-    const load = () => void api.sessions().then((r) => r.ok && setList(r.data));
+    const load = () => void api.sessions().then((r) => {
+      setLoadError(r.ok ? null : r.error);
+      setList(r.ok ? r.data : null);
+    });
     load();
     addEventListener("norinote:sessions", load);
     return () => removeEventListener("norinote:sessions", load);
@@ -132,7 +135,7 @@ function Devices() {
       <h2 id="devices-h" className={`${H2} mb-1`}>
         Where you&rsquo;re signed in
       </h2>
-      {!list ? (
+      {loadError ? <LoadError message={loadError} /> : !list ? (
         <div aria-hidden="true" className="h-[60px]" />
       ) : (
         <ul>
