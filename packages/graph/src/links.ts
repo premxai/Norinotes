@@ -1,5 +1,5 @@
 /** Which job or project each result belongs to, decided from the resume's own words, organisations and dates. */
-import { and, careerPoints, eq, evidenceRevisions, inArray, sql, type Db } from "@norinote/db";
+import { and, type careerPoints, eq, evidenceRevisions, inArray, sql, type Db } from "@norinote/db";
 import type { DraftPoint } from "./heuristic.js";
 
 type Row = typeof careerPoints.$inferSelect;
