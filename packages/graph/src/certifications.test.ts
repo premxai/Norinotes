@@ -6,6 +6,7 @@ import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { createFakeProvider, setAiLogger, setProvider } from "@norinote/ai";
 import { CAREER_POINT_KINDS } from "@norinote/shared";
 import { buildCareerPoints, draftsFromModel, heuristicPoints, summarizeSkills, type DraftPoint } from "./index.js";
+import { stateOf } from "./certifications.js";
 import type { CareerPoint } from "@norinote/shared";
 
 const certs = (text: string) => heuristicPoints(text).filter((p) => p.kind === "certification");
@@ -334,4 +335,11 @@ describe("certifications found outside a licences section (benchmark fixes)", ()
     const list = certs("Pat\nEXPERIENCE\nLicensed Practical Nurse | Greenfield Skilled Nursing | Jul 2016 - May 2018\n- Medication pass.\n");
     expect(list).toEqual([]);
   });
+});
+
+it("distinguishes licence identifiers from trailing state codes", () => {
+  expect(stateOf("CA RN ID #12345")).toBe("California");
+  expect(stateOf("RN ID: 12345")).toBeNull();
+  expect(stateOf("RN ID")).toBe("Idaho");
+  expect(stateOf("RN TX")).toBe("Texas");
 });
