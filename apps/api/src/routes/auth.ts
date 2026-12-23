@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
-import { and, eq, sessions, users } from "@norinote/db";
+import { and, eq, isNull, sessions, users } from "@norinote/db";
 import { profiles } from "@norinote/db";
 import { safeEqual } from "@norinote/telegram";
 import { clearSessionCookie, accountName, consumeToken, createSession, issueToken, requireUser, revokeSessions, setSessionCookie } from "../auth/session.js";
@@ -53,6 +53,16 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
   const auth = requireUser(ctx);
   const { db } = ctx;
 
+  // Serialize session issuance with password rotation, without holding a lock during scrypt.
+  function passwordSession(user: typeof users.$inferSelect, userAgent: string | undefined) {
+    return db.transaction(async (tx) => {
+      const [current] = await tx.select({ id: users.id }).from(users)
+        .where(and(eq(users.id, user.id), eq(users.passwordHash, user.passwordHash))).for("update");
+      if (!current) throw new HttpError(401, "Incorrect email or password");
+      return createSession({ ...ctx, db: tx }, user.id, userAgent);
+    });
+  }
+
   r.post("/signup", async (c) => {
     enforce(ctx.limiter, `signup:${clientIp(c, ctx.config)}`, 8, HOUR, "Too many accounts created from this address. Try again later.");
     const body = await parseBody(c, Signup);
@@ -68,7 +78,7 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
     }
     if (!created) throw new Error("user insert returned nothing");
     await db.insert(profiles).values({ userId: created.id, contact: body.name ? { name: body.name } : {} }).onConflictDoNothing();
-    const token = await createSession(ctx, created.id, c.req.header("user-agent"));
+    const token = await passwordSession(created, c.req.header("user-agent"));
     setSessionCookie(ctx, c, token);
     await sendVerification(ctx, created.id, created.email);
     return c.json({ user: userView({ id: created.id, email: created.email, emailVerifiedAt: null, createdAt: created.createdAt }, body.name ?? null) }, 201);
@@ -83,7 +93,7 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
     // Same work whether or not the account exists, so timing does not reveal it.
     const ok = await verifyPassword(body.password, user?.passwordHash ?? (await dummyPasswordHash()));
     if (!user || !ok) throw new HttpError(401, "Incorrect email or password");
-    const token = await createSession(ctx, user.id, c.req.header("user-agent"));
+    const token = await passwordSession(user, c.req.header("user-agent"));
     setSessionCookie(ctx, c, token);
     return c.json({ user: userView(user, await accountName(db, user.id)) });
   });
@@ -209,7 +219,15 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
         if (googleName) contact.name = googleName;
         await db.insert(profiles).values({ userId: user.id, contact }).onConflictDoNothing();
       } else if (!user.emailVerifiedAt) {
-        await db.update(users).set({ emailVerifiedAt: now }).where(eq(users.id, user.id));
+        // The unconfirmed signup may belong to someone other than the mailbox owner.
+        const userId = user.id;
+        const passwordHash = await hashPassword(randomBytes(32).toString("hex"));
+        await db.transaction(async (tx) => {
+          const [claimed] = await tx.update(users).set({ emailVerifiedAt: now, passwordHash })
+            .where(and(eq(users.id, userId), isNull(users.emailVerifiedAt)))
+            .returning({ id: users.id });
+          if (claimed) await revokeSessions(tx, userId);
+        });
       }
 
       const sessionToken = await createSession(ctx, user.id, c.req.header("user-agent"));
@@ -275,8 +293,10 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
     enforce(ctx.limiter, `password:user:${user.id}`, 10, HOUR, "Too many attempts. Try again in an hour.");
     const body = await parseBody(c, Change);
     const [row] = await db.select({ hash: users.passwordHash }).from(users).where(eq(users.id, user.id)).limit(1);
-    if (!(await verifyPassword(body.current, row?.hash))) throw new HttpError(403, "Your current password is not right");
-    await db.update(users).set({ passwordHash: await hashPassword(body.next) }).where(eq(users.id, user.id));
+    if (!row || !(await verifyPassword(body.current, row.hash))) throw new HttpError(403, "Your current password is not right");
+    const [changed] = await db.update(users).set({ passwordHash: await hashPassword(body.next) })
+      .where(and(eq(users.id, user.id), eq(users.passwordHash, row.hash))).returning({ id: users.id });
+    if (!changed) throw new HttpError(403, "Your current password is not right");
     await revokeSessions(db, user.id, c.get("sessionId"));
     return c.json({ ok: true });
   });
