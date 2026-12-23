@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { companies, eq, type Db } from "@norinote/db";
-import { PendingQuestion, type AtsType } from "@norinote/shared";
+import { PendingQuestion, safeReason, type AtsType } from "@norinote/shared";
 import { planForm } from "@norinote/answers";
 import {
   approveAndSubmit, autopilotStrongFit, createApplyHandler, createFinishHandler, createPrepareHandler, failAbandonedRun, isNoriPaused, loadApplication, newStrongFits, prepareStrongFitsAhead, saveAnswers, sharedMemoryInputBus,
@@ -80,7 +80,7 @@ function instrument<N extends JobName>({ log, onExhausted }: ConsumerDeps, queue
       const extra = await fn(payload, ctx);
       log.info("job", { ...base, ok: true, ms: Date.now() - started, ...(extra ?? {}) });
     } catch (err) {
-      log.error("job", { ...base, ok: false, finalAttempt: ctx.finalAttempt, ms: Date.now() - started });
+      log.error("job", { ...base, ok: false, finalAttempt: ctx.finalAttempt, ms: Date.now() - started, error: safeReason(err) });
       if (ctx.finalAttempt) onExhausted?.(queue);
       throw err;
     }
