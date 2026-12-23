@@ -230,6 +230,11 @@ async function controls(browser) {
   for (const path of ["/graph", "/profile"]) {
     const { context, page, calls } = await open(browser, path, { progress: "done" });
     const main = page.locator("main");
+    const fact = main.getByPlaceholder(/Add a verified career fact/);
+    await fact.fill("x".repeat(2001));
+    await fact.press("Enter");
+    await main.getByText(/2,000 characters/).waitFor();
+    check(W, path + " overlong fact is kept intact", (await fact.inputValue()).length === 2001 && !lastBody(calls, "POST /graph/facts"));
     await clickText(page, "List View");
     await main.getByTitle("Edit fact").click();
     await main.getByPlaceholder("Title", { exact: true }).fill("Do not transfer");

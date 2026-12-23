@@ -166,6 +166,7 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
 
   async function addFact() {
     if (addingFact || factDraft.trim().length < 3) return;
+    if (factDraft.trim().length > 2000) return setStatusMsg("Keep your fact to 2,000 characters or fewer.");
     setAddingFact(true);
     const r = await api.addFact(factDraft.trim());
     setAddingFact(false);
@@ -321,7 +322,6 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
             <input
               type="text"
               disabled={addingFact}
-              maxLength={2000}
               value={factDraft}
               onChange={(e) => setFactDraft(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && void addFact()}
