@@ -398,7 +398,7 @@ export type OutcomeSummary = {
   learning: OutcomeLearning | null;
 };
 /** A row of the applications list (`GET /api/applications`). */
-export type ApplicationRow = { application: Application; job: Job; resume: ResumeView | null };
+export type ApplicationRow = { application: Application; job: Job; resume: ResumeView | null; saved?: boolean; match?: Match | null };
 
 export type InboxKind = "verification_code" | "confirmation" | "recruiter_reply" | "interview" | "rejection" | "offer" | "other";
 export type InboxMessage = {
