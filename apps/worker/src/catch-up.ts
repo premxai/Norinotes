@@ -6,8 +6,8 @@
  * The first run per database in a process also repairs what the old no-key fake wrote (see repair-ai-stub.ts) first.
  */
 import { AiUnavailableError, BudgetExceededError, aiAvailability } from "@norinote/ai";
-import { and, evidenceRebuilds, careerPointEmbeddings, careerPoints, verifiedFact, eq, graphSources, gt, isNotNull, isNull, lt, ne, profiles, sql, type Db } from "@norinote/db";
-import { RESUME_READ_BASIC, buildCareerPoints, embedCareerPoints } from "@norinote/graph";
+import { and, evidenceRebuilds, careerPointEmbeddings, careerPoints, verifiedFact, eq, graphSources, gt, isNotNull, isNull, lt, ne, profiles, sql, users, type Db } from "@norinote/db";
+import { RESUME_READ_BASIC, readResume, replaceResumePoints, embedCareerPoints } from "@norinote/graph";
 import { reclassifyFallbackMessages, smallModel } from "@norinote/inbox";
 import { heuristicOnlyJobs } from "@norinote/match";
 import { JOBS, type QueueAdapter } from "@norinote/queue";
@@ -74,27 +74,51 @@ export async function catchUp(deps: CatchUpDeps): Promise<Record<string, string 
   return { ...stub, heuristicJobs: heuristic.length, jobsQueued, resumes, pointsEmbedded: embedded.points, embedUsers: embedded.users, inboxReread: inbox.reread, inboxOutcomes: inbox.outcomes, sourcesQueued };
 }
 
-/** Resumes read with the basic parser get the detailed reading; the shortlist is rebuilt for each one that got it. */
+const pendingResume = sql`${profiles.preferences} ->> ${RESUME_READ_BASIC}::text = 'true'`;
+
+/** Never hold a lock during inference. Claim the result only if this upload is still pending and unedited. */
+export async function refineResume(db: Db, userId: string): Promise<boolean> {
+  if (!aiAvailability().available) return false;
+  const [upload] = await db.select({ text: profiles.resumeText }).from(profiles)
+    .where(and(eq(profiles.userId, userId), pendingResume));
+  if (!upload?.text) return false;
+  const text = upload.text;
+  let built;
+  try {
+    built = await readResume(db, userId, text);
+  } catch (err) {
+    if (err instanceof BudgetExceededError) return false;
+    throw err;
+  }
+  if (built.aiUnavailable) return false;
+  return db.transaction(async (tx) => {
+    const claimed = await tx.update(profiles)
+      .set({ preferences: sql`${profiles.preferences} - ${RESUME_READ_BASIC}::text` })
+      .where(and(eq(profiles.userId, userId), eq(profiles.resumeText, text), pendingResume))
+      .returning({ id: profiles.userId });
+    if (!claimed.length || !built.drafts.length) return false;
+    const [owner] = await tx.select({ corrected: users.resumeCorrected }).from(users).where(eq(users.id, userId)).for("update");
+    if (!owner || owner.corrected) return false;
+    if (built.source === "heuristic") {
+      const [existing] = await tx.select({ id: careerPoints.id }).from(careerPoints)
+        .where(and(eq(careerPoints.userId, userId), eq(careerPoints.source, "resume"))).limit(1);
+      if (existing) return false;
+    }
+    await replaceResumePoints(tx, userId, built.drafts);
+    return true;
+  });
+}
+
+/** Retry pending reads missed by the immediate match job. */
 async function rereadBasicResumes(deps: CatchUpDeps): Promise<number> {
   const { db, queue } = deps;
-  const rows = await db.select({ userId: profiles.userId, resumeText: profiles.resumeText }).from(profiles)
-    .where(and(sql`${profiles.preferences} ->> ${RESUME_READ_BASIC}::text = 'true'`, isNotNull(profiles.resumeText)))
-    .limit(RESUMES_PER_RUN);
+  const rows = await db.select({ userId: profiles.userId }).from(profiles)
+    .where(and(pendingResume, isNotNull(profiles.resumeText))).limit(RESUMES_PER_RUN);
   let done = 0;
-  for (const r of rows) {
+  for (const { userId } of rows) {
     if (!aiAvailability().available) break;
-    let built;
-    try {
-      built = await buildCareerPoints(db, r.userId, r.resumeText!);
-    } catch (err) {
-      // Over today's allowance: tried again on a later run.
-      if (err instanceof BudgetExceededError) continue;
-      throw err;
-    }
-    // Still the basic parser because the service failed again: stop, the next run tries again.
-    if (built.source === "heuristic" && built.aiUnavailable) break;
-    await db.update(profiles).set({ preferences: sql`${profiles.preferences} - ${RESUME_READ_BASIC}::text` }).where(eq(profiles.userId, r.userId));
-    await queue.enqueue(JOBS.matchUser, { userId: r.userId, reason: "profile" });
+    if (!await refineResume(db, userId)) continue;
+    await queue.enqueue(JOBS.matchUser, { userId, reason: "profile" });
     done++;
   }
   return done;

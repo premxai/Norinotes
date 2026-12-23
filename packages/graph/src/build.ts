@@ -1,6 +1,6 @@
 import { z } from "zod";
 import type { Db } from "@norinote/db";
-import { AiUnavailableError, BudgetExceededError, complete } from "@norinote/ai";
+import { AiUnavailableError, BudgetExceededError, checkBudget, complete } from "@norinote/ai";
 import type { CareerPoint } from "@norinote/shared";
 import { catalogCertifications, certificationIds, issuersIn } from "./certifications.js";
 import { parseContact, type Contact } from "./contact.js";
@@ -302,22 +302,18 @@ async function embedQuietly(db: Db, userId: string, ids: string[]): Promise<{ em
   }
 }
 
-/**
- * `profiles.preferences` key, true while the resume's points come from the basic parser because the AI service was
- * unavailable. The worker's AI catch-up reads such a resume again once the service is back, then removes the key.
- */
+/** Pending detailed reading, including uploads served immediately by the local parser. */
 export const RESUME_READ_BASIC = "resumeReadBasic";
 
-/**
- * Turns resume text into career points: one small-model call, then the user's previous resume-sourced points are replaced
- * in one transaction (facts the user added stay) and the new points are embedded. If the model's output is invalid or
- * empty, or the AI service is unavailable (`AiUnavailableError`), the deterministic parser is used instead and the points
- * are saved without embeddings when embedding fails too. A spent daily budget is not hidden by the fallback: it throws.
- */
-export async function buildCareerPoints(db: Db, userId: string, text: string): Promise<BuildResult> {
+/** Parse without writing so a background read can recheck the upload and owner edits before committing. */
+export async function readResume(db: Db, userId: string, text: string, options: { localFirst?: boolean } = {}) {
   const resume = text.replace(/\r\n?/g, "\n").trim();
   if (!resume) throw new Error("Resume text is empty");
-  const contact = parseContact(resume);
+  const local = options.localFirst ? heuristicPoints(resume).slice(0, MAX_POINTS) : null;
+  if (local?.some((d) => d.kind === "role" || d.kind === "project" || d.kind === "education")) {
+    await checkBudget(db, userId);
+    return { drafts: local, source: "heuristic" as const, aiUnavailable: false, pending: true };
+  }
 
   let drafts: DraftPoint[] = [];
   let source: BuildResult["source"] = "model";
@@ -340,9 +336,16 @@ export async function buildCareerPoints(db: Db, userId: string, text: string): P
     drafts = [];
   }
   if (!drafts.length) {
-    drafts = heuristicPoints(resume).slice(0, MAX_POINTS);
+    drafts = local ?? heuristicPoints(resume).slice(0, MAX_POINTS);
     source = "heuristic";
   }
+  return { drafts, source, aiUnavailable, pending: aiUnavailable && source === "heuristic" };
+}
+
+/** Full model-first read and embedding for callers that need the completed graph. */
+export async function buildCareerPoints(db: Db, userId: string, text: string): Promise<BuildResult> {
+  const { drafts, source, aiUnavailable } = await readResume(db, userId, text);
+  const contact = parseContact(text);
   if (!drafts.length) return { points: [], source: "none", contact, embedded: false, aiUnavailable };
 
   const points = await replaceResumePoints(db, userId, drafts);

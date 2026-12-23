@@ -17,7 +17,7 @@ import { createResendForwarder, createStubForwarder, handleInboxReceive, smallMo
 import { buildShortlist, jobsFittingLanes, loadCurrentSpec, matchNewJobs, targetFamilyOf, understandJob, unspeccedJobsForBoard, unspeccedJobsForUser } from "@norinote/match";
 import { JOBS, QUEUE_CONFIG, type Handler, type JobContext, type JobName, type Payload, type QueueAdapter } from "@norinote/queue";
 import { boostCompaniesForUser, supplementThinLanes } from "./boost.js";
-import { catchUp } from "./catch-up.js";
+import { catchUp, refineResume } from "./catch-up.js";
 import { readGraphSource } from "./graph-sources.js";
 import type { WorkerConfig } from "./config.js";
 import { createDemandCounter } from "./demand.js";
@@ -398,7 +398,8 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   // have not been read yet are queued for understanding (the cost is paid only for jobs somebody can be shown); they
   // reach the user through the match batch as each one finishes. Then the shortlist is built from what is understood now.
   // Without the AI service, unembedded points stay for the next run and jobs and points are compared by skill overlap.
-  await queue.work(JOBS.matchUser, instrument(log, JOBS.matchUser, async ({ userId }) => {
+  await queue.work(JOBS.matchUser, instrument(log, JOBS.matchUser, async ({ userId, refineResume: pending }) => {
+    if (pending) await refineResume(db, userId);
     try {
       await supplementThinLanes(db, userId, now(), { engineAts: config.engineAts, fetch: deps.fetch });
     } catch (err) {
