@@ -221,6 +221,15 @@ export function linkApplication(candidates: readonly AppCandidate[], email: Link
   const [top, second] = scored;
   const tied = !!second && second.score === top!.score && (second.keyed ? 1 : 0) === (top!.keyed ? 1 : 0) && phase(second.c) === phase(top!.c);
   if (tied && verification) return { app: null, ambiguous: true, why: top!.why };
+  // Two employers can both have R-1204. A reference alone cannot choose between them.
+  if (tied && top!.c.atsType === "workday" && top!.why.includes("job reference")) {
+    const ref = postingReference("workday", top!.c.externalId);
+    const peers = scored.filter((x) => x.score === top!.score && x.keyed === top!.keyed && phase(x.c) === phase(top!.c));
+    if (peers.every(({ c }) => c.atsType === "workday" && postingReference(c.atsType, c.externalId) === ref)) {
+      const named = peers.filter(({ why }) => why.some((w) => ["sender domain", "careers domain", "ATS display name", "subject"].includes(w)));
+      if (named.length === 1) return { app: named[0]!.c, ambiguous: false, why: named[0]!.why };
+    }
+  }
   return { app: top!.c, ambiguous: tied, why: top!.why };
 }
 
