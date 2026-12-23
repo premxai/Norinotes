@@ -1,0 +1,16 @@
+Alex Rivera
+San Francisco, CA | alex@example.test | +1 415 555 0100
+
+EXPERIENCE
+Senior Software Engineer, Analytical Engines Inc. | Jan 2020 - Present
+- Built a TypeScript and React dashboard used by 4,000 customers, cutting support tickets by 35%.
+- Led a team of 5 engineers migrating PostgreSQL workloads to AWS.
+Software Engineer, Difference Co | Jun 2016 - Dec 2019
+- Wrote Python services that processed 2 million events per day.
+
+EDUCATION
+BSc Mathematics, University of London, 2016
+
+SKILLS
+Languages: TypeScript, Python, SQL
+Tools: React, PostgreSQL, AWS, Docker

@@ -1,5 +1,6 @@
 .next/
 .next-qa/
+.next-qa2/
 out/
 next-env.d.ts
 *.tsbuildinfo

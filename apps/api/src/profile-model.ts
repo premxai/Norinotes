@@ -109,7 +109,7 @@ function workAuthOut(raw: unknown) {
   return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined));
 }
 
-export function toProfile(row: ProfileRow, accountEmail: string) {
+export function toProfile(row: ProfileRow, accountEmail: string, preview = false) {
   const contact = parseProfileContact(row.contact);
   const prefs = rec(row.preferences);
   const known = parseProfilePreferences(prefs);
@@ -142,7 +142,8 @@ export function toProfile(row: ProfileRow, accountEmail: string) {
     earliestStartDate: row.startDate,
     noticePeriodWeeks: typeof prefs.noticePeriodWeeks === "number" ? prefs.noticePeriodWeeks : null,
     yearsExperience: typeof prefs.yearsExperience === "number" ? prefs.yearsExperience : null,
-    eeo: {},
+    ...(preview ? { eeoConsent: prefs.eeoConsent === true } : {}),
+    eeo: preview && prefs.eeoConsent === true ? rec(row.eeo) : {},
     seniority: targetSeniorities[0] ?? null,
     targetSeniorities,
     securityClearance: typeof prefs.securityClearance === "string" ? prefs.securityClearance : null,
@@ -163,7 +164,7 @@ const CONTACT_KEYS: [keyof ProfilePatch, string][] = [
 export type ProfileUpdate = Partial<Pick<ProfileRow, "contact" | "location" | "workAuth" | "salaryExpectation" | "startDate" | "eeo" | "preferences" | "dailyCap">>;
 
 /** Merges a validated patch into the stored row. Returns only the columns that change. */
-export function buildUpdate(current: ProfileRow, patch: ProfilePatch): ProfileUpdate {
+export function buildUpdate(current: ProfileRow, patch: ProfilePatch, preview = false): ProfileUpdate {
   const out: ProfileUpdate = {};
 
   // contact: blank or null removes the key
@@ -236,6 +237,10 @@ export function buildUpdate(current: ProfileRow, patch: ProfilePatch): ProfileUp
   }
   if (patch.earliestStartDate !== undefined) out.startDate = patch.earliestStartDate?.trim() || null;
   if (patch.autoApplyDailyCap !== undefined) out.dailyCap = patch.autoApplyDailyCap;
+  if (preview && patch.eeoConsent !== undefined) {
+    setPref("eeoConsent", patch.eeoConsent);
+    out.eeo = patch.eeoConsent ? patch.eeo ?? {} : {};
+  }
   if (prefsTouched) out.preferences = prefs;
   return out;
 }
