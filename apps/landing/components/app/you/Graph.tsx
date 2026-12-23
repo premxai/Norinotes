@@ -711,13 +711,14 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
                         handleSelectNode(cn.id);
                         graphRef.current?.flyTo(cn.id);
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-2.5 py-1 text-[12px] text-ink hover:border-accent"
+                      title={titleOf(cn)}
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-line bg-bg px-2.5 py-1 text-[12px] text-ink hover:border-accent"
                     >
                       <span
-                        className="size-1.5 rounded-full"
+                        className="size-1.5 shrink-0 rounded-full"
                         style={{ background: (KIND_MAP.get(kindOf(cn)) ?? KINDS[1]!).color }}
                       />
-                      {titleOf(cn)}
+                      <span className="truncate">{titleOf(cn)}</span>
                     </button>
                   ))}
                 </div>
