@@ -68,6 +68,10 @@ describe("profile defaults", () => {
     expect(answer(true, null)).toBeNull();
   });
 
+  it.each(["work visa", "work permit"])("never infers possession of a %s from authorization", (document) => {
+    expect(ans("Do you currently hold a " + document + " without the need for employer support?", "boolean")).toBeNull();
+  });
+
   it("requires authorization as well as no sponsorship for work without employer support", () => {
     const current = q("uk", "Have you got the right to work in the UK without employer support?", "boolean");
     expect(defaultAnswer(current, { ...facts, workAuth: { GB: { authorized: true, needsSponsorship: false } } }, ctx)).toBe("Yes");
