@@ -242,7 +242,7 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
     const r = await api.resumeFile(file);
     setUploading(false);
     if (!r.ok) return setNotice({ tone: "err", text: r.error });
-    setNotice({ tone: "ok", text: `Parsed ${file.name} — extracted ${r.data.nodes.length} verified facts into your Career Graph.` });
+    setNotice({ tone: "ok", text: `Parsed ${file.name} — updated your Career Graph.` });
     void me.refresh();
   }
 
@@ -255,7 +255,7 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
     if (!r.ok) return setNotice({ tone: "err", text: r.error });
     setPasteText("");
     setPasteOpen(false);
-    setNotice({ tone: "ok", text: `Resume text parsed — ${r.data.nodes.length} facts synced to your Career Graph.` });
+    setNotice({ tone: "ok", text: `Resume text parsed — updated your Career Graph.` });
     void me.refresh();
   }
 
@@ -290,12 +290,14 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
             accept=".pdf,.docx,.txt"
             className="hidden"
             onChange={(e) => {
-              void onFilePicked(e.target.files?.[0]);
+              const file = e.target.files?.[0];
               e.target.value = "";
+              void onFilePicked(file);
             }}
           />
           <button
             type="button"
+            disabled={uploading}
             onClick={() => setPasteOpen((v) => !v)}
             className="inline-flex h-8 items-center gap-1.5 rounded-[7px] border border-line bg-surface px-3 text-[13px] font-medium text-ink hover:bg-tint"
           >
@@ -322,7 +324,7 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
               : "border-danger/30 bg-danger-tint text-danger"
           }`}
         >
-          <span>{notice.text}</span>
+          <span role={notice.tone === "err" ? "alert" : "status"}>{notice.text}</span>
           <button type="button" onClick={() => setNotice(null)} aria-label="Dismiss">
             <XIcon size={14} />
           </button>
@@ -334,6 +336,7 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
           <p className="text-[13px] font-semibold text-ink">Paste resume text to re-parse</p>
           <textarea
             rows={5}
+            disabled={uploading}
             value={pasteText}
             onChange={(e) => setPasteText(e.target.value)}
             placeholder="Paste your latest resume text (at least 20 characters)..."
@@ -350,6 +353,7 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
             </button>
             <button
               type="button"
+              disabled={uploading}
               onClick={() => setPasteOpen(false)}
               className="h-8 rounded-[7px] border border-line px-3 text-[13px] text-ink-2 hover:text-ink"
             >

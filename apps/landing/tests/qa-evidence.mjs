@@ -34,7 +34,12 @@ try {
   await inbox.getByText("Approve", { exact: true }).click();
   await inbox.waitFor({ state: "hidden" });
   assert((await read("")).nodes.some((n) => n.props.statement === "Built Rust services in a lab"));
-  await page.getByRole("button", { name: "Remove source" }).click();
+  const remove = page.getByRole("button", { name: "Remove source" });
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await remove.click();
+  assert.equal((await read("/sources")).sources.length, 1);
+  page.once("dialog", (dialog) => dialog.accept());
+  await remove.click();
   await page.getByText("Source removed.", { exact: false }).waitFor();
   await page.getByRole("button", { name: "Sources (0)" }).waitFor();
   assert.deepEqual(await read(""), initial);
