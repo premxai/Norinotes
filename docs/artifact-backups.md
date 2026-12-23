@@ -1,7 +1,8 @@
 # Recovering uploaded files
 
 Database backups don't contain Supabase Storage objects. This separate GitHub
-Actions job copies the private `artifacts` bucket to **AWS S3** daily at
+Actions job copies the private `artifacts` bucket (except short-lived live
+preview frames under `applications/<user>/live/*.jpg`) to **AWS S3** daily at
 07:17 UTC (schedules may be delayed). It is off by default. No app deployment,
 database change, GitHub artifact upload or scheduled restore is involved.
 

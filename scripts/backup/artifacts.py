@@ -55,10 +55,13 @@ def backup(source, aws, bucket):
     for page in pages:
         for obj in page.get("Contents", []):
             key = obj["Key"]
+            # Live previews are overwritten continuously and expire after 15 minutes.
+            if re.fullmatch(r"applications/[^/]+/live/[^/]+\.jpg", key):
+                continue
             response = source.get_object(Bucket=SOURCE, Key=key)
             data = response["Body"].read()
-            if len(data) != obj["Size"]:
-                raise ValueError("Object size changed")
+            if len(data) != response["ContentLength"]:
+                raise ValueError("Incomplete download")
             digest = write(aws, bucket, root + str(len(files)), data)
             files.append({"key": key, "sha256": digest, "type": response["ContentType"]})
     if not files:

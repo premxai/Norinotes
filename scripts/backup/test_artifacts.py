@@ -42,6 +42,23 @@ class BackupTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 restore(self.s3, "vault", name, self.s3, bucket)
 
+    def test_live_frames_and_stale_listing(self):
+        live = "applications/user/live/123.jpg"
+        self.s3.put_object(Bucket="artifacts", Key=live, Body=b"ephemeral")
+        key = "nested/test/file.txt"
+        get = self.s3.get_object
+
+        def replace_before_read(**address):
+            if address["Key"] == key:
+                self.s3.put_object(**address, Body=b"updated")
+            return get(**address)
+
+        with patch.object(self.s3, "get_object", side_effect=replace_before_read):
+            name = self.snapshot()
+        restore(self.s3, "vault", name, self.s3, "recovery-test")
+        self.assertEqual(get(Bucket="recovery-test", Key=key)["Body"].read(), b"updated")
+        self.assertEqual(self.s3.list_objects_v2(Bucket="recovery-test", Prefix=live)["KeyCount"], 0)
+
     def test_corruption(self):
         name = self.snapshot()
         self.s3.put_object(Bucket="vault", Key=PREFIX + name + "/0", Body=b"bad")
