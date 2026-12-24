@@ -392,6 +392,12 @@ describe("found wrong on a second set of live forms, 24 Dec 2026", () => {
     expect(ask(box("I accept the terms and conditions below", "Any dispute goes to binding arbitration."), agreed)).toMatchObject(PENDING);
     expect(ask(box("I agree to the terms and conditions below", "We keep your application for one year."), agreed)).toMatchObject({ value: "Agree" });
   });
+  it("finds the person's state in a menu of codes or of names", () => {
+    const at = (state: string) => ({ contact: { name: "A B", city: "Austin", state, country: "United States" } });
+    expect(ask(f("State", ["CA", "TN", "TX"]), {}, {}, at("Texas"))).toMatchObject({ value: "TX" });
+    expect(ask(f("State", ["California", "Tennessee", "Texas"]), {}, {}, at("TX"))).toMatchObject({ value: "Texas" });
+    expect(ask(f("State", ["CA", "TN"]), {}, {}, at("Texas"))).toMatchObject(PENDING);
+  });
   it("answers an open question about countries, or a city with its state, in full or not at all", () => {
     expect(ask(f("In what countries do you have the unrestricted right to work?", []), {}, {}, us(false))).toMatchObject(PENDING);
     expect(ask(f("City and State ", []), {}, {}, { location: "Austin, TX" })).toMatchObject({ value: "Austin, TX" });

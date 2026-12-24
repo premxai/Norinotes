@@ -7,7 +7,7 @@
  * opportunity slots use the profile's choice, else the form's own "decline to self-identify" option.
  */
 import type { CareerPoint, PendingQuestion } from "@norinote/shared";
-import { parseWorkAuthMap } from "@norinote/shared";
+import { parseLocation, parseWorkAuthMap } from "@norinote/shared";
 import { authFor, CITIZENSHIP_QUESTION, countriesIn, countryCode, defaultAnswer, employerSupport, homeCountry, UNKNOWN_COUNTRY, workCountryIn, type Facts } from "./defaults.js";
 import { isNo, isYes, matchOption, normalizeQuestion } from "./text.js";
 
@@ -369,6 +369,16 @@ function fit(f: SlotField, v: string | null | undefined): string | null {
   return matchOption(s, f.options);
 }
 
+/** A state in the menu's own form: "Texas" in a menu of "TX", "TX" in one of "Texas - TX". */
+function stateOption(f: SlotField, state: string): string | null {
+  const direct = fit(f, state);
+  if (direct || !state) return direct;
+  const codeOf = (s: string) => { const found = parseLocation(`Springfield, ${s.trim()}, United States`).states; return found.length === 1 ? found[0]! : null; };
+  const code = codeOf(state);
+  const hits = code ? f.options.filter((o) => codeOf(o) === code) : [];
+  return hits.length === 1 ? hits[0]! : null;
+}
+
 function yesNo(f: SlotField, yes: boolean): string | null {
   if (f.options.length === 0) return yes ? "Yes" : "No";
   return f.options.find((o) => (yes ? isYes(o) : isNo(o))) ?? null;
@@ -417,7 +427,7 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
     case "social": return missing(f, "social profile");
     case "location": return ready(fit(f, facts.location), "location");
     case "city": return ready(fit(f, facts.city || facts.location.split(",")[0]?.trim()), "city");
-    case "state": return ready(fit(f, facts.state), "state");
+    case "state": return ready(stateOption(f, facts.state), "state");
     case "zip": return ready(fit(f, facts.zip), "postal code");
     case "address": {
       const l = lc(f.label);
