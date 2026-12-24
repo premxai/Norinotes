@@ -783,17 +783,18 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
   // 4. Read back text once more (a page script can clear a value after we set it), then the validation scan.
   t = Date.now();
   for (const entry of [...filled]) {
-    const field = fields.find((f) => f.label === entry.label && TEXT_KINDS.has(f.kind) && (f.widget ?? "text") === "text");
-    if (!field) continue;
+    // By identity, not by label: "If yes, please explain" can stand on one form several times.
+    const r = todo.find((x) => fieldIdentity(x.field) === entry.identity && TEXT_KINDS.has(x.field.kind) && (x.field.widget ?? "text") === "text");
+    if (!r) continue;
+    const field = r.field;
     const now = await page.locator(field.selector).first().inputValue().catch(() => null);
     if (now === null || now === entry.value) continue;
     if (now.trim() === "") {
-      const r = todo.find((x) => x.field === field)!;
       try { await page.locator(field.selector).first().fill(r.value); entry.value = await page.locator(field.selector).first().inputValue(); }
       catch (err) { filled.splice(filled.indexOf(entry), 1); fail(r, err); }
     } else entry.value = now;
   }
-  const filledSelectors = todo.filter((r) => r.field.kind !== "file" && filled.some((x) => x.label === r.field.label)).map((r) => r.field.selector);
+  const filledSelectors = todo.filter((r) => r.field.kind !== "file" && filled.some((x) => x.identity === fieldIdentity(r.field))).map((r) => r.field.selector);
   let errors = await runScript<{ selector: string; error: string }[]>(page, VALIDATION_SCRIPT, filledSelectors).catch(() => []);
   if (errors.length) {
     ctx.onEvent("validation", `${errors.length} field(s) show an error; fixing once`, { errors });
@@ -804,14 +805,14 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
       const digits = r.value.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
       const retry = classifyField(r.field) === "phone" && digits !== r.value ? digits : r.value;
       const got = await fillOne(page, r.field, retry).catch(() => null);
-      if (got) { r.value = retry; const entry = filled.find((x) => x.label === r.field.label); if (entry) entry.value = got.value; }
+      if (got) { r.value = retry; const entry = filled.find((x) => x.identity === fieldIdentity(r.field)); if (entry) entry.value = got.value; }
     }
     errors = await runScript<{ selector: string; error: string }[]>(page, VALIDATION_SCRIPT, filledSelectors).catch(() => []);
     for (const e of errors) {
       const r = todo.find((x) => x.field.selector === e.selector);
       if (!r) continue;
       unresolved.push({ label: r.field.label, reason: e.error });
-      if (!pending.some((p) => p.text === r.field.label)) pending.push(pendingFromField(r.field));
+      if (!pending.some((p) => p.id === pendingFromField(r.field).id)) pending.push(pendingFromField(r.field));
       ctx.onEvent("validation_error", `"${r.field.label}" still shows an error: ${e.error}`, { label: r.field.label, error: e.error }, "warn");
     }
   }

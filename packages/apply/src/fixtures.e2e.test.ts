@@ -256,6 +256,19 @@ describe.skipIf(!run)("saved real forms, replayed locally", () => {
     expect(server.submits).toBe(0);
   }, TIMEOUT);
 
+  it("two questions with the same words keep their own answers", async () => {
+    const { ctx } = ctxFor("same-label", { "field:b": "Because of the team" }, { resumePdfPath: "" });
+    const { value } = await pool.run("same-label", async (page) => {
+      await page.route(ctx.applyUrl, (route) => route.fulfill({ contentType: "text/html", body: `
+        <form id="application-form"><label>Full name<input name="name" required></label>
+          <label>If yes, please explain<input name="a"></label><label>If yes, please explain<input name="b" required></label>
+          <button type="submit">Submit application</button></form>` }));
+      return leverDriver.fill(page, ctx);
+    });
+    expect(value.status, JSON.stringify(value)).toBe("filled");
+    expect(value.fields.filter((f) => /explain/.test(f.label)).map((f) => f.value)).toEqual(["Because of the team"]);
+  }, TIMEOUT);
+
   it("Ashby: an enabled Submit button does not resolve an unanswered in-office preference", async () => {
     const url = "https://jobs.ashbyhq.com/example/123";
     const { ctx } = ctxFor("ashby-office", {}, { applyUrl: url });
