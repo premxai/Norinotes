@@ -115,6 +115,8 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   "contract" | "internship" | "temporary" | null`, `workplace: "remote" | "hybrid" | "onsite" | null`.
 - GET `/api/jobs/:id` also returns `job.company: { name, website, logoUrl, size: null, about: null }` (size and about are
   not collected yet).
+- POST `/api/jobs/:id/description` reads the text of a job stored without one from the employer's posting and keeps it:
+  `{ state: "ready", descriptionText }`, `{ state: "gone" }` (no longer posted) or `{ state: "unavailable" }` (could not be read).
 - GET `/api/jobs/:id/preview` (the Review tab): `{ available: true, ats, questions: [{ key, label, type, required, status:
   "ready" | "ask" | "skip", answer, source }], counts: { total, ready, ask, skip } }` or `{ available: false, ats, reason }`
   (only Greenhouse forms are read ahead of time; others are read at Apply). Read only: no AI, no application, nothing

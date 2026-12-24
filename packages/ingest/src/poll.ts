@@ -8,6 +8,7 @@ import { getConnector } from "./connectors/index.js";
 import { BlockedByHostError } from "./connectors/workday.js";
 import { feedHost, RateLimitedError } from "./http.js";
 import { RobotsDisallowedError } from "./robots.js";
+import { BOARD_STALE_MS, markSeenGone } from "./seen.js";
 import type { HostBackoff } from "./http.js";
 import { toListResult } from "./list-result.js";
 import {
@@ -43,6 +44,8 @@ export type PollResult = {
   newJobIds: string[];
   /** Jobs in the feed that are not fresh, so their description was not stored (see `upsertJobs`). */
   trimmed: number;
+  /** Jobs in the feed that got no row, only a record that they were seen (`PollOptions.onlyFresh`). */
+  unstored: number;
   /** Set (and nothing else done) when the board belongs to a blocked reposting aggregator. */
   skipped: "blocked" | null;
   /** The feed answered 304: nothing changed, no job was touched. */
@@ -72,12 +75,14 @@ export type PollOptions = {
   demand?: number;
   /** Of the company's jobs from the last 7 days, how many match an enabled lane; often enough, it is read hourly. Default 0. */
   matching7d?: number;
+  /** The storage limits are on: store only jobs that may be shown (see `UpsertOptions.onlyFresh`). */
+  onlyFresh?: boolean;
 };
 
 type CompanyRow = typeof companies.$inferSelect;
 
 const emptyResult = (skipped: PollResult["skipped"]): PollResult => ({
-  added: 0, updated: 0, closed: 0, total: 0, newJobIds: [], trimmed: 0, skipped,
+  added: 0, updated: 0, closed: 0, total: 0, newJobIds: [], trimmed: 0, unstored: 0, skipped,
   notModified: false, notFound: false, complete: true, status: null, previousStatus: null, nextPollAt: null,
 });
 
@@ -142,6 +147,13 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
 
   // A stored validator is only trusted while the board is healthy; a board coming back from a bad spell is read in full.
   let etag = row && (row.status === "active" || row.status === "candidate") ? row.etag : null;
+  // Not read for a month: what was remembered of its postings is gone, so this read counts as the board's first and
+  // must be a full one. Otherwise its old undated postings would look new.
+  if (opts.onlyFresh && row?.firstReadAt && row.lastSuccessAt && now.getTime() - row.lastSuccessAt.getTime() >= BOARD_STALE_MS - 24 * 3_600_000) {
+    await db.update(companies).set({ firstReadAt: null }).where(eq(companies.id, row.id));
+    row = { ...row, firstReadAt: null };
+    etag = null;
+  }
   if (row && etag) {
     // A 304 cannot supply the second complete read needed to confirm a removal.
     const [pending] = await db.select({ id: jobs.id }).from(jobs).where(and(
@@ -208,6 +220,7 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
         const rows = await tx.update(jobs).set({ closedAt: now }).where(and(eq(jobs.companyId, company.id), isNull(jobs.closedAt))).returning({ id: jobs.id });
         closed = rows.length;
         if (rows.length > 0) await autoCloseDeadApplications(tx as unknown as Db, rows.map((r) => r.id), now);
+        await markSeenGone(tx as unknown as Db, company.id, [], now);
         status = "dead";
         nextPollAt = after(now, RECHECK_MS);
       } else {
@@ -224,7 +237,7 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
   }
 
   return db.transaction(async (tx) => {
-    const { ids, newIds, updated, trimmed } = await upsertJobs(tx as unknown as Db, company.id, atsType, kept, now);
+    const { ids, newIds, updated, trimmed, unstored } = await upsertJobs(tx as unknown as Db, company.id, atsType, kept, now, { onlyFresh: opts.onlyFresh });
 
     // Two complete reads in a row must miss a job before it closes; an incomplete read counts nothing.
     let closed = 0;
@@ -237,6 +250,7 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
       const closedIds = rows.filter((r) => r.closedAt !== null).map((r) => r.id);
       closed = closedIds.length;
       if (closedIds.length > 0) await autoCloseDeadApplications(tx as unknown as Db, closedIds, now);
+      await markSeenGone(tx as unknown as Db, company.id, kept.map((j) => j.externalId), now);
     }
 
     const cutoff = after(now, -7 * 24 * 3_600_000).toISOString();
@@ -245,7 +259,7 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
     const newJobs7d = Number(recent?.n ?? 0);
 
     // Status, priority and the time the board has been empty.
-    const count = ids.length;
+    const count = ids.length + unstored;
     let status = company.status;
     let priority = company.priority;
     let emptySince = company.emptySince;
@@ -278,7 +292,7 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
     }).where(eq(companies.id, company.id));
 
     return {
-      added: newIds.length, updated, closed, total: count, newJobIds: newIds, trimmed, skipped: null,
+      added: newIds.length, updated, closed, total: count, newJobIds: newIds, trimmed, unstored, skipped: null,
       notModified: false, notFound: false, complete: listed.complete, status, previousStatus, nextPollAt,
     };
   });

@@ -698,6 +698,8 @@ export const api = {
     return call<JobListItem[]>(`/jobs?${p}`);
   },
   jobDetail: (id: string) => call<{ job: Job & { requirements?: Requirements | null; saved?: boolean; company?: JobCompany }; match: Match | null }>(`/jobs/${encodeURIComponent(id)}`),
+  /** Reads the text of a job stored without it. `gone`: no longer posted. `unavailable`: could not be read. */
+  jobDescription: (id: string) => call<{ state: "ready" | "gone" | "unavailable"; descriptionText?: string }>(`/jobs/${encodeURIComponent(id)}/description`, { json: {} }),
   jobPreview: (id: string) => call<JobPreview>(`/jobs/${encodeURIComponent(id)}/preview`),
   jobsSummary: () => call<{ open: number; newToday: number; fitsLanes: number; hasLanes: boolean }>("/jobs/summary"),
   /** The 30 most common places of open jobs, for the location filter. */

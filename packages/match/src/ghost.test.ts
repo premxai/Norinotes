@@ -1,7 +1,8 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { fakeEmbedding } from "@norinote/ai";
-import { eq, jobs, shortlist } from "@norinote/db";
+import { companies, eq, jobs, shortlist } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
+import { pruneJobs } from "@norinote/ingest";
 import { ghostRepostCounts, ghostRepostsOf, isGhost } from "./ghost.js";
 import { buildShortlist, clearRequirementVectorCache } from "./shortlist.js";
 import { NOW, baseSpec, daysAgo, hoursAgo, seedCompany, seedJob, seedLane, seedPoint, seedUser } from "./test-helpers.js";
@@ -42,6 +43,17 @@ describe("ghost jobs", () => {
     await reposts(companyId, "Product Designer", [0.05]);
     expect(await ghostRepostsOf(t.db, job)).toBe(0);
     expect(await ghostRepostCounts(t.db, [job])).toEqual(new Map());
+  });
+
+  it("still counts closed postings whose rows were deleted, once each", async () => {
+    const companyId = await seedCompany(t.db);
+    await t.db.update(companies).set({ lastSuccessAt: hoursAgo(1) }).where(eq(companies.id, companyId));
+    await reposts(companyId, "Site  Reliability-Engineer", [50, 30, 9]);
+    const job = await seedJob(t.db, { companyId, title: "Site Reliability Engineer", firstSeenAt: hoursAgo(3) });
+    expect(await ghostRepostsOf(t.db, job)).toBe(3);
+    await pruneJobs(t.db, { now: NOW });
+    expect(await t.db.select().from(jobs).where(eq(jobs.companyId, companyId))).toHaveLength(2);
+    expect(await ghostRepostsOf(t.db, job)).toBe(3);
   });
 
   it("ranks a ghost a little lower on the shortlist and says why", async () => {

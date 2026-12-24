@@ -72,6 +72,9 @@ export type { PollOptions, PollResult } from "./poll.js";
 export { fillJobDescription } from "./detail.js";
 export type { FillDescriptionResult } from "./detail.js";
 
+export { assertKnownReferences, countPrunable, deleteJobs, pruneJobs, unreferencedSql, CLOSED_KEEP_MS } from "./prune.js";
+export type { PruneCounts, PruneOptions, PruneResult } from "./prune.js";
+export { purgeSeen, SEEN_GONE_MS, titleKeySql } from "./seen.js";
 export { sweepStaleJobs, SWEEP_BATCH_SIZE, SWEEP_MAX_BATCHES, SWEEP_GRACE_HOURS } from "./sweep.js";
 export type { SweepOptions, SweepResult } from "./sweep.js";
 export type { UpsertOptions, UpsertResult } from "./store.js";

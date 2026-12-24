@@ -1524,6 +1524,7 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
     });
   }
   if (clean.startsWith("/jobs/") && clean.endsWith("/preview")) return ok(DEMO_JOB_PREVIEW);
+  if (clean.startsWith("/jobs/") && clean.endsWith("/description")) return ok({ state: "unavailable" });
   if (clean.startsWith("/jobs/") && clean.endsWith("/save")) {
     const id = decodeURIComponent(clean.split("/")[2] ?? "");
     const on = method !== "DELETE";

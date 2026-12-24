@@ -505,6 +505,27 @@ describe("worker: inbox and lifecycle", () => {
     }
   });
 
+  it("with the storage limits on, the sweep deletes what may not be shown and warns near a limit; with them off it deletes nothing", async () => {
+    const [c] = await t.db.insert(companies).values({ atsType: "greenhouse", atsToken: `limit${n++}`, name: "Limit", firstReadAt: new Date(NOW.getTime() - 60 * 86_400_000), lastSuccessAt: NOW }).returning();
+    const posted = new Date(NOW.getTime() - 40 * 86_400_000);
+    const id = `limit-a${n++}`;
+    const [j] = await t.db.insert(jobs).values({ companyId: c!.id, atsType: "greenhouse", externalId: id, title: "Engineer", applyUrl: `https://example.test/${id}`, postedAt: posted, firstSeenAt: posted, dedupeKey: id }).returning();
+    const there = async () => (await t.db.select().from(jobs).where(eq(jobs.id, j!.id))).length;
+    for (const mode of ["off", "store", "on"] as const) {
+      const lines: Array<Record<string, unknown>> = [];
+      const worker = await startWorker({
+        db: t.db, queue: new MemoryQueue(), config: { ...config(), jobLimits: mode, jobLimitCounts: { jobs: 1, descriptions: 1, matching: 1 } },
+        log: createLogger((l) => lines.push(JSON.parse(l)), () => NOW), now: () => NOW, scheduler: false, seed: false, pool: stubPool().pool,
+      });
+      try {
+        await worker.consumers.sweepJobs();
+        expect(await there()).toBe(mode === "on" ? 0 : 1);
+        expect(lines.some((l) => l.event === "jobs.limits")).toBe(mode === "on");
+        if (mode === "on") expect(lines.some((l) => l.event === "jobs.limit_near" && l.level === "warn")).toBe(true);
+      } finally { await worker.stop(); }
+    }
+  });
+
   it("finds a visible company's logo domain in its postings and logs the counts", async () => {
     const [c] = await t.db.insert(companies).values({ atsType: "greenhouse", atsToken: `logo${n++}`, name: "Logoworks", firstReadAt: new Date(NOW.getTime() - 30 * 86_400_000) }).returning();
     const posted = new Date(NOW.getTime() - 3_600_000);
@@ -548,6 +569,10 @@ describe("config", () => {
     expect(loadConfig({ BROWSER_POOL_SIZE: "4", DATABASE_URL: "postgres://x", SCHEDULE_EVERY_MINUTES: "5" })).toMatchObject({ browserPoolSize: 4, scheduleEveryMs: 300_000, databaseUrl: "postgres://x" });
     expect(loadConfig({ BROWSER_POOL_SIZE: "nope" }).browserPoolSize).toBe(3);
     expect(loadConfig({})).toMatchObject({ jobSweepEveryMs: 3_600_000, jobSweepBatch: 500 });
+    expect(loadConfig({})).toMatchObject({ jobLimits: "off", jobLimitCounts: { jobs: 750_000, descriptions: 150_000, matching: 50_000 } });
+    expect(loadConfig({ JOB_LIMITS: "true" }).jobLimits).toBe("off");
+    expect(loadConfig({ JOB_LIMITS: "store" }).jobLimits).toBe("store");
+    expect(loadConfig({ JOB_LIMITS: " On ", JOB_MAX_ROWS: "9000", JOB_MAX_DESCRIPTIONS: "0" })).toMatchObject({ jobLimits: "on", jobLimitCounts: { jobs: 9000, descriptions: 150_000 } });
     expect(loadConfig({ JOB_SWEEP_EVERY_MINUTES: "0", JOB_SWEEP_BATCH: "50" })).toMatchObject({ jobSweepEveryMs: 0, jobSweepBatch: 50 });
     expect(loadConfig({})).toMatchObject({ logoDomainsEveryMs: 900_000, logoDomainsBatch: 500 });
     expect(loadConfig({ LOGO_DOMAINS_EVERY_MINUTES: "0", LOGO_DOMAINS_BATCH: "20" })).toMatchObject({ logoDomainsEveryMs: 0, logoDomainsBatch: 20 });

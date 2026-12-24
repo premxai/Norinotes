@@ -349,8 +349,8 @@ or lane fit.
 ## Lean storage
 
 A full collection is about 1.3M open jobs, and almost all of their size is `description_text`. A job nobody can be shown
-needs only its small row, so the collector still knows it has seen it. Job rows are never deleted (an undated job inserted
-again would count as new).
+needs only its small row, so the collector still knows it has seen it. This section is how it works
+with `JOB_LIMITS=off` (the default), where job rows are never deleted; "Storage limits" below is the other way.
 
 - At write time (`upsertJobs`, packages/ingest/src/store.ts): a job that is not fresh when written (posted more than 7
   days ago, or undated and listed on the board's first read; `isFreshJob` in packages/db/src/fresh.ts mirrors
@@ -367,6 +367,49 @@ again would count as new).
   single-posting read) and understands it when it has no spec, so tailoring and answers have the job to work from.
 - Freed space is reused by Postgres, but the table file does not shrink by itself. After the first sweep of a large
   existing database, run `VACUUM FULL jobs` once (it locks the table) to give the space back.
+
+## Storage limits
+
+`JOB_LIMITS` (worker) decides how much is kept. Code: `packages/ingest/src/prune.ts` (age), `seen.ts` (memory),
+`packages/match/src/limits.ts` (limits). Migration 0036.
+
+- `off` (default): as in "Lean storage"; nothing is deleted.
+- `store`: a job that is not fresh gets no row, only a small `job_seen` record. Nothing is deleted.
+- `on`: the sweep also deletes, then keeps three counts under their limits.
+
+**Age.** A row goes when its job is closed for 7 days, older than 14 days, undated and of unknown age, or outside the US (6
+hours of grace). A job somebody refers to is never deleted: `applications`, `saved_jobs`, `job_bookmarks`, `shortlist` (any
+status) and `outcome_events` are checked, the row is locked, and they are checked again in the delete itself, so a job saved
+at that moment stays. All five cascade, so before any delete the code reads the foreign keys of the live database and stops
+if a table it does not know points to `jobs`. **A new table that references `jobs.id` must be added to `prune.ts` and its test.**
+
+**Already seen.** `job_seen` has one record per posting without a row: company, a hash of the posting's id, the earliest date
+known, why, and when it left the board. While it is there:
+
+- an undated posting does not count as new, and a posting that gets a new date keeps its first one (`original_posted_at`, also
+  for stored jobs, when the date moves by more than 2 days);
+- closed postings whose rows are gone still count in the ghost-job and repost counts;
+- the board's size (`last_job_count`, active or empty) counts every posting it lists, stored or not.
+
+A record goes 30 days after its posting left the board, or when it is 60 days old if that is later (repost counts look back
+60 days). When a board was not read for 30 days its records go too and its next read counts as its first.
+
+**Limits** (`JOB_MAX_ROWS` 750,000, `JOB_MAX_DESCRIPTIONS` 150,000, `JOB_MAX_MATCHING` 50,000). `jobs.limit_near` is logged as a
+warning from 80%. Over the row limit, repeats go first (same company, title and place), then the oldest jobs that suit no
+enabled role of anybody; jobs that do suit somebody stay even if the limit is passed. Text and matching data go from the oldest
+jobs that suit nobody, then the oldest that do. `job_storage` keeps the date each of these reached, so a poll does not put the
+text back and the model is not paid to read those jobs again. Postings dropped by the row limit may return below 80%.
+
+**A job without a description** loads it when somebody opens it (POST `/api/jobs/:id/description`).
+
+### First cleanup of a full database
+
+1. Release with `JOB_LIMITS` unset. The migration adds two indexes on existing tables; writes to `jobs` wait while its one builds.
+2. Set `JOB_LIMITS=store`, so polls stop storing old jobs. Without this step they would come back during the cleanup.
+3. `npx tsx scripts/clean-jobs.mts`: a dry run with the counts by reason.
+4. `npx tsx scripts/clean-jobs.mts --apply`: small batches; it can be stopped and started again.
+5. `VACUUM (FULL, ANALYZE) jobs;` gives the space back to the disk. It locks the table while it copies what is left.
+6. Set `JOB_LIMITS=on`.
 
 ## Company logos
 
