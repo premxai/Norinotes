@@ -37,7 +37,8 @@ it is in [applying.md](applying.md#greenhouse). The measured results are in
 | Questions for you | The form asks something only you know | Answer once; Nori goes on |
 | The site did not accept the form | The page marked some fields as wrong, and Nori shows what it said | Check the employer's site, then tell Nori whether it went through |
 | Not confirmed | Submit was pressed, and the page never answered | Same. Nori never sends it a second time by itself |
-| Apply yourself | The company blocks automated visits, asks robots to stay out, or uses a form Nori does not fill | Open the posting and apply there |
+| The site refused to open its form | The page answered "no" to Nori this time. Nori does not try again by itself | Try again later, or apply there yourself |
+| Apply yourself | The company asks robots to stay out, or uses a form Nori does not fill | Open the posting and apply there |
 | Didn't go through | The page did not load, or was too busy, after more than one try. Nothing was sent | Press Try again later |
 | No longer open | The company took the job down | Nothing |
 

@@ -54,7 +54,7 @@ const BOT_CHECK_WAIT_MS = 8000;
 const FAIL_TEXT_RE = /(there (was|were) (an )?(error|problem)s?|please (correct|fix|complete) the (errors?|required|highlighted)|something went wrong|could not (be )?submit)/i;
 
 export const CAPTCHA_REASON = "The site showed a captcha. Nori never solves or bypasses captchas: open the posting and finish the application yourself.";
-export const BLOCKED_REASON = "This site blocks automated applications: open the posting and apply yourself.";
+export const BLOCKED_REASON = "The employer's site refused to open its form for Nori just now. Nothing was sent. Try again later, or open the posting and apply yourself.";
 export const ACCOUNT_REASON = "The site asks you to sign in or create an account. Nori never does that: open the posting and apply yourself.";
 /** The same two walls when the application parks as ready_to_finish: everything else is done, the person does this one step. */
 export const FINISH_CAPTCHA_REASON = "One step left: the site shows a captcha. Press Finish, solve it in Nori's live view, and Nori sends the application.";
@@ -205,7 +205,7 @@ async function attachResumeFallback(page: Page, ctx: DriverContext): Promise<boo
 /** A Next/Continue button of a multi-page form, when there is no submit button on this page. */
 async function nextButton(page: Page) {
   if (await findSubmitButton(page)) return null;
-  const next = page.locator("[data-norinote-form]").getByRole("button", { name: /^\s*(next|continue|save and continue|next step)\b/i }).first();
+  const next = page.locator("[data-norinote-form]").getByRole("button", { name: /^\s*(next|continue|save and continue|next step)\b(?! (slide|image|photo|item|post|article|job|testimonial))/i }).first();
   return (await next.isVisible().catch(() => false)) ? next : null;
 }
 
@@ -504,10 +504,13 @@ async function clickSubmit(form: Page, ctx: DriverContext): Promise<string> {
   return btn.label;
 }
 
+/** The host, and whether it is a captcha call: the company's name in between ("/datadog/jobs/1") says nothing about the request. */
+const sentTo = (url: string) => { try { const u = new URL(url); return `${u.hostname} ${/recaptcha|hcaptcha/i.test(u.pathname) ? "recaptcha" : ""}`; } catch { return url; } };
+
 /** The submit request: a POST, PUT or GraphQL mutation to the form's own site (not analytics or captcha). */
-function isSubmitRequest(req: Request, formUrl: string): boolean {
+export function isSubmitRequest(req: Pick<Request, "url" | "method">, formUrl: string): boolean {
   const host = (() => { try { return new URL(formUrl).hostname.split(".").slice(-2).join("."); } catch { return ""; } })();
-  return ["POST", "PUT"].includes(req.method()) && !/recaptcha|hcaptcha|google|analytics|segment|sentry|datadog/i.test(req.url()) && (!host || req.url().includes(host));
+  return ["POST", "PUT"].includes(req.method()) && !/recaptcha|hcaptcha|google|analytics|segment|sentry|datadog/i.test(sentTo(req.url())) && (!host || req.url().includes(host));
 }
 
 const waitForSubmitResponse = (page: Page, formUrl: string, ms: number): Promise<Response | null> =>

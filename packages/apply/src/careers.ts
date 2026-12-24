@@ -122,7 +122,8 @@ export async function greenhouseIframe(page: Page): Promise<Frame | null> {
 const APPLY_SCRIPT = String.raw`function (linksOnly) {
   function clean(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
   function visible(el) { if (!el.getClientRects().length) return false; var s = getComputedStyle(el); return s.visibility !== 'hidden' && s.display !== 'none'; }
-  var re = /^(apply( now| today| here| online)?|apply (for|to) (this|the) (job|position|role|opening)|submit (an |your )?application|start (your )?application|i'm interested)\b/i;
+  // Some buttons open with a sign: ">_ Apply Now" (Akuna), "→ Apply".
+  var re = /^[^a-z0-9]*(apply( now| today| here| online)?|apply (for|to) (this|the) (job|position|role|opening)|submit (an |your )?application|start (your )?application|i'm interested)\b/i;
   var els = Array.prototype.slice.call(document.querySelectorAll('a, button, [role=button], input[type=button], input[type=submit]'));
   var best = null;
   for (var i = 0; i < els.length; i++) {
