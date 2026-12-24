@@ -29,6 +29,8 @@ export type DiscoveredField = FormField & {
   multiple?: boolean;
   /** The adapter identified an upload that cannot take a resume or a prepared answer. */
   manualUpload?: boolean;
+  /** A place that only counts once picked from the site's own suggestions: typed text is thrown away by the page. */
+  mustPick?: boolean;
 };
 
 export function manualUploadReason(fields: Pick<DiscoveredField, "manualUpload" | "required" | "label">[]): string | undefined {

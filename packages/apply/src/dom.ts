@@ -625,6 +625,8 @@ export const UPLOAD_STATE_SCRIPT = String.raw`function ({ selector, id, name, pr
   }
   var text = clean(block.innerText);
   function shown(sel) { return Array.from(block.querySelectorAll(sel)).some(visible); }
+  // Lever could not read the file to prefill the form ("Couldn't auto-read resume"). The file is still attached and is sent.
+  if (shown('.resume-upload-failure') && !shown('.resume-upload-oversize') && input && input.files[0]?.name === name) return confirmed();
   if (block.querySelector('input[type=file][aria-invalid=true]') ||
       shown('.resume-upload-failure, .resume-upload-oversize, [data-upload-status=failed]') ||
       Array.from(block.querySelectorAll('[class*=error i], [id$=-error], .invalid-feedback, [role=alert]')).some(function (e) {
@@ -632,7 +634,7 @@ export const UPLOAD_STATE_SCRIPT = String.raw`function ({ selector, id, name, pr
       }) ||
       /\b(failed|failure|error|rejected|could not|couldn.t|unable to|too large|unsupported|try again|not uploaded)\b/i.test(text)) return 'failed';
   if (shown('[aria-busy=true], progress, [role=progressbar], [class*=loadingIcon], .resume-upload-working') ||
-      /\b(uploading|analyzing|processing|in progress|pending)\b/i.test(text)) return 'waiting';
+      /\b(uploading|analyzing|processing|in progress|pending)\b/i.test(text)) return 'working';
   if (shown('.resume-upload-success')) return confirmed();
   if (!text.includes(name)) return 'waiting';
   if (!block.querySelector('input[type=file]') && shown('button[aria-label*="remove" i], .remove-attachment')) return confirmed();

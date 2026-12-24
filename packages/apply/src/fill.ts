@@ -235,12 +235,16 @@ export async function confirmUpload(page: Page, selector: string, file: string, 
   await select();
   let fresh = before !== "confirmed";
   let failed = false;
-  const done = await until(async () => {
+  let working = false;
+  const settled = async () => {
     const state = await read();
+    working = state === "working";
     if (state === "failed") { failed = true; return true; }
-    if (state === "waiting") fresh = true;
+    if (state === "waiting" || working) fresh = true;
     return fresh && state === "confirmed";
-  }, 8000, 150);
+  };
+  // A page that shows it is still reading the file gets longer than one that says nothing.
+  const done = await until(settled, 8000, 150) || (working && await until(async () => await settled() || !working, 22_000, 150) && await until(settled, 1500, 150));
   if (failed) throw new Error("the site rejected the upload");
   if (!done) throw new Error("the site did not confirm the upload");
   return { path: file, confirmed: async (previousStep = false) => (await read(undefined, previousStep).catch(() => null)) === "confirmed" };
@@ -495,28 +499,38 @@ const US_STATES: Record<string, string> = {
   VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming",
 };
 
+const STATE_NAMES = new Set(Object.values(US_STATES).map(norm));
+/** "TX" and "Texas", "USA" and "United States" are the same place. */
+const placeName = (seg: string): string =>
+  /^(us|usa|u\.s\.(a\.)?|united states( of america)?)$/.test(seg) ? "united states" : norm(US_STATES[seg.toUpperCase()] ?? seg);
+
 /**
  * The suggestion that means `value` ("San Francisco, CA, United States"): it starts with the city, and names the state
- * (spelled out or abbreviated) and the country when the value does. -1 when none starts with the city.
+ * and the country when the value does (spelled out or short, either way round). Never one in another state than the value
+ * names: "Portland, Maine" is not Portland, Oregon. -1 when none fits.
  */
 export function pickLocation(texts: string[], value: string): number {
-  const parts = value.split(",").map((x) => norm(x)).filter(Boolean);
-  const city = parts[0] ?? "";
+  const parts = (s: string) => norm(clean(s)).split(",").map((x) => x.trim()).filter(Boolean);
+  const [city, ...rest] = parts(value);
   if (!city) return -1;
-  const extras = parts.slice(1).flatMap((x) => {
-    const full = US_STATES[x.toUpperCase()];
-    return full ? [x, norm(full)] : [x];
-  });
+  const extras = rest.map(placeName);
+  const state = extras.find((x) => STATE_NAMES.has(x));
   let best = -1;
   let bestScore = 0;
   texts.forEach((raw, i) => {
-    const t = norm(clean(raw));
-    const segs = t.split(",").map((x) => x.trim());
-    if (segs[0] !== city) return;
-    const score = 1 + segs.slice(1).filter((seg) => extras.includes(seg)).length;
+    const [first, ...more] = parts(raw);
+    if (first !== city) return;
+    const segs = more.map(placeName);
+    if (state && segs.length && !segs.includes(state)) return;
+    const score = 1 + segs.filter((seg) => extras.includes(seg)).length;
     if (score > bestScore) { best = i; bestScore = score; }
   });
   return best;
+}
+
+/** No suggestion was the person's place: they choose from the ones the site offered. */
+class PlaceNotFound extends Error {
+  constructor(message: string, readonly options: string[]) { super(message); }
 }
 
 /** A react-select input (Greenhouse's job boards): typed text is not a choice until a suggestion is picked. */
@@ -535,6 +549,7 @@ async function location(page: Page, f: DiscoveredField, value: string): Promise<
   const suggestions = page.locator('[role="listbox"]:visible [role="option"], .select__menu:visible .select__option, .pac-container:visible .pac-item, ul[id*="autocomplete"]:visible li, .dropdown-results:visible > div, .location-results:visible li');
   const city = clean(value.split(",")[0] ?? value);
   let lastError = "no suggestions";
+  const offered = new Set<string>();
   for (const query of [...new Set([city, clean(value)])]) {
     await input.click({ timeout: 4000 }).catch(() => input.focus());
     await input.fill("").catch(() => {});
@@ -545,10 +560,11 @@ async function location(page: Page, f: DiscoveredField, value: string): Promise<
     await until(async () => { const n = await suggestions.count(); const settled = n > 0 && n === last; last = n; count = n; return settled; }, 6000, 250);
     if (count === 0) { lastError = `no suggestions for "${query}"`; continue; }
     const texts = (await suggestions.allInnerTexts()).map(clean);
+    for (const text of texts) if (text) offered.add(text);
     // Only a suggestion that matches the value is a choice: the first one in the list is whatever the town is (once
     // "San Francisco" became "Francisco Morazán, Honduras"). No match means the typed text stands, or the field fails.
     let i = pickLocation(texts, value);
-    if (i < 0) i = pickOption(texts, value);
+    if (i < 0 && !f.mustPick) i = pickOption(texts, value);
     // No suggestion names the value: picking one blind would put the wrong place in the field (a state for a city), so
     // try the next query, and the typed value after the loop, instead.
     if (i < 0) { lastError = `no suggestion matching "${value}" among ${texts.length}`; await input.fill("").catch(() => {}); continue; }
@@ -562,6 +578,12 @@ async function location(page: Page, f: DiscoveredField, value: string): Promise<
     }
     const now = (await input.inputValue().catch(() => "")) || (await chosenText(page, f.selector)) || (await blockText(page, f.selector));
     if (clean(now)) return clean(now).slice(0, 120);
+  }
+  if (f.mustPick) {
+    // The page empties the box when the person leaves it without choosing, so nothing is claimed for it.
+    await input.fill("").catch(() => {});
+    await input.blur().catch(() => {});
+    throw new PlaceNotFound(`choose the place from the site's own list (${lastError})`, [...offered].slice(0, 10));
   }
   if (!(await isReactSelect(input))) {
     // A text box with optional suggestions (Ashby): the typed location stands on its own. Never arrow-down into the
@@ -642,6 +664,7 @@ async function fillOne(page: Page, f: DiscoveredField, value: string, hint?: Wid
   try {
     return { value: await fillWith(page, first, f, value), strategy: first, healed: false };
   } catch (err) {
+    if (f.mustPick) throw err;
     const alt = hint && hint !== (await strategyFor(page, f)) ? await strategyFor(page, f) : FALLBACK[first];
     if (!alt) throw err;
     try {
@@ -689,8 +712,15 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
     const reason = err instanceof Error ? err.message.split(/\r?\n/)[0]! : String(err);
     ctx.onEvent("field_error", `Could not fill "${r.field.label}": ${reason}`, { label: r.field.label, kind: r.field.kind }, "warn");
     if (r.field.kind === "file") unresolved.push({ label: r.field.label, reason });
-    else if (r.field.required) { unresolved.push({ label: r.field.label, reason }); pending.push(pendingFromField(r.field)); }
+    else if (r.field.required) {
+      unresolved.push({ label: r.field.label, reason });
+      const options = err instanceof PlaceNotFound ? err.options : [];
+      pending.push({ ...pendingFromField(r.field), ...(options.length ? { type: "select", options } : {}) });
+    }
   };
+
+  /** A learnt strategy never turns a place that must be picked into typed text. */
+  const hintFor = (f: DiscoveredField) => f.mustPick ? undefined : hints[labelKey(f.label)];
 
   const uploadFailure = (): FillOutcome => ({ filled, pending: [], files: [], strategies, unresolved, healed, timings, uploadFailed: true });
   // 1. Files. Defer reporting until validation: other fields can trigger a late rejection.
@@ -710,7 +740,7 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
 
   // 2. Plain text in one round trip; anything that did not stick is typed.
   t = Date.now();
-  const texts = todo.filter((x) => x.value !== DECLINE_MARK && TEXT_KINDS.has(x.field.kind) && (hints[labelKey(x.field.label)] ?? x.field.widget ?? "text") === "text");
+  const texts = todo.filter((x) => x.value !== DECLINE_MARK && TEXT_KINDS.has(x.field.kind) && (hintFor(x.field) ?? x.field.widget ?? "text") === "text");
   if (texts.length) {
     const next = await resume();
     if (next) return next;
@@ -740,7 +770,7 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
     if (next) return next;
     const t1 = Date.now();
     try {
-      const res = await fillOne(page, r.field, r.value, hints[labelKey(r.field.label)]);
+      const res = await fillOne(page, r.field, r.value, hintFor(r.field));
       healed ||= res.healed;
       record(r, res.value, res.strategy, Date.now() - t1);
     } catch (err) { fail(r, err); }
