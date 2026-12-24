@@ -121,7 +121,7 @@ export const ashbyDriver: Driver = {
     if (result.status !== "filled") return result;
     if (!await held.settle(700) || held.lost.length) {
       ctx.onEvent("not_saved", NOT_SAVED, { questions: held.lost }, "warn");
-      return { ...result, status: "failed", error: NOT_SAVED };
+      throw new Error(NOT_SAVED); // Submit was not pressed: the queue starts again with a fresh page
     }
     const empty = held.empty();
     const isEmpty = (f: { identity?: string }) => empty.some((e) => keyOf(f.identity ?? "") === e.path);
@@ -141,7 +141,7 @@ export const ashbyDriver: Driver = {
   },
   async submit(page, ctx) {
     const held = savesOf(page);
-    if (!await held.settle(700) || held.lost.length) return { status: "failed", submitClicked: false, error: NOT_SAVED, durationMs: 0 };
+    if (!await held.settle(700) || held.lost.length) throw new Error(NOT_SAVED);
     return submitFlow(page, ctx, flow);
   },
 };
