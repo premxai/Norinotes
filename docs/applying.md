@@ -308,6 +308,27 @@ nothing asked. About one form in six had a wrong or incomplete answer, each fixe
 prepare and 14 to 17 s in the browser; $0.001 a form plus $0.01 to $0.04 for a tailored resume. Details and what is not
 verified: [eval/greenhouse-live-run1.md](eval/greenhouse-live-run1.md).
 
+## Send from my Chrome
+
+Lever and Ashby refused applications sent from Nori's browser, also after the person passed the bot check in it (real
+applications, 24 Dec 2026). Nori prepares these; the person sends them from their own Chrome.
+
+- **The rule is one list**, `PERSON_SENDS` in packages/apply/src/person-sends.ts (the web app's copy is `CHROME_SYSTEMS`, kept
+  equal by a test). Take a name out of both and Nori sends that system again. An approval, whoever gives it (a click, the
+  queue, a batch, autopilot, Telegram), goes straight to `ready_to_finish` with `needsUser.kind = "own_chrome"` and starts no
+  run. The runner checks again before it opens a browser, and again before Submit for a posting that led to a Lever or Ashby
+  form. The send code of both drivers stays, with its tests.
+- **What happens.** "Send from my Chrome" saves the answers on screen, then the extension (apps/extension) opens the
+  employer's page in a new tab, asks Nori for the answers the person saw (`formAnswers`, the same as a run gets) and the
+  resume under its proper name, and fills the form. A box shown as left blank stays blank. It says what it filled and what is
+  left. It never presses Submit and never touches a check for humans: both are the person's.
+- **What counts as sent.** Only after the person's own press (a trusted click): a receipt message that was not on the page
+  before it, or Lever's `/thanks` page, on the same posting. The words are the server's own (`RECEIPTS_SCRIPT`). A page
+  loaded again with the form is a refusal. Anything else stays open: the press is kept as `chromeClickedAt`, and Nori says to
+  check the email before sending again.
+- **Without the extension** the application page says so, and has the job page, the resume, the answers and "Mark as sent".
+- **Access.** Only the job hosts in apps/extension/manifest.json, only in tabs opened from Nori, only on that posting.
+
 ## Lever
 
 The plain-words version, with every ending, is [lever.md](lever.md).

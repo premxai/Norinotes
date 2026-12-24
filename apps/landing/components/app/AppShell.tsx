@@ -302,7 +302,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const browser = useSideBrowser(() => setPanel(null), applications.refresh, browserOpen, setBrowserOpen);
   const count = (showList ? applications.data?.map((r) => r.application) : activity.data)?.filter(
-    (a) => a.status === "ready_to_finish" || (a.status === "applying" && a.receipt?.handoff),
+    (a) => (a.status === "ready_to_finish" && a.receipt?.needsUser?.kind !== "own_chrome") || (a.status === "applying" && a.receipt?.handoff),
   ).length ?? 0;
   // A bot check that just came up, with the page still open: show it now, wherever in the app the person is. Once each.
   const turn = (applications.data?.map((r) => r.application) ?? activity.data ?? [])

@@ -4,6 +4,7 @@ import { and, resumes, applications, companies, eq, gte, inboxAddresses, inArray
 import type { Db } from "@norinote/db";
 import { pipelineEventsForTransition, recordOutcomeEvent, shortlistStatuses } from "@norinote/match";
 import { capDayStart, effectiveDailyCap, readTimeZone } from "./day.js";
+import { parkForChrome, personSends } from "./person-sends.js";
 import { checkTransition, submitMayHaveHappened, transitionPatch, type AppSnapshot, type TransitionOptions } from "./state.js";
 import { canonicalJobUrl } from "./schema.js";
 
@@ -318,7 +319,12 @@ async function approveLocked(db: Db, applicationId: string, opts: { now?: Date; 
     message: row.status === "prepared" ? "Approved by the user; applying" : "Approved; applying with the new answers",
     data: { approvedBy: "user" },
   });
-  if (res.ok) return { ok: true, status: res.application.status, started: !res.noop };
+  if (res.ok) {
+    // The person sends these from their own Chrome: no run is started, so nobody waits for one.
+    const [job] = res.noop ? [] : await db.select({ atsType: jobs.atsType, applyUrl: jobs.applyUrl }).from(jobs).where(eq(jobs.id, row.jobId)).limit(1);
+    const parked = job && personSends(job) ? await parkForChrome(db, applicationId) : null;
+    return parked?.ok ? { ok: true, status: parked.application.status, started: false } : { ok: true, status: res.application.status, started: !res.noop };
+  }
   // Needs the user's answers first: remember the approval, wait for the answers.
   if (row.status === "needs_user" && !row.approvedAt) {
     await db.update(applications).set({ approvedAt: opts.now ?? new Date() }).where(eq(applications.id, applicationId));

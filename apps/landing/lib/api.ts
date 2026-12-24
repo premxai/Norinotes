@@ -492,7 +492,7 @@ export const SKIP_REASON_LABELS = {
 export type SkipReason = keyof typeof SKIP_REASON_LABELS;
 export type BatchCounts = { total: number; sent: number; working: number; preparing: number; ready: number; needsYou: number; cancelled: number; failed: number };
 export type Batch = { id: string; status: "running" | "stopped" | "done"; createdAt: string; finishedAt: string | null; lastStartedAt: string | null; counts: BatchCounts; waitingFor: "spacing" | "daily_limit" | "preparing" | "you" | "paused" | null; nextAt: string | null };
-export type Needs = "questions" | "code" | "captcha" | "account" | "offsite" | "unsupported" | "other";
+export type Needs = "questions" | "code" | "captcha" | "account" | "offsite" | "unsupported" | "chrome" | "other";
 export type BatchApplication = { id: string; jobId: string; title: string; company: string; status: AppStatus; error: string | null; submittedAt: string | null; needs?: Needs };
 export type BatchSkip = { jobId: string; reason: "not_found" | "skipped_company" | "same_company" | "already_applied" | "duplicate_recent" | string };
 /** `questions` is how many; the questions themselves come with the application (GET /applications/:id). */

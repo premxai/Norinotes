@@ -1,6 +1,6 @@
 import { chromium } from "playwright";
 import { expect, it } from "vitest";
-import { ASHBY_REJECTION } from "./drivers/ashby.js";
+import { ASHBY_REJECTION } from "./dom.js";
 import { raceAfterSubmit } from "./flow.js";
 import { chromiumInstalled } from "./test-helpers.js";
 

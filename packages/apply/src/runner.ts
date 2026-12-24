@@ -12,6 +12,7 @@ import { tenantAccount } from "./vault.js";
 import { PoolRunError, type BrowserPool, type PoolArtifacts } from "./pool.js";
 import { buildReceipt, type DraftedAnswer } from "./receipt.js";
 import { keptDrafts } from "./review.js";
+import { parkForChrome, PERSON_SENDS, personSends } from "./person-sends.js";
 import { companyGateFor, type CompanyGate } from "./gate.js";
 import { recordStrategies, type WidgetStrategy } from "./recipes.js";
 import { isTerminal, MAX_ATTEMPTS, submitMayHaveHappened } from "./state.js";
@@ -53,6 +54,8 @@ export type ApplyDeps = {
   /** Optional per-application credential provider; never forward answers or Workday credentials to arbitrary sites. */
   stagehandSecrets?: (applicationId: string) => Promise<StagehandSecrets | null>;
   drivers?: readonly Driver[];
+  /** Job systems the person sends from their own Chrome. Default: PERSON_SENDS (person-sends.ts). */
+  personSends?: ReadonlySet<string>;
   /** Test seam: how the inputs are read. Default: from the database. */
   loadInputs?: (db: Db, applicationId: string) => Promise<ApplyInputs>;
   /** How long to wait for an emailed code (default 90 s). */
@@ -117,7 +120,8 @@ const result = (applicationId: string, status: StepResult["status"], extra: Part
  *   applying        -> submitted | needs_user | failed | prepared (dry run)   (runs the browser)
  *   awaiting_code   -> applying again if the waiting page is gone
  *   needs_user      -> applying / preparing once the questions are answered
- *   ready_to_finish -> waits for the person's Finish (a captcha or a sign-in only they can do)
+ *   ready_to_finish -> waits for the person's Finish (a captcha or a sign-in only they can do), or for them to send it
+ *                      from their own Chrome (person-sends.ts)
  */
 export async function runApplication(db: Db, applicationId: string, deps: ApplyDeps): Promise<StepResult> {
   const row = await loadApplication(db, applicationId);
@@ -293,7 +297,7 @@ async function prepareStep(db: Db, row: ApplicationRow, deps: ApplyDeps): Promis
 // applying
 // ---------------------------------------------------------------------------------------------------------------------
 
-type BrowserOutcome = { fill: FillResult; submit?: SubmitResult; screenshotPath?: string; driverName: string; fallback?: boolean };
+type BrowserOutcome = { fill: FillResult; submit?: SubmitResult; screenshotPath?: string; driverName: string; fallback?: boolean; ownChrome?: boolean };
 
 /** The receipt as it is now with `patch` on top, for a move that sets the receipt: what was prepared stays. */
 async function receiptWith(db: Db, applicationId: string, patch: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -350,6 +354,9 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   // A posting kept on the company's own careers site has no ATS in its address: the job's stored ATS picks the driver,
   // which follows the page's Apply step (an Ashby job on a company page, as a Greenhouse one is followed today).
   const driver = driverForPosting(inputs.applyUrl, inputs.atsType, drivers);
+  // Every way to send ends here (a click, a batch, autopilot, Finish, Retry): these never reach a browser of ours.
+  const theirs = deps.personSends ?? PERSON_SENDS;
+  if (theirs.has(driver?.name ?? "") || personSends(inputs, theirs)) return done("ready_to_finish", await parkForChrome(db, id));
   const managed = driver && isManagedForm(driver.name);
   const eligible = !session && (!driver || managed || driver.name === "careers-site");
   const useStagehand = eligible && !deps.unknownForm && stagehandEnabled(inputs.applyUrl);
@@ -535,12 +542,15 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     outcome = run.value;
     artifacts = run.artifacts;
     async function onPage(page: Parameters<Parameters<BrowserPool["run"]>[1]>[0], handle: Parameters<Parameters<BrowserPool["run"]>[1]>[1]): Promise<BrowserOutcome> {
+      // A posting that led on to one of the systems the person sends (a Greenhouse job with a Lever form).
+      const landedOnTheirs = (fill: FillResult) => [page.url?.(), ctx.formRoot?.url?.(), fill.formUrl].some((applyUrl) => personSends({ applyUrl }, theirs));
       const recheckUploads = async (fill: FillResult) => await uploadsConfirmed(ctx) ? fill : uploadBlocked(fill);
       const runFallback = async (handler: UnknownFormHandler): Promise<BrowserOutcome> => {
         const fallbackCtx = { ...ctx, ...account };
         const fill = await recheckUploads(managed && useStagehand
           ? await driver.fill(page, { ...fallbackCtx, managedForm: handler })
           : await handler.handle(page, fallbackCtx));
+        if (fill.status === "filled" && !fill.pending.length && submitAllowed(ctx) && landedOnTheirs(fill)) return { fill, driverName, ownChrome: true };
         // Only the built-in managed handler can authorize submission, never an injected fallback.
         const submit = useStagehand && fill.status === "filled" && !fill.pending.length && submitAllowed(ctx)
           ? await submitFlow(page, ctx, { name: driverName }) : undefined;
@@ -576,6 +586,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
       }
       fill = await recheckUploads(fill);
       if (fill.status !== "filled" || !driver || !submitAllowed(ctx)) return { fill, screenshotPath, driverName } satisfies BrowserOutcome;
+      if (landedOnTheirs(fill)) return { fill, screenshotPath, driverName, ownChrome: true } satisfies BrowserOutcome;
       const submit = await driver.submit(page, ctx);
       if (submit.needsUser?.kind === "blocked") {
         fill = { ...fill, fields: handoffFields(fill.fields, preserved, corrections) };
@@ -641,6 +652,8 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     const error = fill.error ?? "The form could not be filled";
     return done("failed", await transitionApplication(db, id, "failed", { from: "applying", error, receipt: receiptFor(), message: error }));
   }
+
+  if (outcome.ownChrome) return done("ready_to_finish", await parkForChrome(db, id, receiptFor()));
 
   // Filled, and not allowed (or not asked) to submit: dry run.
   if (!submit) {

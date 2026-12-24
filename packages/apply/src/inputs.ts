@@ -81,7 +81,9 @@ export function profileFromRows(user: { email: string }, profile: {
 
 export class MissingInputError extends Error {}
 
-export async function loadApplicant(db: Db, userId: string) {
+type Applicant = ApplicantProfile & { ownEmail?: string };
+
+export async function loadApplicant(db: Db, userId: string): Promise<Applicant> {
   const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   if (!user) throw new MissingInputError("user not found");
   const [profile] = await db.select().from(profiles).where(eq(profiles.userId, userId)).limit(1);
@@ -97,6 +99,15 @@ export async function loadApplicant(db: Db, userId: string) {
 export function resumeFileName(fullName: string): string {
   const name = fullName.normalize("NFKD").replace(/\p{M}+/gu, "").replace(/['’]/g, "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
   return name ? `${name}_Resume.pdf` : "Resume.pdf";
+}
+
+/** The answers as the form gets them: what the person was shown, the boxes left blank marked LEAVE_BLANK. */
+export function formAnswers(app: { answers: Record<string, string>; receipt: Record<string, unknown> | null }, who: Pick<Applicant, "email" | "ownEmail">): Record<string, string> {
+  return {
+    ...leftBlank(app),
+    // Prepared before they had a Nori address: the form gets the address codes and replies are read from.
+    ...Object.fromEntries(Object.entries(app.answers).map(([k, v]) => [k, who.ownEmail && v === who.ownEmail ? who.email : v])),
+  };
 }
 
 /** The stored PDF is named by its id. Forms get a copy next to it under the person's name. */
@@ -127,12 +138,8 @@ export async function loadApplyInputs(db: Db, applicationId: string): Promise<Ap
     .where(eq(applications.id, applicationId)).limit(1);
   if (!row) throw new MissingInputError("application, job or company not found");
 
-  const { ownEmail, ...applicant }: ApplicantProfile & { ownEmail?: string } = await loadApplicant(db, row.app.userId);
-  // Prepared before they had a Nori address: the form gets the address codes and replies are read from.
-  const answers = {
-    ...leftBlank(row.app),
-    ...Object.fromEntries(Object.entries(row.app.answers).map(([k, v]) => [k, ownEmail && v === ownEmail ? applicant.email : v])),
-  };
+  const { ownEmail, ...applicant }: Applicant = await loadApplicant(db, row.app.userId);
+  const answers = formAnswers(row.app, { ownEmail, email: applicant.email });
 
   if (!row.app.resumeId) throw new MissingInputError("no tailored resume is attached to this application");
   const [resume] = await db.select().from(resumes).where(eq(resumes.id, row.app.resumeId)).limit(1);

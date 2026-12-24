@@ -1,4 +1,4 @@
-import type { Application, Outcomes, OutcomeKind } from "@/lib/api";
+import type { Application, Job, Outcomes, OutcomeKind } from "@/lib/api";
 
 /*
  * What an application's row says (4b spec section 3): one state from its status and, once it's sent, its outcomes. Kept
@@ -14,9 +14,17 @@ export const isMoving = (a: Pick<Application, "status">) => MOVING.includes(a.st
 
 type ReceiptState = Pick<Application, "status" | "receipt">;
 
-export function rejectedSubmission(a: ReceiptState) {
-  return a.status === "needs_user" && a.receipt?.needsUser?.kind === "blocked"
-    && (a.receipt.submitClicked === true || typeof a.receipt.clickClearedAt === "string");
+/** Job systems the person sends from their own Chrome: PERSON_SENDS in @norinote/apply (application-input.test.ts keeps them the same). */
+export const CHROME_SYSTEMS = ["lever", "ashby"];
+export const sendsFromChrome = (a: Pick<ReceiptState, "receipt">, job: Pick<Job, "atsType">) =>
+  CHROME_SYSTEMS.includes(job.atsType ?? "") || a.receipt?.needsUser?.kind === "own_chrome";
+
+/** The employer's site said no after Submit. With the job, also a refusal Lever or Ashby only wrote on the form itself. */
+export function rejectedSubmission(a: ReceiptState, job?: Pick<Job, "atsType">) {
+  const said = a.receipt?.needsUser;
+  const refused = said?.kind === "blocked" || (!!job && sendsFromChrome(a, job) && !!said?.reason.startsWith("The site did not accept the form"));
+  return a.status === "needs_user" && refused
+    && (a.receipt?.submitClicked === true || typeof a.receipt?.clickClearedAt === "string");
 }
 
 export function captchaPrompt(a: ReceiptState) {
@@ -33,7 +41,7 @@ export function inputRequest(a: Pick<Application, "status" | "sendsOnItsOwn" | "
       if (rejectedSubmission(a)) return "Open in your own browser";
       return a.pendingQuestions?.length ? "Answer questions" : "Needs help";
     case "ready_to_finish":
-      return "One step left";
+      return a.receipt?.needsUser?.kind === "own_chrome" ? "Send from your Chrome" : "One step left";
     case "awaiting_code":
       return "Enter code";
     case "applying":

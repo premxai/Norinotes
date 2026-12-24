@@ -3,6 +3,13 @@
 What Nori does with one Lever application, in plain words. The code behind it is in [applying.md](applying.md#lever). The
 measured results are in [eval/lever-live-run1.md](eval/lever-live-run1.md). Nothing in this work has ever sent a real one.
 
+## Who presses Submit
+
+You do, in your own Chrome. Lever refused applications sent from Nori's browser, even after the person passed its check for
+humans there. Nori prepares everything, and **Send from my Chrome** opens Lever's page and fills it with the Norinote
+extension. You check it, do Lever's check if it asks, and press Submit. Nori marks it as sent when Lever's thank-you page
+opens. The steps below from 8 on, and the endings, describe Nori sending it itself, which is switched off for Lever.
+
 ## The steps
 
 The start checks, the Nori email address, your OK and what happens afterwards are the same for every job system:

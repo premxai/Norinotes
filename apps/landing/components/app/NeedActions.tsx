@@ -4,7 +4,7 @@ import { usePanel } from "./AppShell";
 
 export function NeedActions({ item }: { item: NeedsItem }) {
   const { browser } = usePanel();
-  const finish = item.status === "ready_to_finish";
+  const finish = item.status === "ready_to_finish" && item.needs !== "chrome";
   const primary = "inline-flex min-h-8 items-center rounded-[7px] bg-accent px-3 text-[12px] font-medium text-on-accent no-underline hover:bg-accent-hover disabled:opacity-50";
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -17,7 +17,7 @@ export function NeedActions({ item }: { item: NeedsItem }) {
         href={`/applications/${encodeURIComponent(item.applicationId)}`}
         className={finish ? "text-[12px] font-medium text-info" : primary}
       >
-        {item.needs === "questions" ? "Review & answer questions" : "View application"}
+        {item.needs === "questions" ? "Review & answer questions" : item.needs === "chrome" ? "Send from my Chrome" : "View application"}
       </Link>
     </div>
   );

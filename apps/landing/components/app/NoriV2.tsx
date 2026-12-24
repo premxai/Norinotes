@@ -330,7 +330,7 @@ export function NoriV2() {
                         </p>
                         <p className="mt-0.5 text-[12px] text-ink-2">{item.reason}</p>
                       </div>
-                      <StatusChip tone="needs">{item.needs}</StatusChip>
+                      <StatusChip tone="needs">{item.needs === "chrome" ? "Send from Chrome" : item.needs}</StatusChip>
                     </div>
                     <NeedActions item={item} />
                   </div>

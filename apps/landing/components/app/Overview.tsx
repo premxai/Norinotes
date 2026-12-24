@@ -558,7 +558,7 @@ export function Overview() {
                     </p>
                     <p className="mt-0.5 text-[12px] text-ink-2">{item.reason ?? "Paused waiting for your quick input"}</p>
                   </div>
-                  <StatusChip tone="needs">{item.needs === "captcha" ? "Captcha" : item.needs === "questions" ? "Question" : item.needs}</StatusChip>
+                  <StatusChip tone="needs">{item.needs === "captcha" ? "Captcha" : item.needs === "questions" ? "Question" : item.needs === "chrome" ? "Send from Chrome" : item.needs}</StatusChip>
                 </div>
                 <NeedActions item={item} />
               </div>

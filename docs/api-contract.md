@@ -257,17 +257,24 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   job the board already closed stops at once with `"This job has closed"` instead.
 - Chrome local autofill: both endpoints require the dashboard session (401), return 404 for another owner,
   and only accept `ready_to_finish`, `needs_user` or `failed` without an unresolved submission (409).
-  An explicit blocked rejection is resolved as not accepted for this manual flow; the worker click marker stays.
-  - GET `/api/applications/:id/autofill-bundle`: private, no-store `{ title, applyUrl, answers, slots, hints, resume }`.
+  An explicit blocked rejection is resolved as not accepted for this manual flow; the worker click marker stays. So is
+  "The site did not accept the form" on a system the person sends from their own Chrome (Lever, Ashby).
+  - GET `/api/applications/:id/autofill-bundle`: private, no-store `{ title, applyUrl, answers, blank, slots, hints, resume }`.
+    `blank`: questions the person saw left blank; the profile does not fill them either.
     Answers are prepared `field:<key>` values. Slots use the same inbox preference as cloud filling.
     Hints are the prepared fingerprint's label/slot/strategy triples. Resume is null without an attached PDF,
     otherwise `{ url, filename }`: a five-minute signed API-relative URL, still requiring the owner's session.
-  - POST `/api/applications/:id/extension-complete`: `{ submitted: true, confirmationText, confirmationUrl, changes? }`
-    after explicit user confirmation only. Text is at most 500 characters. URL must be HTTPS on the employer origin;
+  - POST `/api/applications/:id/extension-complete`: `{ submitted: true, detected?, confirmationText, confirmationUrl, changes? }`
+    after explicit user confirmation, or `detected: true` when the extension saw the employer's own confirmation after the
+    person's click. Text is at most 500 characters. URL must be HTTPS on the employer origin;
     query and fragment are dropped. Up to 50 changes: `{ label, value, kind }` (500/2000 chars;
     text, textarea, select, checkbox or radio). The server rechecks exclusions before learning eligible corrections;
     story answers remain examples only. Returns `{ ok: true, status: "submitted" }`, including on replay.
     Does not submit a form or enqueue a worker.
+  - POST `/api/applications/:id/extension-clicked`: the person pressed Submit in their Chrome. Sets
+    `receipt.chromeClickedAt`; never changes the status.
+- POST `/api/applications/:id/approve` answers `status: "ready_to_finish"` for a job the person sends from their own Chrome.
+  `/api/nori/needs-you` calls these `chrome`. POST `/api/applications/finish` skips them (409 when nothing else was asked for).
 - POST `/api/applications/:id/resume`: tailors (or re-tailors) this application's resume in the background (queue
   `prepare.resume`). 202 `{ ok: true, tailored: <whether one already exists> }`; 409 while the application is `queued`,
   `preparing`, `applying` or `awaiting_code`, and once it was `submitted` (the resume is not changed under Nori). For jobs

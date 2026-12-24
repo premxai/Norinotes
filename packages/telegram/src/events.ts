@@ -72,11 +72,13 @@ export async function finishEvents(db: Db, userId: string, since: Date, webUrl: 
     .where(and(eq(applications.userId, userId), eq(applications.status, "ready_to_finish"))).limit(50);
   if (!rows.some(({ app }) => app.updatedAt >= since)) return [];
   const n = rows.length;
+  const chrome = rows.filter(({ app }) => (app.receipt?.needsUser as { kind?: string } | undefined)?.kind === "own_chrome");
   const list = rows.slice(0, 5).map(({ title, company }) => `• ${esc(clip(title, 70))} at ${esc(clip(company, 50))}`);
   if (n > 5) list.push(`and ${n - 5} more`);
   const text = [
     `<b>${plural(n, "application")} need${n === 1 ? "s" : ""} one tap</b>`,
-    `Nori filled ${n === 1 ? "it" : "them"}, and the site wants a captcha or a sign-in only you can do. Press Finish, do that step in Nori's live view, and Nori sends ${n === 1 ? "it" : "them"}.`,
+    chrome.length ? `Nori got ${n === 1 ? "it" : "them"} ready. ${chrome.length === n ? (n === 1 ? "This job site takes" : "These job sites take") : "Some job sites take"} applications only from your own Chrome: open Nori on your computer and send ${n === 1 ? "it" : "them"} from there.`
+      : `Nori filled ${n === 1 ? "it" : "them"}, and the site wants a captcha or a sign-in only you can do. Press Finish, do that step in Nori's live view, and Nori sends ${n === 1 ? "it" : "them"}.`,
     ...list,
   ].join("\n");
   const ids = rows.map(({ app }) => app.id).sort().join(",");

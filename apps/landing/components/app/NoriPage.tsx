@@ -133,6 +133,7 @@ const NEEDS: [Needs, string][] = [
   ["code", "A code that didn’t arrive in time"],
   ["captcha", "A captcha"],
   ["account", "An account to sign in to"],
+  ["chrome", "Ready to send from your own Chrome"],
   ["other", "Something else"],
 ];
 
@@ -197,7 +198,7 @@ function NeedsItemRow({ item, onDone }: { item: NeedsItem; onDone: () => void })
                 Finish on the employer&rsquo;s page<span className="sr-only"> (opens in a new tab)</span>
               </a>
             )}
-            {item.needs === "other" && (
+            {(item.needs === "other" || item.needs === "chrome") && (
               <Link href={`/applications/${item.applicationId}`} className={buttonClass("outline", "min-h-11")}>
                 Open the application
               </Link>

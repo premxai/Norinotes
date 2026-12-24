@@ -148,7 +148,7 @@ async function check(db: Db, inner: BrowserPool, stub: string, p: Posting, i: nu
     return {};
   };
   const deps = {
-    pool, drivers: [driver], companyGate: new CompanyGate(0), stillOpen: (d: Db, jobId: string) => checkStillOpen(d, jobId),
+    pool, drivers: [driver], personSends: new Set<string>(), companyGate: new CompanyGate(0), stillOpen: (d: Db, jobId: string) => checkStillOpen(d, jobId),
     preparer: createPreparer(db, { pool, artifactsDir: path.join(dir, "files"), inbox: { domain: "in.example.com" }, tailor: tailor as never }),
   };
   const before = ledger.totalUsd();
@@ -164,7 +164,8 @@ async function check(db: Db, inner: BrowserPool, stub: string, p: Posting, i: nu
     let step = await driveApplication(db, id, deps);
     ms.prepare ??= Date.now() - t;
     if (step.status === "prepared") {
-      await approveAndSubmit(db, id);
+      // The product leaves Lever and Ashby to the person (PERSON_SENDS); this measures the form itself, which nothing here can send.
+      if ((await approveAndSubmit(db, id)).ok && (await read()).status === "ready_to_finish") await retryApplication(db, id);
       t = Date.now();
       step = await driveApplication(db, id, deps);
       ms.browser ??= Date.now() - t;

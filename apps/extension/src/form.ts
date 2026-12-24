@@ -1,3 +1,4 @@
+import { pickLocation } from "../../../packages/apply/src/place.js";
 import { classifySlot, labelKey, type FieldType } from "../../../packages/answers/src/slots.js";
 import { isAiTrap, privateField, safeCorrection, unsafeControl } from "@norinote/shared/autofill";
 import type { Bundle, Change } from "./types.js";
@@ -50,6 +51,7 @@ function assign(el: Control, property: string, value: string | boolean | FileLis
 }
 
 function fill(el: Control, field: NonNullable<ReturnType<typeof describe>>, data: Bundle) {
+  if (field.keys.some(key => data.blank?.includes(key)) || leverPlace(el)) return false;
   const hint = data.hints.find(h => field.label && labelKey(h.label) === labelKey(field.label));
   const slot = field.slot === "custom" ? hint?.slot : field.slot;
   if (el instanceof HTMLInputElement && el.type === "file") {
@@ -83,6 +85,51 @@ function fill(el: Control, field: NonNullable<ReturnType<typeof describe>>, data
   return !!el.value;
 }
 
+/** Lever empties its location box unless a place is chosen from its own list, so it is filled apart (fillLever). */
+const leverPlace = (el: Control) => el.name === "location" ? el.form?.querySelector<HTMLInputElement>('input[name="selectedLocation"]') ?? null : null;
+const shown = (selector: string) => !!document.querySelector(selector)?.getClientRects().length;
+async function until(done: () => boolean, ms: number) {
+  for (const end = Date.now() + ms; !done() && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 150));
+  return done();
+}
+
+/**
+ * What Lever's page does after the first pass: it reads the resume and types its own guesses into the boxes left empty,
+ * and it takes a place only from its list. The guesses go (not what the person typed), and the place is chosen when the
+ * list has the person's. Returns 1 when a required place was still open and is now set.
+ */
+export async function fillLever(data: Bundle, typed: Set<EventTarget>): Promise<number> {
+  const form = document.querySelector<HTMLFormElement>("#application-form");
+  if (!form) return 0;
+  const guessed = Array.from(form.elements).filter((el): el is HTMLInputElement => el instanceof HTMLInputElement
+    && /^(org|phone|name|email|location|urls\[.*\]|residentialLocation\[.*\])$/.test(el.name) && !el.value);
+  if (data.pdf) await until(() => shown(".resume-upload-success") || shown(".resume-upload-failure"), 15_000);
+  for (const el of guessed) if (el.value && !typed.has(el)) {
+    const place = leverPlace(el);
+    if (place) place.value = "";
+    assign(el, "value", "");
+  }
+  const el = form.querySelector<HTMLInputElement>('input[name="location"]');
+  const place = el && leverPlace(el);
+  const value = data.answers["field:location"] ?? data.slots.location;
+  if (!el || !place || !value || el.value || typed.has(el) || data.blank?.includes("location")) return 0;
+  const open = el.required || /[*✱]/.test(el.closest(".application-question")?.textContent ?? "");
+  el.focus();
+  assign(el, "value", value.split(",")[0]!.trim());
+  for (const type of ["keydown", "keyup"]) el.dispatchEvent(new KeyboardEvent(type, { bubbles: true }));
+  const choices = () => Array.from(document.querySelectorAll<HTMLElement>(".dropdown-results > div")).filter(o => o.getClientRects().length);
+  await until(() => choices().length > 0, 6000);
+  const choice = choices()[pickLocation(choices().map(o => o.innerText), value)];
+  if (!typed.has(el)) {
+    if (choice) for (const type of ["mousedown", "mouseup", "click"]) choice.dispatchEvent(new MouseEvent(type, { bubbles: true }));
+    else assign(el, "value", "");
+  }
+  el.blur();
+  if (!place.value) { if (open) el.style.outline = "2px solid #d97706"; return 0; }
+  el.style.outline = "";
+  return open ? 1 : 0;
+}
+
 function read(el: Control) {
   if (el instanceof HTMLSelectElement) return Array.from(el.selectedOptions, o => o.value ? o.text.trim() : "").join("; ");
   if (el instanceof HTMLInputElement && el.type === "checkbox") return el.checked ? "Yes" : "No";
@@ -101,10 +148,11 @@ function fillWidgets(data: Bundle, changed: (change: Change) => void, signal: Ab
     const key = entry.dataset.fieldPath;
     const choices = buttons.map(b => normalize(b.innerText).toLowerCase());
     if (!key || !label || choices.length !== 2 || !choices.includes("yes") || !choices.includes("no")) continue;
+    if (data.blank?.includes(key) || data.blank?.includes(label)) continue;
     const meta = () => key + " " + entry.textContent + " " + buttons.map(b => b.getAttribute("aria-label")).join(" ");
     if (blocked(meta()) || !entry.getClientRects().length) continue;
     const selected = buttons.find(b => b.matches('[aria-pressed="true"],[aria-checked="true"]'));
-    const answer = data.answers["field:" + key];
+    const answer = data.answers["field:" + key] ?? data.answers["field:" + label];
     const target = answer ? buttons.find(b => matches(b.innerText, answer)) : undefined;
     if (!selected && target) {
       target.click();

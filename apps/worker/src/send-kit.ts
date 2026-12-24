@@ -69,7 +69,8 @@ export async function startSendKit(site: Site) {
     submit: (page, ctx) => site.driver.submit(page, Object.assign(ctx, { answerWaitMs: 5000 })),
   };
   const deps = (over: Partial<ApplyDeps> = {}): ApplyDeps => ({
-    pool, drivers: [driver], companyGate: new CompanyGate(0), verification: createVerificationWaiter(t.db), codeTimeoutMs: 15_000,
+    // The sending itself is tested, whoever sends that system today (PERSON_SENDS).
+    pool, drivers: [driver], personSends: new Set(), companyGate: new CompanyGate(0), verification: createVerificationWaiter(t.db), codeTimeoutMs: 15_000,
     preparer: { prepare: async () => ({ outcome: "prepared" }) }, ...over,
   });
   const row = async (id: string) => (await t.db.select().from(applications).where(eq(applications.id, id)))[0]!;

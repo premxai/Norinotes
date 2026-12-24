@@ -1,4 +1,4 @@
-import { handoff, type Bundle } from "./types.js";
+import { editsOf, handoff, type Bundle } from "./types.js";
 
 const status = document.querySelector("#status")!;
 async function start() {
@@ -43,8 +43,7 @@ async function start() {
   });
 
   action("#done", async () => {
-    const changes = Object.entries(await chrome.storage.session.get(null))
-      .filter(([key]) => key.startsWith(tabId + ":")).slice(0, 50).map(([, value]) => value);
+    const changes = await editsOf(tabId);
     const completion = {
       submitted: true, confirmationText: document.querySelector("input")!.value.trim() || "User confirmed submission in Chrome",
       confirmationUrl: current.origin + current.pathname, changes,

@@ -6,7 +6,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { FormError } from "@/components/auth/fields";
 import { API_URL, api, type Application, type ApplicationDetail, type ApplicationRow, type Job, type OutcomeKind, type Outcomes, type ResumeView } from "@/lib/api";
-import { inputRequest, isCancelled, shortDate } from "@/lib/app-state";
+import { inputRequest, isCancelled, sendsFromChrome, shortDate } from "@/lib/app-state";
 import { usePanel } from "./AppShell";
 import { noriReact } from "@/lib/auth-flow";
 import { usePolling } from "@/lib/use-polling";
@@ -463,7 +463,8 @@ function Detail({ id, row, heading, onAction }: { id: string; row: ApplicationRo
           {s.label}
         </StatusChip>
       </div>
-      <ChromeFill key={a.id} application={a} job={job} />
+      {/* The Application tab has it with everything else for that step. */}
+      {!(sendsFromChrome(a, job) && a.status !== "failed") && <ChromeFill key={a.id} application={a} job={job} onNews={() => void refresh()} />}
       <div role="tablist" aria-label="About this application" className="mt-3 flex gap-1 overflow-x-auto border-b border-line px-3 [scrollbar-width:none] tablet:px-5">
         {tabs.map(([t, label, enabled]) => (
           <button

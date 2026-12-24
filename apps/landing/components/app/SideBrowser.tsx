@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type ApplicationRow } from "@/lib/api";
 import { usePolling } from "@/lib/use-polling";
-import { rejectedSubmission } from "@/lib/app-state";
+import { rejectedSubmission, sendsFromChrome } from "@/lib/app-state";
 import { CodeBox, LocalFinish } from "./LivePanel";
 import { Address, HandOff, useLiveFrame } from "./WatchNori";
 import { MonitorIcon, XIcon } from "./Icons";
@@ -132,7 +132,7 @@ function Run({ browser, batch, id }: { browser: Browser; batch: Batch; id: strin
           a?.status === "awaiting_code" ? "Your turn — enter the email code" :
           waiting ? "Starting a fresh browser…" : message || "Nori is filling…"}
       </div>
-      {data && rejectedSubmission(data.application) && <LocalFinish row={data} />}
+      {data && (rejectedSubmission(data.application, data.job) || (data.application.status === "ready_to_finish" && !waiting && sendsFromChrome(data.application, data.job))) && <LocalFinish row={data} onNews={() => void refresh()} />}
       {a?.status === "applying" && <PassiveFrame id={id} />}
       {a?.status === "awaiting_code" && <CodeBox id={id} refresh={refresh} onGone={setMessage} />}
     </>}
@@ -141,8 +141,8 @@ function Run({ browser, batch, id }: { browser: Browser; batch: Batch; id: strin
 
 export function SideBrowser({ browser, rows }: { browser: Browser; rows: ApplicationRow[] }) {
   const { batch } = browser;
-  const rejected = rows.filter(({ application }) => rejectedSubmission(application));
-  const ready = rows.filter(({ application: a }) => a.status === "ready_to_finish");
+  const rejected = rows.filter(({ application, job }) => rejectedSubmission(application, job));
+  const ready = rows.filter(({ application: a, job }) => a.status === "ready_to_finish" && !sendsFromChrome(a, job));
   const live = rows.filter(({ application: a }) => a.status === "applying");
   // The employer's page is 1280 wide: over the app at almost its full width it can be read; as a column beside it, not.
   return <aside aria-label="Side Browser" data-employer-page={batch ? "" : undefined} className={`fixed inset-y-0 right-0 z-50 flex h-svh w-full flex-col gap-3 overflow-y-auto border-l border-line bg-surface p-4 text-sm text-ink shadow-e2 ${

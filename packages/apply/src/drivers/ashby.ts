@@ -1,4 +1,5 @@
 import type { Driver } from "../types.js";
+import { ASHBY_REJECTION } from "../dom.js";
 import { fillFlow, submitFlow, type FlowOptions } from "../flow.js";
 import { parseJobUrl } from "../schema.js";
 
@@ -12,8 +13,6 @@ export function ashbyFormUrl(url: string): string | null {
   u.hash = "";
   return u.toString();
 }
-
-export const ASHBY_REJECTION = /flagged\s+as\s+possible\s+spam|we\s+couldn['’]t\s+submit\s+your\s+application/i;
 
 const flow: FlowOptions = {
   submitRejection: ASHBY_REJECTION,

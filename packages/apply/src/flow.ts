@@ -61,6 +61,8 @@ export const ACCOUNT_REASON = "The site asks you to sign in or create an account
 /** The same two walls when the application parks as ready_to_finish: everything else is done, the person does this one step. */
 export const FINISH_CAPTCHA_REASON = "One step left: the site shows a captcha. Press Finish, solve it in Nori's live view, and Nori sends the application.";
 export const FINISH_ACCOUNT_REASON = "One step left: the site asks you to sign in. Press Finish and sign in yourself in Nori's live view; Nori fills the form and sends it. Nori never stores your password.";
+/** How a site's refusal after the click starts: its own page said no, so the person may send it themselves. */
+export const REFUSED_BY_SITE = "The site did not accept the form";
 /** Clicked, and neither a receipt nor a refusal: only the employer or the person's inbox can tell. */
 export const UNCONFIRMED_REASON = "Nori clicked submit, but the site never confirmed it. Check your email or the employer’s site, then tell Nori whether it went through.";
 export const WRONG_CODE_REASON = "The site did not accept the emailed code. Try again and type the newest code when Nori asks, or finish on the employer's page.";
@@ -634,7 +636,7 @@ export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<Flow
     }
     if (state === "errors") {
       const said = await runScript<string[]>(await form(), REFUSED_FIELDS_SCRIPT).catch(() => []);
-      const reason = `The site did not accept the form${said.length ? ` (${said.join("; ")})` : ""}. Nothing shows that it was sent: check the employer’s site, then tell Nori whether it went through.`;
+      const reason = `${REFUSED_BY_SITE}${said.length ? ` (${said.join("; ")})` : ""}. Nothing shows that it was sent: check the employer’s site, then tell Nori whether it went through.`;
       ctx.onEvent("submit_refused_by_site", reason, { said }, "warn");
       return forPerson("other", reason);
     }

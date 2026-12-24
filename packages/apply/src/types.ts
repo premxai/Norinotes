@@ -88,7 +88,7 @@ export type DriverContext = {
 export type FilledField = { identity?: string; label: string; value: string; kind: FormField["kind"] };
 
 /** Why an application needs the person rather than the agent. */
-export type NeedsUserKind = "questions" | "captcha" | "blocked" | "account" | "unsupported" | "verification_code" | "other";
+export type NeedsUserKind = "questions" | "captcha" | "blocked" | "account" | "unsupported" | "verification_code" | "own_chrome" | "other";
 
 export type FillResult = {
   /** `filled`: every required field has a value and the page is ready for submit. */

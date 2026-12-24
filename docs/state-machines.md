@@ -61,8 +61,10 @@ Change a machine here first, then in code.
   are fractions of all attempted tenants. `proxyMB` and mean `proxyMBPerRun` estimate completed HTTP
   request/response bytes in decimal MB, not billed proxy usage. Missing samples are null and excluded
   from the mean. No account access or submission.
-- **Chrome handoff:** opening or filling in Chrome does not change state. Only a person's explicit confirmation
-  moves `ready_to_finish`, `needs_user` or `failed` directly to `submitted`. The extension refuses an unresolved
+- **Chrome handoff:** opening or filling in Chrome does not change state. Only a person's explicit confirmation,
+  or the employer's own confirmation after the person's click in their Chrome, moves `ready_to_finish`, `needs_user` or
+  `failed` directly to `submitted`. Lever and Ashby go `applying → ready_to_finish` at the approval itself
+  (docs/applying.md, "Send from my Chrome"). The extension refuses an unresolved
   submit click. The transition stores the confirmation text and site path, clears pending questions, and stamps
   `submittedAt` and `replyAddresses`. Replaying confirmation does not learn answers twice.
 - **One step left (`ready_to_finish`):** `applying → ready_to_finish` when the form is filled (every question answered) and
