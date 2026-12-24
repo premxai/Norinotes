@@ -299,7 +299,7 @@ embedded one. Set `TIMINGS=<file>` to write the live-view times: 24 Dec 2026, Fi
 
 **Measured on live forms.** 24 Dec 2026, 155 fresh postings at 155 companies, nothing sent. On the last two sets, which the code had
 not seen before: out of 100 jobs, 76 and 81 forms were filled once the person had answered their questions, and 15 and 0 with
-nothing asked. About one form in seven had a wrong or incomplete answer, each fixed since with a test. Median 2.5 s to
+nothing asked. About one form in six had a wrong or incomplete answer, each fixed since with a test. Median 2.5 s to
 prepare and 14 to 17 s in the browser; $0.001 a form plus $0.01 to $0.04 for a tailored resume. Details and what is not
 verified: [eval/greenhouse-live-run1.md](eval/greenhouse-live-run1.md).
 
