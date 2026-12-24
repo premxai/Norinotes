@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, type GraphEdge, type GraphNode, type ReviewPoint, type GraphSource } from "@/lib/api";
+import { GRAPH_LINKS_ENABLED } from "@/lib/graph-links";
 import {
   CheckIcon,
   EditIcon,
@@ -70,7 +71,7 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
   const latestLoad = useRef(0);
   const [editDraft, setEditDraft] = useState({ title: "", org: "", statement: "" });
   const [showSources, setShowSources] = useState(false);
-  const [sourceKind, setSourceKind] = useState<GraphSource["kind"]>("github");
+  const [sourceKind, setSourceKind] = useState<GraphSource["kind"]>(GRAPH_LINKS_ENABLED ? "github" : "linkedin");
   const [sourceBusy, setSourceBusy] = useState(false);
   const [sourceVal, setSourceVal] = useState("");
 
@@ -414,14 +415,15 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-[15px] font-semibold text-ink">Connected graph sources</h2>
-              <p className="text-[12px] text-ink-2">GitHub repos and public portfolio sites are read automatically; LinkedIn links are stored for forms.</p>
+              <p className="text-[12px] text-ink-2">{GRAPH_LINKS_ENABLED ? "GitHub repos and public portfolio sites are read automatically; LinkedIn links are stored for forms."
+                : "Your graph is built from your resume. You can add your LinkedIn export; a LinkedIn link is only stored for forms."}</p>
             </div>
             <button type="button" aria-label="Close sources" onClick={() => setShowSources(false)} className="text-ink-2 hover:text-ink">
               <XIcon size={15} />
             </button>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {(["github", "site", "linkedin"] as const).map((k) => (
+            {GRAPH_LINKS_ENABLED && (["github", "site", "linkedin"] as const).map((k) => (
               <button
                 key={k}
                 type="button"
@@ -437,11 +439,11 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
             ))}
             <input
               type="text"
-              aria-label="Source username or link"
+              aria-label={GRAPH_LINKS_ENABLED ? "Source username or link" : "LinkedIn link"}
               disabled={sourceBusy}
               value={sourceVal}
               onChange={(e) => setSourceVal(e.target.value)}
-              placeholder={sourceKind === "github" ? "username (e.g. elena-vance)" : "https://..."}
+              placeholder={sourceKind === "github" ? "username (e.g. elena-vance)" : sourceKind === "linkedin" ? "https://www.linkedin.com/in/..." : "https://..."}
               className="h-7 min-w-[200px] flex-1 rounded-[6px] border border-line bg-bg px-2.5 text-[13px] text-ink focus:border-accent focus:outline-none"
             />
             <button
@@ -450,7 +452,7 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
               onClick={() => void addSource()}
               className="h-7 rounded-[6px] bg-accent px-3 text-[12px] font-medium text-on-accent hover:bg-accent-hover"
             >
-              Connect
+              {GRAPH_LINKS_ENABLED ? "Connect" : "Save link"}
             </button>
           </div>
           <label className="block text-sm">
