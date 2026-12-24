@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { DISCOVERY_AGE_HOURS, and, companies, discoveryJobSql, eq, freshJobSql, jobs } from "@norinote/db";
+import { DISCOVERY_AGE_HOURS, and, companies, discoveryJobSql, eq, freshJobSql, jobSpecs, jobs } from "@norinote/db";
+import { withStatedFacts } from "@norinote/shared";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import ghBoard from "./__fixtures__/greenhouse-board.json";
 import { json, noSleep, routeFetch } from "./__fixtures__/helpers.js";
@@ -207,6 +208,50 @@ describe("pollBoard", () => {
     const rows = await allJobs();
     expect(rows.find((r) => r.externalId === "4001")).toMatchObject({ payMinUsd: null, payMaxUsd: null, payDisclosed: false });
     expect(rows.find((r) => r.externalId === "4002")?.payDisclosed).toBe(true);
+  });
+
+  describe("facts from the job system's own fields", () => {
+    const read = (now: Date, over: Partial<NormalizedJob>) => withConnector("greenhouse", serving(() => ({ jobs: [feedJob("1", { location: "Austin, TX", postedAt: t1, ...over })], complete: true })),
+      () => pollBoard(t.db, board, { now }));
+    const pay = [{ min: 50, max: 60, currency: "USD", period: "hour" as const }];
+    const row = async () => (await allJobs())[0]!;
+
+    it("fills the pay columns from a stated salary, and clears them when the employer takes it away", async () => {
+      await read(t1, { pay, descriptionText: withStatedFacts("text", { pay }) });
+      expect(await row()).toMatchObject({ payMinUsd: 104000, payMaxUsd: 124800, payDisclosed: true });
+      await read(t2, { pay: [], descriptionText: "text" });
+      expect(await row()).toMatchObject({ payMinUsd: null, payMaxUsd: null, payDisclosed: false });
+    });
+
+    it("keeps the pay read from the description when only the header appears above it", async () => {
+      await read(t1, {});
+      await t.db.update(jobs).set({ payMinUsd: 100000, payMaxUsd: 120000, payDisclosed: true });
+      await read(t2, { workplace: "hybrid", descriptionText: withStatedFacts("text", { workplace: "hybrid" }) });
+      expect(await row()).toMatchObject({ payMaxUsd: 120000, payDisclosed: true, descriptionText: "Workplace: Hybrid\n\ntext" });
+      const unnamed = [{ ...pay[0]!, period: null }];
+      await read(t3, { pay: unnamed, descriptionText: withStatedFacts("text", { pay: unnamed }) });
+      expect(await row()).toMatchObject({ payMaxUsd: 120000, payDisclosed: true });
+      await read(t4, { descriptionText: withStatedFacts("new text", { pay: unnamed }) });
+      expect(await row()).toMatchObject({ payMaxUsd: null, payDisclosed: false });
+    });
+
+    it("corrects a stored spec that called a hybrid job remote, and leaves other specs alone", async () => {
+      await read(t1, { remote: true });
+      const { id } = await row();
+      const mode = async () => ((await t.db.select().from(jobSpecs).where(eq(jobSpecs.jobId, id)))[0]!.spec as { location: { remote: string } }).location.remote;
+      await t.db.insert(jobSpecs).values({ jobId: id, version: 1, model: "test", spec: { location: { remote: "remote", countries: [], cities: [] } } as never });
+      await read(t2, { remote: true, workplace: "remote" });
+      expect(await mode()).toBe("remote");
+      await read(t3, { remote: false, workplace: "hybrid" });
+      expect(await mode()).toBe("hybrid");
+    });
+
+    it("keeps dedupe_key when a job names more places than before", async () => {
+      await read(t1, { location: "Austin, TX" });
+      const before = (await row()).dedupeKey;
+      await read(t2, { location: "Austin, TX | Boston, MA", mainLocation: "Austin, TX" });
+      expect(await row()).toMatchObject({ dedupeKey: before, location: "Austin, TX | Boston, MA", us: true });
+    });
   });
 
   it("does not wipe a stored description when a later list read has none (Workday lists carry no text)", async () => {

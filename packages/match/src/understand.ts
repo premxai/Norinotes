@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { AiUnavailableError, complete, embed, embeddingModel } from "@norinote/ai";
 import { companies, desc, eq, and, gte, jobEmbeddings, jobSpecs, jobs, type Db } from "@norinote/db";
-import { cleanForEmbedding, JobSpec, REMOTE_RULES, SENIORITIES, SKILL_LEVELS, SPONSORSHIP } from "@norinote/shared";
+import { cleanForEmbedding, JobSpec, REMOTE_RULES, SENIORITIES, SKILL_LEVELS, SPONSORSHIP, withoutStatedFacts } from "@norinote/shared";
 import { linkRepost } from "@norinote/ingest";
 import { annualizePay } from "./salary.js";
 import { detectRestrictions } from "./clearance.js";
@@ -151,7 +151,7 @@ export function jobEmbeddingText(job: Pick<JobRow, "title" | "location" | "descr
     spec.mustHaves.length ? `Requirements: ${spec.mustHaves.slice(0, 6).join("; ")}.` : "",
     spec.responsibilities.length ? `Responsibilities: ${spec.responsibilities.slice(0, 3).join("; ")}.` : "",
     job.location ? `Location: ${job.location}.` : "",
-    clean(cleanForEmbedding(job.descriptionText)).slice(0, 500),
+    clean(cleanForEmbedding(withoutStatedFacts(job.descriptionText))).slice(0, 500),
   ];
   return parts.filter(Boolean).join(" ").slice(0, 2000);
 }
@@ -201,14 +201,15 @@ async function understandWithModel(db: Db, jobId: string, job: JobRow, skills: S
   await db.transaction(async (tx) => {
     const [inserted] = await tx.insert(jobSpecs).values({ jobId, version: SPEC_VERSION, spec, model: res.model })
       .onConflictDoNothing().returning({ jobId: jobSpecs.jobId });
-    // Never restore a cached salary after a poll changes the description, even during extraction.
+    // Never restore a cached salary after a poll changes the description, even during extraction, and never replace the
+    // salary the job system states in its own field (upsertJobs wrote that one).
     if (!inserted || !spec.pay) return;
     const annual = annualizePay(spec.pay);
     await tx.update(jobs).set({
       payMinUsd: spec.pay.min == null ? null : annual?.min ?? null,
       payMaxUsd: spec.pay.max == null ? null : annual?.max ?? null,
       payDisclosed: annual != null,
-    }).where(and(eq(jobs.id, jobId), eq(jobs.descriptionText, job.descriptionText)));
+    }).where(and(eq(jobs.id, jobId), eq(jobs.descriptionText, job.descriptionText), eq(jobs.payDisclosed, false)));
   });
   // A concurrent worker may have written first; its spec is the one every reader will see.
   return (await loadCurrentSpec(db, jobId)) ?? spec;

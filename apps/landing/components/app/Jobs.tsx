@@ -21,6 +21,7 @@ import { useJobFeed } from "@/lib/use-job-feed";
 import { usePolling } from "@/lib/use-polling";
 import { JOB_AGES, JOB_FITS, JOB_SOURCES, readJobsView, writeJobsView, type JobsView } from "@/lib/jobs-url";
 import { safeHref } from "@/lib/safe-url";
+import { allPlaces, shortPlace } from "@/lib/places";
 import { usePanel } from "./AppShell";
 import { CompanyLogo } from "./CompanyLogo";
 import {
@@ -790,8 +791,8 @@ export function Jobs() {
             const fitPct = item.match && !item.pick ? Math.round(item.match.score * 100) : null;
             const app = appByJob.get(item.job.id);
             const saved = savedOverrides[item.job.id] ?? item.saved ?? false;
-            const groupedPlaces = tab === "picks" ? item.locationNames?.join(" · ") : undefined;
-            const place = groupedPlaces ?? item.job.location ?? item.locationNames?.[0] ?? noPlace(item.job);
+            const groupedPlaces = tab === "picks" ? shortPlace(item.locationNames) : null;
+            const place = groupedPlaces ?? shortPlace(item.job.location ?? item.locationNames?.[0]) ?? noPlace(item.job);
             const extraLocs = groupedPlaces ? 0 : Math.max(0, (item.locations ?? item.locationNames?.length ?? 1) - 1);
             const pay = payText(item.job.pay);
             const triage = cardTriage(item);
@@ -1074,7 +1075,7 @@ export function Jobs() {
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-2">
                       <span className="inline-flex items-center gap-1">
                         <MapPinIcon size={13} />
-                        {(activeItem?.locationNames?.length ? activeItem.locationNames.join(" · ") : drawerJob.location) ?? noPlace(drawerJob)}
+                        {allPlaces(activeItem?.locationNames?.length ? activeItem.locationNames : [drawerJob.location]) ?? noPlace(drawerJob)}
                       </span>
                       {payText(drawerJob.pay) && (
                         <span className="font-mono text-[12px] font-medium text-ink">

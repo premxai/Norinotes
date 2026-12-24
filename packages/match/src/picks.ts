@@ -1,4 +1,4 @@
-import type { JobSpec } from "@norinote/shared";
+import type { JobSpec, StatedWorkplace } from "@norinote/shared";
 import { familyRelation, familyYears, seniorityFit, statedYearsMin } from "./alignment.js";
 import { checkGates, jobPlace } from "./gates.js";
 import { seniorityFromTitle } from "./heuristic-spec.js";
@@ -96,8 +96,8 @@ export type PickLabel = "strong" | "good";
 /** Why a job is on the list, in words. `closeness` (0 to 1) orders the list and is never shown. */
 export type PickVerdict = { label: PickLabel; closeness: number; reasons: string[] };
 
-/** What the checks read about a job. `spec` is null while Nori has not read the posting. */
-export type PickJob = JobLike & { payDisclosed?: boolean; payMaxUsd?: number | null; ageHours: number; spec: JobSpec | null };
+/** What the checks read about a job. `spec` is null while Nori has not read the posting; `workplace` is what the employer states in its own field. */
+export type PickJob = JobLike & { payDisclosed?: boolean; payMaxUsd?: number | null; ageHours: number; spec: JobSpec | null; workplace?: StatedWorkplace | null };
 /** What the checks read about a person. `skills`: canonical names from their career points (`userSkillSet`). */
 export type PickPerson = { profile: MatchProfile; skills: ReadonlySet<string>; now: Date };
 
@@ -142,15 +142,19 @@ const namesRole = (titles: readonly string[], jobTitle: string) => titleVariants
  * citizenship, clearance, pay floor, years, place, work mode), when it is above their level, or when nothing they have done
  * connects to it. A fact the posting or the profile does not state never excludes a job: it only adds no reason.
  */
-export function judgePick(job: PickJob, kind: PickKind, person: PickPerson): PickVerdict | null {
+export function judgePick(posting: PickJob, kind: PickKind, person: PickPerson): PickVerdict | null {
   const { profile, now } = person;
-  const spec = job.spec ?? NOT_READ;
+  // The workplace the employer states wins over the feed's flag and over what the reading made of the text.
+  const stated = posting.workplace;
+  const job = stated ? { ...posting, remote: stated === "remote" } : posting;
+  const read = job.spec ?? NOT_READ;
+  const spec = stated ? { ...read, location: { ...read.location, remote: stated } } : read;
   if (!checkGates(spec, profile, job, { now }).ok) return null;
   // "Tirana" alone does not say its country; the stored facts do.
   const countries = spec.location.countries.map(normalizeCountry);
   const allowed = allowedCountries(profile);
   if (countries.length && allowed.size && !jobPlace(spec, job).countries.length && !countries.some((c) => allowed.has(c))) return null;
-  if (workModeExclusion(profile, job, job.spec ? spec.location.remote : undefined)) return null;
+  if (workModeExclusion(profile, job, job.spec || stated ? spec.location.remote : undefined)) return null;
 
   // Level: the posting's stated years, or its title, against the years in this kind of work.
   const years = familyYears(profile.points, job.title, now) ?? profile.experienceYears ?? null;

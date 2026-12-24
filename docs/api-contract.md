@@ -118,7 +118,8 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   `{ from: "chosen" | "resume" | "none", roles, places }` (no places: anywhere).
 - Best Picks (`view=discover`, docs/matching.md): at most 50 jobs, closest first, each with `pick: { kind: "role" | "related",
   label: "strong" | "good", reasons }`; `match` is set only when Nori has already scored the job, and `minScore` does not
-  apply. The other filters narrow the list and never bring in others. GET `/api/jobs/picks-status` returns `{ total, strong,
+  apply. `locationNames` has one entry per posting (up to 50), which can itself hold several places joined with " | ".
+  The other filters narrow the list and never bring in others. GET `/api/jobs/picks-status` returns `{ total, strong,
   related, checked, lookedAt, rolesFrom, roles }`: `checked` is how many open jobs in those roles it chose from. Reading
   either writes nothing.
 - GET `/api/jobs/summary` returning `{ open, newToday, fitsLanes, hasLanes }` over the last 7 days, GET `/api/jobs/:id` returning `{ job, match }`, POST `/api/jobs/url` returning `{ job }` (and saving it for the user, so it always shows in their list).

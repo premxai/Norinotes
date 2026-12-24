@@ -1,4 +1,4 @@
-import type { AtsType } from "@norinote/shared";
+import type { AtsType, StatedPay, StatedWorkplace } from "@norinote/shared";
 
 /**
  * A job as a connector returns it, before it is written to the `jobs` table. Optional values are `null`, never missing.
@@ -12,8 +12,15 @@ export type NormalizedJob = {
   /** Board token the job was read from. */
   companyToken: string;
   title: string;
+  /** Every place the feed names, joined with " | " (see `joinPlaces`). */
   location: string | null;
+  /** The feed's first place, when `location` joins several. `dedupe_key` uses it, so naming more places keeps the key. */
+  mainLocation?: string | null;
   remote: boolean;
+  /** Where the work happens, when the job system has a field for it; also in the header of `descriptionText`. */
+  workplace?: StatedWorkplace | null;
+  /** Base salary ranges from the job system's own fields; also in the header of `descriptionText`. */
+  pay?: StatedPay[];
   descriptionText: string;
   applyUrl: string;
   /** When the feed says the job was published; null when it does not. */

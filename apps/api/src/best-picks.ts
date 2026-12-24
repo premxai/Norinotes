@@ -3,7 +3,7 @@ import {
   PICKS_LIMIT, PICKS_PER_COMPANY, PICKS_TARGET, SPEC_VERSION, engineJobSql, inlineLanesFitSql, judgePick, loadMatchProfile, loadTemporaryLane,
   locationFits, matchingLanes, notDismissedRoleSql, pickKindOf, pickLanes, previewTitleFilter, userSkillSet, type MatchProfile, type PickKind, type PickLabel,
 } from "@norinote/match";
-import { companyKey, isSkippedCompany, type JobSpec } from "@norinote/shared";
+import { companyKey, isSkippedCompany, STATED_FACTS_PATTERN, statedWorkplace, type JobSpec } from "@norinote/shared";
 
 /** A job the person skipped before Nori scored it. Its row needs a number, which is never shown as a score. */
 export const UNSCORED_DISMISSAL = "Skipped before scoring";
@@ -69,6 +69,9 @@ async function rankPicks(db: Db, profile: MatchProfile, now: Date, engineAts?: r
     const read = [...found.filter(near), ...found.filter((job) => !near(job))].slice(0, MAX_READ);
     if (!read.length) return;
     const ids = read.map((job) => job.id);
+    const nameOf = (job: { company: string; companyId: string; title: string }) => `${companyKey(job.company) || job.companyId}|${job.title.trim().toLowerCase()}`;
+    const named = new Map<string, string[]>();
+    for (const job of read) named.set(nameOf(job), [...(named.get(nameOf(job)) ?? []), job.id]);
     const [specs, scores] = await Promise.all([
       db.select({ id: jobSpecs.jobId, spec: sql<JobSpec>`${jobSpecs.spec} - 'responsibilities' - 'requirementWeights'` }).from(jobSpecs)
         .where(and(inArray(jobSpecs.jobId, ids), eq(jobSpecs.version, SPEC_VERSION))),
@@ -76,17 +79,28 @@ async function rankPicks(db: Db, profile: MatchProfile, now: Date, engineAts?: r
         .where(and(eq(shortlist.userId, profile.userId), inArray(shortlist.jobId, ids))),
     ]);
     const specOf = new Map(specs.map((s) => [s.id, s.spec]));
+    // Descriptions are the slowest thing to read, so only where they decide: the workplace the employer states above the
+    // text (`withStatedFacts`) for a job that passes for remote, and the text itself for a title the employer repeats.
+    const repeated = [...named.values()].filter((g) => g.length > 1).flat();
+    const texts = [...new Set([...repeated, ...read.filter((job) => job.remote || specOf.get(job.id)?.location.remote === "remote").map((job) => job.id)])];
+    const textOf = new Map(texts.length ? (await db.select({
+      id: jobs.id, header: sql<string | null>`(select case when d.top ~ '^(Salary|Workplace): ' then split_part(d.top, E'\\n\\n', 1) end from (select left(${jobs.descriptionText}, 1500) as top) d)`,
+      text: repeated.length ? sql<string | null>`case when ${inArray(jobs.id, repeated)} then md5(btrim(regexp_replace(${jobs.descriptionText}, ${STATED_FACTS_PATTERN}, ''))) end` : sql<null>`null`,
+    }).from(jobs).where(inArray(jobs.id, texts))).map((t) => [t.id, t]) : []);
     const scoreOf = new Map(scores.filter((s) => !OUT_OF_DATE.has(s.reason ?? "") && s.status !== "dismissed").map((s) => [s.id, s]));
     for (const job of read) {
       // A detailed score Nori already has is better than these checks: it decides the label and the order.
       const score = scoreOf.get(job.id);
       if (score && (score.lane === "hidden" || score.status === "maybe")) continue;
-      const verdict = judgePick({ ...job, ageHours: (now.getTime() - Date.parse(job.at)) / 3_600_000, spec: specOf.get(job.id) ?? null }, kind, person);
+      const text = textOf.get(job.id);
+      const workplace = text?.header ? statedWorkplace(`${text.header}\n\n`) : null;
+      const verdict = judgePick({ ...job, ageHours: (now.getTime() - Date.parse(job.at)) / 3_600_000, spec: specOf.get(job.id) ?? null, workplace }, kind, person);
       if (!verdict) continue;
       const closeness = score ? score.fit : verdict.closeness;
       const label = score && kind === "role" ? (score.fit >= STRONG_FIT ? "strong" : "good") : verdict.label;
       const employer = companyKey(job.company) || job.companyId;
-      const key = `${employer}|${job.title.trim().toLowerCase()}`;
+      // One title at one employer can be several openings: only the same text, salary and workplace lines aside, is the same job.
+      const key = `${nameOf(job)}|${text?.text ?? ""}`;
       const group = groups.get(key);
       const places = [...new Set([...(group?.places ?? []), ...(job.location ? [job.location] : [])])];
       if (!group) groups.set(key, { kind, label, reasons: verdict.reasons, ids: [job.id], places, employer, closeness });

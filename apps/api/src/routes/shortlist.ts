@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { and, applications, careerPoints, verifiedFact, companies, desc, eq, discoveryJobSql, freshJobSql, inArray, isNull, jobs, profiles, shortlist, sql } from "@norinote/db";
 import { z } from "zod";
-import { SkipReason, companyKey, isSkippedCompany, readSkipCompanies } from "@norinote/shared";
+import { SkipReason, companyKey, isSkippedCompany, readSkipCompanies, STATED_FACTS_PATTERN, withoutStatedFacts } from "@norinote/shared";
 import {
   MATCHER_SKIP_REASONS, WIDENED_BY, clearSkipEffect, loadSkipEffects, personActionForShortlistChange, recordOutcomeEvent,
   engineJobSql, previewMatches, shortlistReading, shortlistStatuses, widenedByOf, withoutWidenedReasons, type WidenedBy,
@@ -186,7 +186,7 @@ export async function dismissShortlistJob(ctx: Ctx, userId: string, jobId: strin
       const siblings = await db.select(role).from(shortlist).innerJoin(jobs, eq(jobs.id, shortlist.jobId))
         .innerJoin(companies, eq(companies.id, jobs.companyId))
         .where(and(eq(shortlist.userId, userId), inArray(shortlist.status, ["new", "maybe"]), isNull(jobs.closedAt),
-          sql`(${jobs.location} IS DISTINCT FROM ${job.location} OR btrim(${jobs.descriptionText}) = btrim(${job.description}))`));
+          sql`(${jobs.location} IS DISTINCT FROM ${job.location} OR btrim(regexp_replace(${jobs.descriptionText}, ${STATED_FACTS_PATTERN}, '')) = btrim(${withoutStatedFacts(job.description)}))`));
       const key = roleKey(job.company, job.title);
       const ids = siblings.filter((s) => roleKey(s.company, s.title) === key).map((s) => s.id);
       if (ids.length) {

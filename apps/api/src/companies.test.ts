@@ -9,7 +9,7 @@ const fakeFetch = (async (input: string | URL | Request) => {
   const url = String(input instanceof Request ? input.url : input);
   requested.push(url);
   if (url.startsWith("https://boards-api.greenhouse.io/v1/boards/acme/jobs")) return Response.json(board);
-  if (url === "https://boards-api.greenhouse.io/v1/boards/broken/jobs?content=true") return new Response("", { status: 500 });
+  if (url === "https://boards-api.greenhouse.io/v1/boards/broken/jobs?content=true&pay_transparency=true") return new Response("", { status: 500 });
   return new Response("not found", { status: 404, headers: { "content-type": "text/plain" } });
 }) as typeof fetch;
 

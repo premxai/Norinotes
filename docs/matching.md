@@ -66,7 +66,8 @@ nothing is written, so it cannot add to what Nori sends. The steps (`packages/ma
    for an AI engineer), in their places. The database finds the words; the exact title and place check runs in code.
 2. Read the stored facts of at most 600 of them, near home first, then newest.
 3. Leave out what a hard rule excludes (`checkGates`: citizenship, clearance, sponsorship, pay floor, years, place), the
-   wrong work mode, a job clearly above their level, and one that nothing in their career connects to. A fact that is not
+   wrong work mode, a job clearly above their level, and one that nothing in their career connects to. A workplace the
+   employer states in its own field (`statedWorkplace`) wins over the feed's flag and the reading. A fact that is not
    stated never excludes a job. A level the reading only guessed moves a job down, not out.
 4. Order by shared skills, level, past role, place and freshness. This number is never shown.
 5. Label each one. **Strong match**: one of their roles, at their level, with at least three shared skills covering 30% of
@@ -74,6 +75,8 @@ nothing is written, so it cannot add to what Nori sends. The steps (`packages/ma
    ones the stored facts support.
 6. While their own roles give fewer than 20 (`PICKS_TARGET`), closely related roles follow, labelled "Related role". They
    need two shared skills and 40% coverage. Nothing else is added: a short list stays short and says so.
+
+Postings with one title at one employer are joined only when their text is the same, salary and workplace lines aside.
 
 A job the matching run already scored uses that score for its order and label; one it put below the bar or ruled out is not a
 pick. A list is reused for 5 minutes per person in the API's memory. What they skip, apply to or what closes leaves at once,

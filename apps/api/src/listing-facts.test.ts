@@ -16,6 +16,18 @@ describe("pay the listing states", () => {
     expect(parsePay("We raised $50M - $100M in funding")).toBeNull();
     expect(parsePay("A $500 home office stipend")).toBeNull();
     expect(parsePay(null)).toBeNull();
+    expect(parsePay("$400.50 - $450.25 per day")).toBeNull();
+    expect(parsePay("$2,000 - $3,000 / week")).toBeNull();
+  });
+
+  it("takes the employer's own salary line over the prose, whatever its currency", () => {
+    const facts = (salary: string) => parsePay(`Salary: ${salary}\nWorkplace: Hybrid\n\nWe pay $10 - $12 per hour to interns.`);
+    expect(facts("$150,000 - $180,000 per year")).toEqual({ min: 150000, max: 180000, currency: "USD", period: "year" });
+    expect(facts("$60,000 - $250,000 per year")).toMatchObject({ min: 60000, max: 250000 });
+    expect(facts("CAD 90,000 - CAD 110,000 per year; $1 per hour")).toMatchObject({ currency: "CAD", max: 110000 });
+    expect(facts("$135,000")).toEqual({ min: 135000, max: 135000, currency: "USD", period: "year" });
+    expect(facts("AUD 119,000 - AUD 161,000")).toBeNull();
+    expect(facts("$500 - $600 per day")).toBeNull();
   });
 });
 
@@ -27,6 +39,8 @@ describe("kind of job and workplace", () => {
     expect(parseEmploymentType("Engineer", "Build things.")).toBeNull();
     expect(parseWorkplace("New York, NY (Hybrid)", false, "")).toBe("hybrid");
     expect(parseWorkplace("Remote - US", true, "")).toBe("remote");
+    expect(parseWorkplace("Austin, TX", false, "Workplace: Hybrid\n\nBuild things.")).toBe("hybrid");
+    expect(parseWorkplace("Austin, TX", true, "Workplace: Remote\n\nBuild hybrid cloud tools.")).toBe("remote");
     expect(parseWorkplace("Austin, TX", false, "You will work on-site in our office.")).toBe("onsite");
     expect(parseWorkplace("Austin, TX", false, "Build things.")).toBeNull();
   });

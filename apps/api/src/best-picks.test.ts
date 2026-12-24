@@ -120,6 +120,33 @@ describe("Best Picks", () => {
     expect(await me.picks("&location=Boston")).toEqual([]);
   });
 
+  it("reads the workplace the employer states, and pay and workplace lines do not split a job", async () => {
+    const me = await setup(["Backend Engineer"], ["Austin, TX"]);
+    const text = "Build APIs in Python.";
+    const readAsRemote = specOf(["Python", "PostgreSQL"], { location: { remote: "remote", countries: [], cities: [] } });
+    // Read as remote before the employer's own field was kept. The field decides: hybrid in Chicago is not remote work.
+    await me.seed("Far", { location: "Chicago, IL", remote: true, description: `Workplace: Hybrid\n\n${text}` }, readAsRemote);
+    await me.seed("Anywhere", { location: "Chicago, IL", remote: true, description: `Workplace: Remote\n\n${text}` }, specOf(["Python", "PostgreSQL"], { location: { remote: "onsite", countries: [], cities: [] } }));
+    const several = "Boston, MA | Austin, TX | London";
+    const near = await me.seed("Near", { location: several, remote: false, hoursAgo: 1, description: `Salary: $150,000 - $180,000 per year\nWorkplace: Hybrid\n\n${text}` });
+    await me.seed("Near", { location: "Austin, TX", remote: false, hoursAgo: 2, description: `Salary: $140,000 - $170,000 per year\nWorkplace: Hybrid\n\n${text}` });
+    const list = await me.picks();
+    expect(names(list).sort()).toEqual(["Anywhere", "Near"]);
+    expect(list.find((i) => i.job.id === near.id)).toMatchObject({
+      job: { location: several, workplace: "hybrid", pay: { min: 150000, max: 180000, currency: "USD", period: "year" } },
+      locations: 2, locationNames: [several, "Austin, TX"], pick: { reasons: expect.arrayContaining(["Fits your place: Austin, TX"]) },
+    });
+    // A search reads titles, companies, places and skills, never those lines.
+    expect(await me.all(`&q=${encodeURIComponent(`${me.name} salary`)}`)).toEqual([]);
+    expect(names(await me.all(`&roles=mine&places=${encodeURIComponent("Boston, MA")}`))).toEqual(["Near"]);
+  });
+
+  it("keeps different openings that share a title at one employer", async () => {
+    const me = await setup(["Backend Engineer"]);
+    for (const team of ["payments", "search", "search"]) await me.seed("Big", { description: `Work on the ${team} team.` });
+    expect(await me.picks()).toHaveLength(2);
+  });
+
   it("lets people skip a pick that has no score, without showing a made-up one", async () => {
     const me = await setup(["Backend Engineer"]);
     const pick = await me.seed("Own");
@@ -187,5 +214,12 @@ describe("All Jobs", () => {
     // Skipping an older job is still possible, and it stays in All Jobs.
     expect((await api.call("POST", `/api/shortlist/${open.id}/dismiss`, { cookie: me.cookie, body: {} })).status).toBe(200);
     expect(await me.all("")).toHaveLength(1);
+  });
+
+  it("offers each place of a job with several as its own filter choice", async () => {
+    const me = await setup(["Backend Engineer"]);
+    await me.seed("Two", { location: "Boise, ID | Fargo, ND", remote: false });
+    const { locations } = await me.get<{ locations: { name: string }[] }>("/api/jobs/locations");
+    expect(locations.some((l) => l.name.includes(" | "))).toBe(false);
   });
 });

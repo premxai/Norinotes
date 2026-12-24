@@ -1,6 +1,7 @@
-import { isUsPlace, postingReference, type AtsType } from "@norinote/shared";
-import { DISCOVERY_AGE_HOURS, and, companies, eq, inArray, isFreshJob, jobStorage, jobs, sql } from "@norinote/db";
+import { isUsPlace, postingReference, STATED_FACTS_PATTERN, STATED_SALARY_PATTERN, statedAnnualUsd, type AtsType } from "@norinote/shared";
+import { DISCOVERY_AGE_HOURS, and, companies, eq, inArray, isFreshJob, jobSpecs, jobStorage, jobs, sql } from "@norinote/db";
 import type { Db } from "@norinote/db";
+import type { SQL } from "drizzle-orm";
 import { dedupeKey } from "./dedupe.js";
 import { hostKey } from "./hosts.js";
 import { forgetSeen, loadSeen, remember, type Remembered } from "./seen.js";
@@ -66,6 +67,9 @@ export type UpsertOptions = {
  *
  * Every row records whether it is a US job (`us`, from its location); a job outside the US is never fresh.
  *
+ * A salary the job system states in its own field (`NormalizedJob.pay`) fills the pay columns. Otherwise they come from the
+ * AI reading and are cleared when the description it read changes; the stated-facts header above it does not count as a change.
+ *
  * Only fresh jobs carry their description (unless `opts.keepText`): discovery needs the second and third week of text, and
  * the text is almost all of a job's size. A job that is not fresh is written with an empty description, and since an
  * empty incoming description never overwrites a stored one, later reads neither refill nor wipe it.
@@ -90,7 +94,7 @@ export async function upsertJobs(db: Db, companyId: string, atsType: AtsType, in
     const batch = list.slice(i, i + CHUNK);
     const scoped = (id: string) => `wd:${companyId}:${id}`;
     const keys = batch.flatMap((j) => atsType === "workday" ? [j.externalId, scoped(j.externalId)] : [j.externalId]);
-    const existing = await db.select({ externalId: jobs.externalId, postedAt: jobs.postedAt, firstSeenAt: jobs.firstSeenAt, originalPostedAt: jobs.originalPostedAt }).from(jobs)
+    const existing = await db.select({ externalId: jobs.externalId, postedAt: jobs.postedAt, firstSeenAt: jobs.firstSeenAt, originalPostedAt: jobs.originalPostedAt, remote: jobs.remote }).from(jobs)
       .where(and(eq(jobs.atsType, atsType), inArray(jobs.externalId, keys),
         atsType === "workday" ? eq(jobs.companyId, companyId) : undefined));
     const have = new Map(existing.map((e) => [e.externalId, e]));
@@ -119,6 +123,7 @@ export async function upsertJobs(db: Db, companyId: string, atsType: AtsType, in
         continue;
       }
       const text = opts.keepText || (fresh && (redated ?? postedAt ?? firstSeenAt).getTime() > textFloor);
+      const pay = statedAnnualUsd(j.pay);
       if (!text && j.descriptionText.trim()) trimmed++;
       values.push({
         companyId,
@@ -128,6 +133,9 @@ export async function upsertJobs(db: Db, companyId: string, atsType: AtsType, in
         location,
         remote: j.remote,
         descriptionText: text ? clean(j.descriptionText) : "",
+        payMinUsd: pay?.min ?? null,
+        payMaxUsd: pay?.max ?? null,
+        payDisclosed: pay !== null,
         applyUrl: clean(j.applyUrl),
         postedAt: j.postedAt,
         originalPostedAt: redated,
@@ -135,7 +143,7 @@ export async function upsertJobs(db: Db, companyId: string, atsType: AtsType, in
         lastSeenAt: now,
         closedAt: null,
         missingReads: 0,
-        dedupeKey: dedupeKey({ companyName: clean(j.companyName), title, location }),
+        dedupeKey: dedupeKey({ companyName: clean(j.companyName), title, location: j.mainLocation === undefined ? location : j.mainLocation }),
         us,
       });
     }
@@ -146,7 +154,13 @@ export async function upsertJobs(db: Db, companyId: string, atsType: AtsType, in
     await forgetSeen(db, companyId, unknown.map((j) => j.externalId).filter((id) => !out.has(id)));
     if (!values.length) continue;
 
-    const changed = sql`excluded.description_text <> '' and excluded.description_text is distinct from ${jobs.descriptionText}`;
+    // The description itself changed, or the salary line that was above it did.
+    const body = (text: SQL | typeof jobs.descriptionText) => sql`regexp_replace(${text}, ${STATED_FACTS_PATTERN}, '')`;
+    const salary = (text: SQL | typeof jobs.descriptionText) => sql`substring(${text} from ${STATED_SALARY_PATTERN})`;
+    const incoming = sql`excluded.description_text`;
+    const changed = sql`${incoming} <> '' and ${incoming} is distinct from ${jobs.descriptionText} and (
+      ${body(incoming)} is distinct from ${body(jobs.descriptionText)}
+      or (${salary(jobs.descriptionText)} is not null and ${salary(jobs.descriptionText)} is distinct from ${salary(incoming)}))`;
     const rows = await db.insert(jobs).values(values).onConflictDoUpdate({
       target: [jobs.atsType, jobs.externalId],
       set: opts.preserveDetails ? {
@@ -160,9 +174,9 @@ export async function upsertJobs(db: Db, companyId: string, atsType: AtsType, in
         // A list feed without text (Workday) must not wipe a description that fetchJob filled in, and a job that is not
         // fresh (sent as '') keeps what it has: nothing if it was trimmed, its text if a user still needs it.
         descriptionText: sql`case when excluded.description_text = '' then ${jobs.descriptionText} else excluded.description_text end`,
-        payMinUsd: sql`case when ${changed} then null else ${jobs.payMinUsd} end`,
-        payMaxUsd: sql`case when ${changed} then null else ${jobs.payMaxUsd} end`,
-        payDisclosed: sql`case when ${changed} then false else ${jobs.payDisclosed} end`,
+        payMinUsd: sql`case when excluded.pay_disclosed then excluded.pay_min_usd when ${changed} then null else ${jobs.payMinUsd} end`,
+        payMaxUsd: sql`case when excluded.pay_disclosed then excluded.pay_max_usd when ${changed} then null else ${jobs.payMaxUsd} end`,
+        payDisclosed: sql`case when excluded.pay_disclosed then true when ${changed} then false else ${jobs.payDisclosed} end`,
         applyUrl: sql`excluded.apply_url`,
         postedAt: sql`coalesce(excluded.posted_at, ${jobs.postedAt})`,
         originalPostedAt: sql`least(${jobs.originalPostedAt}, excluded.original_posted_at)`,
@@ -177,6 +191,13 @@ export async function upsertJobs(db: Db, companyId: string, atsType: AtsType, in
     for (const r of rows) {
       ids.push(r.id);
       if (have.has(r.externalId)) updated++; else newIds.push(r.id);
+    }
+    // A spec is read once, so one made while a hybrid or office job was marked remote would call it remote for good.
+    if (!opts.preserveDetails) for (const mode of ["hybrid", "onsite"] as const) {
+      const refs = new Set(batch.filter((j) => j.workplace === mode && !j.remote).map((j) => j.externalId));
+      const wrong = rows.filter((r) => refs.has(postingReference(atsType, r.externalId)) && have.get(r.externalId)?.remote).map((r) => r.id);
+      if (wrong.length) await db.update(jobSpecs).set({ spec: sql`jsonb_set(${jobSpecs.spec}, '{location,remote}', ${JSON.stringify(mode)}::jsonb)` })
+        .where(and(inArray(jobSpecs.jobId, wrong), sql`${jobSpecs.spec} #>> '{location,remote}' = 'remote'`));
     }
   }
   return { ids, newIds, updated, trimmed, unstored };

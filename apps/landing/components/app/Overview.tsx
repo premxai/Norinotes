@@ -7,6 +7,7 @@ import { FormError } from "@/components/auth/fields";
 import { api, type Application, type JobListItem } from "@/lib/api";
 import { usePolling } from "@/lib/use-polling";
 import { useJobFeed } from "@/lib/use-job-feed";
+import { shortPlace } from "@/lib/places";
 import { NeedActions } from "./NeedActions";
 import { usePanel } from "./AppShell";
 import { CompanyLogo } from "./CompanyLogo";
@@ -600,7 +601,7 @@ export function Overview() {
               const t = app ? appTone(app) : null;
               const fitPct = r.match ? Math.round(r.match.score * 100) : null;
               const pay = payLabel(r.job);
-              const place = r.job.location ?? r.locationNames?.[0] ?? (r.job.remote ? "Remote (US)" : null);
+              const place = shortPlace(r.job.location ?? r.locationNames?.[0]) ?? (r.job.remote ? "Remote (US)" : null);
 
               return (
                 <article
