@@ -41,11 +41,12 @@ export function takeCheckedGreenhouseJob(token: string, jobId: string): Greenhou
   return hit && Date.now() - hit.at < GREENHOUSE_REUSE_MS ? hit.json : null;
 }
 
-function checkUrl(atsType: string, token: string, externalId: string): string | null {
+function checkUrl(atsType: string, token: string, externalId: string, applyUrl: string): string | null {
   const t = encodeURIComponent(token);
   const id = encodeURIComponent(externalId);
   if (atsType === "greenhouse") return `https://boards-api.greenhouse.io/v1/boards/${t}/jobs/${id}?questions=true`;
-  if (atsType === "lever") return `https://api.lever.co/v0/postings/${t}/${id}`;
+  // Lever keeps its European customers on servers of their own: the US board answers 404 for a posting that is open there.
+  if (atsType === "lever") return `https://api${/^https?:\/\/jobs\.eu\.lever\.co\//i.test(applyUrl) ? ".eu" : ""}.lever.co/v0/postings/${t}/${id}`;
   if (atsType === "ashby") return `https://api.ashbyhq.com/posting-api/job-board/${t}`;
   return null;
 }
@@ -76,11 +77,11 @@ function readBody(atsType: string, externalId: string, token: string, body: stri
  * reopens it). A job already closed by the board reads answers `closed` without a request. Never throws.
  */
 export async function checkStillOpen(db: Db, jobId: string, opts: StillOpenOptions = {}): Promise<StillOpen> {
-  const [job] = await db.select({ atsType: jobs.atsType, externalId: jobs.externalId, closedAt: jobs.closedAt, token: companies.atsToken })
+  const [job] = await db.select({ atsType: jobs.atsType, externalId: jobs.externalId, applyUrl: jobs.applyUrl, closedAt: jobs.closedAt, token: companies.atsToken })
     .from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, jobId)).limit(1);
   if (!job) return { state: "unknown", why: "job not found" };
   if (job.closedAt) return { state: "closed", why: "the board stopped listing it" };
-  const url = checkUrl(job.atsType, job.token, job.externalId);
+  const url = checkUrl(job.atsType, job.token, job.externalId, job.applyUrl);
   if (!url) return { state: "unknown", why: `not checked for ${job.atsType}` };
 
   const http = opts.fetch ? { fetch: opts.fetch } : {};

@@ -29,6 +29,8 @@ export type DiscoveredField = FormField & {
   multiple?: boolean;
   /** The adapter identified an upload that cannot take a resume or a prepared answer. */
   manualUpload?: boolean;
+  /** A place that only counts once picked from the site's own suggestions: typed text is thrown away by the page. */
+  mustPick?: boolean;
 };
 
 export function manualUploadReason(fields: Pick<DiscoveredField, "manualUpload" | "required" | "label">[]): string | undefined {
@@ -56,8 +58,9 @@ export function questionId(label: string): string {
 export function cleanLabel(raw: string, options: string[] = []): string {
   let s = clean(raw);
   // A radio or checkbox group's label can arrive with its options' text glued on ("RaceHispanic or Latino..."): cut there.
-  const cuts = options.map((o) => clean(o)).filter((o) => o.length >= 4).map((o) => s.indexOf(o)).filter((i) => i > 0);
-  if (cuts.length) s = s.slice(0, Math.min(...cuts));
+  // A statement that only names one of them ('By choosing "I Accept", I hereby ...') is kept whole.
+  const glued = options.map((o) => clean(o)).filter((o) => o.length >= 4).map((o) => ({ at: s.indexOf(o), end: s.indexOf(o) + o.length })).filter((o) => o.at > 0);
+  if (glued.length > 1 || glued[0]?.end === s.length) s = s.slice(0, Math.min(...glued.map((o) => o.at)));
   const mark = s.search(/[✱＊]/);
   if (mark > 0) s = s.slice(0, mark);
   s = s.replace(/\s*\*+\s*$/, "").trim();

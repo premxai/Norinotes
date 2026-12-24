@@ -140,6 +140,8 @@ export interface Driver {
    * own; it navigates itself.
    */
   readForm?(page: Page, url: string): Promise<DiscoveredField[]>;
+  /** The system's own reading of the fields the shared reader found, so what is asked before the click is what is filled at it. */
+  enrich?(page: Page, fields: DiscoveredField[]): Promise<DiscoveredField[]>;
   /**
    * Whether the form can be read before the click (default true). False for a site whose form sits behind a sign-in, such
    * as Workday: there is nothing to read ahead of time, so the plan is filled page by page at the click.

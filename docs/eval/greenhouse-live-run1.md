@@ -18,7 +18,7 @@ from the next company.
 | 1 | 20 + 20 | 16 | 77 | not counted per form |
 | 2 | 20 + 20 | 24 | 85 | not counted per form |
 | 3 | 20 + 19 | 15 | 76 | 6 of 39 |
-| 4 | 20 + 16 | 0 | 81 | 5 of 36 |
+| 4 | 20 + 16 | 0 | 81 | 6 of 36 |
 
 - "Filled" means every required field was filled and read back. It does not say that the employer would accept it: that was
   never tried. In set 4 it counts one form (Woolpert) whose required box was in fact left empty.
@@ -30,7 +30,7 @@ from the next company.
 ## Wrong answers
 
 2,023 answers were read, all of them. The wanted number of wrong answers is 0. **Unseen forms still had some: 6 of 39 forms in
-set 3 and 5 of 36 in set 4, about one form in seven.** Each fault below is fixed with a test, but a fifth set would most
+set 3 and 6 of 36 in set 4, about one form in six.** Each fault below is fixed with a test, but a fifth set would most
 likely find new ones. That is the reason to read every answer before the first applications go out.
 
 | Set | Form | Question | Nori said | Now |
@@ -45,7 +45,11 @@ likely find new ones. That is the reason to read every answer before the first a
 | 4 | Databricks | Graduation date | "B.S." | the date |
 | 4 | Jump Trading | Non-compete / notice period | notice period only | asks |
 | 4 | FanDuel | Total compensation | the base salary | asks |
+| 4 | Airbnb | "My materials are my own work, made without AI tools" | I agree | asks |
 | 4 | Woolpert | "I understand an identity check is required" | the person agreed, the box stayed empty | ticked |
+
+Airbnb was missed when the answers were first read, and found after the Lever work met the same pledge. All 75 forms of sets 3
+and 4 were then searched for statements that promise no AI, or go further than being accurate: no other was agreed to.
 
 Sets 1 and 2 found, among others: visa and country answers for the wrong country, a security clearance question, consents
 that were not the person's, and notices for another country. Their fixes are in commits `21b8d04` and `3127eca`.

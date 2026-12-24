@@ -256,6 +256,46 @@ describe.skipIf(!run)("saved real forms, replayed locally", () => {
     expect(server.submits).toBe(0);
   }, TIMEOUT);
 
+  it("Lever: an office menu is chosen by name, and a file Nori does not have goes to the person", async () => {
+    const run = async (more: string) => {
+      const { ctx } = ctxFor(`lever-office-${more.length}`, { "field:opportunityLocationId": "Bellevue, Washington" });
+      return (await pool.run("lever-office", async (page) => {
+        await page.route(ctx.applyUrl, (route) => route.fulfill({ contentType: "text/html", body: `
+          <form id="application-form"><div class="application-question"><label><div class="application-label">Resume/CV ✱</div><input type="file" name="resume" required onchange="this.nextElementSibling.style.display='inline'"><span class="resume-upload-success" style="display:none">Success!</span></label></div>
+            <label>Full name<input name="name" required></label>
+            <li class="application-question"><div class="application-label">Which location are you applying for?</div><select name="opportunityLocationId" required><option value="">Select...</option>
+              <option value="7717aa63">Boston, Massachusetts</option><option value="121c6a94">Bellevue, Washington</option></select></li>${more}
+            <button type="submit">Submit application</button></form>` }));
+        return leverDriver.fill(page, ctx);
+      })).value;
+    };
+    const plain = await run("");
+    expect(plain.status, JSON.stringify(plain)).toBe("filled");
+    expect(plain.fields.find((f) => /applying for/.test(f.label))?.value).toBe("Bellevue, Washington");
+    const more = await run(`<li class="application-question"><div class="application-label">Work sample ✱</div><input type="file" name="cards[1][field0]" required></li>`);
+    expect(more).toMatchObject({ status: "needs_user", needsUser: { reason: expect.stringContaining("Work sample") } });
+    expect(more.files).toEqual([]);
+    const box = await run(`<li class="application-question custom-question"><div class="application-label multiple-select"><div class="text">By checking the box below I agree to be contacted about future jobs<span class="required">*</span></div></div>
+      <ul><li><label><input type="checkbox" name="cards[2][field0]" value="Yes" required><span>Yes</span></label></li></ul></li>`);
+    expect(box.pending.map((p) => p.text)).toEqual(["By checking the box below I agree to be contacted about future jobs"]);
+    const optional = await run(`<li class="application-question"><div class="application-label">Work sample</div><input type="file" name="cards[1][field0]"></li>`);
+    expect(optional.status).toBe("filled");
+    expect(optional.files).toHaveLength(1);
+  }, TIMEOUT);
+
+  it("two questions with the same words keep their own answers", async () => {
+    const { ctx } = ctxFor("same-label", { "field:b": "Because of the team" }, { resumePdfPath: "" });
+    const { value } = await pool.run("same-label", async (page) => {
+      await page.route(ctx.applyUrl, (route) => route.fulfill({ contentType: "text/html", body: `
+        <form id="application-form"><label>Full name<input name="name" required></label>
+          <label>If yes, please explain<input name="a"></label><label>If yes, please explain<input name="b" required></label>
+          <button type="submit">Submit application</button></form>` }));
+      return leverDriver.fill(page, ctx);
+    });
+    expect(value.status, JSON.stringify(value)).toBe("filled");
+    expect(value.fields.filter((f) => /explain/.test(f.label)).map((f) => f.value)).toEqual(["Because of the team"]);
+  }, TIMEOUT);
+
   it("Ashby: an enabled Submit button does not resolve an unanswered in-office preference", async () => {
     const url = "https://jobs.ashbyhq.com/example/123";
     const { ctx } = ctxFor("ashby-office", {}, { applyUrl: url });
