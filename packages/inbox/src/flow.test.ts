@@ -340,6 +340,16 @@ describe("settings, forwarding and retention", () => {
     expect(await meta()).toMatchObject({ forwardError: null, forwardedAt: expect.any(String) });
   });
 
+  it("links a reply to the company it names, not to the last one sent from the same address", async () => {
+    const { userId, address } = await seedUser(t.db);
+    const acme = await seedApp(t.db, userId, "Acme", { status: "submitted" });
+    const globex = await seedApp(t.db, userId, "Globex", { status: "submitted" });
+    await t.db.update(applications).set({ replyAddresses: [address] }).where(eq(applications.userId, userId));
+    const hi = { from: "Sam <sam.recruiter@gmail.com>", subject: "Hello" };
+    expect(await receiveInbound(t.db, genericPayload(address, { ...hi, text: "I am hiring at Acme and liked your resume.", messageId: "same-1" }))).toMatchObject({ applicationId: acme });
+    expect(await receiveInbound(t.db, genericPayload(address, { ...hi, text: "I am hiring at Globex and liked your resume.", messageId: "same-2" }))).toMatchObject({ applicationId: globex });
+  });
+
   it("reads an interview invitation with a meeting passcode as an interview, and forwards it", async () => {
     const { userId, address } = await seedUser(t.db);
     const waiting = await seedApp(t.db, userId, "Acme", { status: "awaiting_code", domain: "acme.test" });

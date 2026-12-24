@@ -7,7 +7,7 @@
  * filled (an account wall returns needs_user), and captchas are never solved, evaded or bypassed (needs_user).
  */
 import path from "node:path";
-import type { Page, Response } from "playwright";
+import type { Page, Request, Response } from "playwright";
 import type { DriverContext, FillResult, PendingQuestion, SubmitResult } from "./types.js";
 import { confirmUpload, appendReceipts, fillFields, uploadBlocked, uploadsConfirmed, type FillOutcome } from "./fill.js";
 import { detectCaptcha, discoverFields, findSubmitButton, manualUploadReason, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "./form.js";
@@ -25,6 +25,8 @@ export type FlowOptions = {
   preferredForms?: string[];
   /** Replace generic Apply matching when only a specific entry point opens the form safely. */
   revealForm?: (page: Page) => Promise<void>;
+  /** Where the form is when the page only embeds it (looked up each time: the frame may reload). Default: the page itself. */
+  frame?: () => Promise<Page | null>;
   /** The form's own address when it can be derived from the posting URL (skips the job page). */
   formUrl: (url: string) => string | null;
   /** Site-specific step before discovery (e.g. leave an embedding career page for the hosted form). */
@@ -397,6 +399,7 @@ export type AfterSubmit = {
   seen: readonly string[];
   receiptUrl?: RegExp;
   rejection?: RegExp;
+  frame?: FlowOptions["frame"];
   /** A code was just typed: the same prompt still showing means "wrong code" only once the site refused the request. */
   codeEntered?: boolean;
 };
@@ -404,13 +407,21 @@ export type AfterSubmit = {
 const ERRORS_LAST_MS = 3000;
 const pathOf = (url: string) => { try { return new URL(url).pathname; } catch { return url; } };
 
-/** Receipt-like messages on a page or in an embedded form's frame. */
-export const receiptsOn = (root: Page): Promise<string[]> => runScript<string[]>(root, RECEIPTS_SCRIPT);
+const receiptsOn = (root: Page): Promise<string[]> => runScript<string[]>(root, RECEIPTS_SCRIPT);
+
+/** The page or frame that holds the form. */
+const formOf = async (page: Page, frame: FlowOptions["frame"]): Promise<Page> => (await frame?.().catch(() => null)) ?? page;
+
+/** Receipt-like messages on the page and in the frame it embeds the form in. */
+async function receiptsAround(page: Page, form: Page): Promise<string[]> {
+  return form === page ? receiptsOn(page) : [...await receiptsOn(page).catch(() => []), ...await receiptsOn(form).catch(() => [])];
+}
 
 /** A receipt that was not there before the click, or null. */
-async function freshReceipt(page: Page, after: Pick<AfterSubmit, "startUrl" | "seen" | "receiptUrl">): Promise<Receipt | null> {
-  const text = (await receiptsOn(page)).find((t) => !after.seen.includes(t));
-  const url = page.url();
+async function freshReceipt(page: Page, after: Pick<AfterSubmit, "startUrl" | "seen" | "receiptUrl" | "frame">): Promise<Receipt | null> {
+  const form = await formOf(page, after.frame);
+  const text = (await receiptsAround(page, form)).find((t) => !after.seen.includes(t));
+  const url = form.url();
   const onReceiptPage = !!after.receiptUrl && after.receiptUrl.test(pathOf(url)) && !after.receiptUrl.test(pathOf(after.startUrl));
   return text || onReceiptPage ? { ...(text ? { text } : {}), ...(onReceiptPage ? { url } : {}) } : null;
 }
@@ -430,30 +441,31 @@ export async function raceAfterSubmit(page: Page, after: AfterSubmit): Promise<O
   const refused = () => answered !== null && answered.status() >= 400;
   const tick = () => new Promise((r) => setTimeout(r, 250));
   // Once the site has answered, the page changes within moments: look more often.
-  const signal = () => {
+  const signal = (form: Page) => {
     const timeout = settled ? 500 : 2000;
     return Promise.race([
       settled ? new Promise(() => {}) : after.response,
-      page.waitForURL((u) => u.toString() !== after.startUrl, { timeout }).catch(() => {}),
-      page.locator("[data-norinote-form]").waitFor({ state: "detached", timeout }).catch(() => {}),
-      page.getByText(CONFIRM_RE).first().waitFor({ state: "visible", timeout }).catch(() => {}),
+      form.waitForURL((u) => u.toString() !== after.startUrl, { timeout }).catch(() => {}),
+      form.locator("[data-norinote-form]").waitFor({ state: "detached", timeout }).catch(() => {}),
+      form.getByText(CONFIRM_RE).first().waitFor({ state: "visible", timeout }).catch(() => {}),
     ]);
   };
   while (Date.now() < deadline) {
-    await signal().catch(() => {});
+    await signal(await formOf(page, after.frame)).catch(() => {});
     try {
-      const text = await bodyText(page);
+      const form = await formOf(page, after.frame);
+      const text = await bodyText(form);
       if (after.rejection?.test(text)) return "blocked";
       if (await detectCaptcha(page)) return "captcha";
       const receipt = await freshReceipt(page, after);
       if (receipt?.url) return "confirmed";
-      if (await runScript<string | null>(page, EMAIL_CODE_SCRIPT)) {
+      if (await runScript<string | null>(form, EMAIL_CODE_SCRIPT)) {
         if (!after.codeEntered || refused()) return "verify";
       } else {
         if (receipt) return "confirmed";
-        const formGone = (await page.locator("[data-norinote-form]").count()) === 0 || page.url() !== after.startUrl;
+        const formGone = (await form.locator("[data-norinote-form]").count()) === 0 || form.url() !== after.startUrl;
         // An error left over from before the click may still show while a slow site answers: it has to last.
-        const wrong = (await runScript<number>(page, ERRORS_SCRIPT)) > 0 || (FAIL_TEXT_RE.test(text) && !formGone);
+        const wrong = (await runScript<number>(form, ERRORS_SCRIPT)) > 0 || (FAIL_TEXT_RE.test(text) && !formGone);
         errorsSince = wrong ? errorsSince ?? Date.now() : null;
         if (errorsSince !== null && (refused() || Date.now() - errorsSince >= ERRORS_LAST_MS)) return "errors";
       }
@@ -475,9 +487,9 @@ async function enterCode(page: Page, code: string): Promise<void> {
   for (let i = 0; i < Math.min(n, chars.length); i++) await page.locator(`[data-norinote-code="${i}"]`).fill(chars[i]!);
 }
 
-async function clickSubmit(page: Page, ctx: DriverContext): Promise<string> {
+async function clickSubmit(form: Page, ctx: DriverContext): Promise<string> {
   if (!submitAllowed(ctx)) throw new Error("Refusing to submit: dryRun is set or ALLOW_REAL_SUBMIT is not \"true\"");
-  const btn = await findSubmitButton(page);
+  const btn = await findSubmitButton(form);
   if (!btn) throw new Error("Submit button not found");
   await ctx.recordSubmitClick();
   ctx.onEvent("submit", `Clicking "${btn.label}"`, { label: btn.label });
@@ -486,22 +498,20 @@ async function clickSubmit(page: Page, ctx: DriverContext): Promise<string> {
 }
 
 /** The submit request: a POST, PUT or GraphQL mutation to the form's own site (not analytics or captcha). */
-function waitForSubmitResponse(page: Page, ms: number): Promise<Response | null> {
-  const host = (() => { try { return new URL(page.url()).hostname.split(".").slice(-2).join("."); } catch { return ""; } })();
-  return page.waitForResponse((r) => {
-    const req = r.request();
-    if (!["POST", "PUT"].includes(req.method())) return false;
-    const url = r.url();
-    return !/recaptcha|hcaptcha|google|analytics|segment|sentry|datadog/i.test(url) && (!host || url.includes(host));
-  }, { timeout: ms }).catch(() => null);
+function isSubmitRequest(req: Request, formUrl: string): boolean {
+  const host = (() => { try { return new URL(formUrl).hostname.split(".").slice(-2).join("."); } catch { return ""; } })();
+  return ["POST", "PUT"].includes(req.method()) && !/recaptcha|hcaptcha|google|analytics|segment|sentry|datadog/i.test(req.url()) && (!host || req.url().includes(host));
 }
+
+const waitForSubmitResponse = (page: Page, formUrl: string, ms: number): Promise<Response | null> =>
+  page.waitForResponse((r) => isSubmitRequest(r.request(), formUrl), { timeout: ms }).catch(() => null);
 
 /**
  * Send the filled form that `fillFlow` left on this page. `submitted` is returned only with proof: a receipt message that
  * was not there before the click, or the system's own receipt page. Every other ending after the click keeps the click
  * mark and goes to the person, with what the site said when it said anything.
  */
-export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<FlowOptions, "name" | "submitRejection" | "receiptUrl" | "singleClick">): Promise<SubmitResult> {
+export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<FlowOptions, "name" | "submitRejection" | "receiptUrl" | "singleClick" | "frame">): Promise<SubmitResult> {
   const started = Date.now();
   if (!submitAllowed(ctx)) {
     ctx.onEvent("submit_refused", "Not submitting: dry run, or ALLOW_REAL_SUBMIT is not \"true\"", undefined, "warn");
@@ -509,6 +519,7 @@ export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<Flow
   }
   let clicked = false;
   let usedCode = false;
+  const form = () => formOf(page, opts.frame);
   const rejected = async () => opts.submitRejection?.test(await bodyText(page));
   const forPerson = (kind: "captcha" | "blocked" | "verification_code" | "other", reason: string): SubmitResult =>
     ({ status: "needs_user", submitClicked: true, usedCode, finalUrl: page.url(), needsUser: { kind, reason }, ...base(started) });
@@ -518,12 +529,14 @@ export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<Flow
     return forPerson("blocked", reason);
   };
   try {
-    const startUrl = page.url();
-    const seen = await receiptsOn(page).catch(() => []);
+    const first = await form();
+    const startUrl = first.url();
+    const answer = (ms: number) => waitForSubmitResponse(page, startUrl, ms);
+    const seen = await receiptsAround(page, first).catch(() => []);
     const race = (over: Partial<AfterSubmit> & Pick<AfterSubmit, "response">) =>
-      raceAfterSubmit(page, { startUrl, ms: ctx.answerWaitMs ?? 25_000, seen, receiptUrl: opts.receiptUrl, rejection: opts.submitRejection, ...over });
-    const response = waitForSubmitResponse(page, 25_000);
-    await clickSubmit(page, ctx);
+      raceAfterSubmit(page, { startUrl, ms: ctx.answerWaitMs ?? 25_000, seen, receiptUrl: opts.receiptUrl, rejection: opts.submitRejection, frame: opts.frame, ...over });
+    const response = answer(25_000);
+    await clickSubmit(first, ctx);
     clicked = true;
     let state = await race({ response });
 
@@ -532,10 +545,10 @@ export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<Flow
       ctx.onEvent("verification", "Site asked for an emailed verification code");
       const code = ctx.waitForCode ? await ctx.waitForCode(opts.name) : null;
       if (!code) return forPerson("verification_code", EMAIL_CODE_REASON);
-      await enterCode(page, code);
+      await enterCode(await form(), code);
       ctx.onEvent("verification", "Entered verification code");
-      const again = waitForSubmitResponse(page, 25_000);
-      await clickSubmit(page, ctx);
+      const again = answer(25_000);
+      await clickSubmit(await form(), ctx);
       state = await race({ response: again, codeEntered: true });
       if (state === "verify") {
         ctx.onEvent("verification", WRONG_CODE_REASON, undefined, "warn");
@@ -546,13 +559,21 @@ export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<Flow
     if (state === "blocked") return blocked();
     if (state === "captcha" || (await detectCaptcha(page))) {
       ctx.onEvent("captcha", "Captcha challenge after submit; leaving it for the user", undefined, "warn");
-      if (!(await handOff(ctx, "captcha"))) return await rejected() ? blocked() : forPerson("captcha", CAPTCHA_REASON);
-      // Solved: most sites send the form from the captcha's own callback. When the form is still there, send it once more.
-      state = await race({ ms: 10_000, response: waitForSubmitResponse(page, 10_000) });
-      if (!opts.singleClick && state === "timeout" && (await page.locator("[data-norinote-form]").count().catch(() => 0)) > 0) {
+      // Most sites send the form from the captcha's own callback, while the person still has the page.
+      let sent = false;
+      const watch = (req: Request) => { sent ||= isSubmitRequest(req, startUrl); };
+      page.on("request", watch);
+      try {
+        if (!(await handOff(ctx, "captcha"))) return await rejected() ? blocked() : forPerson("captcha", CAPTCHA_REASON);
+        state = await race({ ms: 10_000, response: answer(10_000) });
+      } finally {
+        page.off("request", watch);
+      }
+      // Nothing went out and the form is still there: send it. Once a request has left, never a second one.
+      if (!opts.singleClick && !sent && state === "timeout" && (await (await form()).locator("[data-norinote-form]").count().catch(() => 0)) > 0) {
         if (await rejected()) return blocked();
-        const again = waitForSubmitResponse(page, 25_000);
-        await clickSubmit(page, ctx);
+        const again = answer(25_000);
+        await clickSubmit(await form(), ctx);
         state = await race({ response: again });
       }
       if (state === "blocked") return blocked();
@@ -560,14 +581,14 @@ export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<Flow
     }
 
     if (await rejected()) return blocked();
-    const receipt = state === "confirmed" ? await freshReceipt(page, { startUrl, seen, receiptUrl: opts.receiptUrl }) : null;
+    const receipt = state === "confirmed" ? await freshReceipt(page, { startUrl, seen, receiptUrl: opts.receiptUrl, frame: opts.frame }) : null;
     if (receipt) {
       const confirmationText = receipt.text ?? "The site opened its confirmation page";
       ctx.onEvent("submitted", confirmationText, { submitMs: Date.now() - started, ...(receipt.url ? { receiptUrl: receipt.url } : {}) });
       return { status: "submitted", submitClicked: true, usedCode, confirmationText, finalUrl: page.url(), ...base(started) };
     }
     if (state === "errors") {
-      const said = await runScript<string[]>(page, REFUSED_FIELDS_SCRIPT).catch(() => []);
+      const said = await runScript<string[]>(await form(), REFUSED_FIELDS_SCRIPT).catch(() => []);
       const reason = `The site did not accept the form${said.length ? ` (${said.join("; ")})` : ""}. Nothing shows that it was sent: check the employer’s site, then tell Nori whether it went through.`;
       ctx.onEvent("submit_refused_by_site", reason, { said }, "warn");
       return forPerson("other", reason);
