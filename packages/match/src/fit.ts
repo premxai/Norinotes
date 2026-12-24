@@ -267,7 +267,8 @@ export function recencyFactor(p: Pick<EvidencePoint, "startDate" | "endDate">, n
 
 /** 0.92 for a bare mention up to 1.0 for a point that states team size, users, ownership or numbers. */
 export function scopeFactor(p: Pick<EvidencePoint, "scope" | "metrics">): number {
-  const signals = Object.keys(p.scope ?? {}).length + Object.keys(p.metrics ?? {}).length;
+  // A project's link and a publication marker say what a point is, not how large the work was.
+  const signals = Object.keys(p.scope ?? {}).filter((k) => k !== "url" && k !== "type").length + Object.keys(p.metrics ?? {}).length;
   return 0.92 + 0.08 * Math.min(1, signals / 3);
 }
 

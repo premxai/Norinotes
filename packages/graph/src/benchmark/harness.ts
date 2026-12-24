@@ -8,11 +8,11 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
-  canonicalSkill, extractResumeText, heuristicPoints, normalizeDate, parseContact, SCANNED_PDF_ERROR,
+  canonicalSkill, extractResumeText, heuristicPoints, linkResults, normalizeDate, parseContact, SCANNED_PDF_ERROR,
   type Contact, type DraftPoint, type ExtractedLink, type ResumeFile,
 } from "../index.js";
 import { asResumeFile, generatedFixture } from "./generate.js";
-import { GROUND_TRUTH, GT_BY_ID, type GtCert, type GtContact, type GtEducation, type GtFixture, type GtRole } from "./ground-truth.js";
+import { GROUND_TRUTH, GT_BY_ID, type GtCert, type GtContact, type GtEducation, type GtFixture, type GtLinks, type GtRole } from "./ground-truth.js";
 
 // ---- fixtures --------------------------------------------------------------------------------------------------------
 
@@ -192,7 +192,11 @@ export type FixtureScore = {
   /** Career points predicted vs the labelled entity count (roles + education + certifications). */
   points: { predicted: number; gold: number; byKind: Record<string, number> };
   dates: FieldStats & { partial: number };
+  /** How the facts connect; null for a fixture without link labels. */
+  links: LinkScore | null;
 };
+/** Name, description, owner and link of each project; papers; each result under its job; tools under the work that names them. */
+export type LinkScore = Record<"projects" | "publications" | "results" | "partOf" | "skillUse", FieldStats>;
 
 const ROLE_SPEC: EntitySpec<DraftPoint, GtRole> = {
   keyP: (p) => tokens(`${p.title} ${p.org ?? ""}`),
@@ -234,6 +238,44 @@ const CERT_SPEC: EntitySpec<DraftPoint, GtCert> = {
 
 const skillKey = (s: string): string => norm(canonicalSkill(s) ?? s);
 
+/** Counts of predicted labels against gold ones, each used once. */
+function compareLabels(pred: string[], gold: string[]): FieldStats {
+  const left = [...gold];
+  let tp = 0;
+  for (const p of pred) {
+    const at = left.indexOf(p);
+    if (at >= 0) { left.splice(at, 1); tp++; }
+  }
+  return { tp, fp: pred.length - tp, fn: left.length };
+}
+
+function scoreLinks(points: DraftPoint[], gt: GtLinks): LinkScore {
+  const label = (...parts: (string | null)[]) => parts.map((p) => norm(p ?? "").replace(/\.$/, "")).join(" | ");
+  const papers = points.filter((p) => p.scope.type === "publication");
+  const projects = points.filter((p) => p.kind === "project" && !papers.includes(p));
+  const results = points.filter((p) => p.kind === "achievement");
+  const work = (p: DraftPoint) => [p.title, p.org] as const;
+  const parents = linkResults(points.map((p, i) => ({ id: String(i), now: p })));
+  const parentOf = (p: DraftPoint) => points[Number(parents.get(String(points.indexOf(p))) ?? -1)];
+  const description = (p: DraftPoint) => {
+    const [first] = p.text.split("\n");
+    if (p.text !== p.sourceQuote) return first?.startsWith("•") ? null : first ?? null;
+    return p.text.slice(p.title.length).replace(/^\s*[-–—:]\s*/, "") || null;
+  };
+  // Skills are scored on what each entry's own words name, so a tool under the wrong job costs twice.
+  const uses = (owner: readonly (string | null)[], skills: string[]) => [...new Set(skills.map((s) => label(skillKey(s), ...owner)))];
+  const goldUse = [...gt.projects.flatMap((p) => uses([p.name, null], p.skills)), ...gt.results.flatMap((r) => uses([r.text], r.skills))];
+  return {
+    projects: compareLabels(
+      projects.flatMap((p) => [label("name", p.title), label("about", p.title, description(p)), label("owner", p.title, String(p.scope.ownership ?? "")), label("url", p.title, String(p.scope.url ?? ""))]),
+      gt.projects.flatMap((p) => [label("name", p.name), label("about", p.name, p.description), label("owner", p.name, p.ownership), label("url", p.name, p.url)])),
+    publications: compareLabels(papers.map((p) => label(p.title, p.startDate)), gt.publications.map((p) => label(p.title, p.year))),
+    results: compareLabels(results.map((p) => label(p.text)), gt.results.map((r) => label(r.text))),
+    partOf: compareLabels(results.flatMap((p) => { const w = parentOf(p); return w ? [label(p.text, ...work(w))] : []; }), gt.results.map((r) => label(r.text, r.parent, r.org))),
+    skillUse: compareLabels([...projects.flatMap((p) => uses(work(p), p.skills)), ...results.flatMap((p) => uses([p.text], p.skills))], goldUse),
+  };
+}
+
 export function score(output: ParseOutput, gt: GtFixture): FixtureScore {
   const dates = { ...field(), partial: 0 };
   const roles: EntityScore = { gold: gt.roles.length, predicted: 0, matched: 0, fields: {} };
@@ -272,6 +314,7 @@ export function score(output: ParseOutput, gt: GtFixture): FixtureScore {
     contact: { correct, total: CONTACT_FIELDS.length, missed, extra },
     points: { predicted: predictedEntities, gold: gt.roles.length + gt.education.length + gt.certifications.length, byKind },
     dates: datesOnly,
+    links: gt.links ? scoreLinks(output.points, gt.links) : null,
   };
 }
 
@@ -295,6 +338,7 @@ export type Aggregate = {
   /** Micro-F1 over every role/education/certification field. */
   fieldF1: number | null;
   points: { predicted: number; gold: number };
+  links: Record<keyof LinkScore, { p: number | null; r: number | null; f1: number | null }> | null;
 };
 
 function aggEntity(scores: FixtureScore[], pick: (s: FixtureScore) => EntityScore): EntityAggregate {
@@ -334,7 +378,13 @@ export function aggregate(scores: FixtureScore[]): Aggregate {
   const dateTp = scores.reduce((n, s) => n + s.dates.tp, 0);
   const dateFp = scores.reduce((n, s) => n + s.dates.fp, 0);
   const dateFn = scores.reduce((n, s) => n + s.dates.fn, 0);
+  const linked = scores.flatMap((s) => s.links ?? []);
+  const link = (k: keyof LinkScore) => {
+    const sum = (f: keyof FieldStats) => linked.reduce((n, s) => n + s[k][f], 0);
+    return pr(sum("tp"), sum("fp"), sum("fn"));
+  };
   return {
+    links: linked.length ? { projects: link("projects"), publications: link("publications"), results: link("results"), partOf: link("partOf"), skillUse: link("skillUse") } : null,
     fixtures: scores.length,
     roles: aggEntity(scores, (s) => s.roles),
     education: aggEntity(scores, (s) => s.education),
