@@ -346,13 +346,16 @@ board, of unknown age, so those undated jobs never count. Older jobs stay in the
 The one exception is a job the user added by pasting its link (`saved_jobs`): it always shows for that user, whatever its age
 or lane fit.
 
+All Jobs (`view=discover`) reaches further back: a dated US job up to 21 days old (`DISCOVERY_AGE_HOURS`, `discoveryJobSql`), but
+after day 7 only while a read in the last 24 hours still listed it. Picks, matching and automatic applications stay on 7 days.
+
 ## Lean storage
 
 A full collection is about 1.3M open jobs, and almost all of their size is `description_text`. A job nobody can be shown
 needs only its small row, so the collector still knows it has seen it. This section is how it works
 with `JOB_LIMITS=off` (the default), where job rows are never deleted; "Storage limits" below is the other way.
 
-- At write time (`upsertJobs`, packages/ingest/src/store.ts): a job that is not fresh when written (posted more than 7
+- At write time (`upsertJobs`, packages/ingest/src/store.ts): a job that is not fresh when written (posted more than 21
   days ago, or undated and listed on the board's first read; `isFreshJob` in packages/db/src/fresh.ts mirrors
   `freshJobSql`) is stored without its description. A known job that is not fresh keeps whatever text it has, so later
   polls neither refill a trimmed job nor wipe one a user needs. Such jobs are never queued for understanding: the worker
@@ -377,7 +380,7 @@ with `JOB_LIMITS=off` (the default), where job rows are never deleted; "Storage 
 - `store`: a job that is not fresh gets no row, only a small `job_seen` record. Nothing is deleted.
 - `on`: the sweep also deletes, then keeps three counts under their limits.
 
-**Age.** A row goes when its job is closed for 7 days, older than 14 days, undated and of unknown age, or outside the US (6
+**Age.** A row goes when its job is closed for 7 days, older than 21 days, undated and of unknown age, or outside the US (6
 hours of grace). A job somebody refers to is never deleted: `applications`, `saved_jobs`, `job_bookmarks`, `shortlist` (any
 status) and `outcome_events` are checked, the row is locked, and they are checked again in the delete itself, so a job saved
 at that moment stays. All five cascade, so before any delete the code reads the foreign keys of the live database and stops

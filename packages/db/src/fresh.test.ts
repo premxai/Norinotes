@@ -73,10 +73,10 @@ describe("freshJobSql", () => {
   });
 });
 
-it("caps discovery at 14 days and confirmation at 24 hours, without extending undated sightings", async () => {
+it("caps discovery at 21 days and confirmation at 24 hours, without extending undated sightings", async () => {
   const co = await company(hoursAgo(24 * 30));
-  const edge = await job(co, hoursAgo(336), hoursAgo(336));
-  const late = await job(co, hoursAgo(337), NOW);
+  const edge = await job(co, hoursAgo(504), hoursAgo(504));
+  const late = await job(co, hoursAgo(505), NOW);
   const unknown = await job(co, null, hoursAgo(169));
   const abroad = await job(co, hoursAgo(200), NOW, false);
   const ids = [edge, late, unknown, abroad];
@@ -85,10 +85,10 @@ it("caps discovery at 14 days and confirmation at 24 hours, without extending un
     .innerJoin(companies, eq(companies.id, jobs.companyId))
     .where(and(inArray(jobs.id, ids), discoveryJobSql(NOW, hours)));
   expect(await discover(720)).toEqual([{ id: edge }]);
-  expect(await discover(335)).toEqual([]);
+  expect(await discover(503)).toEqual([]);
   expect(await fresh(ids)).toEqual([]);
   await t.db.update(jobs).set({ lastSeenAt: hoursAgo(25) }).where(eq(jobs.id, edge));
-  expect(await discover(336)).toEqual([]);
+  expect(await discover(504)).toEqual([]);
 });
 
 describe("US only", () => {

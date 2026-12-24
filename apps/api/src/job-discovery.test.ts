@@ -40,7 +40,7 @@ it("discovers fresh target and adjacent roles regardless of pay, score, hidden r
   await seed("Restricted", { location: "Remote - Chicago, IL" });
   await seed("Closed", { closed: true });
   await seedShortlist(api.db, userId, (await seed("Dismissed")).id, 1, { status: "dismissed" });
-  const old = await seed("Old", { hoursAgo: 14 * 24 + 1 });
+  const old = await seed("Old", { hoursAgo: 21 * 24 + 1 });
   await api.db.insert(savedJobs).values({ userId, jobId: old.id });
   expect(await list("&status=all&minScore=1&sort=new")).toMatchObject([
     { job: { id: target.id }, match: null },
@@ -105,7 +105,7 @@ it("keeps eligible cities when an older scored copy wins the group", async () =>
   expect(await list("&sort=new&limit=1")).toMatchObject([{ job: { id: newer.id } }]);
 });
 
-it("adds only dated, recently confirmed second-week picks, including for dismissal", async () => {
+it("adds only dated, recently confirmed older jobs, including for dismissal", async () => {
   const { cookie, list, seed } = await setup("WeekTwo");
   const older = (company: string) => seed(company, { hoursAgo: 10 * 24 });
   const open = await older("Current");
@@ -114,11 +114,14 @@ it("adds only dated, recently confirmed second-week picks, including for dismiss
   await api.db.update(jobs).set({ missingReads: 1 }).where(eq(jobs.id, (await older("Missing")).id));
   await api.db.update(jobs).set({ lastSeenAt: ago(25) }).where(eq(jobs.id, (await older("Unconfirmed")).id));
   await api.db.update(jobs).set({ postedAt: null }).where(eq(jobs.id, (await older("Undated")).id));
-  await api.db.update(jobs).set({ originalPostedAt: ago(15 * 24) }).where(eq(jobs.id, (await older("Repost")).id));
+  await api.db.update(jobs).set({ originalPostedAt: ago(22 * 24) }).where(eq(jobs.id, (await older("Repost")).id));
   expect(await list("&status=all")).toMatchObject([{ job: { id: open.id } }]);
   expect(await list("&maxAgeHours=" + MAX_JOB_AGE_HOURS)).toEqual([]);
-  expect(await list("&maxAgeHours=336")).toHaveLength(1);
-  expect((await api.call("GET", "/api/jobs?view=discover&maxAgeHours=337", { cookie })).status).toBe(400);
+  expect(await list("&maxAgeHours=504")).toHaveLength(1);
+  await api.db.update(jobs).set({ postedAt: ago(20 * 24) }).where(eq(jobs.id, open.id));
+  expect(await list("&maxAgeHours=336")).toEqual([]);
+  expect(await list("&maxAgeHours=504")).toHaveLength(1);
+  expect((await api.call("GET", "/api/jobs?view=discover&maxAgeHours=505", { cookie })).status).toBe(400);
   expect((await api.call("GET", "/api/jobs?view=new&q=WeekTwo", { cookie })).json).toEqual([]);
   expect((await api.call("POST", "/api/shortlist/" + open.id + "/dismiss", { cookie, body: {} })).status).toBe(200);
   expect(await list()).toEqual([]);

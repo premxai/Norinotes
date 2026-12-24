@@ -18,7 +18,7 @@ export type JobListParams = {
   view: "discover" | "best" | "new" | "today" | "saved" | "applied";
   sort: "best" | "new";
   lanes: boolean;
-  /** Posted within this many hours, up to 14 days in discovery, 7 elsewhere. */
+  /** Posted within this many hours, up to 21 days in discovery, 7 elsewhere. */
   maxAgeHours: number;
   clearance: "hide" | "show";
   limit: number;
