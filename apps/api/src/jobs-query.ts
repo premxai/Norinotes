@@ -88,8 +88,8 @@ const skillSql = (skill: string) => sql`${jobs.id} IN (SELECT ${jobSpecs.jobId} 
     AND EXISTS (SELECT 1 FROM jsonb_path_query(${jobSpecs.spec}, '$.skills[*].name') AS s(name) WHERE lower(s.name #>> '{}') = ${skill.toLowerCase()}))`;
 
 /** For a search that found nothing: each word is close to one in the title or company ("enginer"). Short words must be right. */
-const closeWordsSql = (words: readonly string[]) => and(...words.map((word) => word.length < 5 ? wordsSql([word])
-  : sql`greatest(word_similarity(${word}, ${jobs.title}), word_similarity(${word}, ${companies.name}), word_similarity(${word}, coalesce(${jobs.location}, ''))) >= 0.4`));
+const closeness = (word: string) => sql`greatest(word_similarity(${word}, ${jobs.title}), word_similarity(${word}, ${companies.name}), word_similarity(${word}, coalesce(${jobs.location}, '')))`;
+const closeWordsSql = (words: readonly string[]) => and(...words.map((word) => word.length < 5 ? wordsSql([word]) : sql`${closeness(word)} >= 0.4`));
 
 /** Does one of the user's enabled lanes fit this job? */
 const laneExists = (userId: string) => sql`EXISTS (SELECT 1 FROM ${lanes} WHERE ${lanes.userId} = ${userId} AND ${lanes.enabled} AND ${laneFitsSql()})`;
@@ -134,16 +134,17 @@ export type JobListItem = {
  * user's shortlist fit and application state. Filters that SQL cannot express (the US-citizenship / clearance detector) and
  * grouping by company and title run on pages of rows until `limit` results are found. Outside Picks, jobs the user added by link always
  * belong, whatever their age or lane fit (in New today: links added in the last 24 hours). A search that finds nothing is
- * tried once more with near spellings, marked `closeMatch`.
+ * tried once more with near spellings, closest first, marked `closeMatch`.
  */
 export async function listJobs(db: Db, userId: string, p: JobListParams, now: Date, logo: LogoUrl = () => null): Promise<JobListItem[]> {
   const words = p.q ? searchWords(p.q) : [];
   const found = await findJobs(db, userId, p, now, logo, p.q ? or(wordsSql(words), skillSql(p.q)) : undefined);
   if (found.length || p.view === "discover" || !words.some((word) => word.length >= 5)) return found;
-  return (await findJobs(db, userId, p, now, logo, closeWordsSql(words))).map((item) => ({ ...item, closeMatch: true as const }));
+  const closest = sql`${sql.join(words.map(closeness), sql` + `)} desc`;
+  return (await findJobs(db, userId, p, now, logo, closeWordsSql(words), closest)).map((item) => ({ ...item, closeMatch: true as const }));
 }
 
-async function findJobs(db: Db, userId: string, p: JobListParams, now: Date, logo: LogoUrl, search: SQL | undefined): Promise<JobListItem[]> {
+async function findJobs(db: Db, userId: string, p: JobListParams, now: Date, logo: LogoUrl, search: SQL | undefined, closest?: SQL): Promise<JobListItem[]> {
   const discovery = p.view === "discover";
   const today = p.view === "today";
   const bookmarks = p.view === "saved";
@@ -203,7 +204,9 @@ async function findJobs(db: Db, userId: string, p: JobListParams, now: Date, log
   const sortFit = p.view === "best" ? shortlist.fit
     : sql`case when ${shortlist.laneReason} = ${UNSCORED_DISMISSAL} then null else ${shortlist.fit} end`;
   const newest = [desc(sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`), jobs.id];
-  const order = bookmarks
+  const order = closest
+    ? [closest, ...newest]
+    : bookmarks
     ? [desc(jobBookmarks.createdAt), jobs.id]
     : applied
     ? [desc(applications.createdAt), jobs.id]
@@ -250,7 +253,7 @@ async function findJobs(db: Db, userId: string, p: JobListParams, now: Date, log
   // Best first over every fresh job would sort them all. The scored ones (few) come first, then the rest newest first,
   // which the recency index gives in order. Lists of scored jobs only need no second pass.
   const scoredOnly = picks || !!minScore;
-  const passes = p.sort !== "best" || ownList || discovery || scoredOnly
+  const passes = closest || p.sort !== "best" || ownList || discovery || scoredOnly
     ? [{ where: undefined, by: order }]
     : [
       { where: and(isNotNull(shortlist.fit), sql`${shortlist.laneReason} is distinct from ${UNSCORED_DISMISSAL}`), by: order },

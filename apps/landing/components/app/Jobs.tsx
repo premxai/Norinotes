@@ -329,7 +329,7 @@ export function Jobs() {
       return words.every((word) => text.includes(word));
     });
     // Picks can rank jobs without stored match scores. Preserve the server's order.
-    if (tab === "picks") return visible;
+    if (tab === "picks" || visible[0]?.closeMatch) return visible;
     return visible.sort((a, b) => {
       if (sortBy === "fit") return (b.match?.score ?? 0) - (a.match?.score ?? 0);
       return Date.parse(b.job.postedAt ?? b.job.firstSeenAt ?? "") - Date.parse(a.job.postedAt ?? a.job.firstSeenAt ?? "");

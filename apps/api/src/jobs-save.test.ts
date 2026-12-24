@@ -160,7 +160,10 @@ describe("job search", () => {
   it("offers near spellings, marked as such, only when nothing matches as typed", async () => {
     const { cookie } = await api.signup("typo@example.com");
     const { job } = await seedJob(api.db, { title: "Veterinarian", company: "Pawsome" });
+    // Newer, but further from what was typed.
+    const { job: further } = await seedJob(api.db, { title: "Vet Seminary Coordinator", company: "Hall", hoursAgo: 1 });
     expect(await found(cookie, "q=vetrinarian")).toMatchObject([{ job: { id: job.id }, closeMatch: true }]);
+    expect((await found(cookie, "q=vetrinary")).map((r) => r.job.id)).toEqual([job.id, further.id]);
     expect((await found(cookie, "q=veterinarian"))[0]).not.toHaveProperty("closeMatch");
     expect(await found(cookie, "q=xyzzyplugh")).toEqual([]);
   });
