@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Page } from "playwright";
 import { createFakeProvider, setProvider } from "@norinote/ai";
-import { DISCOVERY_AGE_HOURS, applications, applyBatches, careerPoints, companies, eq, inboxMessages, jobSpecs, jobs, lanes, profiles, resumes, runEvents, shortlist, users, type Db } from "@norinote/db";
+import { DISCOVERY_AGE_HOURS, applications, applyBatches, careerPoints, companies, eq, inboxMessages, jobSpecs, jobs, lanes, missedJobChecks, profiles, resumes, runEvents, shortlist, users, type Db } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { setNoriPaused, type BrowserPool, type Driver, type FillResult, type Preparer } from "@norinote/apply";
 import { saveAnswer } from "@norinote/answers";
@@ -9,6 +9,7 @@ import { embedCareerPoints } from "@norinote/graph";
 import { assignInboxAddress, receiveInbound } from "@norinote/inbox";
 import type { JobSpecModelOutput } from "@norinote/match";
 import { MemoryQueue, JOBS } from "@norinote/queue";
+import { stapplyServer } from "../../../packages/ingest/src/__fixtures__/stapply.js";
 import { loadConfig, type WorkerConfig } from "./config.js";
 import { createLogger, silentLogger } from "./log.js";
 import { startWorker, type Worker } from "./worker.js";
@@ -526,6 +527,31 @@ describe("worker: inbox and lifecycle", () => {
     }
   });
 
+  it("runs the missed-jobs check only when it is switched on and due, and stores a failure instead of retrying at once", async () => {
+    const day = 86_400_000;
+    let at = NOW;
+    const row = { ats_type: "phenom", country_iso: "US", posted_at: new Date(NOW.getTime() - day).toISOString(), is_stale: false, url: "https://x.test/1", company: "Acme", ats_id: "1", requisition_id: null, fetched_at: NOW.toISOString() };
+    const lines: Array<Record<string, unknown>> = [];
+    const start = (missedJobsEveryMs: number, fetch: typeof globalThis.fetch) => startWorker({
+      db: t.db, queue: new MemoryQueue(), config: { ...config(), missedJobsEveryMs }, log: createLogger((l) => lines.push(JSON.parse(l)), () => at), now: () => at,
+      scheduler: false, seed: false, pool: stubPool().pool, fetch,
+    });
+    const file = stapplyServer("all", [row], NOW).fetch;
+    const rows = () => t.db.select().from(missedJobChecks).orderBy(missedJobChecks.ranAt);
+    const off = await start(0, file);
+    try { expect(await off.consumers.checkMissedJobs()).toBe(false); } finally { await off.stop(); }
+    const on = await start(7 * day, file);
+    try {
+      expect(await on.consumers.checkMissedJobs()).toBe(true);
+      expect(await on.consumers.checkMissedJobs()).toBe(false);
+      expect(lines.find((l) => l.event === "jobs.missed")).toMatchObject({ ok: true, jobs: 1, reasons: { system_unsupported: 1 } });
+      at = new Date(NOW.getTime() + 8 * day); // the file is now too old
+      expect(await on.consumers.checkMissedJobs()).toBe(true);
+      expect(await on.consumers.checkMissedJobs()).toBe(false);
+    } finally { await on.stop(); }
+    expect((await rows()).map((r) => [r.summary !== null, r.error])).toEqual([[true, null], [false, expect.stringMatching(/file is from/)]]);
+  });
+
   it("finds a visible company's logo domain in its postings and logs the counts", async () => {
     const [c] = await t.db.insert(companies).values({ atsType: "greenhouse", atsToken: `logo${n++}`, name: "Logoworks", firstReadAt: new Date(NOW.getTime() - 30 * 86_400_000) }).returning();
     const posted = new Date(NOW.getTime() - 3_600_000);
@@ -570,6 +596,8 @@ describe("config", () => {
     expect(loadConfig({ BROWSER_POOL_SIZE: "nope" }).browserPoolSize).toBe(3);
     expect(loadConfig({})).toMatchObject({ jobSweepEveryMs: 3_600_000, jobSweepBatch: 500 });
     expect(loadConfig({})).toMatchObject({ jobLimits: "off", jobLimitCounts: { jobs: 750_000, descriptions: 150_000, matching: 50_000 } });
+    expect(loadConfig({}).missedJobsEveryMs).toBe(0);
+    expect(loadConfig({ MISSED_JOBS_EVERY_DAYS: "7" }).missedJobsEveryMs).toBe(7 * 86_400_000);
     expect(loadConfig({ JOB_LIMITS: "true" }).jobLimits).toBe("off");
     expect(loadConfig({ JOB_LIMITS: "store" }).jobLimits).toBe("store");
     expect(loadConfig({ JOB_LIMITS: " On ", JOB_MAX_ROWS: "9000", JOB_MAX_DESCRIPTIONS: "0" })).toMatchObject({ jobLimits: "on", jobLimitCounts: { jobs: 9000, descriptions: 150_000 } });

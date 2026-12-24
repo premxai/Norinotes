@@ -50,6 +50,8 @@ export type WorkerConfig = {
   jobLimits: "off" | "store" | "on";
   /** JOB_MAX_ROWS (750,000), JOB_MAX_DESCRIPTIONS (150,000), JOB_MAX_MATCHING (50,000). */
   jobLimitCounts: JobLimits;
+  /** How often the missed-jobs check runs, in ms (MISSED_JOBS_EVERY_DAYS). Default 0 = off. */
+  missedJobsEveryMs: number;
   /** How often visible companies' postings are searched for their web domain (job card logos), in ms. 0 = off. Default 15 minutes. */
   logoDomainsEveryMs: number;
   /** Companies searched per run. Default 500. */
@@ -123,6 +125,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       descriptions: int(env.JOB_MAX_DESCRIPTIONS, DEFAULT_JOB_LIMITS.descriptions, 1000),
       matching: int(env.JOB_MAX_MATCHING, DEFAULT_JOB_LIMITS.matching, 1000),
     },
+    missedJobsEveryMs: int(env.MISSED_JOBS_EVERY_DAYS, 0) * 24 * 3_600_000,
     logoDomainsEveryMs: int(env.LOGO_DOMAINS_EVERY_MINUTES, 15) * 60_000,
     logoDomainsBatch: int(env.LOGO_DOMAINS_BATCH, 500, 1),
     brandfetchClientId: env.BRANDFETCH_CLIENT_ID?.trim() || undefined,

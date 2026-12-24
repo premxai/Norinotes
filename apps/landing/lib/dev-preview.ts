@@ -1941,6 +1941,21 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
           { name: "Scale AI", atsType: "ashby", errorStreak: 3, lastError: "GraphQL timeout after 15000ms" },
         ],
       },
+      missedJobs: {
+        ranAt: hoursAgo(30), error: null, fileUpdatedAt: hoursAgo(41), days: 7, jobs: 262000, foundPct: 18.4, supportedPct: 57.2,
+        reasons: [
+          { label: "Job system not supported", jobs: 176000 },
+          { label: "The job system refuses us", jobs: 24100 },
+          { label: "Company not known", jobs: 9800 },
+          { label: "Board not read for 2 days", jobs: 3900 },
+        ],
+        systems: [
+          { system: "workday", jobs: 65300, sampled: 200, foundPct: 41, mainReason: "The job system refuses us" },
+          { system: "phenom", jobs: 32300, sampled: 0, foundPct: null, mainReason: "Job system not supported" },
+          { system: "greenhouse", jobs: 9000, sampled: 200, foundPct: 88, mainReason: "Company not known" },
+        ],
+        companies: [{ name: "Example Health", system: "workday", reason: "The job system refuses us" }],
+      },
       telegramOutbox: {
         sent7d: 2840,
         pending: 12,

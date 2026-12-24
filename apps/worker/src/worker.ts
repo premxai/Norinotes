@@ -150,6 +150,13 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
     hintsTimer.unref();
   }
 
+  // Missed-jobs check: every hour the worker asks whether the next one is due (MISSED_JOBS_EVERY_DAYS; off by default).
+  let missedTimer: ReturnType<typeof setInterval> | null = null;
+  if (opts.scheduler !== false && config.missedJobsEveryMs > 0) {
+    missedTimer = setInterval(() => { void consumers.checkMissedJobs(); }, 3_600_000);
+    missedTimer.unref();
+  }
+
   // AI catch-up: once the AI service works again, redo what was done without it (heuristic job specs, basic resume
   // readings, inbox mail sorted by the fallback, failed site reads), every AI_CATCH_UP_EVERY_MINUTES (10).
   let catchUpTimer: ReturnType<typeof setInterval> | null = null;
@@ -204,6 +211,7 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
     if (logoTimer) clearInterval(logoTimer);
     if (discoveryTimer) clearInterval(discoveryTimer);
     if (hintsTimer) clearInterval(hintsTimer);
+    if (missedTimer) clearInterval(missedTimer);
     if (drainTimer) clearInterval(drainTimer);
     await consumers.stopSweep();
     stopRetention();

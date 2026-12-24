@@ -10,6 +10,11 @@
     "@norinote/db": "*",
     "@norinote/shared": "*",
     "drizzle-orm": "^0.45.4",
+    "hyparquet": "^1.35.3",
+    "hyparquet-compressors": "^1.1.5",
     "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "hyparquet-writer": "^0.18.12"
   }
 }
