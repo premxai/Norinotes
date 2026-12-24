@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LEAVE_BLANK, type FormPlan, type PlanField } from "@norinote/answers";
-import { preparedQuestions, reviewAnswers, storedCorrections } from "./review.js";
+import { leftBlank, preparedQuestions, reviewAnswers, storedCorrections } from "./review.js";
 
 const field = (key: string, over: Partial<PlanField> = {}): PlanField => ({ key, label: key, type: "text", required: true, options: [], ...over });
 const fields = [
@@ -32,6 +32,13 @@ describe("answers to check before sending", () => {
 
   it("has nothing to show when the form was not read ahead of time", () => {
     expect(reviewAnswers({ receipt: null, answers: { "q-salary": "1" } })).toBeNull();
+  });
+
+  it("marks every optional question shown as left blank, and no required, locked or answered one", () => {
+    expect(leftBlank({ receipt, answers: { "field:more2": "Because" } })).toEqual({ "field:more1": LEAVE_BLANK });
+    // Answered under its question's words instead of its field.
+    expect(leftBlank({ receipt, answers: { "Please explain": "Because" } })).toEqual({});
+    expect(leftBlank({ receipt: null, answers: {} })).toEqual({});
   });
 
   it("stores a correction by field and by question, keeps an emptied one blank, and drops a locked one", () => {

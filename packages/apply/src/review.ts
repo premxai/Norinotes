@@ -5,6 +5,7 @@
  */
 import { EEO_SLOTS, fieldAnswerKey, LEAVE_BLANK, toPending, type FormPlan, type PlanField } from "@norinote/answers";
 import type { PendingQuestion } from "@norinote/shared";
+import { questionId } from "./form.js";
 import type { DraftedAnswer } from "./receipt.js";
 
 /**
@@ -48,6 +49,16 @@ export function reviewAnswers(app: { answers: Record<string, string>; receipt: R
     const value = app.answers[q.id] ?? "";
     return { ...q, value: value === LEAVE_BLANK ? "" : value, ...(wrote.has(q.id) ? { noriWrote: true as const } : {}) };
   });
+}
+
+/**
+ * The optional questions the list shows as left blank, marked so: the form fills an unanswered box from the profile when
+ * it can, and what goes out has to be what the person was shown.
+ */
+export function leftBlank(app: { answers: Record<string, string>; receipt: Record<string, unknown> | null }): Record<string, string> {
+  const given = (q: PreparedQuestion) => [q.id, questionId(q.text), q.text].some((k) => (app.answers[k] ?? "").trim() !== "");
+  return Object.fromEntries((preparedOf(app.receipt).questions ?? [])
+    .filter((q) => !q.required && !q.locked && !given(q)).map((q) => [q.id, LEAVE_BLANK]));
 }
 
 /**
