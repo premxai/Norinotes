@@ -130,7 +130,7 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   [ONSITE, "onsite", isOnsite],
   [/relocat/, "relocation", (f) => notProse(f) && !/address from which|where (do|will) you|plan on working from|currently based within|commuting distance/.test(lc(f.label))],
   [/notice period|how much notice|weeks('|’)? (of )?notice|notice (do|are|would) you/, "notice"],
-  [/start date|when (can|could|would) you be (able|available|ready) to (start|begin|join)|when (can|could|would) you (start|begin|join)|earliest (possible )?(start|date|availab)|earliest .{0,30}\bstart|available to (start|begin)|availability to start|when would be your availability|how soon .{0,25}(start|begin|join)|available for full[- ]time/, "start_date"],
+  [/start date|when are you (able|available|ready) to (start|begin|join)|when (can|could|would) you be (able|available|ready) to (start|begin|join)|when (can|could|would) you (start|begin|join)|earliest (possible )?(start|date|availab)|earliest .{0,30}\bstart|available to (start|begin)|availability to start|when would be your availability|how soon .{0,25}(start|begin|join)|available for full[- ]time/, "start_date"],
   [/(18|eighteen)( years)?( of age| years old| or older)|\bover 18\b|at least 18|legal (working )?age/, "age"],
   [/\b(pronoun)/, "pronouns"],
   [/sms|text messages?|whatsapp/, "sms_consent", (f) => f.options.length > 0 || f.type === "checkbox" || f.type === "boolean"],
@@ -253,6 +253,10 @@ const ATTESTATION_KEYS: Record<string, Attestation> = {
   "consent[store]": "privacy", gdpr_processing_consent_given: "privacy", gdpr_demographic_data_consent_given: "demographic_data", gdpr_retention_consent_given: "retention",
 };
 
+/** "I agree not to use any forms of AI in the application": Nori is one, so only the person can say what they did. */
+export const asksForNoAi = (...texts: (string | null | undefined)[]) =>
+  texts.some((t) => /\b(not|don't|never|without|refrain(ing)? from|prohibit\w*|forbid\w*)\b[^.?!]{0,60}\b(ai|a\.i\.|artificial intelligence|chatgpt|llms?|language models?)(?!\w)/.test(lc(t)) && /\b(us(e|es|ed|ing)|generat\w+|assist\w*|written|help)\b/.test(lc(t)));
+
 /** First match wins: the specific kinds before the general privacy and terms ones. */
 const ATTESTATION_RULES: [RegExp, Attestation][] = [
   [/background (check|screen)|consumer report|credit check/, "background_check"],
@@ -272,6 +276,7 @@ export function attestationType(f: Pick<SlotField, "key" | "label" | "descriptio
   const byKey = ATTESTATION_KEYS[f.key.toLowerCase()];
   if (byKey) return byKey;
   const l = lc(f.label);
+  if (asksForNoAi(f.label, f.description)) return null;
   // What the person agreed to is a background check. A drug test is more than that, so it is asked.
   if (/\bdrugs?\b/.test(l)) return null;
   // Marketing mail is more than being contacted about jobs.
@@ -517,6 +522,13 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
       const lower = lc(f.label);
       const notHeld = NOT_IN_PROFILE.find(([re, , unless]) => re.test(lower) && !(unless && unless.test(lower)))?.[1];
       if (notHeld) return missing(f, notHeld);
+      // "When can you start? (MM.YYYY)": the date in the form's own order.
+      const wants = slot === "start_date" && isText(f) ? /\b(mm|dd)([./-])(?:(mm|dd)\2)?yyyy\b/.exec(lower) : null;
+      const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(facts.startDate);
+      if (wants && day) {
+        const part = { mm: day[2]!, dd: day[3]! } as Record<string, string>;
+        if (wants[3] || wants[1] === "mm") return ready([part[wants[1]!], ...(wants[3] ? [part[wants[3]]] : []), day[1]].join(wants[2]), "start date");
+      }
       // The slot may come from a model's reading of an unusual label; the profile rules key on wording, so add the word.
       const hint = { work_auth: "authorized to work", sponsorship: "sponsorship", salary: "salary", relocation: "relocate", start_date: "start date" }[slot];
       // A citizenship question never falls back to the work authorisation answer: being authorised is not being a citizen.

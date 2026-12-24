@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createFakeProvider, setProvider, type ChatRequest } from "@norinote/ai";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { applications, eq, inboxAddresses, profiles } from "@norinote/db";
-import { attestationType, classifySlot, draftProblem, draftSimilarity, isAiTrap, loadBank, NEAR_COPY, nearCopyOf, planForm, questionKind, saveAnswer, slotValue, careerFacts, factsFrom, ungroundedTokens, unsupportedSentences, type PlanField, type SlotField } from "./index.js";
+import { asksForNoAi, attestationType, classifySlot, draftProblem, draftSimilarity, isAiTrap, loadBank, NEAR_COPY, nearCopyOf, planForm, questionKind, saveAnswer, slotValue, careerFacts, factsFrom, ungroundedTokens, unsupportedSentences, type PlanField, type SlotField } from "./index.js";
 import { addApplication, seedJob, seedUser } from "./test-fixtures.js";
 
 let t: TestDb;
@@ -442,6 +442,30 @@ describe("AI-trap questions", () => {
     expect(by.q4).toMatchObject({ status: "ready", value: "Mine", source: "answers" });
     expect(provider.calls).toHaveLength(0);
     expect(plan.pending.map((p) => p.id)).toEqual(["field:q1", "field:q2"]);  });
+});
+
+describe("an employer that asks for no AI", () => {
+  it("knows the pledge from ordinary questions about AI", () => {
+    for (const t of ["I agree to honestly answer questions on this application. I agree not to use any forms of AI in the application and/or interview process.",
+      "Please confirm your answers were written without the use of AI", "Please don’t use ChatGPT to answer this question."]) expect([t, asksForNoAi(t)]).toEqual([t, true]);
+    for (const t of ["Which AI tools do you use at work?", "I acknowledge the AI policy", "Describe your experience using AI tools to automate work", "We use AI to help review applications", "Have you not worked in AI before?"]) expect([t, asksForNoAi(t)]).toEqual([t, false]);
+  });
+  it("leaves the pledge to the person, whatever they agreed to before, and drafts nothing on that form", async () => {
+    const { userId } = await seedUser(t.db, "plan-no-ai", { preferences: { attestations: { ai_policy: true, accuracy: true, terms: true } } });
+    const { jobId } = await seedJob(t.db, "plan-no-ai");
+    const provider = createFakeProvider();
+    setProvider(provider);
+    const plan = await planForm(t.db, { userId, jobId, fields: [
+      f("pledge", "I agree to honestly answer questions. I agree not to use any forms of AI in the application process.", "select", ["Yes", "No"]),
+      f("why", "Why do you want to work at Initech?", "textarea"),
+      f("will", "I understand that my employment would be at will.", "checkbox", ["Yes"]),
+      f("email", "Email"),
+    ] });
+    expect(plan.pending.map((p) => p.id)).toEqual(["field:pledge", "field:why", "field:will"]);
+    expect(plan.entries[0]).toMatchObject({ reason: expect.stringMatching(/not to use AI/) });
+    expect(plan.answers["field:email"]).toBeTruthy();
+    expect(provider.calls).toHaveLength(0);
+  });
 });
 
 describe("near-copies of earlier drafts", () => {

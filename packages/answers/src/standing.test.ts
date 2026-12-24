@@ -449,6 +449,13 @@ describe("found wrong on a second set of live forms, 24 Dec 2026", () => {
     expect(ask(f("Do you have a valid visa and are you authorized to work in the US?"))).toMatchObject(PENDING);
     expect(ask(f("Can you provide verification of US citizenship?"))).not.toMatchObject({ status: "ready" });
   });
+  it("writes the start date the way the form asks", () => {
+    const start = { startDate: "2027-02-01" };
+    expect(ask(f("When are you able to start? (MM.YYYY)", []), {}, {}, start)).toMatchObject({ value: "02.2027" });
+    expect(ask(f("Start date (DD/MM/YYYY)", []), {}, {}, start)).toMatchObject({ value: "01/02/2027" });
+    expect(ask(f("Start date (MM/DD/YYYY)", []), {}, {}, start)).toMatchObject({ value: "02/01/2027" });
+    expect(ask(f("When are you able to start?", []), {}, {}, start)).toMatchObject({ value: "2027-02-01" });
+  });
   it("gives a whole address where a whole address is asked", () => {
     const over = { contact: { name: "A B", address1: "1 Main St", address2: "Apt 4", city: "Austin", state: "TX", zip: "78701", country: "United States" } };
     expect(ask(f("Enter your full physical address (Street, Apt, City, State Zip)", [], "textarea"), {}, {}, over)).toMatchObject({ value: "1 Main St, Apt 4, Austin, TX 78701" });
