@@ -70,6 +70,22 @@ describe("office attendance", () => {
   });
 });
 
+describe("moving for the job", () => {
+  const MOVE = { willingToRelocate: true };
+  it("says yes, and never that the move is already planned", () => {
+    const label = "If you are not currently located in the San Francisco Bay Area, would you be willing to relocate?";
+    expect(ask(f(label, ["Yes, I'm already planning to relocate", "Yes", "Unsure", "No"]), MOVE)).toMatchObject({ value: "Yes" });
+    expect(ask(f(label, ["Yes, I'm already planning to relocate", "Yes, with assistance", "No"]), MOVE)).toMatchObject(PENDING);
+  });
+  it("does not say where they will live once they would move", () => {
+    for (const label of ["What will your working location be?", "Please tell us where you'll be located"]) {
+      expect(slotValue("location", f(label, []), factsFrom({ ...base, preferences: MOVE }), careerFacts([]), { jobCountry: "US" })).toMatchObject(PENDING);
+      expect(slotValue("location", f(label, []), factsFrom({ ...base, preferences: {} }), careerFacts([]), { jobCountry: "US" })).toMatchObject({ value: "Austin, TX" });
+    }
+    expect(ask(f("Where are you currently located?", []), MOVE)).toMatchObject({ value: "Austin, TX" });
+  });
+});
+
 describe("worked here before", () => {
   const all = { listsAllEmployers: true };
   const label = "Have you ever worked for Initech before, as an employee or a contractor/consultant?";
@@ -254,6 +270,14 @@ describe("consent, other countries and the job's country", () => {
   });
   it("does not answer a work question about another country from the US facts", () => {
     for (const l of ["Are you legally authorized to work in Turkey?", "Are you authorized to work in the European Union?", "Will you require sponsorship to work in the Philippines?"]) expect(ask(f(l))).toMatchObject(PENDING);
+  });
+  it("does not say yes to a right to work when the job is in two countries", () => {
+    expect(jobCountry(null, "London, NYC")).toBe("ZZ");
+    expect(jobCountry(null, "San Francisco, New York")).not.toBe("ZZ");
+    expect(jobCountry(null, "Remote")).toBeNull();
+    const label = "Are you legally authorized to work in the country in which the job you are applying for is located?";
+    expect(ask(f(label), {}, { jobCountry: jobCountry(null, "London, NYC") })).toMatchObject(PENDING);
+    expect(ask(f(label), {}, { jobCountry: jobCountry(null, "New York") })).toMatchObject({ value: "Yes" });
   });
   it("does not read a US state as a country", () => {
     const of = (location: string) => factsFrom({ contact: { name: "Ada Lovelace" }, location }).country;

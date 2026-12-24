@@ -452,8 +452,11 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
     case "github": return ready(fit(f, facts.github), "GitHub URL");
     case "website": return ready(fit(f, facts.website || facts.github || facts.linkedin), "website");
     case "social": return missing(f, "social profile");
-    case "location": return ready(fit(f, facts.location), "location");
-    case "city": return ready(fit(f, facts.city || facts.location.split(",")[0]?.trim()), "city");
+    case "location": case "city":
+      // "What will your working location be?": someone who would move has not said where they will be.
+      if (facts.preferences.willingToRelocate === true && /\bwill (you|your)\b|\byou(['’]ll| will)\b|\bplan(ning)? (on|to)\b|\bintend\b/.test(lc(f.label))) return missing(f, "answer about where you will be");
+      if (slot === "location") return ready(fit(f, facts.location), "location");
+      return ready(fit(f, facts.city || facts.location.split(",")[0]?.trim()), "city");
     case "state": return ready(stateOption(f, facts.state), "state");
     case "zip": return ready(fit(f, facts.zip), "postal code");
     case "address": {

@@ -121,7 +121,7 @@ export const isLongText = (f: SlotField): boolean =>
   !isChoice(f) && f.type !== "file" && (f.type === "textarea" || PROSE.test(f.label.toLowerCase()));
 
 const toPending = (f: SlotField): PendingQuestion => ({
-  id: fieldAnswerKey(f.key), text: f.label, required: f.required, options: f.options,
+  id: fieldAnswerKey(f.key), text: f.type === "number" ? `${f.label} (numbers only)` : f.label, required: f.required, options: f.options,
   type: f.type === "textarea" ? "textarea" : f.type === "file" ? "file" : isMulti(f) ? "multiselect"
     : f.options.length > 0 ? "select" : f.type === "checkbox" || f.type === "boolean" ? "boolean" : "text",
 });
