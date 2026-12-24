@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync, existsSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { seedApplication, seedJob } from "../apps/api/src/testkit.js";
-import { atsAccounts, resumes, connect, migrate, queryRows, sql } from "@norinote/db";
+import { atsAccounts, evidenceState, resumes, connect, migrate, queryRows, sql } from "@norinote/db";
 import { createApp } from "../apps/api/src/app.js";
 import { loadConfig } from "../apps/api/src/config.js";
 
@@ -65,12 +65,16 @@ try {
   assert.notEqual((await call("me", 200, undefined, b.cookie)).data.profile.fullName, "Private A");
   assert.notEqual((await call("nori/settings", 200, undefined, b.cookie)).data.settings.dailyLimit, 17);
   assert(!JSON.stringify((await call("auth/export", 200, undefined, b.cookie)).data).includes(a.id));
+  // Career facts have their own delete trigger; the account must still go with them.
+  for (const { cookie } of [a, b]) {
+    await call("profile/resume", 200, { text: "EXPERIENCE\nOperations Engineer | Larkfield Post | Jan 2022 - Present\n- Cut sorting time 40% with Python." }, cookie);
+  }
   const application = await seedApplication(db, a.id, (await seedJob(db)).job.id);
   const folder = join(root, "resumes", a.id);
   mkdirSync(folder, { recursive: true });
   const pdfPath = join(folder, "private.pdf");
   writeFileSync(pdfPath, "%PDF-synthetic");
-  const [resume] = await db.insert(resumes).values({ applicationId: application.id, content: { name: "A" }, pdfPath }).returning();
+  const [resume] = await db.insert(resumes).values({ applicationId: application.id, content: { name: "A" }, pdfPath, evidenceVersion: (await evidenceState(db, a.id)).version }).returning();
   const [vault] = await db.insert(atsAccounts).values({
     userId: a.id, tenantHost: "example.test", atsType: "workday", email: a.body.email,
     passwordCiphertext: "excluded-secret", iv: "iv", authTag: "tag",
@@ -108,6 +112,7 @@ try {
   assert(!existsSync(pdfPath));
   await call("auth/session", 401, undefined, a.cookie);
   assert.deepEqual(await queryRows(db, sql`select user_id from profiles`), [{user_id:b.id}]);
+  assert.deepEqual(await queryRows(db, sql`select distinct user_id from career_points`), [{user_id:b.id}]);
   const pending = { email: "pending@example.test", password: randomUUID() };
   await call("auth/signup", 201, pending);
   await call("auth/forgot-password", 200, { email: pending.email });
