@@ -417,7 +417,7 @@ text back and the model is not paid to read those jobs again. Postings dropped b
 ## Missed-jobs check
 
 Which recent US jobs does Nori not have, and why? `checkMissedJobs` (packages/ingest/src/missed-jobs.ts) compares Nori with
-Stapply's public daily file. Off by default: `MISSED_JOBS_EVERY_DAYS=7` on the worker runs it weekly. On demand:
+Stapply's public daily file. `MISSED_JOBS_EVERY_DAYS=7` on the worker runs it weekly (0 or unset: off). On demand:
 `npx tsx scripts/missed-jobs.mts` prints the same report for the database in `DATABASE_URL` (`--save` also stores it). It only
 measures: nothing from the file is stored as a job, and no board is added.
 
