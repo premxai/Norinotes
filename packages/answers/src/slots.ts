@@ -8,7 +8,7 @@
  */
 import type { CareerPoint, PendingQuestion } from "@norinote/shared";
 import { parseWorkAuthMap } from "@norinote/shared";
-import { authFor, CITIZENSHIP_QUESTION, countriesIn, countryCode, countryIn, defaultAnswer, employerSupport, type Facts } from "./defaults.js";
+import { authFor, CITIZENSHIP_QUESTION, countriesIn, countryCode, defaultAnswer, employerSupport, homeCountry, UNKNOWN_COUNTRY, workCountryIn, type Facts } from "./defaults.js";
 import { isNo, isYes, matchOption, normalizeQuestion } from "./text.js";
 
 export const SLOTS = [
@@ -18,7 +18,7 @@ export const SLOTS = [
   "pronouns", "hear_about", "notice", "onsite", "prior_employer",
   "work_auth", "sponsorship", "criminal", "salary", "relocation", "start_date", "age", "consent", "sms_consent",
   "eeo_gender", "eeo_race", "eeo_hispanic", "eeo_veteran", "eeo_disability", "eeo_orientation", "eeo_signature",
-  "custom",
+  "history", "custom",
 ] as const;
 export type Slot = (typeof SLOTS)[number];
 
@@ -95,16 +95,26 @@ const isOnsite = (f: SlotField) => { const l = lc(f.label); return isChoiceLike(
 const PRIOR_EMPLOYER = /\b(have|had|did|were|are) you\b.{0,60}\b(work(ed)?|employ(ed|ee))\b/;
 const NOT_PRIOR_EMPLOYER = /subsidiar|affiliat|acquired|family of compan|\bagency|temporary|vendor|relative|friend|family|spouse|referr|government|military|interview|\bappl(y|ied)\b|competitor|client|customer|partner|non-?compete|authori[sz]|eligible|years|if yes/;
 
+/** "Are you currently located in the United States?" and nothing more: a second condition ("or willing to move", "in Texas") is the person's. */
+const LIVES_IN = /^(?:are you|do you) (?:currently |presently )?(?:physically )?(?:located|based|living|residing|live|reside) (?:with)?in (?:the )?([a-z. ]{2,30}?)\??$/;
+/** The country such a question names in full. "CA" may be California, and living in the EU is not one country: neither counts. */
+function livesInAsked(label: string): string | null {
+  const place = lc(label).replace(/\*/g, "").trim().match(LIVES_IN)?.[1]?.trim();
+  if (!place || (place.length < 4 && !/^(us|usa|uk)$/.test(place))) return null;
+  const code = place === "u.s." || place === "u.s" ? "US" : countryCode(place);
+  return code === "EU" ? null : code;
+}
+
 /** Label rules, in order; the first that matches wins. */
 const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   // A free-text follow-up ("If yes, what type of sponsorship?", "If other, please explain") is its own question.
-  [/^(if (yes|so|not|other|applicable|you (answered|selected|chose|checked))|please (explain|elaborate|specify|provide (more|further|additional)))\b/, "custom", isText],
+  [/^(if ["“”']?(yes|so|not|other|applicable|you (answered|selected|chose|checked))|please (explain|elaborate|specify|provide (more|further|additional)))\b/, "custom", isText],
   [/cover letter/, "cover_letter", (f) => f.type === "file" || f.type === "textarea"],
   [/\b(resume|cv|résumé|curriculum vitae)(?!\p{L}|\p{N}|_)/u, "resume", (f) => f.type === "file"],
   [/^(resume|cv)\b.*\b(text|paste)|paste (your )?(resume|cv)/, "resume_text"],
   [/\b(record(ed|ing|s)?|transcri\w+|note-?tak(er|ing))\b/, "consent", (f) => isChoiceLike(f) && f.options.length <= 3 && /\binterviews?\b/.test(lc(f.label)) && /\b(can|may|consent|approval|approve|agree|allow|permission)\b/.test(lc(f.label)) && !/\bhave you\b/.test(lc(f.label))],
   [/\bsponsor|sponorship|\bvisa\b|h-?1b|file an? (petition|application) .{0,40}immigration|employment[\s-]+based immigration/, "sponsorship"],
-  [/authori[sz](ed|ation) to work|work authori[sz]ation|legally (authori[sz]ed|eligible|able|permitted)|eligible to work|right to work|work permit|employment eligibility|legal(ly)? (right|entitled) to work|work authori[sz]ed/, "work_auth"],
+  [/authori[sz](ed|ation) to (lawfully |legally )?work|work authori[sz]ation|legally (authori[sz]ed|eligible|able|permitted)|eligible to work|right to work|work permit|employment eligibility|legal(ly)? (right|entitled) to work|work authori[sz]ed/, "work_auth"],
   [/^(are|is) you (a |an )?[a-z .]{0,30}(citizen|permanent resident|green card holder|u\.? ?s\.? person)\b/, "work_auth", isChoiceLike],
   // Consenting to a background check is an attestation, not an answer about the person's record.
   [/\b(consent|agree|authori[sz]e|acknowledge)\b.{0,60}\bbackground (check|screen)|\bbackground (check|screen).{0,60}\b(consent|authori[sz]ation|disclosure)\b/, "consent", (f) => f.type === "checkbox" || f.type === "boolean" || f.options.length <= 3],
@@ -133,9 +143,10 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   [/^x$|twitter|\bx\.com\b|\bx (handle|profile|url)\b|mastodon|bluesky|dribbble|behance|stack ?overflow|facebook|instagram/, "social", (f) => isText(f) && (shortLabel(f) || /url|profile|handle|username|link/.test(lc(f.label)))],
   [/e-?mail/, "email", isText],
   [/preferred (first )?name|nickname|name you go by|name you('d| would)? prefer/, "preferred_name"],
+  [/^(\[?\(?optional\)?\]? )?preferred full name/, "full_name"],
   [/^(legal )?(first|given) name|^forename/, "first_name"],
   [/^(legal )?(last|family) name|^surname/, "last_name"],
-  [/^(your )?(full |legal |complete )?name$|^full name|^legal name|^name \(|what is your full legal name|\bfull legal (birth )?name\b/, "full_name"],
+  [/^(your )?(full |legal |complete )?name$|^full name|^legal name|^what is your legal name\??$|^name \(|what is your full legal name|\bfull legal (birth )?name\b/, "full_name"],
   [/^(phone|mobile|telephone|cell)( number)?$|^(your |best )?(phone|mobile)|phone number/, "phone", isText],
   [/website|portfolio|personal (site|url|page)|^url$|\bblog\b|^where can we (learn more about you|see your work)/, "website", isText],
   [/(current|most recent|present)\)? (company|employer|organi[sz]ation)|(current|most recent).{0,20}\b(company|employer)\b|^company( name)?$|^employer$/, "current_company", (f) => isText(f) && notProse(f) && !/^(do|does|are|is|have|has|may|can|will|would)\b|non-?compete|non-?solicit/.test(lc(f.label))],
@@ -147,10 +158,12 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   [/\bcity\b.{0,12}\bstate\b.{0,12}\b(zip|postal)\b/, "address", isText],
   [/street address|address( line)? ?1|^address$|^mailing address/, "address"],
   [/\b(zip|postal)( code)?\b/, "zip"],
-  [/^city\b/, "city"],
+  [/^city\b|^current address \(city\)/, "city"],
   // A state/province field, but not a compound "City, State/Province & Country" question, which is the person's whole
   // location and belongs to the location slot below.
   [/^(state|province)\b|state ?\/ ?province/, "state", (f) => /^(state|province)\b/.test(lc(f.label)) || !/\bcity\b|location|where are you/i.test(lc(f.label))],
+  [/^current address \(state\)|^(in )?(which|what) (u\.?s\.? )?state( or province| ?\/ ?province)? (do|are) you (currently |presently )?(live|reside|located|based|living|residing)( in)?\??$/, "state"],
+  [LIVES_IN, "country", (f) => livesInAsked(f.label) !== null],
   [/^country\b|country of residence|which country|^what is your country\b|country (do you|where you) (live|reside)|country (in which|where) you are (located|based)|what country are you (based|located)|country are you applying from/, "country", (f) => !asksJobCountry(f.label) && !/work|citizen|authori/.test(lc(f.label))],
   [/^(current )?location\b|location \(city\)|where are you (currently )?(based|located)|where (do you|will you) (currently )?(live|plan on working|plan to work)|from where do you (intend|plan) to work|address from which you plan|what is your (current )?location|current (city|address)|city and state/, "location", notProse],
 ];
@@ -169,6 +182,23 @@ const LINK_SLOTS: ReadonlySet<Slot> = new Set<Slot>(["linkedin", "github", "webs
 const ABOUT_WORK = /\b(experience|years?|proficien\w*|familiar\w*|comfortable|knowledge|skills?|how (do|did|would|have|many|much)|have you|worked|manag\w+|marketing|campaigns?|actions|development|deploy\w*|describe)\b/;
 export const asksAboutWork = (label: string) => ABOUT_WORK.test(lc(label));
 
+const PERSON_DETAIL = String.raw`(full |first |last |work |corporate |company )?(names?|e-?mails?|phone|contact|title)`;
+const ANOTHER_PERSON = new RegExp([
+  String.raw`\breferr(ed|er|ing)\b`, String.raw`\breferral('s)? ${PERSON_DETAIL}\b`, String.raw`\b(indicate|specify|tell us|list|share|state) (by )?(who|whom)\b`, String.raw`\b(by whom|who referred)\b`,
+  String.raw`\btheir ${PERSON_DETAIL}\b`, String.raw`\b(manager|supervisor|recruiter|references?|spouse|partner|parent|guardian|friend|relative|family member|employee|emergency contact)('s)?\b.{0,25}\b${PERSON_DETAIL}\b`,
+  String.raw`\bnames? of (the |your |any |an? )?(\w+ )?(employee|person|referrer|recruiter|friend|manager|supervisor|relative|family member)`, String.raw`\bemergency contact\b`, String.raw`\bindicou\b|\bindica[cç][aã]o\b|\brefiri[oó]\b`,
+].join("|"));
+/**
+ * A box about someone else: who referred the person, a manager, an emergency contact. It shares its words with the person's own
+ * name, email and phone, which are never its answer. "How did you hear about us (referral, ...)?" is about the person.
+ */
+export function asksAboutAnotherPerson(f: SlotField): boolean {
+  const label = lc(f.label).replace(/\*/g, "").trim();
+  if (/^(were|are|have) you (been )?(personally )?referred\b/.test(label)) return true;
+  if (!isText(f) || /^(how|where) (did|have) you\b/.test(label)) return false;
+  return ANOTHER_PERSON.test(label) || /^if\b.{0,80}\b(employee|someone|referral)\b/.test(label);
+}
+
 /** Deterministic slot for a field, or "custom" when nothing identifies it. */
 export function classifySlot(f: SlotField): Slot {
   const keys = [f.key, f.name, f.id].filter((k): k is string => !!k).map((k) => k.toLowerCase());
@@ -179,12 +209,14 @@ export function classifySlot(f: SlotField): Slot {
     if (/^(first|given) name\b|^forename\b/.test(l)) return "first_name";
     if (/^(last|family) name\b|^surname\b/.test(l)) return "last_name";
   }
+  if (keys.some((k) => HISTORY_KEY.test(k))) return "history";
   for (const k of keys) {
     const s = KEY_SLOTS[k];
     if (s) return s;
     if (/^gdpr_|consent_given|_systemfield_data_consent/.test(k)) return "consent";
   }
   const label = lc(f.label).replace(/\*/g, "").trim();
+  if (asksAboutAnotherPerson(f)) return "custom";
   if ((isChoiceLike(f) || /^(will|do|would|are|can)\b/.test(label)) && employerSupport(label)) return "sponsorship";
   for (const [re, slot, guard] of LABEL_RULES) if (re.test(label) && (!guard || guard(f))) return LINK_SLOTS.has(slot) && asksAboutWork(label) ? "custom" : slot;
   const ac = lc(f.autocomplete);
@@ -239,8 +271,28 @@ const ATTESTATION_WHAT: Record<Attestation, string> = {
   recording: "recording or transcribing interviews", arbitration: "an arbitration agreement", contact: "being contacted", terms: "the employer's terms",
 };
 
-/** Facts read from the career points: current employer and title, school, degree. */
-export type CareerFacts = { currentCompany: string; currentTitle: string; school: string; degree: string; discipline: string; degreeCompleted: boolean };
+type Span = { start: string; end: string };
+/** Facts read from the career points: current employer and title, school, degree, and when. Dates are YYYY or YYYY-MM; "" when not known. */
+export type CareerFacts = { currentCompany: string; currentTitle: string; school: string; degree: string; discipline: string; degreeCompleted: boolean; job: Span | null; edu: Span | null };
+
+/** Greenhouse's own work and school history blocks (`start-year--0` is the school, `start-date-year-0` the job). */
+const HISTORY_KEY = /^(?:field:)?(?:(start|end)-(month|year)--(\d+)|(start|end)-date-(month|year)-(\d+)|(company-name|title|current-role)-(\d+))$/;
+/** What the end date of a job still held is: the driver ticks "Current role" instead of typing a date. */
+export const STILL_THERE = "Present";
+const MONTHS = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+/** One box of those blocks, from the person's latest job or school only. A second entry, or a month Nori was never told, is theirs. */
+function historyValue(f: SlotField, career: CareerFacts): string | null {
+  const m = [f.key, f.id].map((k) => HISTORY_KEY.exec((k ?? "").toLowerCase())).find(Boolean);
+  if (!m || Number(m[3] ?? m[6] ?? m[8]) > 0) return null;
+  if (m[7]) return fit(f, m[7] === "company-name" ? career.currentCompany : m[7] === "title" ? career.currentTitle : career.job && !career.job.end ? "Yes" : "");
+  const span = m[1] ? career.edu : career.job;
+  if (!span) return null;
+  const end = (m[1] ?? m[4]) === "end";
+  if (end && !span.end) return m[4] ? STILL_THERE : null;
+  const [year, month] = (end ? span.end : span.start).split("-");
+  return fit(f, (m[2] ?? m[5]) === "year" ? year : MONTHS[Number(month) - 1]);
+}
 
 const sortKey = (d: string | null | undefined) => (d ?? "").padEnd(7, "-");
 
@@ -258,6 +310,8 @@ export function careerFacts(points: readonly CareerPoint[]): CareerFacts {
     school: edu?.org ?? "",
     degree: m ? m[1]!.trim() : degreeText,
     discipline: m ? (m[2] ?? "").trim() : "",
+    job: current ? { start: current.startDate ?? "", end: current.endDate ?? "" } : null,
+    edu: edu ? { start: edu.startDate ?? "", end: edu.endDate ?? "" } : null,
     degreeCompleted: !!edu?.endDate && edu.endDate <= new Date().toISOString().slice(0, 7),
   };
 }
@@ -366,6 +420,11 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
     case "onsite": return ready(onsiteAnswer(f, facts, ctx), "answer about being in the office");
     case "prior_employer": return ready(priorEmployerAnswer(f, facts, ctx), "answer about working there before");
     case "country": {
+      const asked = livesInAsked(f.label);
+      if (asked) {
+        const home = homeCountry(facts);
+        return ready(home ? yesNo(f, home === asked) : null, "country");
+      }
       const v = defaultAnswer(toQuestion({ ...f, label: "Country" }), facts, { jobCountry: ctx.jobCountry });
       return ready(v, "country");
     }
@@ -374,7 +433,8 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
     case "cover_letter": return f.required ? { status: "pending", reason: "The form requires a cover letter file" } : { status: "skip", reason: "optional cover letter" };
     case "current_company": return ready(fit(f, career.currentCompany), "current employer");
     case "current_title": return ready(fit(f, career.currentTitle), "current title");
-    case "school": return ready(fit(f, career.school), "school");
+    // A menu of schools: theirs by name or not at all. "State University" is inside a hundred other names.
+    case "school": return ready(f.options.length ? f.options.find((o) => normalizeQuestion(o) === normalizeQuestion(career.school)) ?? null : career.school, "school");
     case "degree": return ready(fit(f, career.degree) ?? degreeLevel(f, career), "degree");
     case "discipline": return ready(fit(f, career.discipline), "field of study");
     case "pronouns": {
@@ -430,7 +490,7 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
       // "Details", "basis" or "type" in a text box wants more than yes or no.
       if (slot === "work_auth" && isText(f) && /\b(details?|explain|describe|basis|type|status)\b/.test(lower)) return missing(f, "work authorisation details");
       // Someone who needs sponsorship may work, but not without limits.
-      if (slot === "work_auth" && /\bunrestricted\b|\bany employer\b/.test(lower) && authFor(facts, countryIn(f.label) ?? ctx.jobCountry)?.needsSponsorship !== false) return missing(f, "answer about unrestricted work");
+      if (slot === "work_auth" && /\bunrestricted\b|\bany employer\b/.test(lower) && authFor(facts, workCountryIn(f.label) ?? ctx.jobCountry)?.needsSponsorship !== false) return missing(f, "answer about unrestricted work");
       const usPerson = usPersonOption(f, facts);
       if (usPerson !== undefined) return usPerson ? { status: "ready", value: usPerson, source: "profile" } : missing(f, "citizenship or permanent residence answer");
       const found = defaultAnswer(toQuestion(f), facts, { jobCountry: ctx.jobCountry })
@@ -453,6 +513,7 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
       if (typeof adult === "boolean") { const v = yesNo(f, adult); if (v) return { status: "ready", value: v, source: "profile" }; }
       return missing(f, "answer about your age");
     }
+    case "history": return ready(historyValue(f, career), "date or name for this entry");
     case "custom": return { status: "skip", reason: "not a profile slot" };
   }
 }
@@ -462,8 +523,9 @@ const FOREIGN_LAW = /\b(gdpr|kvkk|lgpd|pipeda|pdpa|popia)\b/;
 
 /** Why a notice written for another country is the person's to accept, or null when it is for theirs or for everyone. */
 function noticeForElsewhere(label: string, facts: Facts, jobCountry: string | null): string | null {
-  const home = countryCode(facts.country) ?? jobCountry ?? "US";
-  const named = countriesIn(label);
+  const home = homeCountry(facts) ?? (jobCountry === UNKNOWN_COUNTRY ? null : jobCountry) ?? "US";
+  const other = workCountryIn(label);
+  const named = [...countriesIn(label), ...(other && other !== UNKNOWN_COUNTRY ? [other] : [])];
   if (named.includes(home) || (!named.length && !(home === "US" && FOREIGN_LAW.test(lc(label))))) return null;
   return "This notice is written for applicants in another country, so only you can accept it";
 }

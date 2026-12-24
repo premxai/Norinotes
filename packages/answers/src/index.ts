@@ -5,12 +5,12 @@ export { saveAnswer, loadBank, findSimilar, listAnswers, updateAnswer, deleteAns
 export type { AnswerSource, BankRow, SimilarRow } from "./bank.js";
 export { pendingDigest } from "./digest.js";
 export type { PendingDigest, PendingGroup } from "./digest.js";
-export { defaultAnswer, disabilityOption, employerSupport, needsPersonalAuthAnswer, factsFrom, countryCode, countryIn } from "./defaults.js";
+export { defaultAnswer, disabilityOption, employerSupport, needsPersonalAuthAnswer, factsFrom, countryCode, countryIn, jobCountry, workCountryIn } from "./defaults.js";
 export { applicationInbox } from "./answers.js";
 export type { Facts, ProfileRowLike } from "./defaults.js";
 export { isOpenEnded, draftAnswer, isAiTrap, AI_TRAP } from "./draft.js";
 export { matchOption, normalizeQuestion, sameSpecifics, distinctiveTokens, cosine } from "./text.js";
-export { SLOTS, LEGAL_SLOTS, EEO_SLOTS, STANDING_SLOTS, ATTESTATIONS, attestationType, classifySlot, asksAboutWork, asksJobCountry, isServiceTransition, slotValue, careerFacts, phoneCountry, labelKey } from "./slots.js";
+export { SLOTS, LEGAL_SLOTS, EEO_SLOTS, STANDING_SLOTS, ATTESTATIONS, attestationType, classifySlot, STILL_THERE, asksAboutWork, asksAboutAnotherPerson, asksJobCountry, isServiceTransition, slotValue, careerFacts, phoneCountry, labelKey } from "./slots.js";
 export type { SlotContext, Attestation, Slot, SlotField, SlotValue, FieldType, CareerFacts } from "./slots.js";
 export { planForm, fieldAnswerKey, questionSlug, ungroundedTokens, unsupportedSentences, isLongText, isCandidateClaim, questionKind, draftProblem, MAX_DRAFTS_PER_FORM, draftSimilarity, nearCopyOf, NEAR_COPY, RECENT_DRAFT_DAYS } from "./plan.js";
 export type { QuestionKind, EarlierDraft } from "./plan.js";

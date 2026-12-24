@@ -2,7 +2,7 @@ import { and, answerBank, careerPoints, eq, or, profiles, type Db } from "@norin
 import type { PendingQuestion } from "@norinote/shared";
 import { loadContext } from "./answers.js";
 import { saveAnswer } from "./bank.js";
-import { CITIZENSHIP_QUESTION, countryIn, factsFrom } from "./defaults.js";
+import { CITIZENSHIP_QUESTION, UNKNOWN_COUNTRY, workCountryIn, factsFrom } from "./defaults.js";
 import { isAiTrap } from "./draft.js";
 import { STORY_QUESTION } from "./plan.js";
 import { careerFacts, classifySlot, slotValue, type Slot, type SlotField } from "./slots.js";
@@ -92,8 +92,8 @@ export async function learnProfileFacts(db: Db, userId: string, jobId: string, q
         const url = slot === "linkedin" || slot === "github" || slot === "website";
         if (q.options.length === 0 && a.length <= 200 && !/\bcity\b/i.test(q.text) && (!url || /^(https?:\/\/)?[\w-]+(\.[\w-]+)+(\/\S*)?$/i.test(a))) keep(contactFact(contactKey), a);
       } else if (slot === "work_auth" || slot === "sponsorship") {
-        const code = countryIn(q.text) ?? country;
-        if (!code || CITIZENSHIP_QUESTION.test(q.text.toLowerCase())) continue;
+        const code = workCountryIn(q.text) ?? country;
+        if (!code || code === UNKNOWN_COUNTRY || CITIZENSHIP_QUESTION.test(q.text.toLowerCase())) continue;
         const key = slot === "work_auth" ? "authorized" : "needsSponsorship";
         const fact: Fact = { read: (x) => x.workAuth[code]?.[key], write: (x, v) => { x.workAuth[code] = { ...x.workAuth[code], [key]: v }; } };
         // An older profile keeps these flat; leave it as it is.

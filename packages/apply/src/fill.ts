@@ -12,11 +12,11 @@
  * condition (a listbox, a chip, a suggestion) with a short cap.
  */
 import { ControlStopped, fieldIdentity } from "./corrections.js";
-import { classifySlot, disabilityOption, EEO_SLOTS } from "@norinote/answers";
+import { classifySlot, disabilityOption, EEO_SLOTS, STILL_THERE } from "@norinote/answers";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Locator, Page } from "playwright";
-import { runScript, BATCH_SET_SCRIPT, VALIDATION_SCRIPT, UPLOAD_STATE_SCRIPT, FIELD_BLOCK_TEXT_SCRIPT, SELECT_OPTIONS_SCRIPT, CHOICE_LABELS_SCRIPT } from "./dom.js";
+import { runScript, BATCH_SET_SCRIPT, VALIDATION_SCRIPT, UPLOAD_READY_SCRIPT, UPLOAD_STATE_SCRIPT, FIELD_BLOCK_TEXT_SCRIPT, SELECT_OPTIONS_SCRIPT, CHOICE_LABELS_SCRIPT } from "./dom.js";
 import {
   discoverFields, classifyField, comboboxOptionTexts, eeoValue, foreignWorkCountry, norm, pendingFromField, phoneCountryValue, phoneDialCode, profileValue, questionId, type DiscoveredField,
 } from "./form.js";
@@ -156,7 +156,12 @@ function resolve(ctx: DriverContext, fields: DiscoveredField[]): { todo: Resolve
     const i = fields.findIndex((f, j) => f.kind === "file" && !f.manualUpload && classes[j] === "custom");
     if (i >= 0) classes[i] = "resume";
   }
+  // Greenhouse's work history: a job the person still holds has no end date. "Current role" is ticked, which turns it off.
+  const entry = (f: DiscoveredField, re: RegExp) => re.exec(f.key ?? "")?.[1];
+  const held = new Set(fields.filter((f) => entry(f, /^end-date-(?:month|year)-(\d+)$/) && lookup(f) === STILL_THERE).map((f) => entry(f, /(\d+)$/)));
   for (const [i, field] of fields.entries()) {
+    if (held.size && held.has(entry(field, /^end-date-(?:month|year)-(\d+)$/))) { skipped.push(field); continue; }
+    if (held.size && held.has(entry(field, /^current-role-(\d+)$/))) { todo.push({ field, value: "Yes", source: "plan", cls: "custom" }); continue; }
     if (field.manualUpload) {
       if (field.required) pending.push(pendingFromField(field));
       else skipped.push(field);
@@ -222,6 +227,7 @@ async function until(check: () => Promise<boolean>, capMs: number, stepMs = 80):
 // ---- widgets ----------------------------------------------------------------------------------------------------------
 
 export async function confirmUpload(page: Page, selector: string, file: string, select: () => Promise<void>) {
+  await until(() => runScript<boolean>(page, UPLOAD_READY_SCRIPT), 8000, 100);
   const id = randomUUID();
   const name = path.basename(file);
   const read = (selector?: string, previousStep = false) => runScript<string>(page, UPLOAD_STATE_SCRIPT, { selector, id, name, previousStep });

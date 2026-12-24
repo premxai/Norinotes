@@ -231,11 +231,11 @@ copy later.
     (`submit_unconfirmed`): the person checks their email and says sent or not sent;
   - an emailed code (below; a wrong one says so), a bot check (`ready_to_finish`), a browser that dies after the click.
   `packages/apply/src/submit-endings.e2e.test.ts` plays each ending on local copies of all six systems' forms.
-- **Email codes**: forms get the person's own email. The worker passes the owned inbox's `awaitVerification` as
-  `ApplyDeps.verification` (accept "code"); the run waits `CODE_WAIT_MINUTES` (8) in status awaiting_code. A code
-  reaches it when the person types it in Norinote (`POST /api/applications/:id/code`, stored as a code linked to the
-  application; Telegram asks for it) or when their mail filter forwards code emails to their Norinote address
-  (docs/inbox.md). A link, or no code in time, parks the application as needs_user.
+- **Email codes**: forms get the person's Norinote address, unless they chose their own email (docs/inbox.md). The worker
+  passes the owned inbox's `awaitVerification` as `ApplyDeps.verification` (accept "code"); the run waits
+  `CODE_WAIT_MINUTES` (8) in status awaiting_code. A code reaches it by email, or when the person types it in Norinote
+  (`POST /api/applications/:id/code`, stored as a code linked to the application; Telegram asks for it). A link, or no
+  code in time, parks the application as needs_user.
 - **Managed fallback**: `STAGEHAND_FALLBACK=true`, HTTPS, a configured managed browser and an OpenAI key enable
   SmartRecruiters, iCIMS, BambooHR, JazzHR (including applytojob.com) and otherwise unsupported forms. This does not
   expand `ENGINE_ATS` or `BATCH_ATS`. With the fallback off, these forms still park before tailoring.

@@ -51,8 +51,16 @@ export async function readFormFromPage(pool: BrowserPool, url: string, label: st
   return schemaFieldsFromDom(run.value);
 }
 
-/** Read the schema for an apply URL: Greenhouse's public API, else the page itself. Null when no form could be read. */
-export async function loadFormSchema(applyUrl: string, deps: PrepareFormDeps, atsType?: string): Promise<FormSchema | null> {
+/**
+ * Read the schema for an apply URL: Greenhouse's public API, else the page itself. Null when no form could be read.
+ * `board` names the Greenhouse posting when the URL cannot: a job listed under the company's own address. The page behind
+ * such an address is the company's, not a form, so it is never read here.
+ */
+export async function loadFormSchema(applyUrl: string, deps: PrepareFormDeps, atsType?: string, board?: { token: string; jobId: string } | null): Promise<FormSchema | null> {
+  if (board) {
+    const api = await fetchGreenhouseSchema(board.token, board.jobId, deps.fetch ? { fetch: deps.fetch } : {}).catch(() => null);
+    return api?.fields.length ? api : null;
+  }
   const parsed = parseJobUrl(applyUrl);
   // A careers-site posting sits on the company's own domain, where no URL driver matches: its stored ATS picks it.
   const driver = detectDriver(applyUrl) ?? (atsType === "careers-site" ? driverForPosting(applyUrl, atsType) : null);
@@ -99,23 +107,26 @@ export async function prepareForm(db: Db, applicationId: string, deps: PrepareFo
   const timings: Record<string, number> = {};
   const row = await loadApplication(db, applicationId);
   if (!row) return { outcome: "failed", reason: "application not found", pending: [], timings };
-  const [job] = await db.select({ applyUrl: jobs.applyUrl, atsType: jobs.atsType, company: companies.name }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, row.jobId)).limit(1);
+  const [job] = await db.select({ applyUrl: jobs.applyUrl, atsType: jobs.atsType, company: companies.name, boardAts: companies.atsType, boardToken: companies.atsToken }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, row.jobId)).limit(1);
   if (!job) return { outcome: "failed", reason: "job not found", pending: [], timings };
 
   const unsupported = applyYourselfReason(job.applyUrl, job.atsType);
   if (unsupported) return { outcome: "needs_user", reason: unsupported, pending: [], timings };
 
-  // A Greenhouse job whose hosted page sends people to the company's own site: which form is there (Lever, Ashby, an
-  // embedded Greenhouse form, a bot check) is only known once the browser follows the posting, so it is read at the click.
+  // A Greenhouse job kept on the company's own site, by its address or because the hosted page sends people there. The
+  // questions are still in Greenhouse's public feed, so they are asked now, all at once. What the page turns out to hold
+  // (an embedded Greenhouse form, another system, a bot check) is known only at the click, where anything new is asked.
   const gh = parseJobUrl(job.applyUrl);
-  if (gh?.ats === "greenhouse" && gh.token && gh.jobId && (await greenhouseFormIsOffsite(gh.token, gh.jobId, deps.fetch ? { fetch: deps.fetch } : {})) === true) {
-    await logEvent(db, applicationId, "prepare_form", "The form is on the company's own careers site; Nori follows the posting there at the click", { level: "warn" });
-    return { outcome: "prepared", pending: [], timings };
+  let board: { token: string; jobId: string } | null = null;
+  if (gh?.ats === "greenhouse" && gh.jobId) {
+    if (!gh.token) board = job.boardAts === "greenhouse" && job.boardToken ? { token: job.boardToken, jobId: gh.jobId } : null;
+    else if ((await greenhouseFormIsOffsite(gh.token, gh.jobId, deps.fetch ? { fetch: deps.fetch } : {})) === true) board = { token: gh.token, jobId: gh.jobId };
+    if (board) await logEvent(db, applicationId, "prepare_form", "The form is on the company's own careers site; Nori follows the posting there at the click", { level: "warn" });
   }
 
   let schema: FormSchema | null = null;
   try {
-    schema = await loadFormSchema(job.applyUrl, deps, job.atsType);
+    schema = await loadFormSchema(job.applyUrl, deps, job.atsType, board);
   } catch (err) {
     await logEvent(db, applicationId, "prepare_form_warn", `Could not read the form ahead of time: ${err instanceof Error ? err.message : String(err)}`, { level: "warn" });
   }

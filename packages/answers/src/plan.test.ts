@@ -299,7 +299,7 @@ describe("planForm", () => {
       },
     }));
     const plan = await planForm(t.db, { userId, jobId, fields: [
-      f("q1", "Are you currently located in the US?", "select", ["Yes", "No"]),
+      f("q1", "Is your home in the US?", "select", ["Yes", "No"]),
       f("q2", "Have you ever interviewed with us before?", "select", ["Yes", "No"]),
       f("q3", "Which orchestration tools have you used?"),
       f("q4", "Pay you would accept"),

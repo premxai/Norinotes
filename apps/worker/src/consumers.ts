@@ -164,7 +164,7 @@ const BOARD_DEDUPE_SECONDS = 15 * 60;
  * straight back to applying (the user already clicked). Returns what happened for the log. The attempt counter on the
  * application bounds how often this can repeat.
  */
-async function autoAnswerPending(db: Db, applicationId: string): Promise<{ answered: number; resumed: boolean }> {
+export async function autoAnswerPending(db: Db, applicationId: string): Promise<{ answered: number; resumed: boolean }> {
   const row = await loadApplication(db, applicationId);
   if (!row || row.status !== "needs_user" || !row.approvedAt || row.pendingQuestions.length === 0) return { answered: 0, resumed: false };
   // Paused: do not answer and send on the person's behalf. Nothing is lost; it resumes when they do.

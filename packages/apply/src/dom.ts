@@ -643,6 +643,15 @@ export const UPLOAD_STATE_SCRIPT = String.raw`function ({ selector, id, name, pr
   return 'waiting';
 }`;
 
+/**
+ * Greenhouse's upload box asks its server for permission to upload when the page opens. A file chosen before the answer
+ * breaks the box for good ("Cannot read properties of undefined"), so the file waits for that answer.
+ */
+export const UPLOAD_READY_SCRIPT = String.raw`function () {
+  if (!document.querySelector('.file-upload[data-allow-s3]')) return true;
+  return performance.getEntriesByType('resource').some(function (e) { return /presigned_fields/.test(e.name) && e.responseEnd > 0; });
+}`;
+
 /** Text of the block around a field (the chosen value of a combobox). Arg: selector. */
 export const FIELD_BLOCK_TEXT_SCRIPT = String.raw`function (sel) {
   ${HELPERS}

@@ -16,7 +16,8 @@ import path from "node:path";
 import { getProvider, setProvider } from "@norinote/ai";
 import { planForm, rememberAnswers, type FormPlan } from "@norinote/answers";
 import { manualUploadReason, type FormSchema } from "@norinote/apply";
-import { careerPoints, companies, connect, eq, jobs, jobSpecs, migrate, profiles, users, type Db } from "@norinote/db";
+import { companies, connect, jobs, jobSpecs, migrate, type Db } from "@norinote/db";
+import { seedMadeUpPerson } from "./lib/made-up-person.js";
 import { Ledger, instrumentProvider } from "./lib/spend.js";
 
 const args = process.argv.slice(2);
@@ -36,33 +37,6 @@ if (useModel) {
 
 type Read = { system: string; company: string; posting: { title: string; location: string; url: string; description?: string }; readMs: number; wall: string | null; offsite?: boolean; error?: string; schema: FormSchema | null };
 const { reads } = JSON.parse(readFileSync(formsFile, "utf8")) as { reads: Read[] };
-
-const POINTS = [
-  { kind: "role", title: "Senior Software Engineer", org: "Example Analytics", startDate: "2022-03", endDate: null, skills: ["TypeScript", "Go", "PostgreSQL", "Kubernetes", "AWS"], text: "Led the rebuild of the event ingestion pipeline in Go on AWS, cutting p95 latency from 900 ms to 120 ms for 40 enterprise customers; mentored 3 engineers." },
-  { kind: "role", title: "Software Engineer", org: "Sample Labs", startDate: "2019-07", endDate: "2022-02", skills: ["Python", "React", "PostgreSQL", "Docker"], text: "Built the customer-facing reporting dashboard in React and Python used by 12000 weekly users; owned the billing export service." },
-  { kind: "achievement", title: "Reduced cloud spend", org: "Example Analytics", startDate: "2023", endDate: null, skills: ["AWS"], text: "Cut the AWS bill by 28% by moving batch jobs to spot instances and right-sizing databases." },
-  { kind: "education", title: "B.S. Computer Science", org: "State University", startDate: "2015", endDate: "2019-05", skills: [], text: "B.S. in Computer Science." },
-] as const;
-
-/** A made-up person who filled in everything Settings asks for today. */
-async function seedPerson(db: Db, tag: string): Promise<string> {
-  const [user] = await db.insert(users).values({ email: `${tag}@example.com`, passwordHash: "x" }).returning();
-  const userId = user!.id;
-  await db.insert(profiles).values({
-    userId, location: "Austin, Texas, United States",
-    contact: { name: "Test Applicant", email: `${tag}@example.com`, phone: "+1 415 555 0134", linkedin: "https://www.linkedin.com/in/example", github: "https://github.com/example", website: "https://example.com", city: "Austin", state: "Texas", country: "United States", ...(oldSettings ? {} : { address1: "100 Example Street", zip: "78701" }) },
-    workAuth: { US: { authorized: true, needsSponsorship: false, status: "citizen", citizen: true } },
-    salaryExpectation: { amount: 165000, currency: "USD", period: "year" },
-    startDate: "2027-02-01", eeo: {},
-    preferences: {
-      willingToRelocate: true, ...(oldSettings ? {} : { worksOnSite: true, listsAllEmployers: true }), heardAbout: "LinkedIn", over18: true, noticePeriodWeeks: 2, yearsExperience: 7, pronouns: "they/them",
-      attestations: { privacy: true, demographic_data: true, retention: true, accuracy: true, background_check: true, ai_policy: true, recording: true, arbitration: true, contact: true, terms: true },
-    },
-  });
-  if (sparse) await db.update(profiles).set({ workAuth: {}, salaryExpectation: {}, startDate: null, preferences: {} }).where(eq(profiles.userId, userId));
-  await db.insert(careerPoints).values(POINTS.map((p) => ({ ...p, userId, skills: [...p.skills] })));
-  return userId;
-}
 
 let n = 0;
 async function addJob(db: Db, r: Read): Promise<string> {
@@ -94,7 +68,7 @@ try {
   const alone = async (i: number) => {
     const r = reads[i]!, out = results[i]!;
     if (r.schema) {
-      const userId = await seedPerson(db, `first${i}`);
+      const userId = await seedMadeUpPerson(db, `first${i}`, { sparse, oldSettings });
       const t = Date.now();
       const first: FormPlan = await plan(db, userId, jobIds.get(r)!, r.schema);
       out.planMs = Date.now() - t;
@@ -110,7 +84,7 @@ try {
   };
   /** One person through every form in order, answering what is asked. */
   const inARow = async () => {
-    const steady = await seedPerson(db, "steady");
+    const steady = await seedMadeUpPerson(db, "steady", { sparse, oldSettings });
     for (const [i, r] of reads.entries()) {
       if (!r.schema) continue;
       const again = await plan(db, steady, jobIds.get(r)!, r.schema);

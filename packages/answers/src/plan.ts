@@ -25,7 +25,7 @@ import { fitAnswer, loadContext, pickBankAnswer } from "./answers.js";
 import { DEFAULT_MATCH_THRESHOLD, findSimilar, loadBank, markUsed, saveAnswer, type BankRow } from "./bank.js";
 import { candidatePrefix, isAiTrap, NEVER_DRAFT, PROSE } from "./draft.js";
 import { countryCode, countryDisplay } from "./defaults.js";
-import { asksJobCountry, careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, SLOTS, slotValue, STANDING_SLOTS, type Slot, type SlotContext, type SlotField } from "./slots.js";
+import { asksAboutAnotherPerson, asksJobCountry, careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, SLOTS, slotValue, STANDING_SLOTS, type Slot, type SlotContext, type SlotField } from "./slots.js";
 import { findTerms, mentionsSkill } from "@norinote/tailor/terms";
 import { contentTokens, distinctiveTokens, matchOption, MULTI_SEPARATOR, normalizeQuestion } from "./text.js";
 
@@ -157,7 +157,7 @@ export const isCandidateClaim = (sentence: string): boolean => CANDIDATE_CLAIM.t
 
 // ---- the batched small-model call -------------------------------------------------------------------------------------
 
-const SMALL_SLOTS = SLOTS.filter((s) => !["resume", "resume_text", "eeo_signature"].includes(s) && !STANDING_SLOTS.has(s)) as [Slot, ...Slot[]];
+const SMALL_SLOTS = SLOTS.filter((s) => !["resume", "resume_text", "eeo_signature", "history"].includes(s) && !STANDING_SLOTS.has(s)) as [Slot, ...Slot[]];
 
 const SmallReply = z.object({
   fields: z.array(z.object({
@@ -305,7 +305,7 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
     // Stable keys and label rules first; the recipe's remembered slot only for what they cannot place.
     const own = classifySlot(f);
     const jobCountry = own === "custom" && f.type !== "file" && asksJobCountry(f.label);
-    const personal = (own === "custom" && isServiceTransition(f.label)) || jobCountry;
+    const personal = (own === "custom" && (isServiceTransition(f.label) || asksAboutAnotherPerson(f))) || jobCountry;
     const slot = !personal && own === "custom" && f.slotHint && f.slotHint !== "custom" ? f.slotHint : own;
     slotOf.set(f.key, slot);
     const given = [fieldAnswerKey(f.key), questionSlug(f.label), f.label, f.key].map((k) => explicit[k]).find((v) => v !== undefined && v.trim() !== "");

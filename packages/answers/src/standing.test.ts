@@ -3,7 +3,7 @@ import { createFakeProvider, setProvider } from "@norinote/ai";
 import { eq, jobs, jobSpecs, profiles } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import type { PendingQuestion } from "@norinote/shared";
-import { attestationType, careerFacts, classifySlot, countryIn, factsFrom, learnProfileFacts, planForm, slotValue, type SlotContext, type SlotField } from "./index.js";
+import { attestationType, careerFacts, classifySlot, countryIn, factsFrom, jobCountry, learnProfileFacts, planForm, slotValue, type SlotContext, type SlotField } from "./index.js";
 import { q, seedJob, seedUser } from "./test-fixtures.js";
 
 /* Asked once: what the person told Nori answers every wording of the question, and an answer typed on one form fills the
@@ -264,5 +264,128 @@ describe("consent, other countries and the job's country", () => {
       expect(plan.entries.map((e) => e.value ?? null)).toEqual([name, name === "United States" ? "USA" : name, null]);
       expect(plan.pending).toHaveLength(name ? 1 : 3);
     } finally { await t.close(); }
+  });
+});
+
+describe("where the person lives, asked as a yes or no", () => {
+  const lives = { contact: { ...base.contact, country: "United States", state: "Texas" } };
+  it("answers from the country in their address", () => {
+    for (const l of ["Are you currently located in the US?", "Are you currently located in the United States?", "Do you currently reside in the U.S.?", "Are you based in the USA?"]) expect([l, ask(f(l), {}, {}, lives)]).toEqual([l, expect.objectContaining({ value: "Yes" })]);
+    expect(ask(f("Do you live in Canada?"), {}, {}, lives)).toMatchObject({ value: "No" });
+    expect(ask(f("Are you currently located in the US?"), {}, {}, { contact: { ...base.contact, country: "" }, location: "" })).toMatchObject(PENDING);
+  });
+  it("leaves a state, a wider region or a second condition to the person", () => {
+    for (const l of ["Are you located in CA?", "Are you based in Texas?", "Do you live in the European Union?", "Are you located in the US or willing to relocate?", "Are you currently located in the United States and authorized to work?"]) expect([l, classifySlot(f(l))]).not.toEqual([l, "country"]);
+  });
+  it("reads the state boxes Greenhouse forms use", () => {
+    for (const l of ["Current Address (State)?", "Which state or province do you currently live in?", "What state do you live in?"]) expect([l, ask(f(l, ["California", "Texas"]), {}, {}, lives)]).toEqual([l, expect.objectContaining({ value: "Texas" })]);
+  });
+});
+
+describe("found wrong on live forms, 24 Dec 2026", () => {
+  const us = (needsSponsorship: boolean, authorized = true) => ({ workAuth: { US: { authorized, needsSponsorship } } });
+  it.each([
+    "Are you currently authorized to work in the United States without the need for employer sponsorship?",
+    "Are you authorized to work in the US without requiring current or future visa sponsorship?",
+    "Can you work in the United States without needing company sponsorship?",
+    "Please confirm that you will not now or in the future require visa sponsorship",
+  ])("reads a question the other way round: %s", (label) => {
+    expect(ask(f(label), {}, {}, us(false))).toMatchObject({ value: "Yes" });
+    expect(ask(f(label), {}, {}, us(true))).toMatchObject({ value: "No" });
+  });
+  it("still reads the usual way round, whatever the company says about itself", () => {
+    for (const l of ["We cannot sponsor visas. Will you now or in the future require sponsorship?", "We do not offer visa sponsorship. Will you require sponsorship?", "Will you now or in the future require sponsorship for employment visa status (e.g. H-1B visa status)?"]) {
+      expect([l, ask(f(l), {}, {}, us(false))]).toEqual([l, expect.objectContaining({ value: "No" })]);
+      expect([l, ask(f(l), {}, {}, us(true))]).toEqual([l, expect.objectContaining({ value: "Yes" })]);
+    }
+  });
+  it("leaves a doubtful wording to the person", () => {
+    for (const l of ["Would you be unable to work in the United States without sponsorship?", "If you are not a US national, will you require sponsorship?"]) expect([l, ask(f(l), {}, {}, us(true))]).toEqual([l, expect.objectContaining(PENDING)]);
+  });
+  it("never puts the person's own details in a box about someone else", async () => {
+    const boxes = [
+      "If referred by an Alten USA employee, please enter their full name below.", "If you were referred by an AST employee, please enter their AST email.",
+      "If you heard about us from a current employee of Verista, please indicate who.", "Se sim, informe o e-mail corporativo da pessoa que te indicou!",
+      "Referral name", "Emergency contact phone number", "Manager's email", "Name of the employee who referred you", "Reference 1 phone number",
+    ];
+    for (const l of boxes) expect([l, classifySlot(f(l, []))]).toEqual([l, "custom"]);
+    const t = await createTestDb();
+    try {
+      const { userId } = await seedUser(t.db, "someone-else"), { jobId } = await seedJob(t.db, "someone-else");
+      const plan = await planForm(t.db, { userId, jobId, noModel: true, fields: boxes.map((l, i) => ({ ...f(l, []), key: `b${i}`, required: i % 2 === 0, slotHint: "full_name" as const })) });
+      expect(plan.entries.map((e) => e.value ?? null)).toEqual(boxes.map(() => null));
+      expect(plan.pending).toHaveLength(5);
+    } finally { await t.close(); }
+  });
+  it("still answers the person's own boxes", () => {
+    const own = { "Email": "email", "How did you hear about us? If through a referral, please say so": "hear_about", "Referral source": "hear_about", "If you have a LinkedIn profile, please share it": "linkedin", "[Optional] Preferred Full Name (legal name goes in the first and last name fields above)": "full_name", "Current Address (City)?": "city", "Phone number": "phone" };
+    expect(Object.fromEntries(Object.keys(own).map((l) => [l, classifySlot(f(l, []))]))).toEqual(own);
+  });
+});
+
+describe("Greenhouse's work and school history blocks", () => {
+  const point = (p: Record<string, unknown>) => ({ skills: [], text: "", ...p }) as unknown as Parameters<typeof careerFacts>[0][number];
+  const school = point({ kind: "education", title: "B.S. Computer Science", org: "State University", startDate: "2015", endDate: "2019-05" });
+  const value = (key: string, points: ReturnType<typeof point>[], options: string[] = []) => {
+    const field = { ...f("x", options), key };
+    const v = slotValue(classifySlot(field), field, factsFrom(base), careerFacts(points), { jobCountry: "US" });
+    return v.status === "ready" ? v.value : v.status;
+  };
+  const MONTH = ["January", "February", "March", "April", "May"];
+  it("answers from the latest job and school", () => {
+    const now = [school, point({ kind: "role", title: "Senior Engineer", org: "Acme", startDate: "2022-03", endDate: null }), point({ kind: "role", title: "Engineer", org: "Old Co", startDate: "2019-07", endDate: "2022-02" })];
+    expect(["company-name-0", "title-0", "start-date-year-0", "end-date-year-0", "current-role-0", "start-year--0", "end-year--0"].map((k) => value(`field:${k}`, now))).toEqual(["Acme", "Senior Engineer", "2022", "Present", "Yes", "2015", "2019"]);
+    expect([value("start-date-month-0", now, MONTH), value("end-date-month-0", now, MONTH), value("end-month--0", now, MONTH)]).toEqual(["March", "Present", "May"]);
+  });
+  it("asks for what Nori was never told, and for a second entry", () => {
+    const past = [point({ kind: "role", title: "Engineer", org: "Old Co", startDate: "2019", endDate: "2022-02" })];
+    expect([value("start-date-month-0", past, MONTH), value("end-date-year-0", past), value("company-name-1", past), value("start-year--0", past), value("company-name-0", [])]).toEqual(["pending", "2022", "pending", "pending", "pending"]);
+    expect(value("end-year--0", [point({ kind: "education", title: "BSc", org: "X", startDate: "2024", endDate: null })])).toBe("pending");
+  });
+  it("picks a school from a menu by its own name only", () => {
+    const pick = (options: string[]) => { const field = f("School", options); return slotValue(classifySlot(field), field, factsFrom(base), careerFacts([school]), { jobCountry: "US" }); };
+    expect(pick(["Alabama State University", "Ball State University"])).toMatchObject(PENDING);
+    expect(pick(["Alabama State University", "State university"])).toMatchObject({ value: "State university" });
+  });
+});
+
+describe("found wrong on a second set of live forms, 24 Dec 2026", () => {
+  const us = (needsSponsorship: boolean) => ({ workAuth: { US: { authorized: true, needsSponsorship, citizen: !needsSponsorship } } });
+  it("reads the question, not the note after it", () => {
+    const l = "Do you now, or will you in the future, require sponsorship for employment to work legally for LaunchDarkly in the United States? (Note: This includes visa statuses such as H-1B, and applies even if you don't need sponsorship immediately upon hire.)";
+    const o = ["Yes, I currently require sponsorship, or may require sponsorship in the future.", "No, I do not require sponsorship now or in the future."];
+    expect(ask(f(l, o), {}, {}, us(false))).toMatchObject({ value: o[1] });
+    expect(ask(f(l, o), {}, {}, us(true))).toMatchObject({ value: o[0] });
+    expect(ask(f("If you do not need sponsorship today, will you need sponsorship later?"), {}, {}, us(false))).toMatchObject(PENDING);
+  });
+  it("never claims the right to work in a country, or a place, it has no answer for", () => {
+    for (const l of ["Are you legally authorized to work in Costa Rica on an ongoing basis?", "Are you authorized to work in Ruritania?", "Do you have the right to work in LUXEMBOURG?", "Are you authorized to work in the United States and Canada?", "Will you require sponsorship to work in the Dominican Republic?"]) {
+      expect([l, ask(f(l), {}, {}, us(false))]).toEqual([l, expect.objectContaining(PENDING)]);
+    }
+    for (const l of ["Are you authorized to work in the United States?", "Are you authorized to work in California?", "ARE YOU AUTHORIZED TO WORK IN THE UNITED STATES?", "Are you authorized to lawfully work for Initech in the country to which you are applying?", "Are you legally authorized to work in the U.S.?"]) {
+      expect([l, ask(f(l), {}, {}, us(false))]).toEqual([l, expect.objectContaining({ value: "Yes" })]);
+    }
+  });
+  it("does not take a job in a place it cannot read for a job at home", () => {
+    expect(["Chengdu", "Vilnius", "Remote", "", "Remoto", "Fishers, IN", "San Francisco Bay Area", "Berlin, Germany"].map((l) => jobCountry(null, l))).toEqual(["ZZ", "ZZ", null, null, "ZZ", null, null, "DE"]);
+    const here = f("Are you legally authorized to work in the country where this job is located?");
+    expect(ask(here, {}, { jobCountry: "ZZ" }, us(false))).toMatchObject(PENDING);
+    expect(ask(here, {}, { jobCountry: null }, us(false))).toMatchObject({ value: "Yes" });
+  });
+  it("does not say someone would get a security clearance", () => {
+    // The model may read these as work authorization, which only the profile answers.
+    for (const l of ["Are you eligible to obtain and maintain a U.S. Government Clearance (Requires U.S Citizenship)?", "Are you a U.S. Citizen currently residing in the U.S.?"]) {
+      expect([l, slotValue("work_auth", f(l), factsFrom({ ...base, ...us(false) }), careerFacts([]), { jobCountry: "US" })]).toEqual([l, expect.objectContaining(PENDING)]);
+    }
+    expect(ask(f("Are you a U.S. citizen?"), {}, {}, us(false))).toMatchObject({ value: "Yes" });
+  });
+  it("leaves a follow-up in quotes, and a notice for a country outside the short list", () => {
+    expect(classifySlot(f("If “other” please specify how you heard about us", []))).toBe("custom");
+    expect(classifySlot(f("What is your Legal Name?", []))).toBe("full_name");
+    expect(ask({ ...f("I accept the privacy notice for applicants in Costa Rica", []), type: "checkbox" }, { attestations: { privacy: true } })).toMatchObject(PENDING);
+  });
+  it("knows the person's country from their city and state, never from the job", () => {
+    expect(ask(f("Country", []), {}, {}, { contact: { name: "A B" }, location: "Austin, TX" })).toMatchObject({ value: "United States" });
+    expect(ask(f("Country", []), {}, {}, { contact: { name: "A B" }, location: "" })).toMatchObject(PENDING);
   });
 });
