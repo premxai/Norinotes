@@ -1,4 +1,6 @@
 import { bannedIn, boilerplateIn, isStrongVerb, isWeakVerb, openerTense, openingWord, sameVerb, tackedOnPhrases } from "./phrases.js";
+import { addedCause, addedWords, echoedWord, lostDetails, raisesHelp } from "./claims.js";
+import { roleFamily } from "./summary.js";
 import { releaseYearOf } from "./release-years.js";
 import { containsPhrase, type CareerPoint } from "@norinote/shared";
 import { pointCorpus } from "./evidence.js";
@@ -189,7 +191,7 @@ export function validateSummary(summary: string, support: Support, vocab: Vocab,
 export type GateRule =
   | "empty" | "unchanged" | "length" | "number" | "tool" | "employer" | "title" | "proper_noun" | "lacked_requirement"
   | "anachronism" | "banned_phrase" | "repeated_verb" | "tense" | "overuse" | "pronoun" | "inflation" | "source"
-  | "boilerplate" | "tacked_on" | "verb" | "duplicate_fact";
+  | "boilerplate" | "tacked_on" | "verb" | "duplicate_fact" | "added_claim" | "lost_detail";
 export type GateFailure = { rule: GateRule; detail: string };
 export type GateResult = { ok: boolean; failures: GateFailure[] };
 
@@ -216,8 +218,13 @@ export type GateContext = {
   phraseUses?: { phrases: readonly string[]; others: readonly string[] };
   /** The role's years; a tool released after `end` (or after this year when current) is anachronistic. */
   roleYears?: { start: number | null; end: number | null };
-  /** Check that the bullet opens in the past tense (every accomplishment, the current role included). Default true. */
-  tense?: boolean;
+  /**
+   * The tense the bullet must open in. "past" (default) for finished work; "present" for a duty of a job the person still
+   * has, which they wrote in the present: "Cared for" would say they stopped. False skips the check.
+   */
+  tense?: "past" | "present" | false;
+  /** Posting wording the evidence already justified for this bullet (a behaviour its source shows), beyond the source's own words. */
+  allowedWording?: readonly string[];
   /** Opening verbs other bullets on the resume already use. */
   usedOpeners?: ReadonlySet<string>;
   /** Uses of each job term (by canonical key) in the rest of the resume, and the terms to count. */
@@ -302,14 +309,18 @@ export function gateBullet(candidate: string, ctx: GateContext): GateResult {
   // Keep a strong original verb (in the past tense); trade it only for another strong verb when another bullet uses it.
   if (isStrongVerb(origOpener) && !sameVerb(opener, origOpener)) {
     const taken = [...(ctx.usedOpeners ?? [])].some((u) => sameVerb(u, origOpener));
-    if (!taken || !isStrongVerb(opener)) fail("verb", `keep the strong opening verb "${origOpener}" (in the past tense) instead of "${opener}"`);
+    if (!taken || !isStrongVerb(opener)) fail("verb", `keep the strong opening verb "${origOpener}" instead of "${opener}"`);
   } else if (isWeakVerb(opener) && !isWeakVerb(origOpener)) {
     fail("verb", `"${opener}" is weaker than the original "${origOpener || "opening"}"; use a specific verb`);
   }
   if (opener && ctx.usedOpeners?.has(opener)) fail("repeated_verb", `opening verb "${opener}" is already used by another bullet`);
 
-  // A rewrite opens with a past-tense action verb ("TypeScript delivered the dashboard" and "Tech lead for" do not).
-  if (ctx.tense !== false && openerTense(text) !== "past") fail("tense", `start with a past-tense action verb, not "${opener}"`);
+  // A rewrite opens with an action verb in the right tense ("TypeScript delivered the dashboard" and "Tech lead for" do not).
+  if (ctx.tense === "present") {
+    if (!sameVerb(opener, origOpener) && openerTense(text) !== "present" || openerTense(text) === "past" || /ing$/.test(opener)) {
+      fail("tense", `the person still does this: keep "${origOpener}" in the present tense, not "${opener}"`);
+    }
+  } else if (ctx.tense !== false && openerTense(text) !== "past") fail("tense", `start with a past-tense action verb, not "${opener}"`);
 
   const lackedHit = (ctx.lackedPatterns ?? []).find((re) => re.test(text) && !re.test(`${src}\n${ctx.original}`));
   if (lackedHit) fail("lacked_requirement", `claims "${text.match(lackedHit)![0]}", a requirement the person's history does not show`);
@@ -335,6 +346,24 @@ export function gateBullet(candidate: string, ctx: GateContext): GateResult {
   if (PRONOUNS.test(text.replace(/\bU\.?S\.?\b/g, ""))) fail("pronoun", "first-person pronoun");
   const inflated = inflationIn(text, `${ctx.original}\n${src}`);
   if (inflated) fail("inflation", `claims "${inflated}", which the source does not`);
+  else if (raisesHelp(text, ctx.original)) fail("inflation", `the person helped with this ("${origOpener}"); do not say they did it alone`);
+
+  // Ordinary words the source does not have: what they did it for, how well it went, who it was for.
+  const said = `${ctx.original}\n${src}`;
+  const cause = addedCause(text, said);
+  if (cause) fail("added_claim", `"${cause}" claims a cause the source does not state`);
+  const added = addedWords(text, said, ctx.allowedWording);
+  if (added.length) fail("added_claim", `adds "${added.slice(0, 6).join('", "')}", which the source does not say; use only its words`);
+  const echo = echoedWord(text, ctx.original);
+  if (echo) fail("repeated_verb", `says "${echo}" twice; say it once`);
+  // A long or generic line may be cut down; any other keeps what makes it the person's.
+  if (wordCount(ctx.original) <= BULLET_MAX_WORDS && !bannedIn(ctx.original).length && !boilerplateIn(ctx.original).length) {
+    const lost = lostDetails(text, ctx.original);
+    if (lost.length) fail("lost_detail", `leaves out "${lost.slice(0, 6).join('", "')}"; keep the person's details`);
+  }
+  const numbers = numbersIn(text);
+  const dropped = numbersIn(ctx.original).filter((n) => !numbers.includes(n));
+  if (dropped.length) fail("lost_detail", `leaves out the number ${dropped.join(", ")}; keep every number`);
   return { ok: failures.length === 0, failures };
 }
 
@@ -364,6 +393,31 @@ export function untruthfulTitle(summary: string, jobTitle: string, personTitles:
 // on the person's history. A failure here is a bug (the deterministic path cannot produce one; the model path's gate
 // should have caught it), never something to paper over.
 
+/** What Nori itself works out for a summary: the years the role dates add up to, and the job the person is aiming at. */
+export type SummaryFacts = { years?: number | null };
+
+/** The corpus a summary may draw from, with the computed years. */
+const summarySupport = (corpus: Support, facts: SummaryFacts): Support =>
+  (facts.years ? { ...corpus, numbers: new Set([...corpus.numbers, String(facts.years)]) } : corpus);
+
+/** The summary without "targeting <this job> roles": it names what the person wants, not what they have done. */
+export function withoutTarget(summary: string, jobTitle: string | null | undefined): string {
+  const family = jobTitle ? roleFamily(jobTitle) : "";
+  return family ? summary.replace(new RegExp(`\\b(?:targeting|seeking)\\s+${family.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s+roles\\b`, "gi"), "") : summary;
+}
+
+/** Whether the person's facts hold a listed skill, also when it is shown with its acronym: "Machine Learning (ML)". */
+function holdsSkill(points: readonly CareerPoint[], item: string): boolean {
+  const pair = /^(.+?)\s*\(([^)]+)\)$/.exec(item);
+  const names = pair && sameSkill(pair[1]!, pair[2]!) ? [item, pair[1]!] : [item];
+  return names.some((n) => points.some((p) => p.skills.some((s) => sameSkill(s, n)) || (p.kind === "skill" && sameSkill(p.title, n)) || mentionsSkill(pointCorpus(p), n)));
+}
+
+/** The words behind a bullet: its section's point and every point it cites. */
+function citedSupport(byId: ReadonlyMap<string, CareerPoint>, owner: CareerPoint, ids: readonly string[]): Support {
+  return supportOf([owner, ...ids.flatMap((id) => { const p = byId.get(id); return p && p.id !== owner.id ? [p] : []; })].map(pointCorpus));
+}
+
 export type ContentSection = "summary" | "experience" | "projects" | "education" | "skills" | "certifications";
 export type ContentCheck = { section: ContentSection; rule: string; detail: string };
 
@@ -371,6 +425,7 @@ export function validateContent(
   content: ResumeContent,
   points: readonly CareerPoint[],
   jobTitle?: string | null,
+  facts: SummaryFacts = {},
 ): ContentCheck[] {
   const issues: ContentCheck[] = [];
   const byId = new Map(points.map((p) => [p.id, p]));
@@ -402,14 +457,13 @@ export function validateContent(
       issues.push({ section: "experience", rule: "trace", detail: `${e.title}: no career point behind it` });
       continue;
     }
-    const support = supportOf([pointCorpus(p)]);
     if (p.org && e.company && !containsTerm(e.company, p.org) && !containsTerm(p.org, e.company)) {
       issues.push({ section: "experience", rule: "employer", detail: `${e.title}: shows ${e.company}, the point says ${p.org}` });
     }
     if (p.startDate && e.start && !e.start.startsWith(p.startDate.slice(0, 4))) {
       issues.push({ section: "experience", rule: "dates", detail: `${e.title}: starts ${e.start}, the point says ${p.startDate}` });
     }
-    for (const b of e.bullets) textChecks("experience", b.text.slice(0, 40), b.text, support);
+    for (const b of e.bullets) textChecks("experience", b.text.slice(0, 40), b.text, citedSupport(byId, p, b.careerPointIds));
   }
 
   for (const pr of content.projects) {
@@ -418,8 +472,7 @@ export function validateContent(
       issues.push({ section: "projects", rule: "trace", detail: `${pr.name}: no career point behind it` });
       continue;
     }
-    const support = supportOf([pointCorpus(p)]);
-    for (const b of pr.bullets) textChecks("projects", pr.name, b.text, support);
+    for (const b of pr.bullets) textChecks("projects", pr.name, b.text, citedSupport(byId, p, b.careerPointIds));
   }
 
   for (const e of content.education) {
@@ -439,7 +492,7 @@ export function validateContent(
     for (const item of group.items) {
       // A skill named in a point's own list counts, prose or not (orderSkills works the same way: the exact-word terms
       // like "Go" never appear verbatim in prose, but they are the person's declared skills).
-      const held = points.some((p) => p.skills.some((s) => sameSkill(s, item)) || (p.kind === "skill" && sameSkill(p.title, item)) || mentionsSkill(pointCorpus(p), item));
+      const held = holdsSkill(points, item);
       if (!held) issues.push({ section: "skills", rule: "skill", detail: `${item} is not in any career point` });
     }
   }
@@ -450,7 +503,7 @@ export function validateContent(
     }
   }
 
-  if (content.summary) textChecks("summary", "the summary", content.summary, corpus);
+  if (content.summary) textChecks("summary", "the summary", withoutTarget(content.summary, jobTitle), summarySupport(corpus, facts));
   if (content.summary && jobTitle) {
     const title = untruthfulTitle(content.summary, jobTitle, points.filter((p) => p.kind === "role").map((p) => p.title));
     if (title) issues.push({ section: "summary", rule: "title", detail: `claims to be "${title}", a title the history does not show` });
@@ -476,13 +529,15 @@ export interface FactCheckGateResult {
 /**
  * Hard fact-check gate run before PDF rendering: blocks or reverts any tailored bullet, skill,
  * or summary that introduces numbers, tools, titles, or proper nouns not backed by the user's
- * source career points.
+ * source career points. `baseline` holds the person's own wording of every bullet on the page, which a
+ * blocked bullet goes back to.
  */
 export function enforceFactCheckGate(
   content: ResumeContent,
   baseline: ResumeContent,
   points: readonly CareerPoint[],
   jobTitle?: string,
+  facts: SummaryFacts = {},
 ): FactCheckGateResult {
   const byId = new Map(points.map((p) => [p.id, p]));
   const corpus = supportOf(points.map(pointCorpus));
@@ -569,9 +624,7 @@ export function enforceFactCheckGate(
   const skills = content.skills
     .map((group) => {
       const items = group.items.filter((item) => {
-        const held = points.some(
-          (p) => p.skills.some((s) => sameSkill(s, item)) || (p.kind === "skill" && sameSkill(p.title, item)) || mentionsSkill(pointCorpus(p), item),
-        );
+        const held = holdsSkill(points, item);
         if (!held) {
           blocked.push({
             section: "skills",
@@ -589,7 +642,7 @@ export function enforceFactCheckGate(
   let summary = content.summary;
   let summaryBlocked = false;
   if (summary) {
-    const issues = checkText("summary", "the summary", summary, corpus);
+    const issues = checkText("summary", "the summary", withoutTarget(summary, jobTitle), summarySupport(corpus, facts));
     if (jobTitle) {
       const title = untruthfulTitle(summary, jobTitle, points.filter((p) => p.kind === "role").map((p) => p.title));
       if (title) issues.push({ section: "summary", rule: "title", detail: `claims to be "${title}", a title the history does not show` });

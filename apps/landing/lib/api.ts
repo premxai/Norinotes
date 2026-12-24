@@ -210,9 +210,15 @@ export type ResumeContent = {
   education: { school: string; degree: string | null; field: string | null; start: string | null; end: string | null }[];
   skills: { group: string; items: string[] }[];
   projects: { name: string; bullets: { id: string; text: string }[] }[];
+  certifications?: string[];
 };
 /** `id` (for GET /resumes/:id.pdf) and `content` come with every stored resume; older callers read only `changes`. */
-export type ResumeView = { id?: string; content?: ResumeContent; changes: { before: string; after: string; reason: string; bulletId?: string }[]; pages?: number; createdAt?: string };
+export type ResumeView = { id?: string; content?: ResumeContent; changes: { before: string; after: string; reason: string; bulletId?: string }[]; pages?: number; createdAt?: string;
+  /** What the job asks for that the person's facts don't show; absent on resumes made before Nori checked this properly. */
+  gaps?: { requirement: string; mustHave: boolean }[];
+  /** The AI service was down, so every line is the person's own wording. */
+  aiUnavailable?: boolean;
+};
 export type ApplicationDetail = { application: Application; job: Job; resume: ResumeView | null; events: RunEvent[] };
 export type AgentStatus = { dailyCap: number; usedToday: number; liveSubmit: boolean };
 

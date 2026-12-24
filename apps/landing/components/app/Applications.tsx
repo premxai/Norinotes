@@ -16,6 +16,8 @@ import { CompanyLogo } from "./CompanyLogo";
 import { ApplicationBody, CancelAction, useApplication } from "./LivePanel";
 import { useArtifact } from "@/lib/use-artifact";
 import { MakeResume } from "./MakeResume";
+import { ResumeChanges, ResumeGaps } from "./ResumeNotes";
+import { changedCount } from "@/lib/resume-changes";
 import { ListDetail } from "./v2/ListDetail";
 import { StatusChip, type ChipTone } from "./v2/StatusChip";
 
@@ -276,7 +278,7 @@ function Applied({ detail, onResume }: { detail: ApplicationDetail; onResume: ()
   const confirmation = typeof message === "string" ? message : null;
   const path = !receipt?.extensionConfirmed && typeof receipt?.screenshotPath === "string" && receipt.screenshotPath.startsWith("artifacts/") ? `${API_URL}/api/${receipt.screenshotPath}` : null;
   const took = a.approvedAt && a.submittedAt ? Math.max(0, Math.round((Date.parse(a.submittedAt) - Date.parse(a.approvedAt)) / 1000)) : null;
-  const changes = detail.resume?.changes.length ?? 0;
+  const changed = changedCount(detail.resume?.changes ?? []);
   if (shot && path) return <Shot url={path} onBack={() => setShot(false)} />;
   const card = "flex min-h-[84px] flex-col items-start justify-between gap-1.5 rounded-[8px] border border-line bg-bg p-3.5 text-left transition-colors hover:border-line-strong";
   return (
@@ -296,7 +298,7 @@ function Applied({ detail, onResume }: { detail: ApplicationDetail; onResume: ()
               <span className="font-semibold text-ink">The resume that was sent</span>
               <span className="text-small text-ink-2">
                 Tailored for {detail.job.companyName}
-                {changes > 0 && ` · ${changes} ${changes === 1 ? "line" : "lines"} changed`}
+                {changed && ` · ${changed}`}
               </span>
             </button>
           )}
@@ -337,16 +339,16 @@ function ResumeMissing({ detail, refresh }: { detail: ApplicationDetail; refresh
   );
 }
 
-function ResumeDoc({ resume, company }: { resume: ResumeView; company: string }) {
+function ResumeDoc({ resume, company, applicationId, status, refresh }: { resume: ResumeView; company: string; applicationId: string; status: string; refresh: () => Promise<void> }) {
   const pdfUrl = resume.id ? `${API_URL}/api/resumes/${encodeURIComponent(resume.id)}.pdf` : null;
   const pdf = useArtifact(pdfUrl, "pdf");
-  const n = resume.changes.length;
+  const changed = changedCount(resume.changes);
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p className="text-[13px] text-ink-2">
           Tailored for {company}
-          {n > 0 && ` · ${n} ${n === 1 ? "line" : "lines"} changed`}
+          {changed && ` · ${changed}`}
         </p>
         {pdfUrl && (
           <a href={`${pdfUrl}?download=1`} download className="inline-flex h-8 items-center rounded-[7px] border border-line bg-surface px-3 text-[12px] font-medium text-ink no-underline hover:bg-tint">
@@ -367,18 +369,21 @@ function ResumeDoc({ resume, company }: { resume: ResumeView; company: string })
           {!pdfUrl ? "No PDF is available for this resume." : pdf.failed ? "The PDF preview couldn’t load. Try Download PDF." : "Loading the PDF…"}
         </p>
       )}
-      {n > 0 && (
+      {resume.aiUnavailable && (
+        <p className="text-small text-ink-2">Nori&rsquo;s writing help was unavailable, so these are your own lines, chosen for this job. A fresh copy later may read better.</p>
+      )}
+      <ResumeGaps gaps={resume.gaps} />
+      {resume.changes.length > 0 && (
         <details>
           <summary className="cursor-pointer text-small font-semibold text-ink">What changed</summary>
-          <ul className="flex flex-col gap-2.5 mt-2">
-            {resume.changes.map((x, i) => (
-              <li key={i} className="flex flex-col gap-0.5 text-small">
-                <mark className="self-start rounded-[4px] bg-info-tint px-1 text-ink">{x.after}</mark>
-                {x.reason && <span className="text-[0.8125rem] text-ink-2">{x.reason}</span>}
-              </li>
-            ))}
-          </ul>
+          <div className="mt-2"><ResumeChanges changes={resume.changes} /></div>
         </details>
+      )}
+      {!["queued", "preparing", "applying", "awaiting_code", "submitted"].includes(status) && (
+        <div className="flex flex-col items-start gap-2 border-t border-line pt-3">
+          <p className="text-small text-ink-2">Changed something in your Career Graph? Make a fresh copy. Your uploaded resume stays as it is.</p>
+          <MakeResume id={applicationId} refresh={refresh} label="Make a fresh copy" />
+        </div>
       )}
     </div>
   );
@@ -482,7 +487,7 @@ function Detail({ id, row, heading, onAction }: { id: string; row: ApplicationRo
       <div id="dtab-panel" role="tabpanel" tabIndex={0} aria-labelledby={`dtab-${shown}`} className="min-h-0 flex-1 overflow-y-auto p-4 tablet:p-6 [&_.font-mono]:font-sans [&_.font-mono]:tabular-nums">
         {shown === "resume" ? (
           resume ? (
-            <ResumeDoc key={resume.id} resume={resume} company={job.companyName} />
+            <ResumeDoc key={resume.id} resume={resume} company={job.companyName} applicationId={a.id} status={a.status} refresh={poll.refresh} />
           ) : !detail ? (
             <div aria-hidden="true" className="h-[240px] w-full animate-pulse rounded-[10px] bg-tint" />
           ) : (

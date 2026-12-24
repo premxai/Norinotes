@@ -43,7 +43,7 @@ function scriptModel(script: { rewrite: (offered: Offered[]) => Reply; retry?: (
   return provider;
 }
 
-const GOOD_SUMMARY = "Backend Engineer with 5 years of experience building REST APIs in TypeScript on PostgreSQL for billing and payments. Reduced p95 latency from 800ms to 200ms by adding Redis caching in front of slow queries.";
+const GOOD_SUMMARY = "Backend Engineer with 5 years of experience building REST APIs in TypeScript on PostgreSQL for a billing service. Reduced p95 latency from 800ms to 200ms by adding Redis caching and cut query time by 40%.";
 const find = (offered: Offered[], needle: string) => offered.find((o) => o.text.includes(needle))!;
 const keep = (offered: Offered[], rewrites: Record<string, string>, summary = GOOD_SUMMARY): Reply => ({
   summary, bullets: offered.map((o) => ({ id: o.id, sourceId: o.sourceId, text: rewrites[o.id] ?? o.text })),
@@ -67,7 +67,7 @@ describe("tailorResume", () => {
 
   it("rewrites in the posting's words, gates every bullet, retries once, and stores the report with the resume", async () => {
     const w = await seedWorld(t.db, "e2e", { withApplication: true });
-    const good = "Delivered TypeScript REST APIs that served 2M requests per day for the billing and payments services at Acme";
+    const good = "Delivered TypeScript REST APIs at Acme that served 2M requests per day";
     const provider = scriptModel({
       rewrite: (offered) => keep(offered, {
         [find(offered, "REST APIs").id]: good,
@@ -137,7 +137,8 @@ describe("tailorResume", () => {
     expect(r.content.skills[0]!.items.slice(0, 4)).toEqual(["REST APIs", "TypeScript", "PostgreSQL", "Redis"]);
     // A role noun (not a raw title), the years in the function, 2 to 4 of the posting's skills, one concrete result.
     expect(r.content.summary).toBe("Backend engineer with 5 years of experience, working with REST APIs, TypeScript, PostgreSQL and Redis. Built REST APIs in TypeScript serving 2M requests per day.");
-    expect(r.changes.find((c) => c.kind === "summary")!.reason).toMatch(/model unavailable/);
+    expect(r.changes.find((c) => c.kind === "summary")!.reason).toBe("Put together from your own facts");
+    expect(r.modelError).toBeTruthy();
     expect(r.report.coverage.after.pct).toBe(100);
   });
 
@@ -172,7 +173,8 @@ describe("tailorResume", () => {
       scriptModel({ rewrite: (offered) => keep(offered, {}, bad), retry: (offered) => keep(offered, {}, bad) });
       const r = await run(w);
       expect(r.content.summary, bad).toMatch(/^Backend engineer with 5 years of experience/);
-      expect(r.changes.find((c) => c.kind === "summary")!.reason).toMatch(/model summary rejected/);
+      expect(r.changes.find((c) => c.kind === "summary")!.reason).toBe("Put together from your own facts");
+      expect(r.report.summary.failures.length).toBeGreaterThan(0);
       expect(r.report.summary.source).toBe("facts");
     }
   });

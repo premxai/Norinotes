@@ -710,18 +710,23 @@ export const DEMO_APPLICATIONS: ApplicationRow[] = [
     resume: {
       id: "res-stripe",
       pages: 1,
+      gaps: [
+        { requirement: "Experience with Ruby in production", mustHave: true },
+        { requirement: "Background in tax or invoicing systems", mustHave: false },
+      ],
       createdAt: daysAgo(2),
       changes: [
         {
-          before: "Led checkout & merchant analytics platform",
+          before: "Led the checkout & billing platform: 40k req/s, $180M annual GMV, 99.98% uptime",
           after: "Led 40k req/s checkout & billing platform processing $180M annual GMV at 99.98% uptime",
-          reason: "Aligned directly to Stripe Billing throughput & reliability rubric",
+          reason: "Reordered, with the same facts",
         },
         {
-          before: "Improved frontend speed",
-          after: "Cut p95 dashboard interaction latency 48% (240ms to 38ms) with client-side incremental sync",
-          reason: "Quantified latency reduction from Career Graph",
+          before: "Reduced p95 dashboard interaction latency from 240ms to 38ms with client-side incremental sync",
+          after: "Cut p95 dashboard interaction latency from 240ms to 38ms with client-side incremental sync",
+          reason: "A different opening verb, so two lines don't start the same way",
         },
+        { before: "Organized the frontend reading group", after: "", reason: "Left off to keep the resume on one page: it says the least about this job" },
       ],
     },
   },
@@ -757,9 +762,9 @@ export const DEMO_APPLICATIONS: ApplicationRow[] = [
       createdAt: hoursAgo(1),
       changes: [
         {
-          before: "Built financial reporting views",
+          before: "Built real-time merchant ledger & payout visibility serving 40k req/s",
           after: "Architected real-time merchant ledger & payout visibility serving 40k req/s",
-          reason: "Matched Ramp fintech ledger domain",
+          reason: "A different opening verb, so two lines don't start the same way",
         },
       ],
     },
@@ -794,9 +799,9 @@ export const DEMO_APPLICATIONS: ApplicationRow[] = [
       createdAt: hoursAgo(0.5),
       changes: [
         {
-          before: "Owned internal component library",
+          before: "Own an accessible design system of 42 primitives, adopted across 12 collaborative web apps",
           after: "Owned 42-primitive accessible design system adopted across 12 collaborative web apps",
-          reason: "Highlighted collaborative workspace UI scale",
+          reason: "Past tense, because this job has ended",
         },
       ],
     },
@@ -858,9 +863,9 @@ export const DEMO_APPLICATIONS: ApplicationRow[] = [
       createdAt: daysAgo(3),
       changes: [
         {
-          before: "Created log viewer",
+          before: "Optimized virtualized log inspector: 50k rows, 60fps scroll, incremental SSE sync",
           after: "Optimized 50k-row virtualized log inspector maintaining 60fps scroll with incremental SSE sync",
-          reason: "Direct fit for Databricks Telemetry UI",
+          reason: "Reordered, with the same facts",
         },
       ],
     },

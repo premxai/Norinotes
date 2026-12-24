@@ -166,6 +166,20 @@ export function buildRequirements(spec: JobSpec | null, fitMap: readonly FitMapE
     .map((x) => x.r);
 }
 
+/** Whole years in jobs whose own words include at least half of `words`, overlaps counted once. */
+function yearsHeld(words: readonly string[], points: readonly CareerPoint[]): number {
+  const month = (d: string | null, end: boolean) => {
+    const m = /^(\d{4})(?:-(\d{1,2}))?/.exec(d ?? "");
+    const now = new Date();
+    return m ? Number(m[1]) * 12 + Number(m[2] ?? (end ? 12 : 1)) - 1 : now.getFullYear() * 12 + now.getMonth();
+  };
+  const spans = points.filter((p) => p.kind === "role" && p.startDate && wordShare(words, pointCorpus(p)).share >= 0.5)
+    .map((p) => [month(p.startDate, false), month(p.endDate, true)] as const).sort((a, b) => a[0] - b[0]);
+  let total = 0, until = -Infinity;
+  for (const [s, e] of spans) { total += Math.max(0, e - Math.max(s, until)); until = Math.max(until, e); }
+  return Math.floor(total / 12);
+}
+
 export type BuildEvidenceInput = {
   requireDirectSupport?: boolean;
   spec: JobSpec | null;
@@ -186,6 +200,7 @@ export function buildEvidence(input: BuildEvidenceInput): EvidenceIndex {
     const fit = fitByText.get(norm(r.text));
     const fitIds = fit && fit.score >= FITMAP_MIN ? fit.careerPointIds : [];
     const words = r.terms.length === 0 ? requirementWords(r.text) : [];
+    const yearsAsked = r.terms.length === 0 ? Number(/^\D{0,20}(\d{1,2})\s*\+?\s*(?:years?|yrs?)\b/i.exec(r.text)?.[1] ?? NaN) || null : null;
     const soft = r.soft ? SOFT_BEHAVIOURS.find((b) => b.key === r.soft)! : null;
     for (const { p, text } of corpora) {
       if (soft) {
@@ -205,6 +220,11 @@ export function buildEvidence(input: BuildEvidenceInput): EvidenceIndex {
         if (fitIds.includes(p.id)) related.add(p.id);
         const sim = input.similarity?.(r.text, p.id);
         if (sim != null && sim >= SEMANTIC_MIN) related.add(p.id);
+        continue;
+      }
+      // "2+ years of warehouse experience": the person's own jobs with that word, and the time their dates add up to.
+      if (yearsAsked !== null && words.length > 0 && words.length <= 3 && p.kind === "role" && yearsHeld(words, input.points) >= yearsAsked && wordShare(words, text).share >= 0.5) {
+        support.push({ pointId: p.id, via: "words", score: 0.6, terms: [] });
         continue;
       }
       const ws = wordShare(words, text);

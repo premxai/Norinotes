@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { closeSharedBrowser, chromiumInstalled } from "./browser.js";
-import { countPdfPages, dropOrder, fitToPages, renderResumePdf, withoutBullets, type Measure } from "./pdf.js";
+import { countPdfPages, dropOrder, fitToPages, renderResumePdf, usableFill, withoutBullets, type Measure } from "./pdf.js";
 import { renderResumeHtml } from "./template.js";
 import type { Density, ResumeBullet, ResumeContent } from "./types.js";
 
@@ -141,5 +141,29 @@ describe("fitToPages tight type before cuts", () => {
     expect(fit.density).toBe("tight");
     expect(fit.dropped).toEqual([]);
     expect(fit.pages).toBe(1);
+  });
+});
+
+describe("fitToPages with room left", () => {
+  const line = (id: string, containerId: string, text: string, project?: string) => ({ containerId, bullet: bullet(id, 0, text), max: 6, ...(project ? { project } : {}) });
+  const fill = [line("f1", "r1", "Wrote the on-call guide"), line("f2", "r2", "Answered 30 support calls a day"), line("f3", "p2", "Wrote a shell in C", "Tiny Shell")];
+
+  it("adds the person's other lines, best first, to their own job, until the page is full", async () => {
+    const { measure } = fakeMeasure(10); // 8 bullets shown, room for 2
+    const fit = await fitToPages(content(), measure, { fill });
+    expect(fit).toMatchObject({ pages: 1, density: "normal", dropped: [] });
+    expect(fit.filled.map((b) => b.id)).toEqual(["f1", "f2"]);
+    expect(ids(fit.content)).toEqual(["a1", "a2", "a3", "a4", "f1", "g1", "g2", "f2", "p1a", "p1b"]);
+  });
+
+  it("adds a project that was left out, and never shrinks the type to add anything", async () => {
+    expect((await fitToPages(content(), fakeMeasure(20).measure, { fill })).content.projects.map((p) => p.name)).toEqual(["Pocket Router", "Tiny Shell"]);
+    expect((await fitToPages(content(), fakeMeasure(8).measure, { fill })).filled).toEqual([]);
+  });
+
+  it("skips a line that is there already and one past its job's limit", () => {
+    const c = content();
+    const same = line("x", "r1", c.experience[0]!.bullets[0]!.text);
+    expect(usableFill(c, [same, { ...fill[0]!, max: 4 }, fill[1]!], 2).map((f) => f.bullet.id)).toEqual(["f2"]);
   });
 });
