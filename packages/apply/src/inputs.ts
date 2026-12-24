@@ -1,9 +1,14 @@
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, rename, rm, stat } from "node:fs/promises";
+import path from "node:path";
 import { applicationInbox } from "@norinote/answers";
 import { evidenceState, applications, companies, eq, jobs, profiles, resumes, users } from "@norinote/db";
 import { loadRecipe, type WidgetStrategy } from "./recipes.js";
 import type { Db } from "@norinote/db";
 import { parseWorkAuthMap } from "@norinote/shared";
 import { artifactsRoot, ensureLocalFile, fileStoreFromEnv } from "@norinote/shared/files";
+import { leftBlank } from "./review.js";
 import type { ApplicantProfile } from "./types.js";
 
 /** Everything the driver needs, read from the database at the moment the browser step starts. */
@@ -93,6 +98,31 @@ export async function loadApplicant(db: Db, userId: string) {
   return inbox ? { ...applicant, email: inbox, ownEmail: applicant.email } : applicant;
 }
 
+/** The name the employer sees on the uploaded resume: "Ada_Lovelace_Resume.pdf", in letters every site takes. */
+export function resumeFileName(fullName: string): string {
+  const name = fullName.normalize("NFKD").replace(/\p{M}+/gu, "").replace(/['’]/g, "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
+  return name ? `${name}_Resume.pdf` : "Resume.pdf";
+}
+
+/** The stored PDF is named by its id. Forms get a copy next to it under the person's name. */
+async function namedCopy(pdfPath: string, resumeId: string, fullName: string): Promise<string> {
+  if (!existsSync(pdfPath)) return pdfPath; // the upload itself says what is wrong
+  const to = path.join(path.dirname(pdfPath), resumeId, resumeFileName(fullName));
+  const there = async () => existsSync(to) && (await stat(to)).size === (await stat(pdfPath)).size;
+  if (await there()) return to;
+  await mkdir(path.dirname(to), { recursive: true });
+  // Whole or not at all: another run of the same application may be reading it.
+  const part = `${to}.${randomUUID()}`;
+  await copyFile(pdfPath, part);
+  try {
+    await rename(part, to);
+  } catch (err) {
+    await rm(part, { force: true });
+    if (!(await there())) throw err; // else the other run got there first
+  }
+  return to;
+}
+
 export async function loadApplyInputs(db: Db, applicationId: string): Promise<ApplyInputs> {
   const [row] = await db.select({
     app: applications, applyUrl: jobs.applyUrl, atsType: jobs.atsType, title: jobs.title, companyName: companies.name, companyId: companies.id,
@@ -104,7 +134,10 @@ export async function loadApplyInputs(db: Db, applicationId: string): Promise<Ap
 
   const { ownEmail, ...applicant }: ApplicantProfile & { ownEmail?: string } = await loadApplicant(db, row.app.userId);
   // Prepared before they had a Nori address: the form gets the address codes and replies are read from.
-  const answers = Object.fromEntries(Object.entries(row.app.answers).map(([k, v]) => [k, ownEmail && v === ownEmail ? applicant.email : v]));
+  const answers = {
+    ...leftBlank(row.app),
+    ...Object.fromEntries(Object.entries(row.app.answers).map(([k, v]) => [k, ownEmail && v === ownEmail ? applicant.email : v])),
+  };
 
   if (!row.app.resumeId) throw new MissingInputError("no tailored resume is attached to this application");
   const [resume] = await db.select().from(resumes).where(eq(resumes.id, row.app.resumeId)).limit(1);
@@ -129,7 +162,7 @@ export async function loadApplyInputs(db: Db, applicationId: string): Promise<Ap
     jobTitle: row.title,
     companyName: row.companyName,
     profile: applicant,
-    resumePdfPath: resume.pdfPath,
+    resumePdfPath: await namedCopy(resume.pdfPath, resume.id, applicant.fullName),
     answers,
   };
 }

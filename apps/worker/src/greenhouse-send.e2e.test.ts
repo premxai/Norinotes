@@ -182,7 +182,7 @@ describe.skipIf(!chromiumInstalled()).concurrent("a Greenhouse application, star
       const app = await approved(site, "ok");
       expect(await driveApplication(t.db, app.id, deps()), await said(app.id)).toMatchObject({ status: "submitted" });
       expect(app.e.taken).toBe(1);
-      expect(app.e.posts).toEqual([{ email: app.address, code: "", captcha: false, resume: "resume.pdf" }]);
+      expect(app.e.posts).toEqual([{ email: app.address, code: "", captcha: false, resume: "Ada_Lovelace_Resume.pdf" }]);
       const done = await row(app.id);
       expect(done.receipt).toMatchObject({ submitClicked: true, confirmationText: expect.stringMatching(/Thank you for applying|confirmation page/) });
       expect(done.receipt!.screenshotPath).toBeTruthy();

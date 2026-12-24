@@ -50,7 +50,7 @@ describe.skipIf(!chromiumInstalled()).concurrent("a Lever application, start to 
     expect(app.e.taken).toBe(1);
     const [post] = app.e.posts;
     // The person's own state, and none of what the site guessed from the resume.
-    expect(post).toMatchObject({ name: "Ada Lovelace", email: app.address, resume: "resume.pdf", location: "Portland, ME, USA", selectedLocation: JSON.stringify(PLACES[1]), org: "", phone: "", "urls[Other]": "", "urls[LinkedIn]": "https://www.linkedin.com/in/ada-example" });
+    expect(post).toMatchObject({ name: "Ada Lovelace", email: app.address, resume: "Ada_Lovelace_Resume.pdf", location: "Portland, ME, USA", selectedLocation: JSON.stringify(PLACES[1]), org: "", phone: "", "urls[Other]": "", "urls[LinkedIn]": "https://www.linkedin.com/in/ada-example" });
     // The disability question needs a signature: left blank, and nothing is signed for the person.
     expect(post).toMatchObject({ "eeo[disability]": "", "eeo[disabilitySignature]": "" });
     const done = await kit.row(app.id);
@@ -72,6 +72,14 @@ describe.skipIf(!chromiumInstalled()).concurrent("a Lever application, start to 
     expect(app.e.posts).toMatchObject([{ "urls[LinkedIn]": "", org: "Analytical Engines", phone: expect.stringContaining("415") }]);
     expect(Object.values(app.e.posts[0]!)).toContain("My own words.");
     expect(JSON.stringify((await kit.row(app.id)).receipt!.sections)).not.toContain("@blank");
+  }, TIMEOUT);
+
+  it("an optional box the person was shown as left blank goes out blank, though the profile could fill it", async () => {
+    const app = await kit.approved("ok", WHY, {}, { linkedin: "https://www.linkedin.com/in/ada-example", phone: "+1 415 555 0134" });
+    const receipt = { prepared: { questions: [{ id: "field:urls[LinkedIn]", text: "LinkedIn URL", type: "text", options: [], required: false }] } };
+    await kit.db.update(applications).set({ receipt }).where(eq(applications.id, app.id));
+    expect(await driveApplication(kit.db, app.id, kit.deps()), await kit.said(app.id)).toMatchObject({ status: "submitted" });
+    expect(app.e.posts).toMatchObject([{ "urls[LinkedIn]": "", phone: expect.stringContaining("415") }]);
   }, TIMEOUT);
 
   it("a required place the site does not list is asked with the site's own list, and the choice is sent", async () => {
@@ -98,7 +106,7 @@ describe.skipIf(!chromiumInstalled()).concurrent("a Lever application, start to 
     const app = await kit.approved("ok", WHY);
     options.set(app.e.name, { unreadable: true });
     expect(await driveApplication(kit.db, app.id, kit.deps()), await kit.said(app.id)).toMatchObject({ status: "submitted" });
-    expect(app.e.posts).toMatchObject([{ resume: "resume.pdf", org: "" }]);
+    expect(app.e.posts).toMatchObject([{ resume: "Ada_Lovelace_Resume.pdf", org: "" }]);
   }, TIMEOUT);
 
   it("bot check after the click: the person passes it in the live view, and it is sent once", async () => {

@@ -361,7 +361,10 @@ stops a form: docs/eval/lever-live-run1.md.
   cannot be changed there (`locked`): the email (codes must reach the address Nori reads), self-identification (read from
   the profile when it is sent) and files. The person's corrections are saved with Send it, by field and by question. An
   optional answer they empty is stored as `@blank`, so the profile does not fill the box again. A form that could not be
-  read ahead of time has no list, and the page says so.
+  read ahead of time has no list, and the page says so. An optional question the list shows as left blank goes out blank,
+  even when the profile could fill it (`leftBlank`, read when the browser step starts).
+- The employer gets the resume as `First_Last_Resume.pdf` (`resumeFileName`): a copy beside the stored PDF, which keeps its
+  id as its name.
 - Run events: `prepare_form`, `discovered`, `field_filled` (strategy, source, ms), `validation`, `timing`
   (openMs, discoverMs, filesMs, textMs, choicesMs, validateMs, readyMs), `captcha`, `verification`, `submit`.
 

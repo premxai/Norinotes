@@ -172,7 +172,9 @@ function resolve(ctx: DriverContext, fields: DiscoveredField[]): { todo: Resolve
     const disclosure = !isNoticeToTick(schema[i]!) && (EEO_CLASSES.has(cls) || EEO_SLOTS.has(classifySlot(schema[i]!)));
     let value = disclosure ? undefined : lookup(field);
     let source = "plan";
-    // Emptied by the person before sending: nothing goes in, not even what the profile holds.
+    // Shown to the person as left blank, or emptied by them: nothing goes in, not even what the profile holds. The code in
+    // front of a phone number is not a question of its own: without it the number is refused.
+    if (value === LEAVE_BLANK && (field.group === "phone_country" || field.widget === "phone-country")) value = undefined;
     if (value === LEAVE_BLANK) {
       if (field.required) pending.push(pendingFromField(field));
       else skipped.push(field);

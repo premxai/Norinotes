@@ -16,7 +16,7 @@ export { createBrowserPool, PoolRunError } from "./pool.js";
 export type { BrowserPool, BrowserPoolOptions, PoolArtifacts, PoolRunOptions, PoolRunResult, PoolStats, RunHandle } from "./pool.js";
 export { DRIVERS, detectDriver, driverForPosting, defaultUnknownFormHandler, UNSUPPORTED_FORM_REASON, greenhouseDriver, leverDriver, ashbyDriver, greenhouseFormUrl, leverFormUrl, ashbyFormUrl } from "./drivers/index.js";
 export { submitAllowed } from "./flow.js";
-export { reviewAnswers, storedCorrections } from "./review.js";
+export { leftBlank, reviewAnswers, storedCorrections } from "./review.js";
 export type { PreparedQuestion, ReviewAnswer, ReviewLock } from "./review.js";
 export { buildReceipt, formatReceipt, groupFields, sectionFor, RECEIPT_SECTIONS } from "./receipt.js";
 export type { ApplicationReceipt, DraftedAnswer, ReceiptField, ReceiptSection, ReceiptSectionName } from "./receipt.js";
