@@ -53,8 +53,12 @@ describe("loadApplyInputs", () => {
     // Once a private Nori inbox is assigned, applications use it by default (zero Gmail OAuth).
     await t.db.insert(inboxAddresses).values({ userId: u!.id, address: "ada.lovelace.k3x9q2@in.norinote.test" });
     expect((await loadApplyInputs(t.db, a!.id)).profile.email).toBe("ada.lovelace.k3x9q2@in.norinote.test");
+    // Prepared before the address existed: the form still gets the address codes come back to.
+    await t.db.update(applications).set({ answers: { "field:email": "ada@own-mail.test", "field:why": "I like it" } }).where(eq(applications.id, a!.id));
+    expect((await loadApplyInputs(t.db, a!.id)).answers).toEqual({ "field:email": "ada.lovelace.k3x9q2@in.norinote.test", "field:why": "I like it" });
     // If the user explicitly opts out, applications use their personal email instead.
     await t.db.update(profiles).set({ preferences: { inbox: { useInboxEmail: false } } }).where(eq(profiles.userId, u!.id));
     expect((await loadApplyInputs(t.db, a!.id)).profile.email).toBe("ada@own-mail.test");
+    expect((await loadApplyInputs(t.db, a!.id)).answers["field:email"]).toBe("ada@own-mail.test");
   });
 });

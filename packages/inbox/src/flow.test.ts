@@ -5,7 +5,7 @@ import { applications, companies, eq, inboxMessages, jobs, outcomes, profiles, u
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import type { ApplicationStatus, AtsType } from "@norinote/shared";
 import {
-  assignInboxAddress, awaitVerification, classifyMessage, createStubForwarder, forwardMessage, getInboxSettings, handleInboxReceive,
+  assignInboxAddress, awaitVerification, classifyMessage, createStubForwarder, forwardMessage, getInboxSettings, handleInboxReceive, noForwarder,
   linkApplication, purgeExpiredInbox, receiveInbound, reclassifyFallbackMessages, settleAmbiguous, signWebhook, smallModel, updateInboxSettings, verifyProviderRequest,
   verifyWebhookSignature, type AppCandidate, type InboxModel,
 } from "./index.js";
@@ -326,6 +326,30 @@ describe("settings, forwarding and retention", () => {
     const later = await receiveInbound(t.db, withTo(NEWSLETTER, address));
     if (!later.stored) throw new Error("not stored");
     expect(await forwardMessage(t.db, later.messageId, fwd)).toEqual({ forwarded: false, reason: "disabled" });
+  });
+
+  it("says a message was not forwarded when no provider is set up, and forwards it once there is one", async () => {
+    const { address } = await seedUser(t.db);
+    const r = await receiveInbound(t.db, withTo(CALENDLY_INTERVIEW, address));
+    if (!r.stored) throw new Error("not stored");
+    expect(await forwardMessage(t.db, r.messageId, noForwarder)).toEqual({ forwarded: false, reason: "not_configured" });
+    const meta = async () => (await t.db.select().from(inboxMessages).where(eq(inboxMessages.id, r.messageId)))[0]!.meta;
+    expect(await meta()).toMatchObject({ forwardError: expect.stringMatching(/not set up/) });
+    expect((await meta()).forwardedAt).toBeUndefined();
+    expect(await forwardMessage(t.db, r.messageId, createStubForwarder())).toEqual({ forwarded: true });
+    expect(await meta()).toMatchObject({ forwardError: null, forwardedAt: expect.any(String) });
+  });
+
+  it("reads an interview invitation with a meeting passcode as an interview, and forwards it", async () => {
+    const { userId, address } = await seedUser(t.db);
+    const waiting = await seedApp(t.db, userId, "Acme", { status: "awaiting_code", domain: "acme.test" });
+    const r = await receiveInbound(t.db, genericPayload(address, { from: "Sam <sam@acme.test>", subject: "Interview with Acme", text: "We would like to invite you to an interview on Zoom. Passcode: 482913", messageId: "zoom-1" }));
+    expect(r).toMatchObject({ kind: "interview", code: null, wake: null });
+    if (!r.stored) throw new Error("not stored");
+    expect(await forwardMessage(t.db, r.messageId, createStubForwarder())).toEqual({ forwarded: true });
+    // A real code mail that also mentions interviews is still a code.
+    const code = await receiveInbound(t.db, genericPayload(address, { from: "no-reply@us.greenhouse-mail.io", subject: "Security code for your application to Acme", text: "Your security code is 482913. If we like your profile we will invite you to an interview.", messageId: "code-iv" }));
+    expect(code).toMatchObject({ kind: "verification_code", code: "482913", applicationId: waiting });
   });
 
   it("deletes messages past the default or the user's own retention", async () => {

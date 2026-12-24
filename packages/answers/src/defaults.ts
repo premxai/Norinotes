@@ -1,4 +1,4 @@
-import { parseWorkAuthMap, type PendingQuestion } from "@norinote/shared";
+import { parseLocation, parseWorkAuthMap, type PendingQuestion } from "@norinote/shared";
 import { isNo, isYes, matchOption, normalizeQuestion } from "./text.js";
 
 /** What the profile row says, read tolerantly (the profile is jsonb, so keys may be spelled a few ways). */
@@ -33,7 +33,9 @@ export function factsFrom(profile: ProfileRowLike | undefined, userEmail = ""): 
   const tail = segs.at(-1) ?? "";
   const state = pick("state", "province");
   const isState = state && state.toLowerCase() === tail.toLowerCase();
-  const lastSegCountry = !isState && countryCode(tail) ? tail : "";
+  // "San Francisco, CA" ends in California, not Canada.
+  const tailCode = countryCode(tail);
+  const lastSegCountry = !isState && tailCode && (tail.length > 2 || parseLocation(location).countries.includes(tailCode)) ? tail : "";
   const address1 = pick("address1", "addressLine1", "address_line_1", "address", "street");
   const address2raw = pick("address2", "addressLine2", "address_line_2", "apt", "apartment", "unit");
   return {
@@ -56,12 +58,22 @@ const COUNTRIES: Record<string, string[]> = {
   US: ["united states", "united states of america", "usa", "u.s.", "us"], CA: ["canada"], GB: ["united kingdom", "uk", "great britain", "england"],
   IE: ["ireland"], DE: ["germany"], FR: ["france"], NL: ["netherlands"], ES: ["spain"], PT: ["portugal"], IT: ["italy"], SE: ["sweden"],
   CH: ["switzerland"], PL: ["poland"], IN: ["india"], AU: ["australia"], NZ: ["new zealand"], SG: ["singapore"], JP: ["japan"], IL: ["israel"],
-  BR: ["brazil"], MX: ["mexico"],
+  BR: ["brazil"], MX: ["mexico"], TR: ["turkey", "türkiye", "turkiye"], AT: ["austria"], BE: ["belgium"], DK: ["denmark"], FI: ["finland"], NO: ["norway"],
+  GR: ["greece"], CZ: ["czech republic", "czechia"], RO: ["romania"], HU: ["hungary"], BG: ["bulgaria"], UA: ["ukraine"], RS: ["serbia"], AR: ["argentina"], CL: ["chile"],
+  CO: ["colombia"], PH: ["philippines"], VN: ["vietnam"], ID: ["indonesia"], MY: ["malaysia"], TH: ["thailand"], KR: ["south korea"], CN: ["china"], TW: ["taiwan"],
+  HK: ["hong kong"], AE: ["united arab emirates", "uae"], SA: ["saudi arabia"], ZA: ["south africa"], NG: ["nigeria"], KE: ["kenya"], EG: ["egypt"], PK: ["pakistan"], BD: ["bangladesh"],
+  // Not a country, but a question or a notice about it is not about the United States either.
+  EU: ["european union", "european economic area", "europe", "eu", "eea"],
 };
+/** Short names that are also words, or codes, count only in capitals. */
+const CAPITALS_ONLY = new Set(["us", "uk", "eu", "eea", "uae"]);
 const DISPLAY: Record<string, string> = {
   US: "United States", CA: "Canada", GB: "United Kingdom", IE: "Ireland", DE: "Germany", FR: "France", NL: "Netherlands", ES: "Spain", PT: "Portugal",
   IT: "Italy", SE: "Sweden", CH: "Switzerland", PL: "Poland", IN: "India", AU: "Australia", NZ: "New Zealand", SG: "Singapore", JP: "Japan", IL: "Israel",
-  BR: "Brazil", MX: "Mexico",
+  BR: "Brazil", MX: "Mexico", TR: "Turkey", AT: "Austria", BE: "Belgium", DK: "Denmark", FI: "Finland", NO: "Norway", GR: "Greece", CZ: "Czech Republic", RO: "Romania",
+  HU: "Hungary", BG: "Bulgaria", UA: "Ukraine", RS: "Serbia", AR: "Argentina", CL: "Chile", CO: "Colombia", PH: "Philippines", VN: "Vietnam", ID: "Indonesia", MY: "Malaysia",
+  TH: "Thailand", KR: "South Korea", CN: "China", TW: "Taiwan", HK: "Hong Kong", AE: "United Arab Emirates", SA: "Saudi Arabia", ZA: "South Africa", NG: "Nigeria", KE: "Kenya",
+  EG: "Egypt", PK: "Pakistan", BD: "Bangladesh",
 };
 
 /** ISO code of a country given as a code or a name, or null. */
@@ -72,16 +84,27 @@ export function countryCode(v: string | null | undefined): string | null {
   return null;
 }
 
-/** The country a question names ("... to work in Canada?"), if any. "us" and "uk" count only when written in capitals. */
-export function countryIn(text: string): string | null {
-  for (const [code, names] of Object.entries(COUNTRIES)) {
-    for (const n of names) {
-      if (n === "us" || n === "uk") { if (new RegExp(`\\b${n.toUpperCase()}\\b`).test(text)) return code; continue; }
-      if (new RegExp(`(?<![a-z])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z])`, "i").test(text)) return code;
-    }
-  }
-  return null;
+/** Every country a text names, in the table's order (the United States first). "US", "UK" and "EU" count only in capitals. */
+export function countriesIn(text: string): string[] {
+  const t = text.replace(/\bnew mexico\b/gi, " ");
+  return Object.entries(COUNTRIES).filter(([, names]) => names.some((n) => CAPITALS_ONLY.has(n)
+    ? new RegExp(`\\b${n.toUpperCase()}\\b`).test(t)
+    : new RegExp(`(?<![a-z])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z])`, "i").test(t))).map(([code]) => code);
 }
+
+/** The country a question names ("... to work in Canada?"), if any. */
+export const countryIn = (text: string): string | null => countriesIn(text)[0] ?? null;
+
+/** The one country a job is in, or null when its posting names none or several: the form's question is then the person's. */
+export function onlyJobCountry(spec: { location?: { countries?: string[] } } | null | undefined, location: string | null | undefined): string | null {
+  const place = parseLocation(location ?? "");
+  const codes = new Set([...(spec?.location?.countries ?? []).map(countryCode), ...place.countries]);
+  const [only] = codes;
+  return codes.size === 1 && !place.regions.length && only && only !== "EU" ? only : null;
+}
+
+/** "US" as a form writes it: the name, or null for a code the table does not name. */
+export const countryDisplay = (code: string): string | null => DISPLAY[code] ?? null;
 
 /** Country of a job from its spec's countries, falling back to its location text. */
 export function jobCountry(spec: { location?: { countries?: string[] } } | null | undefined, location: string | null | undefined): string | null {

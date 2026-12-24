@@ -1,4 +1,5 @@
-import { evidenceState, applications, companies, eq, inboxAddresses, jobs, profiles, resumes, users } from "@norinote/db";
+import { applicationInbox } from "@norinote/answers";
+import { evidenceState, applications, companies, eq, jobs, profiles, resumes, users } from "@norinote/db";
 import { loadRecipe, type WidgetStrategy } from "./recipes.js";
 import type { Db } from "@norinote/db";
 import { parseWorkAuthMap } from "@norinote/shared";
@@ -84,15 +85,12 @@ export async function loadApplicant(db: Db, userId: string) {
   const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   if (!user) throw new MissingInputError("user not found");
   const [profile] = await db.select().from(profiles).where(eq(profiles.userId, userId)).limit(1);
-  const [inbox] = await db.select({ address: inboxAddresses.address }).from(inboxAddresses)
-    .where(eq(inboxAddresses.userId, userId)).orderBy(inboxAddresses.createdAt).limit(1);
   // By default (useInboxEmail !== false), applications use the person's dedicated private Nori inbox address so
   // verification codes and employer replies arrive directly without needing Gmail OAuth (replies forward to their
   // personal email). Users who explicitly opt out use their own email on applications instead.
-  const useInboxEmail = rec(rec(profile?.preferences).inbox).useInboxEmail !== false;
   const applicant = profileFromRows(user, profile ?? null);
-  if (useInboxEmail && inbox?.address) applicant.email = inbox.address;
-  return applicant;
+  const inbox = await applicationInbox(db, userId, profile?.preferences);
+  return inbox ? { ...applicant, email: inbox, ownEmail: applicant.email } : applicant;
 }
 
 export async function loadApplyInputs(db: Db, applicationId: string): Promise<ApplyInputs> {
@@ -104,7 +102,9 @@ export async function loadApplyInputs(db: Db, applicationId: string): Promise<Ap
     .where(eq(applications.id, applicationId)).limit(1);
   if (!row) throw new MissingInputError("application, job or company not found");
 
-  const applicant = await loadApplicant(db, row.app.userId);
+  const { ownEmail, ...applicant }: ApplicantProfile & { ownEmail?: string } = await loadApplicant(db, row.app.userId);
+  // Prepared before they had a Nori address: the form gets the address codes and replies are read from.
+  const answers = Object.fromEntries(Object.entries(row.app.answers).map(([k, v]) => [k, ownEmail && v === ownEmail ? applicant.email : v]));
 
   if (!row.app.resumeId) throw new MissingInputError("no tailored resume is attached to this application");
   const [resume] = await db.select().from(resumes).where(eq(resumes.id, row.app.resumeId)).limit(1);
@@ -130,6 +130,6 @@ export async function loadApplyInputs(db: Db, applicationId: string): Promise<Ap
     companyName: row.companyName,
     profile: applicant,
     resumePdfPath: resume.pdfPath,
-    answers: row.app.answers,
+    answers,
   };
 }

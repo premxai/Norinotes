@@ -435,6 +435,9 @@ export type InboxMessage = {
   spam: boolean;
   /** When an application run took this message's code or link; null when Nori never used it. */
   usedAt: string | null;
+  forwardedAt?: string | null;
+  /** It should have gone to the person's own email and did not. */
+  forwardFailed?: boolean;
 };
 export type InboxSettings = { useInboxEmail?: boolean; forwardTo: string | null; forwardEnabled: boolean; retentionDays: number | null };
 

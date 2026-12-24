@@ -24,7 +24,8 @@ import type { CareerPoint, PendingQuestion } from "@norinote/shared";
 import { fitAnswer, loadContext, pickBankAnswer } from "./answers.js";
 import { DEFAULT_MATCH_THRESHOLD, findSimilar, loadBank, markUsed, saveAnswer, type BankRow } from "./bank.js";
 import { candidatePrefix, isAiTrap, NEVER_DRAFT, PROSE } from "./draft.js";
-import { careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, SLOTS, slotValue, STANDING_SLOTS, type Slot, type SlotContext, type SlotField } from "./slots.js";
+import { countryCode, countryDisplay } from "./defaults.js";
+import { asksJobCountry, careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, SLOTS, slotValue, STANDING_SLOTS, type Slot, type SlotContext, type SlotField } from "./slots.js";
 import { findTerms, mentionsSkill } from "@norinote/tailor/terms";
 import { contentTokens, distinctiveTokens, matchOption, MULTI_SEPARATOR, normalizeQuestion } from "./text.js";
 
@@ -33,7 +34,7 @@ export type PlanField = SlotField & {
   slotHint?: Slot | null;
 };
 
-export type PlanSource = "answers" | "profile" | "eeo" | "decline" | "bank" | "model" | "large";
+export type PlanSource = "answers" | "profile" | "eeo" | "decline" | "job" | "bank" | "model" | "large";
 
 export type PlanEntry = {
   key: string;
@@ -303,13 +304,22 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
   for (const f of fields) {
     // Stable keys and label rules first; the recipe's remembered slot only for what they cannot place.
     const own = classifySlot(f);
-    const personal = own === "custom" && isServiceTransition(f.label);
+    const jobCountry = own === "custom" && f.type !== "file" && asksJobCountry(f.label);
+    const personal = (own === "custom" && isServiceTransition(f.label)) || jobCountry;
     const slot = !personal && own === "custom" && f.slotHint && f.slotHint !== "custom" ? f.slotHint : own;
     slotOf.set(f.key, slot);
     const given = [fieldAnswerKey(f.key), questionSlug(f.label), f.label, f.key].map((k) => explicit[k]).find((v) => v !== undefined && v.trim() !== "");
     if (given !== undefined && !EEO_SLOTS.has(slot)) {
       const fitted = f.type === "file" ? given : isChoice(f) && f.options.length ? fitAnswer(toPending(f), given) : given.trim();
       if (fitted) { set(f, slot, { status: "ready", value: fitted, source: "answers" }); continue; }
+    }
+    if (jobCountry) {
+      // Where the job is, from its posting, when it is in one country only.
+      const code = isAiTrap(f.label, f.description, f.placeholder) ? null : ctx.job.onlyCountry;
+      const name = code && countryDisplay(code);
+      const hits = f.options.filter((o) => countryCode(o) === code);
+      const value = !name ? null : f.options.length === 0 ? name : hits.length === 1 ? hits[0]! : null;
+      if (value) { set(f, slot, { status: "ready", value, source: "job" }); continue; }
     }
     if (personal) { unresolved(f, slot, "Only you can answer this"); continue; }
     // Before any rule, bank or model: a question with instructions aimed at AI tools is the person's alone.

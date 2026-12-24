@@ -74,13 +74,15 @@ export function classifyMessage(email: Mail): Classification {
   const bulk = (BULK.test(hay) && !CODE_CONTEXT.test(email.subject) && !LINK_VERIFY_CONTEXT.test(email.subject))
     || (BULK_FOOTER.test(hay) && !CODE_CONTEXT.test(hay) && !LINK_VERIFY_CONTEXT.test(hay));
 
-  if (CODE_CONTEXT.test(hay) && !bulk) {
+  // "Interview on Zoom, passcode 482913" is an invitation: kept from the person as a code, it would be lost to them.
+  const hiring = !CODE_CONTEXT.test(email.subject) && (INTERVIEW.test(hay) || OFFER.test(hay));
+  if (CODE_CONTEXT.test(hay) && !bulk && !hiring) {
     const found = findCodes(hay);
     if (found.code) {
       return { kind: "verification_code", code: found.code, ...base, verification: "code", ambiguous: found.ambiguous, ambiguity: found.ambiguous ? `codes: ${found.candidates.slice(0, 3).map((c) => c.code).join(", ")}` : null };
     }
   }
-  if (LINK_VERIFY_CONTEXT.test(hay) && link && !CONFIRMATION_SUBJECT.test(email.subject) && !bulk) {
+  if (LINK_VERIFY_CONTEXT.test(hay) && link && !CONFIRMATION_SUBJECT.test(email.subject) && !bulk && !hiring) {
     return { kind: "verification_code", code: null, ...base, verification: "link", ambiguous: false, ambiguity: null };
   }
 

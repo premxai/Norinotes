@@ -8,7 +8,7 @@
  */
 import type { CareerPoint, PendingQuestion } from "@norinote/shared";
 import { parseWorkAuthMap } from "@norinote/shared";
-import { authFor, CITIZENSHIP_QUESTION, countryCode, countryIn, defaultAnswer, employerSupport, type Facts } from "./defaults.js";
+import { authFor, CITIZENSHIP_QUESTION, countriesIn, countryCode, countryIn, defaultAnswer, employerSupport, type Facts } from "./defaults.js";
 import { isNo, isYes, matchOption, normalizeQuestion } from "./text.js";
 
 export const SLOTS = [
@@ -151,12 +151,23 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   // A state/province field, but not a compound "City, State/Province & Country" question, which is the person's whole
   // location and belongs to the location slot below.
   [/^(state|province)\b|state ?\/ ?province/, "state", (f) => /^(state|province)\b/.test(lc(f.label)) || !/\bcity\b|location|where are you/i.test(lc(f.label))],
-  [/^country\b|country of residence|which country|^what is your country\b|country (do you|where you) (live|reside)|country (in which|where) you are (located|based)|what country are you (based|located)/, "country", (f) => !/work|citizen|authori/.test(lc(f.label))],
+  [/^country\b|country of residence|which country|^what is your country\b|country (do you|where you) (live|reside)|country (in which|where) you are (located|based)|what country are you (based|located)|country are you applying from/, "country", (f) => !asksJobCountry(f.label) && !/work|citizen|authori/.test(lc(f.label))],
   [/^(current )?location\b|location \(city\)|where are you (currently )?(based|located)|where (do you|will you) (currently )?(live|plan on working|plan to work)|from where do you (intend|plan) to work|address from which you plan|what is your (current )?location|current (city|address)|city and state/, "location", notProse],
 ];
 
 // Current service transition is a screening question, not a veteran self-identification choice.
 export const isServiceTransition = (label: string) => /\btransitioning service member\b/i.test(label);
+
+/** "What country are you applying to?" asks where the job is, not where the person lives ("... applying from?"). */
+export const asksJobCountry = (label: string) => /\bcountry\b.{0,30}\bappl(y|ying|ied)\b(?!.{0,20}\bfrom\b)/i.test(label) && !/authori[sz]|sponsor|visa|citizen|legal|eligib|permit|\b(city|state|office|location)\b/i.test(label);
+
+/**
+ * A question about work with a tool or a trade ("experience with GitHub Actions?", "portfolio management") only shares a word
+ * with the box for a link or a contact: the person's own link is not its answer.
+ */
+const LINK_SLOTS: ReadonlySet<Slot> = new Set<Slot>(["linkedin", "github", "website", "social", "email", "phone"]);
+const ABOUT_WORK = /\b(experience|years?|proficien\w*|familiar\w*|comfortable|knowledge|skills?|how (do|did|would|have|many|much)|have you|worked|manag\w+|marketing|campaigns?|actions|development|deploy\w*|describe)\b/;
+export const asksAboutWork = (label: string) => ABOUT_WORK.test(lc(label));
 
 /** Deterministic slot for a field, or "custom" when nothing identifies it. */
 export function classifySlot(f: SlotField): Slot {
@@ -175,7 +186,7 @@ export function classifySlot(f: SlotField): Slot {
   }
   const label = lc(f.label).replace(/\*/g, "").trim();
   if ((isChoiceLike(f) || /^(will|do|would|are|can)\b/.test(label)) && employerSupport(label)) return "sponsorship";
-  for (const [re, slot, guard] of LABEL_RULES) if (re.test(label) && (!guard || guard(f))) return slot;
+  for (const [re, slot, guard] of LABEL_RULES) if (re.test(label) && (!guard || guard(f))) return LINK_SLOTS.has(slot) && asksAboutWork(label) ? "custom" : slot;
   const ac = lc(f.autocomplete);
   if (ac && ac !== "off" && ac !== "on" && AUTOCOMPLETE_SLOTS[ac]) return AUTOCOMPLETE_SLOTS[ac]!;
   const ph = lc(f.placeholder);
@@ -203,7 +214,7 @@ const ATTESTATION_RULES: [RegExp, Attestation][] = [
   [/demographic/, "demographic_data"],
   [/\bretain|retention|future (roles|positions|openings|opportunities)|talent (pool|community|network)/, "retention"],
   [/accurate|\btrue\b(,)? ((and|&) )?(complete|correct|accurate)|truthful|\bcertify\b|falsif|misrepresent|omission/, "accuracy"],
-  [/consent to (be )?contact|contact(ed)? (me|you) (about|by|via|regarding)|marketing|newsletter/, "contact"],
+  [/consent to (be )?contact|contact(ed)? (me|you) (about|by|via|regarding)/, "contact"],
   [/privacy|gdpr|^data consent$|personal (data|information)|process(ing)?\b|data protection|\bcollect|\bstore\b/, "privacy"],
   [/terms|conditions|\bpolicy\b|i have read/, "terms"],
 ];
@@ -215,6 +226,8 @@ export function attestationType(f: Pick<SlotField, "key" | "label">): Attestatio
   const l = lc(f.label);
   // What the person agreed to is a background check. A drug test is more than that, so it is asked.
   if (/\bdrugs?\b/.test(l)) return null;
+  // Marketing mail is more than being contacted about jobs.
+  if (/\bmarketing\b|newsletter|promotion(s|al)\b/.test(l)) return null;
   // Giving up the right to go to court some other way than arbitration is not a privacy or accuracy consent.
   if (/\bdisputes?\b|class action|\bjury\b/.test(l) && !/arbitrat/.test(l)) return null;
   return ATTESTATION_RULES.find(([re]) => re.test(l))?.[1] ?? null;
@@ -378,17 +391,21 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
     }
     case "consent": {
       // Only the person's own answer for this exact kind of attestation; nothing else ticks it.
+      // A consent the form can do without stays unticked, even one they agreed to elsewhere: it adds nothing to the application.
+      if (!f.required) return { status: "skip", reason: "optional consent, left unticked" };
+      const elsewhere = noticeForElsewhere(f.label, facts, ctx.jobCountry);
+      if (elsewhere) return { status: "pending", reason: elsewhere };
       const kind = attestationType(f);
       const given = facts.preferences.attestations;
       const said = kind && given && typeof given === "object" ? (given as Record<string, unknown>)[kind] : undefined;
       const what = kind ? ATTESTATION_WHAT[kind] : "this statement";
       if (typeof said !== "boolean") {
-        return f.required ? { status: "pending", reason: `The form asks you to agree to ${what}; Nori only agrees where you said so` } : { status: "skip", reason: "optional attestation" };
+        return { status: "pending", reason: `The form asks you to agree to ${what}; Nori only agrees where you said so` };
       }
       if (said) return ready(f.options.length ? (f.options.find((o) => isYes(o) || /agree|consent|accept|acknowledge|certify|\bconfirm\b/i.test(o)) ?? null) : "Yes", what);
       const no = f.options.find((o) => isNo(o) || /do not|don'?t|decline|disagree/i.test(o));
       if (no) return { status: "ready", value: no, source: "profile" };
-      return f.required ? { status: "pending", reason: `You chose not to agree to ${what}, and the form requires it` } : { status: "skip", reason: "the person does not agree" };
+      return { status: "pending", reason: `You chose not to agree to ${what}, and the form requires it` };
     }
     case "eeo_signature": return { status: "skip", reason: "a signature is the person's own" };
     case "eeo_gender": case "eeo_race": case "eeo_hispanic": case "eeo_veteran": case "eeo_disability": case "eeo_orientation": {
@@ -438,6 +455,17 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
     }
     case "custom": return { status: "skip", reason: "not a profile slot" };
   }
+}
+
+/** Privacy laws of one place, by the names notices use for them. */
+const FOREIGN_LAW = /\b(gdpr|kvkk|lgpd|pipeda|pdpa|popia)\b/;
+
+/** Why a notice written for another country is the person's to accept, or null when it is for theirs or for everyone. */
+function noticeForElsewhere(label: string, facts: Facts, jobCountry: string | null): string | null {
+  const home = countryCode(facts.country) ?? jobCountry ?? "US";
+  const named = countriesIn(label);
+  if (named.includes(home) || (!named.length && !(home === "US" && FOREIGN_LAW.test(lc(label))))) return null;
+  return "This notice is written for applicants in another country, so only you can accept it";
 }
 
 /** An option that says the person already lives there. */

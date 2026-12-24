@@ -85,6 +85,8 @@ export type StepResult = {
 };
 
 const DEFAULT_CODE_TIMEOUT_MS = 90_000;
+/** The API stamps a mail when it arrives, the worker the click: their clocks may differ a little. */
+const CODE_CLOCK_SLACK_MS = 5000;
 const DEFAULT_RUN_TIMEOUT_MS = 150_000;
 
 /** Applications whose browser step is running in this process. Guards against two workers' handlers overlapping on one. */
@@ -367,8 +369,10 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   // The click is the one step that cannot be undone: it is stored, and the write confirmed, before the driver clicks.
   // A code that went missing, or a captcha that held the form, on an earlier run says nothing about this click, so their
   // marks go.
+  let clickedAt: Date | undefined;
   const recordSubmitClick = async () => {
     await flush();
+    clickedAt = now();
     const [marked] = await db.update(applications)
       .set({ receipt: sql`coalesce(${applications.receipt}, '{}'::jsonb) || '{"submitClicked":true,"awaitingCode":false,"codeMissing":false,"captchaHeld":false}'::jsonb`, updatedAt: new Date() })
       .where(and(eq(applications.id, id), eq(applications.status, "applying"),
@@ -436,7 +440,8 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
         await flush();
         const timeoutMs = verificationBudget(activePage, deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS);
         if (!timeoutMs) return null;
-        const since = now();
+        // The site mails the code on the click, often before the page asks for it. A few seconds more for two machines' clocks.
+        const since = new Date((clickedAt ?? now()).getTime() - CODE_CLOCK_SLACK_MS);
         await transitionApplication(db, id, "awaiting_code", { from: "applying", receipt: await receiptWith(db, id, { submitClicked: true, awaitingCode: true }), message: "Waiting for the emailed verification code" });
         let code: string | null = null;
         let found = "Code received";

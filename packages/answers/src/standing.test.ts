@@ -1,9 +1,9 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createFakeProvider, setProvider } from "@norinote/ai";
-import { eq, profiles } from "@norinote/db";
+import { eq, jobs, jobSpecs, profiles } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import type { PendingQuestion } from "@norinote/shared";
-import { attestationType, careerFacts, classifySlot, factsFrom, learnProfileFacts, planForm, slotValue, type SlotContext, type SlotField } from "./index.js";
+import { attestationType, careerFacts, classifySlot, countryIn, factsFrom, learnProfileFacts, planForm, slotValue, type SlotContext, type SlotField } from "./index.js";
 import { q, seedJob, seedUser } from "./test-fixtures.js";
 
 /* Asked once: what the person told Nori answers every wording of the question, and an answer typed on one form fills the
@@ -199,5 +199,70 @@ describe("asked once: an answer on a form fills the empty place in Settings", ()
     const { slots, row } = await learn("narrow", asked, { move: "Yes", move2: "Yes", crime: "No", agree: "Yes", citizen: "Yes", hear: "My friend Sam", bonus: "20000", rate: "60", start: "soon", race: "White", trap: "100000" });
     expect(slots).toEqual([]);
     expect(row).toMatchObject({ workAuth: {}, salaryExpectation: {}, startDate: null, preferences: {} });
+  });
+});
+
+describe("consent, other countries and the job's country", () => {
+  const agreed = { attestations: { privacy: true, retention: true, contact: true, accuracy: true, terms: true } };
+  const box = (label: string, required = true): SlotField => ({ ...f(label, [], "checkbox"), required });
+
+  it.each([
+    "I consent to the retention of my personal data for future roles",
+    "Yes, Initech can contact me about future job opportunities (I agree to the privacy policy)",
+    "I agree to receive marketing emails under the privacy policy",
+    "I have read and agree to the privacy notice",
+  ])("leaves the optional box unticked whatever they agreed to: %s", (label) => {
+    expect(ask(box(label, false), agreed)).toMatchObject({ status: "skip" });
+  });
+  it("ticks a required one they agreed to, but never marketing as contact", () => {
+    expect(ask(box("I agree to the privacy notice"), agreed)).toMatchObject({ value: "Yes" });
+    expect(ask(box("I consent to be contacted about data protection updates"), agreed)).toMatchObject({ value: "Yes" });
+    expect(ask(box("I agree to be contacted with marketing about my personal data"), agreed)).toMatchObject(PENDING);
+  });
+  it.each([
+    "I accept the Initech Employee Candidate Privacy Notice for Turkey", "I agree to the Türkiye privacy notice", "I accept the privacy notice for applicants in the EU",
+    "I have read the UK candidate privacy policy", "I consent to the processing of my personal data under the GDPR",
+  ])("does not accept a notice for another country: %s", (label) => {
+    expect(ask(box(label), agreed)).toMatchObject({ status: "pending", reason: expect.stringMatching(/another country/) });
+    expect(ask(f(label, ["Accept/Confirm"]), agreed)).toMatchObject(PENDING);
+  });
+  it("accepts one for their own country, or for theirs among others", () => {
+    expect(ask(box("I accept the privacy notice for applicants in the United States and Canada"), agreed)).toMatchObject({ value: "Yes" });
+    const inTurkey = { contact: { ...base.contact, country: "Turkey" } };
+    expect(ask(box("I accept the Initech Candidate Privacy Notice for Turkey"), agreed, { jobCountry: "TR" }, inTurkey)).toMatchObject({ value: "Yes" });
+  });
+  it("does not answer a work question about another country from the US facts", () => {
+    for (const l of ["Are you legally authorized to work in Turkey?", "Are you authorized to work in the European Union?", "Will you require sponsorship to work in the Philippines?"]) expect(ask(f(l))).toMatchObject(PENDING);
+  });
+  it("does not read a US state as a country", () => {
+    const of = (location: string) => factsFrom({ contact: { name: "Ada Lovelace" }, location }).country;
+    expect(["San Francisco, CA", "Denver, CO", "Wilmington, DE", "Toronto, ON, CA", "Berlin, Germany"].map(of)).toEqual(["", "", "", "CA", "Germany"]);
+    expect(countryIn("Albuquerque, New Mexico")).toBeNull();
+  });
+  it("keeps a link or an email out of a question about work", () => {
+    for (const l of ["Describe your experience with GitHub Actions", "How many years of email marketing have you done?", "Portfolio management experience", "Have you worked on website development?", "What LinkedIn campaigns have you run?"]) {
+      expect([l, classifySlot(f(l, []))]).toEqual([l, "custom"]);
+    }
+    expect(["LinkedIn profile", "GitHub URL", "Email", "Portfolio or website"].map((l) => classifySlot(f(l, [])))).toEqual(["linkedin", "github", "email", "website"]);
+  });
+  it("tells the job's country from the person's", () => {
+    for (const l of ["What country are you applying to?", "Which country are you applying to?", "Select the country you are applying for"]) expect([l, classifySlot(f(l, []))]).toEqual([l, "custom"]);
+    for (const l of ["What country are you applying from?", "Country", "Which country do you live in?"]) expect([l, classifySlot(f(l, []))]).toEqual([l, "country"]);
+    expect(classifySlot(f("Are you authorized to work in the country to which you are applying?"))).toBe("work_auth");
+  });
+  it.each([
+    ["San Francisco, CA", "United States"], ["Istanbul, Turkey", "Turkey"], ["Remote", null], ["Remote - US or Canada", null], ["Remote, Europe", null],
+  ])("answers the country applied to from a job in %s", async (location, name) => {
+    const t = await createTestDb();
+    try {
+      const { userId } = await seedUser(t.db, "applied-to");
+      const { jobId } = await seedJob(t.db, "applied-to");
+      await t.db.update(jobs).set({ location }).where(eq(jobs.id, jobId));
+      await t.db.delete(jobSpecs).where(eq(jobSpecs.jobId, jobId));
+      const fields = [f("What country are you applying to?", []), { ...f("Which country are you applying to?", ["USA", "Turkey", "Everywhere Else"]), key: "menu", slotHint: "country" as const }, { ...f("Which office are you applying to?", []), key: "office" }];
+      const plan = await planForm(t.db, { userId, jobId, fields, noModel: true });
+      expect(plan.entries.map((e) => e.value ?? null)).toEqual([name, name === "United States" ? "USA" : name, null]);
+      expect(plan.pending).toHaveLength(name ? 1 : 3);
+    } finally { await t.close(); }
   });
 });

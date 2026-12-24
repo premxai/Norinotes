@@ -1,6 +1,7 @@
-import { resumes, evidenceState, and, applications, companies, desc, eq, inArray, jobs, runEvents, shortlist, sql, type Db } from "@norinote/db";
+import { profiles, resumes, evidenceState, and, applications, companies, desc, eq, inArray, jobs, runEvents, shortlist, sql, type Db } from "@norinote/db";
 import { STRONG_FIT_STEP, applyYourselfReason, logEvent, prepareForm, saveAnswers, questionId, type BrowserPool, type PrepareFormDeps, type PrepareResult, type Preparer } from "@norinote/apply";
-import { answerQuestions } from "@norinote/answers";
+import { answerQuestions, applicationInbox } from "@norinote/answers";
+import { assignInboxAddress } from "@norinote/inbox";
 import { tailorResume, type RenderScorer } from "@norinote/tailor";
 import { checkJobLiveness, type LivenessResult } from "./liveness.js";
 import type { RenderLoopDeps } from "./render-score.js";
@@ -31,6 +32,8 @@ export type PreparerDeps = {
   form?: (db: Db, applicationId: string, deps: PrepareFormDeps) => ReturnType<typeof prepareForm>;
   /** The fit-tuned render loop's settings and scorer factory (render-score.ts, wired from the worker config). */
   renderLoop?: RenderLoopDeps;
+  /** Makes sure the person has a Nori address on this domain before their resume and form are made. Absent: not checked (tests). */
+  inbox?: { domain: string | undefined };
   /** Pre-tailor HTTP liveness check; tests replace it so no outbound HTTP runs. */
   checkLiveness?: (applyUrl: string) => Promise<LivenessResult>;
 };
@@ -45,6 +48,18 @@ async function loopTailorArgs(renderLoop: RenderLoopDeps | undefined, userId: st
     renderLoop: { target: renderLoop.target, ...(renderLoop.maxRounds != null ? { maxRounds: renderLoop.maxRounds } : {}) },
     ...(renderLoop.maxModelCalls != null ? { maxModelCalls: renderLoop.maxModelCalls } : {}),
   };
+}
+
+export const NO_INBOX_REASON = "Nori could not set up your Nori email address, where employers send their codes and replies. Try again later, or choose your own email under Inbox settings.";
+
+/** The person's Nori address, made now when they have none. False when it is needed and cannot be made. */
+async function ensureInbox(db: Db, userId: string, domain: string | undefined): Promise<boolean> {
+  const [profile] = await db.select({ contact: profiles.contact, preferences: profiles.preferences }).from(profiles).where(eq(profiles.userId, userId)).limit(1);
+  if ((profile?.preferences as { inbox?: { useInboxEmail?: unknown } } | undefined)?.inbox?.useInboxEmail === false) return true;
+  if (await applicationInbox(db, userId, profile?.preferences)) return true;
+  if (!domain) return false;
+  await assignInboxAddress(db, userId, domain, { name: profile?.contact?.name ?? profile?.contact?.fullName ?? null });
+  return true;
 }
 
 class SafetyVeto extends Error {}
@@ -95,6 +110,12 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
       if (applyYourself) {
         await logEvent(db, applicationId, "prepare_parked", applyYourself, { level: "warn" });
         return { outcome: "needs_user", reason: applyYourself };
+      }
+
+      // Before the resume and the answers: both carry the address codes and replies come back to.
+      if (deps.inbox && !(await ensureInbox(db, app.userId, deps.inbox.domain))) {
+        await logEvent(db, applicationId, "no_inbox", NO_INBOX_REASON, { level: "error" });
+        return { outcome: "needs_user", reason: NO_INBOX_REASON };
       }
 
       const { version } = await evidenceState(db, app.userId);

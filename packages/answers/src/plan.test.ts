@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createFakeProvider, setProvider, type ChatRequest } from "@norinote/ai";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
-import { applications, eq, inboxAddresses } from "@norinote/db";
+import { applications, eq, inboxAddresses, profiles } from "@norinote/db";
 import { attestationType, classifySlot, draftProblem, draftSimilarity, isAiTrap, loadBank, NEAR_COPY, nearCopyOf, planForm, questionKind, saveAnswer, slotValue, careerFacts, factsFrom, ungroundedTokens, unsupportedSentences, type PlanField, type SlotField } from "./index.js";
 import { addApplication, seedJob, seedUser } from "./test-fixtures.js";
 
@@ -243,14 +243,17 @@ describe("planForm", () => {
     expect(plan.usage).toMatchObject({ smallCalls: 0, largeCalls: 0 });
   });
 
-  it("puts the person's own email in the email field, not their Nori inbox address", async () => {
+  it("puts their Nori address in the email field, or their own when they have none or chose it", async () => {
     const { userId } = await seedUser(t.db, "plan-inbox", { contact: { name: "Ada Lovelace", email: "ada@own-mail.test" } });
     const { jobId } = await seedJob(t.db, "plan-inbox");
     const before = await planForm(t.db, { userId, jobId, noModel: true, fields: [f("email", "Email")] });
     expect(before.answers["field:email"]).toBe("ada@own-mail.test");
     await t.db.insert(inboxAddresses).values({ userId, address: "nori-k3x9q2mhd4@in.norinote.test" });
     const after = await planForm(t.db, { userId, jobId, noModel: true, fields: [f("email", "Email")] });
-    expect(after.answers["field:email"]).toBe("ada@own-mail.test");
+    expect(after.answers["field:email"]).toBe("nori-k3x9q2mhd4@in.norinote.test");
+    await t.db.update(profiles).set({ preferences: { inbox: { useInboxEmail: false } } }).where(eq(profiles.userId, userId));
+    const own = await planForm(t.db, { userId, jobId, noModel: true, fields: [f("email", "Email")] });
+    expect(own.answers["field:email"]).toBe("ada@own-mail.test");
   });
 
   it("asks about service transition directly and accepts the applicant's answer", async () => {

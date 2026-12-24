@@ -3,7 +3,7 @@
  * entry exists), profile values, submit-button lookup and CAPTCHA detection. Filling lives in fill.ts. Every answer a form
  * needs is prepared before the click (prepare.ts), so an unknown required question becomes `pending`, never a guess.
  */
-import { countryIn, disabilityOption, employerSupport, needsPersonalAuthAnswer } from "@norinote/answers";
+import { asksAboutWork, asksJobCountry, countryIn, disabilityOption, employerSupport, needsPersonalAuthAnswer } from "@norinote/answers";
 import type { Locator, Page } from "playwright";
 import type { ApplicantProfile, FormField, PendingQuestion } from "./types.js";
 import { runScript, DISCOVER_SCRIPT, FIND_SUBMIT_SCRIPT, CAPTCHA_SCRIPT } from "./dom.js";
@@ -106,6 +106,10 @@ export function classifyField(field: Pick<FormField, "label" | "kind">): FieldCl
   // "How did you hear about us (eg LinkedIn, a friend)?" names a source in its example list: the profile's link is not
   // the answer. The plan answers it from the person's own answers, or it goes to them.
   if (has(/(how|where) did you (first )?(hear|find|learn|discover|come across)|hear about (us|this|the|our)|referral source|source of (this )?application/)) return "custom";
+  // "Experience with GitHub Actions", "email marketing": the words of a link or a contact, not the box for one.
+  if (asksAboutWork(l) && has(/linkedin|github|e-?mail|phone|mobile|website|portfolio|blog/)) return "custom";
+  // The job's country is not the person's.
+  if (asksJobCountry(l)) return "custom";
   if (has(/linkedin/)) return "linkedin";
   if (has(/github/)) return "github";
   if (has(/twitter|\bx\.com\b|\bx (handle|profile)\b|gitlab|mastodon|bluesky|dribbble|behance|stack ?overflow|facebook|instagram|tiktok/)) return "social";

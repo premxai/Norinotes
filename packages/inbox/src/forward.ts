@@ -20,10 +20,12 @@ export type ForwardEnvelope = {
 /** Sends forwarded mail. Wire a real provider (Cloudflare Email Sending, Postmark, SES) here; until then the stub logs. */
 export interface Forwarder {
   readonly name: string;
+  /** False when no provider is set up: nothing leaves, so the message is marked as not forwarded. */
+  readonly delivers?: boolean;
   send(mail: ForwardEnvelope): Promise<void>;
 }
 
-/** Sends nothing; records what would have been sent. The default until an outbound provider key is configured. */
+/** Sends nothing and records what would have been sent, for tests. */
 export function createStubForwarder(log: (line: string) => void = () => undefined): Forwarder & { sent: ForwardEnvelope[] } {
   const sent: ForwardEnvelope[] = [];
   return {
@@ -35,6 +37,11 @@ export function createStubForwarder(log: (line: string) => void = () => undefine
     },
   };
 }
+
+export const NOT_CONFIGURED = "Forwarding email is not set up on this server yet";
+
+/** Used until an outbound provider key is configured: every message is marked as not forwarded, never as sent. */
+export const noForwarder: Forwarder = { name: "none", delivers: false, send: async () => { throw new Error(NOT_CONFIGURED); } };
 
 const RESEND_URL = "https://api.resend.com/emails";
 
@@ -63,7 +70,7 @@ export function createResendForwarder(opts: { apiKey: string; from: string; fetc
   };
 }
 
-export type ForwardResult = { forwarded: boolean; reason?: "disabled" | "spam" | "code" | "loop" | "already" | "missing" | "failed" };
+export type ForwardResult = { forwarded: boolean; reason?: "disabled" | "spam" | "code" | "loop" | "already" | "missing" | "failed" | "not_configured" };
 
 /**
  * Forwards a stored message to the user's own address when forwarding is enabled (on by default when using the private
@@ -84,6 +91,11 @@ export async function forwardMessage(db: Db, messageId: string, forwarder: Forwa
   const settings = await getInboxSettings(db, row.userId, inboundDomain ? { inboundDomain } : {});
   if (!settings.forwardEnabled || !settings.forwardTo) return { forwarded: false, reason: "disabled" };
   if (row.fromAddress.trim().toLowerCase() === settings.forwardTo.trim().toLowerCase()) return { forwarded: false, reason: "loop" };
+  if (forwarder.delivers === false) {
+    // Not thrown: trying again would not help. The Inbox shows it, and it is sent when the job runs with a provider.
+    await db.update(inboxMessages).set({ meta: sql`${inboxMessages.meta} || ${JSON.stringify({ forwardError: NOT_CONFIGURED })}::jsonb` }).where(eq(inboxMessages.id, messageId));
+    return { forwarded: false, reason: "not_configured" };
+  }
   const sender = meta.fromName ? `${meta.fromName} <${row.fromAddress}>` : row.fromAddress;
   const head = [`From: ${sender}`, `Subject: ${row.subject}`, `Received: ${row.receivedAt.toISOString()}`];
   if (row.code) head.push(`Verification code: ${row.code}`);

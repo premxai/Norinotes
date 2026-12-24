@@ -1,8 +1,8 @@
 import { embed } from "@norinote/ai";
-import { approvedEvidence, evidenceState, companies, desc, eq, jobSpecs, jobs, profiles, users, type Db } from "@norinote/db";
+import { approvedEvidence, evidenceState, companies, desc, eq, inboxAddresses, jobSpecs, jobs, profiles, users, type Db } from "@norinote/db";
 import { CareerPoint, JobSpec, type PendingQuestion } from "@norinote/shared";
 import { DEFAULT_MATCH_THRESHOLD, SOURCE_RANK, findSimilar, loadBank, markUsed, saveAnswer, type BankRow } from "./bank.js";
-import { defaultAnswer, factsFrom, jobCountry } from "./defaults.js";
+import { defaultAnswer, factsFrom, jobCountry, onlyJobCountry } from "./defaults.js";
 import { draftAnswer, isOpenEnded, type DraftJob } from "./draft.js";
 import { MULTI_SEPARATOR, isNo, isYes, matchOption, normalizeQuestion, sameSpecifics } from "./text.js";
 
@@ -49,14 +49,27 @@ export function fitAnswer(q: PendingQuestion, raw: string): string | null {
 export type Ctx = {
   version: number;
   facts: ReturnType<typeof factsFrom>;
-  job: DraftJob & { country: string | null; location: string | null };
+  job: DraftJob & { country: string | null; onlyCountry: string | null; location: string | null };
   points: () => Promise<CareerPoint[]>;
 };
+
+/**
+ * The Nori address that goes on the person's applications, so emailed codes and employers' replies reach Nori (replies are
+ * forwarded to them). Null when they have none yet, or chose their own email (`preferences.inbox.useInboxEmail: false`).
+ */
+export async function applicationInbox(db: Db, userId: string, preferences: unknown): Promise<string | null> {
+  if ((preferences as { inbox?: { useInboxEmail?: unknown } } | null | undefined)?.inbox?.useInboxEmail === false) return null;
+  const [row] = await db.select({ address: inboxAddresses.address }).from(inboxAddresses)
+    .where(eq(inboxAddresses.userId, userId)).orderBy(inboxAddresses.createdAt).limit(1);
+  return row?.address ?? null;
+}
 
 export async function loadContext(db: Db, userId: string, jobId: string): Promise<Ctx> {
   const [profile] = await db.select().from(profiles).where(eq(profiles.userId, userId)).limit(1);
   const [user] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
-  // The person's own email goes on applications, so employers reply to their real inbox (docs/inbox.md).
+  const facts = factsFrom(profile, user?.email ?? "");
+  // The same address the resume carries and the filler uses.
+  facts.email = await applicationInbox(db, userId, profile?.preferences) ?? facts.email;
   const [job] = await db.select({ title: jobs.title, location: jobs.location, description: jobs.descriptionText, company: companies.name })
     .from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, jobId)).limit(1);
   if (!job) throw new Error(`Job ${jobId} not found`);
@@ -66,8 +79,8 @@ export async function loadContext(db: Db, userId: string, jobId: string): Promis
   let cached: CareerPoint[] | null = null;
   return {
     version: (await evidenceState(db, userId)).version,
-    facts: factsFrom(profile, user?.email ?? ""),
-    job: { title: job.title, company: job.company, description: job.description, spec, country: jobCountry(spec, job.location), location: job.location },
+    facts,
+    job: { title: job.title, company: job.company, description: job.description, spec, country: jobCountry(spec, job.location), onlyCountry: onlyJobCountry(spec, job.location), location: job.location },
     points: async () => (cached ??= (await approvedEvidence(db, userId)).map(({ p }) => CareerPoint.parse(p))),
   };
 }

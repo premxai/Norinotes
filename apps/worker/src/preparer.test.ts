@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { resumes, and, applyBatches, applications, companies, eq, jobs, queryRows, runEvents, shortlist, sql, users } from "@norinote/db";
+import { inboxAddresses, profiles, resumes, and, applyBatches, applications, companies, eq, jobs, queryRows, runEvents, shortlist, sql, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { clearSubmitClick, autopilotStrongFit, createPrepareHandler, retryApplication, STRONG_FIT_STEP, type PrepareFormResult } from "@norinote/apply";
-import { createPreparer, tailorForApplication } from "./preparer.js";
+import { createPreparer, NO_INBOX_REASON, tailorForApplication } from "./preparer.js";
 import { needsUserEvents } from "@norinote/telegram";
 import { checkJobLiveness } from "./liveness.js";
 
@@ -23,6 +23,32 @@ async function seedApp(resumeId: string | null = null, applyUrl?: string) {
 
 const noAnswers = (async () => ({ answers: {}, pending: [], sources: {}, skipped: [] })) as never;
 const alwaysLive = async () => ({ live: true as const });
+
+describe("the person's Nori address", () => {
+  const userOf = async (id: string) => (await t.db.select().from(applications).where(eq(applications.id, id)))[0]!.userId;
+  const addresses = async (userId: string) => (await t.db.select().from(inboxAddresses).where(eq(inboxAddresses.userId, userId))).map((r) => r.address);
+  it("is there before the resume is made, and stays the same", async () => {
+    const id = await seedApp();
+    const userId = await userOf(id);
+    await t.db.insert(profiles).values({ userId, contact: { name: "Ada Lovelace" } });
+    let atTailoring: string[] = [];
+    const preparer = createPreparer(t.db, {
+      checkLiveness: alwaysLive, answer: noAnswers, inbox: { domain: "in.norinote.test" }, form: (async () => ({ outcome: "prepared" })) as never,
+      tailor: (async () => { atTailoring = await addresses(userId); return {}; }) as never,
+    });
+    expect(await preparer.prepare(id)).toEqual({ outcome: "prepared" });
+    expect(atTailoring).toEqual([expect.stringMatching(/^ada\.lovelace\.[a-z0-9]{6}@in\.norinote\.test$/)]);
+    await preparer.prepare(id);
+    expect(await addresses(userId)).toEqual(atTailoring);
+  });
+  it("parks with a plain reason when none can be made, and is not needed by someone who uses their own email", async () => {
+    const id = await seedApp();
+    const preparer = createPreparer(t.db, { checkLiveness: alwaysLive, answer: noAnswers, inbox: { domain: undefined }, form: (async () => ({ outcome: "prepared" })) as never, tailor: (async () => ({})) as never });
+    expect(await preparer.prepare(id)).toEqual({ outcome: "needs_user", reason: NO_INBOX_REASON });
+    await t.db.insert(profiles).values({ userId: await userOf(id), preferences: { inbox: { useInboxEmail: false } } });
+    expect(await preparer.prepare(id)).toEqual({ outcome: "prepared" });
+  });
+});
 
 describe("createPreparer", () => {
   it.each([false, true])("parks a safety veto before answers and submission (lane migration: %s)", async (migrated) => {
