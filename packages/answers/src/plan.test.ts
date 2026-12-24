@@ -481,6 +481,28 @@ describe("model picks need a fact behind them", () => {
     expect(plan.entries.map((e) => [e.status, e.value])).toEqual([["ready", "Yes"], ["ready", "Yes"]]);
   });
 
+  it("does not answer a question with a profile fact the model wrongly filed it under, now or from a remembered form", async () => {
+    const { userId } = await seedUser(t.db, "pick-misfiled");
+    await t.db.update(profiles).set({ preferences: { willingToRelocate: true, over18: true, criminalRecord: false, attestations: { privacy: true } } }).where(eq(profiles.userId, userId));
+    const { jobId } = await seedJob(t.db, "pick-misfiled");
+    const labels = [
+      "We are currently unable to employ candidates residing in select provinces or states (see below). Do you reside in one of these regions?",
+      "Are you local to the San Francisco Bay Area?",
+      "Do you own a car?",
+      "Would you like a mentor?",
+    ];
+    const slots = ["relocation", "relocation", "age", "consent"] as const;
+    for (const hinted of [false, true]) {
+      setProvider(createFakeProvider({ chat: () => ({ fields: labels.map((_, i) => ({ key: `m${i}`, slot: slots[i], decision: "answer", options: ["Yes"], text: null, evidence: "Austin, TX" })) }) }));
+      const plan = await planForm(t.db, { userId, jobId, fields: labels.map((l, i) => ({ ...f(`m${i}`, l, ["Yes", "No"]), ...(hinted ? { slotHint: slots[i] } : {}) })) });
+      expect(plan.entries.map((e) => [e.key, e.status])).toEqual(labels.map((_, i) => [`m${i}`, "pending"]));
+    }
+    // Filed rightly, in words no rule knows: the profile still answers.
+    setProvider(createFakeProvider({ chat: () => ({ fields: [{ key: "ok", slot: "relocation", decision: "answer", options: ["Yes"], text: null, evidence: null }] }) }));
+    const plan = await planForm(t.db, { userId, jobId, fields: [f("ok", "Would you consider moving for this role?", ["Yes", "No"])] });
+    expect(plan.entries[0]).toMatchObject({ status: "ready", value: "Yes", source: "profile" });
+  });
+
   it("sends a pick to the person when the evidence is no quote, the fact is missing, or the skill is not in the points", async () => {
     const { userId } = await seedUser(t.db, "pick-no");
     const { jobId } = await seedJob(t.db, "pick-no");

@@ -110,7 +110,8 @@ type Result = {
 };
 
 /** What a person might type or pick, to go on with. It is typed into a page that cannot send it. */
-const standIn = (q: { options?: string[]; type: string }) => q.options?.length ? q.options.find((o) => /^(yes|no)\b/i.test(o)) ?? q.options.at(-1)! : q.type === "boolean" ? "Yes" : q.type === "number" ? "5" : "Example answer";
+const MENU_STAND_INS: [RegExp, string][] = [[/\bmonth\b/i, "January"], [/\byear\b/i, "2020"], [/^degree\b/i, "Bachelor's Degree"], [/^discipline\b/i, "Computer Science"], [/^school\b/i, "Other"]];
+const standIn = (q: { text: string; options?: string[]; type: string }) => MENU_STAND_INS.find(([re]) => !q.options?.length && re.test(q.text))?.[1] ?? (q.options?.length ? q.options.find((o) => /^(yes|no)\b/i.test(o)) ?? q.options.at(-1)! : q.type === "boolean" ? "Yes" : q.type === "number" ? "5" : "Example answer");
 
 const driver: Driver = { ...greenhouseDriver, submit: async () => { throw new Error("a dry run on a real site never submits"); } };
 let nextPage = 0;

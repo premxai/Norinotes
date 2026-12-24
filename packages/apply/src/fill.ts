@@ -12,7 +12,7 @@
  * condition (a listbox, a chip, a suggestion) with a short cap.
  */
 import { ControlStopped, fieldIdentity } from "./corrections.js";
-import { classifySlot, disabilityOption, EEO_SLOTS, STILL_THERE } from "@norinote/answers";
+import { classifySlot, disabilityOption, EEO_SLOTS, isNoticeToTick, STILL_THERE } from "@norinote/answers";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Locator, Page } from "playwright";
@@ -167,9 +167,9 @@ function resolve(ctx: DriverContext, fields: DiscoveredField[]): { todo: Resolve
       else skipped.push(field);
       continue;
     }
-    const cls = field.kind === "file" || classes[i] !== "resume" ? classes[i]! : "custom";
+    const cls = isNoticeToTick(schema[i]!) || (field.kind !== "file" && classes[i] === "resume") ? "custom" : classes[i]!;
     // Prepared values can predate consent withdrawal. Resolve disclosures from the current profile only.
-    const disclosure = EEO_CLASSES.has(cls) || EEO_SLOTS.has(classifySlot(schema[i]!));
+    const disclosure = !isNoticeToTick(schema[i]!) && (EEO_CLASSES.has(cls) || EEO_SLOTS.has(classifySlot(schema[i]!)));
     let value = disclosure ? undefined : lookup(field);
     let source = "plan";
     if (value === "@resume") value = ctx.resumePdfPath;
@@ -189,6 +189,9 @@ function resolve(ctx: DriverContext, fields: DiscoveredField[]): { todo: Resolve
       source = "profile";
     }
     if (value === undefined) { value = eeoValue(cls, ctx.profile, field.options); source = "eeo"; }
+    // No choice in the profile and no way to decline: what the person answered for this application, or they would be asked
+    // for ever. Prepare never copies a profile disclosure there, so a stored one is their own.
+    if (value === undefined && disclosure) { value = lookup(field); source = "plan"; }
     // An EEO menu whose options are only known once it opens: its own decline option, picked on the page.
     const declineMenu = field.widget === "combobox" || field.widget === "button-select" || field.widget === "prompt" || field.combobox;
     if (value === undefined && field.required && EEO_CLASSES.has(cls) && declineMenu && !field.options?.length) { value = DECLINE_MARK; source = "eeo"; }

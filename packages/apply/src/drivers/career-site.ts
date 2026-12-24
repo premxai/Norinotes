@@ -112,9 +112,14 @@ async function fillEmbedded(page: Page, ctx: DriverContext, started: number): Pr
   const first = await greenhouseIframe(page);
   if (first) await revealIframe(page, first);
   await page.waitForLoadState("load", { timeout: 5000 }).catch(() => {});
-  const frame = await greenhouseIframe(page);
+  // Some pages build the iframe again after they load. Wait for the one that stays and shows its form.
+  let frame = await greenhouseIframe(page);
+  for (const until = Date.now() + 15_000; Date.now() < until; frame = await greenhouseIframe(page)) {
+    const shown = await frame?.locator("form input:not([type=hidden])").first().waitFor({ state: "attached", timeout: 5000 }).then(() => true, () => false);
+    await page.waitForTimeout(500);
+    if (shown && frame && !frame.isDetached()) break;
+  }
   if (!frame) return { status: "failed", formUrl: page.url(), fields: [], files: [], pending: [], error: "The embedded form went away", durationMs: Date.now() - started };
-  await frame.locator("form input:not([type=hidden])").first().waitFor({ state: "attached", timeout: 10_000 }).catch(() => {});
   const root = frame as unknown as Page;
   ctx.formRoot = root;
   const fields = await discoverFields(root, GREENHOUSE_FORM_SELECTORS);
