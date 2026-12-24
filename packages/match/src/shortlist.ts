@@ -6,7 +6,7 @@ import {
   MAX_JOB_AGE_HOURS, notInArray, or, outcomeEvents, shortlist, sql, type Db,
 } from "@norinote/db";
 import { profileEmbedding } from "@norinote/graph";
-import { isSkippedCompany } from "@norinote/shared";
+import { isSkippedCompany, STATED_FACTS_PATTERN } from "@norinote/shared";
 import { matchTargetOf, widenedTooFar, type MatchTarget } from "./alignment.js";
 import { calibrateFit } from "./calibration.js";
 import { buildRequirements, relevantYears, requirementTexts, requirementWords, evaluateFit, type FitMapItem, type FitResult, type QualityLevel } from "./fit.js";
@@ -171,7 +171,7 @@ export function notDismissedRoleSql(userId: SqlUser, options?: { matchDescriptio
     AND ${jobs.firstSeenAt} <= dismissed.dismissed_at
     AND sibling.company_id = ${jobs.companyId}
     ${options?.matchDescription ? sql`AND (
-      btrim(sibling.description_text) = btrim(${jobs.descriptionText})
+      btrim(regexp_replace(sibling.description_text, ${STATED_FACTS_PATTERN}, '')) = btrim(regexp_replace(${jobs.descriptionText}, ${STATED_FACTS_PATTERN}, ''))
       OR (sibling.location IS DISTINCT FROM ${jobs.location} AND EXISTS (
         SELECT 1 FROM ${outcomeEvents} e WHERE e.user_id = dismissed.user_id AND e.job_id = sibling.id
           AND e.source = 'person' AND e.kind IN ('dismissed', 'maybe_skipped')
