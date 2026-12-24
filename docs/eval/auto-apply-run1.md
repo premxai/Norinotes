@@ -24,7 +24,7 @@ Questions asked over the 50 forms: 139 before, 116 after. AI cost $0.0001 to $0.
 
 The "after" person also answered the settings added in this change (street address, ZIP, office work, every employer
 listed). Without those answers, ready is 2, 5 and 3 of 10
-(Greenhouse, Lever, Ashby) and 134 questions are asked: about half of the gain comes from the new settings.
+(Greenhouse, Lever, Ashby) and 134 questions are asked: most of the gain (4 of the 6 extra ready forms) needs those settings answered.
 
 **A person who only did the short sign-up** (contact details, nothing else; no model): nearly every form asks something the
 first time. Answering the forms one after another, the 50 forms asked 242 questions before and 185 after, because an answer
