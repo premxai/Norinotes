@@ -210,6 +210,11 @@ copy later.
   with `ownDataOnly`: their answers, profile slots, and bank answers they typed or saved; no model call and no model draft
   from the bank). Nobody reviews these before they are sent, so when every required one is answered the run starts again;
   otherwise the application stays `needs_user` until the person answers.
+- **A bot check while the person is there** (`handoffNowMs`, 4 minutes): when the person pressed Apply or Send themselves
+  and another browser is free, a captcha is handed to them on the page it came up on, and the app opens the side browser by
+  itself. Nobody comes, or autopilot sent it: it parks as above, for Finish.
+- **The live view's pictures** (`openScreencast`): one every 0.12 s while the person acts, 0.4 s while they look. Chromium's
+  own screencast sent every repaint: a spinner on a waiting page took a whole core and slowed every other application.
 - **Finish** (`finishApplications`, queue `apply.finish`): the person presses Finish on applications with one step left.
   For Workday that is the wizard's sign-in page: once they are past it the driver opens the application again in their
   session (the tenant's draft resumes at My Information) and fills the rest.

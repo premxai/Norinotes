@@ -216,11 +216,11 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const active = inArray(applications.status, ["queued", "preparing", "prepared", "applying", "awaiting_code", "needs_user", "ready_to_finish"]);
     if (c.req.query("view") === "activity") {
       const rows = await db.select({
-        status: applications.status, approvedAt: applications.approvedAt, receipt: applications.receipt, batch: batchFields,
+        id: applications.id, status: applications.status, approvedAt: applications.approvedAt, receipt: applications.receipt, batch: batchFields,
       }).from(applications).leftJoin(applyBatches, eq(applyBatches.id, applications.batchId)).where(and(mine, active));
       const sends = await batchSender(db, c.get("user").id, rows);
       return c.json(rows.map((a) => ({
-        status: a.status, sendsOnItsOwn: sendsOnItsOwn(a, sends(a.batch)),
+        id: a.id, status: a.status, sendsOnItsOwn: sendsOnItsOwn(a, sends(a.batch)),
         receipt: { handoff: a.status === "applying" ? a.receipt?.handoff ?? null : null },
       })));
     }
