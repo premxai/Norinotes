@@ -16,7 +16,7 @@ const ids = (items: Item[]) => items.map((i) => i.job.id);
 describe("the Jobs page: saving, location filters, what you'll do", () => {
   it("saves and unsaves a job, and lists saved ones newest first whatever their age", async () => {
     const fresh = await seedJob(api.db, { title: "Platform Engineer" });
-    const old = await seedJob(api.db, { title: "Old Engineer", hoursAgo: 24 * 10 });
+    const old = await seedJob(api.db, { title: "Old Engineer", hoursAgo: 24 * 30 });
     expect((await api.call("POST", `/api/jobs/${fresh.job.id}/save`, { cookie })).json).toEqual({ saved: true });
     expect((await api.call("POST", `/api/jobs/${old.job.id}/save`, { cookie })).json).toEqual({ saved: true });
     // Saving twice is fine.
