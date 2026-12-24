@@ -275,6 +275,9 @@ describe.skipIf(!run)("saved real forms, replayed locally", () => {
     const more = await run(`<li class="application-question"><div class="application-label">Work sample ✱</div><input type="file" name="cards[1][field0]" required></li>`);
     expect(more).toMatchObject({ status: "needs_user", needsUser: { reason: expect.stringContaining("Work sample") } });
     expect(more.files).toEqual([]);
+    const box = await run(`<li class="application-question custom-question"><div class="application-label multiple-select"><div class="text">By checking the box below I agree to be contacted about future jobs<span class="required">*</span></div></div>
+      <ul><li><label><input type="checkbox" name="cards[2][field0]" value="Yes" required><span>Yes</span></label></li></ul></li>`);
+    expect(box.pending.map((p) => p.text)).toEqual(["By checking the box below I agree to be contacted about future jobs"]);
     const optional = await run(`<li class="application-question"><div class="application-label">Work sample</div><input type="file" name="cards[1][field0]"></li>`);
     expect(optional.status).toBe("filled");
     expect(optional.files).toHaveLength(1);

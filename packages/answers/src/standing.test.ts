@@ -449,6 +449,12 @@ describe("found wrong on a second set of live forms, 24 Dec 2026", () => {
     expect(ask(f("What is your target annual salary?", []), {}, {}, { salaryExpectation: { amount: 70, currency: "USD", period: "hour" } })).toMatchObject(PENDING);
     expect(ask(f("What is your target annual salary?", []))).toMatchObject({ value: "150,000 USD per year" });
   });
+  it("gives no yearly figure for a day, and takes either where either is asked", () => {
+    expect(ask(f("Please state your gross DAILY expected compensation rate (USD)?", []))).toMatchObject(PENDING);
+    expect(ask(f("What is your expected monthly salary?", []))).toMatchObject(PENDING);
+    expect(ask(f("Please provide your desired salary or hourly wage.", []))).toMatchObject({ value: "150,000 USD per year" });
+    expect(ask(f("If offered the position, would you be willing to allow Initech, Inc. to do a background check?"), { attestations: { background_check: true } })).toMatchObject({ value: "Yes" });
+  });
   it("picks willing to move, never a plan already made, and leaves the timeline to the person", () => {
     const options = ["I already live in Dallas/Fort Worth", "I already have plans to relocate to Dallas/Fort Worth", "I am willing to relocate to Dallas/Fort Worth", "I'm not able to relocate to Dallas/Fort Worth"];
     expect(ask(f("Are you willing to relocate to Dallas, TX?", options), { willingToRelocate: true })).toMatchObject({ value: options[2] });

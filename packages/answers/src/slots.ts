@@ -124,7 +124,7 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   [/^(are|is) you (a |an )?[a-z .]{0,30}(citizen|permanent resident|green card holder|u\.? ?s\.? person)\b/, "work_auth", isChoiceLike],
   // Consenting to a background check is an attestation, not an answer about the person's record.
   [/\b(consent|agree|authori[sz]e|acknowledge)\b.{0,60}\bbackground (check|screen)|\bbackground (check|screen).{0,60}\b(consent|authori[sz]ation|disclosure)\b/, "consent", (f) => f.type === "checkbox" || f.type === "boolean" || f.options.length <= 3],
-  [/\bwilling to (undergo|submit to|complete|consent to) (a |an )?background (check|screen)/, "consent", (f) => isChoiceLike(f) && f.options.length <= 3],
+  [/\bwilling to (undergo|submit to|complete|consent to|allow .{1,60}\b(do|run|conduct|perform)) (a |an )?background (check|screen)/, "consent", (f) => isChoiceLike(f) && f.options.length <= 3],
   [/convicted|criminal|felony|misdemeanou?r|background check.*(pass|consent)|pass (a |the )?background check|arrest/, "criminal"],
   [/salary|compensation|pay (expectation|range|requirement)|(desired|expected) (hourly )?(pay|rate)|rate expectation|\bote\b/, "salary"],
   [ONSITE, "onsite", isOnsite],
@@ -271,6 +271,11 @@ const ATTESTATION_RULES: [RegExp, Attestation][] = [
   [/consent to (be )?contact|contact(ed)? (me|you) (about|by|via|regarding)/, "contact"],
   [/privacy|gdpr|^data consent$|personal (data|information)|process(ing)?\b|data protection|\bcollect|\bstore\b/, "privacy"],
   [/terms|conditions|\bpolicy\b|i have read/, "terms"],
+];
+
+const PAY_PERIODS: [string, RegExp][] = [
+  ["hourly", /^hour|\bhourly\b|\b(per|an) hour\b|\/ ?hr\b/], ["daily", /^day|\bdaily\b|\bper day\b|\bday rate\b/], ["weekly", /^week|\bweekly\b|\bper week\b/],
+  ["monthly", /^month|\bmonthly\b|\bper month\b/], ["yearly", /^year|\b(annual(ly)?|yearly)\b|\b(per|a) year\b/],
 ];
 
 const GOES_FURTHER = /\b(employment|personnel) records?\b|(previous|former|past|prior) employers?|\breferences\b|\bdrugs?\b|\bjury\b|class action|\brelease\b.{0,200}\bliab|\bat[- ]will\b|no (fixed|definite) (period|term)/;
@@ -549,11 +554,11 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
       if (slot === "work_auth" && /\bunrestricted\b|\bany employer\b/.test(lower) && authFor(facts, workCountryIn(f.label) ?? ctx.jobCountry)?.needsSponsorship !== false) return missing(f, "answer about unrestricted work");
       // "Can you prove citizenship or your right to work?": either will do, so being allowed to work is enough.
       if (slot === "work_auth" && isChoiceLike(f) && PROOF_OF_RIGHT.test(lower) && authFor(facts, workCountryIn(f.label) ?? ctx.jobCountry)?.authorized) return ready(yesNo(f, true), "answer about proof of your right to work");
-      // A yearly figure is not an hourly rate, nor the other way round: the person says it.
-      if (slot === "salary") {
-        const hourly = /^hour/.test(lc(String(facts.salary.period ?? "")));
-        if (!hourly && /\bhourly\b|\b(per|an) hour\b|\/ ?hr\b/.test(lower)) return missing(f, "hourly pay expectation");
-        if (hourly && /\b(annual(ly)?|yearly|per year)\b/.test(lower)) return missing(f, "yearly pay expectation");
+      // A yearly figure is not an hourly or a daily rate, nor the other way round: the person says it.
+      if (slot === "salary" && !/\bsalary or\b.{0,20}\b(hourly|daily|wage)/.test(lower)) {
+        const told = PAY_PERIODS.find(([, re]) => re.test(lc(String(facts.salary.period ?? "year"))))?.[0] ?? "yearly";
+        const asked = PAY_PERIODS.filter(([, re]) => re.test(lower)).map(([name]) => name);
+        if (asked.length && !asked.includes(told)) return missing(f, `${asked[0]} pay expectation`);
       }
       // Willing to move is not a plan with a date.
       if (slot === "relocation" && isText(f) && /\b(timeline|timeframe|when|how soon|explain|details?)\b/.test(lower)) return missing(f, "relocation timeline");

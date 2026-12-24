@@ -28,7 +28,11 @@ const FORM = ["#application-form", "form.application-form", "form[action*='lever
  */
 async function leverFields(page: Page, fields: DiscoveredField[]): Promise<DiscoveredField[]> {
   const structured = await runScript<boolean>(page, `() => !!document.querySelector('input[name="selectedLocation"]')`);
+  // A question with one box to tick: the box says "Yes", the question stands above it. A box with its own sentence is read by that.
+  const above = await runScript<Record<string, string>>(page, `() => Object.fromEntries([...document.querySelectorAll('#application-form input[type=checkbox][name^="cards["]')].map((el) => [el.name, (el.closest('.application-question')?.querySelector('.application-label .text')?.textContent ?? '').replace(/[*✱]/g, '').replace(/\\s+/g, ' ').trim()]))`);
   return fields.flatMap((f) => {
+    const title = f.widget === "checkbox" && f.name ? above[f.name] : undefined;
+    if (title && title !== f.label && f.label.length < 40) return [{ ...f, label: /^(yes|i agree|agree|i accept|i understand)\.?$/i.test(f.label) ? title : `${title} ${f.label}` }];
     if (f.name === "location" && structured) return [{ ...f, widget: "location" as const, mustPick: true }];
     if (f.name === "eeo[disability]" && !f.required) return [];
     // The button's own words are part of the label on the page ("Resume/CV ATTACH RESUME/CV").
