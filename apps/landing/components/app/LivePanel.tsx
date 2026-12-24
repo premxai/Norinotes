@@ -1,5 +1,7 @@
 "use client";
 
+import { changedCount } from "@/lib/resume-changes";
+import { ResumeChanges, ResumeGaps } from "./ResumeNotes";
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { safeHref } from "@/lib/safe-url";
@@ -363,19 +365,13 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
             <p className="mb-1.5 font-semibold text-ink">Ready to send</p>
             <p className="text-ink-2">Check the resume and answers, then send it. Nothing goes out until you do.</p>
           </div>
-          {detail.resume && detail.resume.changes.length > 0 && (
+          {detail.resume && (
             <div className={`${box} flex flex-col gap-2.5 border-[1.5px] border-line`}>
               <p className="font-semibold text-ink">
-                Your tailored resume · {detail.resume.changes.length} {detail.resume.changes.length === 1 ? "line" : "lines"} changed
+                Your tailored resume{changedCount(detail.resume.changes) && ` · ${changedCount(detail.resume.changes)}`}
               </p>
-              {detail.resume.changes.slice(0, 4).map((c, i) => (
-                <div key={i} className="flex flex-col gap-0.5">
-                  <p className="text-ink">
-                    <mark className="rounded-[4px] bg-tint px-0.5 text-ink">{c.after}</mark>
-                  </p>
-                  {c.reason && <p className="text-[0.75rem] text-ink-2">{c.reason}</p>}
-                </div>
-              ))}
+              <ResumeChanges changes={detail.resume.changes} />
+              <ResumeGaps gaps={detail.resume.gaps} />
             </div>
           )}
           <button type="button" onClick={() => void act(() => api.approve(a.id))} disabled={busy || unverified} aria-disabled={busy || unverified || undefined} className={`${BTN_PRIMARY} self-start ${unverified ? "opacity-50" : ""}`}>

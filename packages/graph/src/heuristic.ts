@@ -544,6 +544,19 @@ function expandInlineHeadings(text: string): string {
   return text;
 }
 
+/**
+ * The skills a resume lists in its own skills section. The graph keeps only skills seen in a job or project; a resume
+ * made from it must still be able to list what the person listed themselves, by the names they used: Selenium stays
+ * Selenium, not the Playwright it is filed under for matching.
+ */
+export function listedSkills(text: string): string[] {
+  // "Excel (Power Query, pivot tables)" is three skills.
+  const lines = (splitSections(expandInlineHeadings(text)).get("skills") ?? []).map((l) => l.replace(/\s*\(([^)]*)\)/g, ", $1"));
+  const items = lines.flatMap((l) => (BULLET.exec(l)?.[1] ?? l).replace(/^[A-Za-z][A-Za-z &/+#.-]{1,35}:\s*/, "").split(/\s*[,;|•·]\s*|\s{2,}/))
+    .map((i) => clean(i).replace(/[.:]+$/, "")).filter((i) => i && i.length <= 40 && i.split(" ").length <= 4 && /[A-Za-z]/.test(i) && !/^\d|\byears?$/i.test(i));
+  return items.filter((x, i) => items.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === i);
+}
+
 /** Parse resume text into draft career points without a model. */
 export function heuristicPoints(textRaw: string): DraftPoint[] {
   const expanded = expandInlineHeadings(textRaw);

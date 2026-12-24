@@ -2,6 +2,7 @@ import type { CareerPoint, FitMapEntry, JobSpec } from "@norinote/shared";
 import { acronymPair, aliasGroupOf } from "./aliases.js";
 import { buildEvidence, bulletSupports, pointCorpus, type EvidenceEntry, type EvidenceIndex, type RequirementTerm } from "./evidence.js";
 import { mentionsSkill, norm, numbersIn, sameSkill, uniq, wordCount } from "./text.js";
+import { cleanTitle, degreeField } from "./summary.js";
 import { displaySkill, isCategoryLabel, isDegree, isFillerLine, sharesFact } from "./facts.js";
 import type { ResumeBullet, ResumeContact, ResumeContent } from "./types.js";
 
@@ -18,6 +19,10 @@ export const RELEVANT_SHARE = 0.75;
 /** Kept for callers that read it: the most bullets a role may start with, by position. */
 export const ROLE_BULLET_CAPS = [5, 5, 5, 5] as const;
 export const MAX_ROLES = 4;
+/** Older jobs beyond that are still listed, by employer, title and dates: a missing job reads as a gap in the career. */
+export const MAX_LISTED_ROLES = 10;
+/** With room on the page, the most lines of their own a recent and an older job may show. */
+export const FILL_BULLETS = { recent: 8, older: 4 } as const;
 export const MAX_PROJECTS = 2;
 export const MAX_PROJECT_BULLETS = 2;
 export const MAX_SKILLS = 20;
@@ -29,6 +34,9 @@ export function splitBullets(text: string): string[] {
   const lines = text.split(/\r?\n+/).map((l) => l.replace(/^[\s•*\-–—▪◦·]+/, "").trim()).filter(Boolean);
   if (lines.length > 1) return lines;
   const one = lines[0] ?? "";
+  // "Drove reach forklifts; Counted stock every week": separate duties joined on one line.
+  const joined = one.split(/;\s+(?=\p{Lu}\p{Ll}+\s)/u).map((s) => s.trim()).filter(Boolean);
+  if (joined.length > 1 && joined.every((s) => wordCount(s) >= 3)) return joined;
   if (one.length <= 240) return one ? [one] : [];
   const sentences = one.split(/(?<=[.!?])\s+(?=[A-Z0-9])/).map((s) => s.trim()).filter(Boolean);
   const out: string[] = [];
@@ -107,7 +115,14 @@ export type Selection = {
   /** Supported bullets each container had but did not show (heaviest first), by the container's career point id: what
    * the fit-tuned render loop may add when a must-have needs more evidence on the page. */
   extras: Map<string, ResumeBullet[]>;
+  /** The person's own lines the selection left out, best first: what fills the rest of the page (see fillPage in pdf.ts). */
+  fill: FillLine[];
+  /** Jobs left off entirely (only past MAX_LISTED_ROLES). */
+  omittedRoles: CareerPoint[];
 };
+
+/** One line that may be added to its job or project when the page has room; `project` starts that project's entry. */
+export type FillLine = { containerId: string; bullet: ResumeBullet; max: number; project?: string };
 
 export type SelectInput = {
   points: CareerPoint[];
@@ -240,10 +255,18 @@ export function selectContent(input: SelectInput): Selection {
   const latest = scoredRoles[0];
   const rest = scoredRoles.slice(1).sort((a, b) => b.cov - a.cov || recency(a.r, b.r));
   const pickedRoles = [...(latest ? [latest] : []), ...rest.slice(0, MAX_ROLES - 1)].sort((a, b) => recency(a.r, b.r));
+  const others = scoredRoles.filter((x) => !pickedRoles.includes(x));
+  const headerOnly = others.slice(0, MAX_LISTED_ROLES - pickedRoles.length);
+  const omittedRoles = others.slice(headerOnly.length).map((x) => x.r);
   const maxCov = Math.max(0, ...scoredRoles.map((x) => x.cov));
   const nowYear = now.getFullYear();
   const byText = new Map(evidence.entries.map((e) => [e.text, e]));
   let focus = new Map<string, string>();
+  const entryOf = (r: CareerPoint, bullets: ResumeBullet[]) => ({
+    // Without an employer the one name there is leads the entry, once.
+    careerPointId: r.id, title: r.org ? r.title : "", company: r.org ?? r.title,
+    ...(r.startDate ? { start: r.startDate } : {}), ...(r.endDate ? { end: r.endDate } : {}), bullets,
+  });
   const experience = pickedRoles.map(({ r, cands, cov }, i) => {
     const ended = roleYears(r).end;
     const recent = i === 0 || isCurrent(r, now) || (ended !== null && nowYear - ended <= RECENT_YEARS);
@@ -253,12 +276,13 @@ export function selectContent(input: SelectInput): Selection {
     const n = i < FULL_ROLES ? Math.min(RECENT_BULLETS.max, cands.length) : bulletCount(cands.map((c) => c.bullet.weight), recent || relevant);
     let ordered = cands;
     if (i === 0) ({ ordered, focus } = distinctFirst(cands, byText));
-    return {
-      careerPointId: r.id, title: r.title, company: r.org ?? r.title,
-      ...(r.startDate ? { start: r.startDate } : {}), ...(r.endDate ? { end: r.endDate } : {}),
-      bullets: take(ordered, n, r.id),
-    };
+    return entryOf(r, take(ordered, n, r.id));
   });
+  if (headerOnly.length) {
+    const order = new Map(roles.map((r, i) => [r.id, i]));
+    experience.push(...headerOnly.map((x) => entryOf(x.r, [])));
+    experience.sort((a, b) => order.get(a.careerPointId)! - order.get(b.careerPointId)!);
+  }
 
   // Projects: only those that cover something (the best three when the resume has no work history yet).
   const scoredProjects = projects.map((p) => { const cands = candidatesOf(p); return { p, cands, cov: coverage(p, cands) }; })
@@ -272,6 +296,21 @@ export function selectContent(input: SelectInput): Selection {
     const bullets = take(cands, MAX_PROJECT_BULLETS, p.id);
     if (bullets.length) projectSection.push({ careerPointId: p.id, name: p.title, bullets });
   }
+
+  // What is left of the person's own lines, for a page with room: lines the posting asks about first, then the recent
+  // jobs' other lines, then projects that cover nothing in the posting.
+  const onPage = new Set([...experience.flatMap((r) => r.bullets), ...projectSection.flatMap((p) => p.bullets)].map((b) => b.id));
+  const fromRoles: FillLine[] = scoredRoles.flatMap(({ r, cands }, i) => omittedRoles.includes(r) ? [] : cands.filter((c) => !onPage.has(c.bullet.id))
+    .map((c) => ({ containerId: r.id, bullet: c.bullet, max: i < FULL_ROLES ? FILL_BULLETS.recent : FILL_BULLETS.older })));
+  const fromProjects: FillLine[] = scoredProjects.flatMap(({ p, cands }) => cands.filter((c) => !onPage.has(c.bullet.id))
+    .map((c) => ({ containerId: p.id, bullet: c.bullet, max: MAX_PROJECT_BULLETS, project: p.title })));
+  const asked = (f: FillLine) => f.bullet.weight > 0.05;
+  const fill = [
+    ...[...fromRoles, ...fromProjects].filter(asked).sort((a, b) => b.bullet.weight - a.bullet.weight),
+    ...fromRoles.filter((f) => !asked(f) && f.max === FILL_BULLETS.recent),
+    ...fromProjects.filter((f) => !asked(f)),
+    ...fromRoles.filter((f) => !asked(f) && f.max !== FILL_BULLETS.recent),
+  ];
 
   const education = points.filter((p) => p.kind === "education").sort(recency).slice(0, 2).map((p) => ({
     careerPointId: p.id, school: p.org ?? p.title, ...(p.org ? { degree: p.title } : {}),
@@ -291,7 +330,7 @@ export function selectContent(input: SelectInput): Selection {
     .map((e) => ({ requirement: e.text, mustHave: e.mustHave, weight: round3(reqWeight(e) * (e.support[0]?.score ?? 1)), careerPointIds: e.support.map((s) => s.pointId) }))
     .sort((a, b) => b.weight - a.weight);
   const years = targetYears(roles, input.jobTitle ?? null, now);
-  return { content, covers, topRequirements: ranked, years, evidence, sources, containers: containersMap, extras, focus };
+  return { content, covers, topRequirements: ranked, years, evidence, sources, containers: containersMap, extras, focus, fill, omittedRoles };
 }
 
 /**
@@ -303,7 +342,7 @@ export function targetYears(roles: CareerPoint[], jobTitle: string | null, now =
   const sorted = [...roles].filter((r) => r.kind === "role").sort(recency);
   const fn = functionWords(jobTitle ?? sorted[0]?.title ?? "");
   if (fn.size === 0) return null;
-  const inFunction = sorted.filter((r) => [...functionWords(r.title)].some((w) => fn.has(w)));
+  const inFunction = sorted.filter((r) => [...functionWords(cleanTitle(r.title))].some((w) => fn.has(w)));
   const years = yearsOfExperience(inFunction, now);
   return years !== null && years >= MIN_SUMMARY_YEARS ? years : null;
 }
@@ -389,6 +428,12 @@ export function orderSkills(points: CareerPoint[], jobOrder: string[]): ResumeCo
   }
   // Category headings parsed as skills ("Build and Test Tools") and degrees ("BSN") are not skills.
   for (const [k, v] of count) if (isCategoryLabel(v.name) || isDegree(v.name)) count.delete(k);
+  // The subject of a degree is shown under Education ("Accounting", "Computer Science"), unless it is also named in the work.
+  const fields = points.filter((p) => p.kind === "education").map((p) => norm(degreeField(p.title) ?? p.title));
+  const elsewhere = points.filter((p) => p.kind !== "education" && p.kind !== "skill");
+  const onlyStudied = (name: string) => fields.some((f) => f === norm(name) || f.split(/,\s*|\s+and\s+/).includes(norm(name)))
+    && !elsewhere.some((p) => mentionsSkill([p.title, p.text].join("\n"), name));
+  for (const [k, v] of count) if (onlyStudied(v.name)) count.delete(k);
   const all = [...count.values()];
   const corpus = points.map((p) => [p.title, p.text, p.skills.join(", ")].join("\n")).join("\n");
   const matched: { label: string; covers: string[] }[] = [];
@@ -399,10 +444,11 @@ export function orderSkills(points: CareerPoint[], jobOrder: string[]): ResumeCo
     if (isMatched(want)) continue;
     const own = all.find((s) => sameSkill(s.name, want));
     if (!own && !mentionsSkill(corpus, want)) continue;
-    if (isCategoryLabel(want) || isDegree(want)) continue;
+    if (isCategoryLabel(want) || isDegree(want) || onlyStudied(want)) continue;
     matched.push({ label: displaySkill(skillLabel(want, own?.name ?? null)), covers: [want, ...(own ? [own.name] : [])] });
   }
-  const others = all.filter((s) => !isMatched(s.name)).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)).map((s) => displaySkill(s.name));
+  const certified = points.filter((p) => p.kind === "certification").map((p) => p.title);
+  const others = all.filter((s) => !isMatched(s.name) && !certified.some((c) => mentionsSkill(c, s.name) && !elsewhere.some((p) => mentionsSkill(p.text, s.name)))).sort((a, b) => b.n - a.n || a.name.localeCompare(b.name)).map((s) => displaySkill(s.name));
   const core = uniq(matched.map((m) => m.label)).slice(0, MAX_SKILLS);
   const room = Math.max(0, MAX_SKILLS - core.length);
   const groups: ResumeContent["skills"] = [];
@@ -441,7 +487,10 @@ export function certificationLines(points: readonly CareerPoint[]): string[] {
   const year = (d: string | null | undefined) => /^(\d{4})/.exec((d ?? "").trim())?.[1] ?? null;
   return points.filter((p) => (p.kind as string) === "certification").sort(recency).map((p) => {
     const from = year(p.startDate), to = year(p.endDate);
-    const dates = from && to ? (from === to ? from : `${from} to ${to}`) : from ? `since ${from}` : to ? `valid through ${to}` : "";
-    return [p.title.trim(), p.org?.trim() && !p.title.includes(p.org.trim()) ? p.org.trim() : "", dates].filter(Boolean).join(", ");
+    const dates = from && to ? (from === to ? from : `${from} to ${to}`) : from ? from : to ? `valid through ${to}` : "";
+    // The reader fills in a usual issuer for a known licence; only one the person wrote is printed.
+    const org = p.org?.trim() ?? "";
+    const written = !p.sourceQuote || norm(p.sourceQuote).includes(norm(org));
+    return [p.title.trim(), org && written && !p.title.includes(org) ? org : "", dates].filter(Boolean).join(", ");
   }).filter(Boolean);
 }
