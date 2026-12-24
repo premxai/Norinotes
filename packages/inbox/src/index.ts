@@ -10,7 +10,7 @@ export {
 export type { InboxSettings } from "./address.js";
 export { classifyMessage, extractCode, extractLinks, findCodes, magicLink } from "./classify.js";
 export type { Classification, CodeCandidate, CodeResult } from "./classify.js";
-export { createResendForwarder, createStubForwarder, forwardMessage } from "./forward.js";
+export { createResendForwarder, createStubForwarder, forwardMessage, noForwarder } from "./forward.js";
 export type { ForwardEnvelope, Forwarder, ForwardResult } from "./forward.js";
 export { addressKey, ATS_MAIL_DOMAINS, atsOfSender, fromAts, linkApplication, loadCandidates, pickApplication, REPLY_WINDOW_DAYS, senderBase, senderSpeaksFor, speaksForApplication } from "./link.js";
 export type { AppCandidate, LinkResult } from "./link.js";

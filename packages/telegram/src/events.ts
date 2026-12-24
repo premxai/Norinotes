@@ -1,4 +1,5 @@
-import { and, applications, channelMessages, companies, desc, eq, freshJobSql, gte, inArray, inboxMessages, isNull, jobs, lte, runEvents, shortlist, sql, type Db } from "@norinote/db";
+import { and, applications, channelMessages, companies, desc, eq, freshJobSql, gte, inArray, inboxMessages, isNull, jobs, lte, profiles, runEvents, shortlist, sql, type Db } from "@norinote/db";
+import { applicationInbox } from "@norinote/answers";
 import { APPLY_DECISION_STEP, STRONG_FIT, STRONG_FIT_STEP, isNoriPaused } from "@norinote/apply";
 import { decideApplies } from "@norinote/match";
 import type { InlineKeyboard } from "./client.js";
@@ -85,18 +86,26 @@ export async function finishEvents(db: Db, userId: string, since: Date, webUrl: 
   }];
 }
 
+/** How long Nori looks for a code in its own inbox before it asks the person to look too. */
+const CODE_ALERT_AFTER_MS = 2 * 60_000;
+
 /**
- * Applications waiting on the page for the code the employer just emailed the person: type it in Nori before the
- * wait runs out. Urgent, once per wait.
+ * Applications waiting on the page for the code the employer just emailed. To the person's own email: they type it in
+ * Nori, so they hear at once. To their Nori address: Nori reads and types it, usually in seconds, so they hear only when
+ * none was found after two minutes. Urgent, once per wait.
  */
-export async function codeNeededEvents(db: Db, userId: string, since: Date, webUrl: string): Promise<EventMessage[]> {
+export async function codeNeededEvents(db: Db, userId: string, since: Date, webUrl: string, now = new Date()): Promise<EventMessage[]> {
+  const [profile] = await db.select({ preferences: profiles.preferences }).from(profiles).where(eq(profiles.userId, userId)).limit(1);
+  const nori = (await applicationInbox(db, userId, profile?.preferences)) !== null;
   const rows = await db.select({ app: applications, title: jobs.title, company: companies.name })
     .from(applications).innerJoin(jobs, eq(jobs.id, applications.jobId)).innerJoin(companies, eq(companies.id, jobs.companyId))
     .where(and(eq(applications.userId, userId), eq(applications.status, "awaiting_code"), gte(applications.updatedAt, since))).limit(20);
-  return rows.map(({ app, title, company }) => ({
+  return rows.filter(({ app }) => !nori || now.getTime() - app.updatedAt.getTime() >= CODE_ALERT_AFTER_MS).map(({ app, title, company }) => ({
     kind: "needs_user", dedupeKey: `code:${app.id}:${app.attempts}:${app.updatedAt.getTime()}`, applicationId: app.id, urgent: true,
     payload: {
-      text: [`<b>Type your code</b>: ${esc(clip(title, 90))} at ${esc(clip(company, 60))}`, "The employer just emailed you a verification code. Type it in Nori in the next few minutes and Nori finishes the application."].join("\n"),
+      text: [`<b>Type your code</b>: ${esc(clip(title, 90))} at ${esc(clip(company, 60))}`, nori
+        ? "The employer emailed a verification code and Nori has not found it yet. If you see it in your Nori inbox, type it in the next few minutes and Nori finishes the application."
+        : "The employer just emailed you a verification code. Type it in Nori in the next few minutes and Nori finishes the application."].join("\n"),
       keyboard: button("Type the code", appLink(webUrl, app.id)),
     },
   }));

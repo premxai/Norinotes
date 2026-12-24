@@ -438,6 +438,12 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
       {wall && !codeLate && !rejectedSubmission(a) && (
         <div className={`${box} flex flex-col items-start gap-2 border border-warning bg-warning-tint/30 text-ink`}>
           <p>{a.error ?? "This site asked for something only you can do."} Nori never gets around those; finish it yourself and Nori will pick up the reply.</p>
+          {/* A refusal can pass (the site was busy): trying again is the person's choice, never Nori's own. */}
+          {!clickMarked && /refused to open/.test(a.error ?? "") && (
+            <button type="button" onClick={() => void act(() => api.retry(a.id))} aria-disabled={busy || undefined} className={BTN_OUTLINE}>
+              {busy ? "Trying…" : "Try again"}
+            </button>
+          )}
           {safeHref(detail.job.applyUrl) && (
             <a href={safeHref(detail.job.applyUrl)!} target="_blank" rel="noopener noreferrer" className={BTN_OUTLINE}>
               Open the application page

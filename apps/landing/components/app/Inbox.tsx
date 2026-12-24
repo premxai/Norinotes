@@ -273,6 +273,8 @@ function MessageView({ m, onPhone }: { m: InboxMessage; onPhone: boolean }) {
 
       {m.spam && <p className="rounded-[8px] border border-warning bg-warning-tint px-3.5 py-2.5 text-[13px] text-ink">Marked as spam. Nori doesn&rsquo;t use codes or links from it.</p>}
 
+      {m.forwardFailed && <p role="status" className="rounded-[8px] border border-warning bg-warning-tint px-3.5 py-2.5 text-[13px] text-ink">Nori couldn&rsquo;t forward this to your email. Read it here.</p>}
+
       {m.code && (
         <div className="flex flex-col gap-2.5 rounded-[10px] border border-line bg-bg p-4">
           <p className="text-[12px] font-medium text-ink-2">Verification code</p>
@@ -505,6 +507,7 @@ export function Inbox() {
                         <span className={`truncate text-[13px] text-ink ${fresh ? "font-semibold" : ""}`}>{m.subject || "(no subject)"}</span>
                         <span className="flex flex-wrap items-center gap-2 text-[12px] text-ink-2">
                           <span className={`rounded-full px-2 py-0.5 text-[11px] font-medium ${m.spam ? "border border-line text-ink-2" : (KIND_CHIP[m.kind] ?? "bg-tint text-ink-2")}`}>{m.spam ? "Spam" : KIND[m.kind]}</span>
+                          {m.forwardFailed && <span className="text-needs">Not forwarded</span>}
                           {m.application && (
                             <span className="truncate">
                               {m.application.jobTitle} · {m.application.companyName}

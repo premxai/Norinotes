@@ -20,6 +20,7 @@ export function leverFormUrl(url: string): string | null {
 
 const flow: FlowOptions = {
   name: "lever",
+  receiptUrl: /^\/[^/]+\/[^/]+\/thanks\/?$/,
   preferredForms: ["#application-form", "form.application-form", "form[action*='lever']"],
   formUrl: leverFormUrl,
   firstField: "#application-form input[name=name], #application-form input",

@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createFakeProvider, setProvider, type ChatRequest } from "@norinote/ai";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
-import { applications, eq, inboxAddresses } from "@norinote/db";
+import { applications, eq, inboxAddresses, profiles } from "@norinote/db";
 import { attestationType, classifySlot, draftProblem, draftSimilarity, isAiTrap, loadBank, NEAR_COPY, nearCopyOf, planForm, questionKind, saveAnswer, slotValue, careerFacts, factsFrom, ungroundedTokens, unsupportedSentences, type PlanField, type SlotField } from "./index.js";
 import { addApplication, seedJob, seedUser } from "./test-fixtures.js";
 
@@ -41,7 +41,7 @@ describe("classifySlot: deterministic, from name, id, autocomplete and label", (
   it("separates legal, EEO and look-alike questions", () => {
     expect(classifySlot(f("q", "Will you now or in the future require sponorship to work here?", "select", ["Yes", "No"]))).toBe("sponsorship");
     expect(classifySlot(f("q", "If yes, what type of sponsorship?"))).toBe("custom");
-    expect(classifySlot(f("q", "Have you previously worked at or consulted for GitLab?", "select", ["Yes", "No"]))).toBe("custom");
+    expect(classifySlot(f("q", "Have you previously worked at or consulted for GitLab?", "select", ["Yes", "No"]))).toBe("prior_employer");
     expect(classifySlot(f("q", "How are you using AI today in your current role?", "textarea"))).toBe("custom");
     expect(classifySlot(f("q", "Are you currently based in or willing to relocate to the Bay Area?", "select", ["Yes", "No"]))).toBe("relocation");
     expect(classifySlot(f("q", "If not, tell us a bit more about your location or relocation plans", "textarea"))).toBe("custom");
@@ -243,14 +243,17 @@ describe("planForm", () => {
     expect(plan.usage).toMatchObject({ smallCalls: 0, largeCalls: 0 });
   });
 
-  it("puts the person's own email in the email field, not their Nori inbox address", async () => {
+  it("puts their Nori address in the email field, or their own when they have none or chose it", async () => {
     const { userId } = await seedUser(t.db, "plan-inbox", { contact: { name: "Ada Lovelace", email: "ada@own-mail.test" } });
     const { jobId } = await seedJob(t.db, "plan-inbox");
     const before = await planForm(t.db, { userId, jobId, noModel: true, fields: [f("email", "Email")] });
     expect(before.answers["field:email"]).toBe("ada@own-mail.test");
     await t.db.insert(inboxAddresses).values({ userId, address: "nori-k3x9q2mhd4@in.norinote.test" });
     const after = await planForm(t.db, { userId, jobId, noModel: true, fields: [f("email", "Email")] });
-    expect(after.answers["field:email"]).toBe("ada@own-mail.test");
+    expect(after.answers["field:email"]).toBe("nori-k3x9q2mhd4@in.norinote.test");
+    await t.db.update(profiles).set({ preferences: { inbox: { useInboxEmail: false } } }).where(eq(profiles.userId, userId));
+    const own = await planForm(t.db, { userId, jobId, noModel: true, fields: [f("email", "Email")] });
+    expect(own.answers["field:email"]).toBe("ada@own-mail.test");
   });
 
   it("asks about service transition directly and accepts the applicant's answer", async () => {
@@ -296,7 +299,7 @@ describe("planForm", () => {
       },
     }));
     const plan = await planForm(t.db, { userId, jobId, fields: [
-      f("q1", "Are you currently located in the US?", "select", ["Yes", "No"]),
+      f("q1", "Is your home in the US?", "select", ["Yes", "No"]),
       f("q2", "Have you ever interviewed with us before?", "select", ["Yes", "No"]),
       f("q3", "Which orchestration tools have you used?"),
       f("q4", "Pay you would accept"),
@@ -476,6 +479,28 @@ describe("model picks need a fact behind them", () => {
       f("c2", "Do you have experience with TypeScript?", ["Yes", "No"]),
     ] });
     expect(plan.entries.map((e) => [e.status, e.value])).toEqual([["ready", "Yes"], ["ready", "Yes"]]);
+  });
+
+  it("does not answer a question with a profile fact the model wrongly filed it under, now or from a remembered form", async () => {
+    const { userId } = await seedUser(t.db, "pick-misfiled");
+    await t.db.update(profiles).set({ preferences: { willingToRelocate: true, over18: true, criminalRecord: false, attestations: { privacy: true } } }).where(eq(profiles.userId, userId));
+    const { jobId } = await seedJob(t.db, "pick-misfiled");
+    const labels = [
+      "We are currently unable to employ candidates residing in select provinces or states (see below). Do you reside in one of these regions?",
+      "Are you local to the San Francisco Bay Area?",
+      "Do you own a car?",
+      "Would you like a mentor?",
+    ];
+    const slots = ["relocation", "relocation", "age", "consent"] as const;
+    for (const hinted of [false, true]) {
+      setProvider(createFakeProvider({ chat: () => ({ fields: labels.map((_, i) => ({ key: `m${i}`, slot: slots[i], decision: "answer", options: ["Yes"], text: null, evidence: "Austin, TX" })) }) }));
+      const plan = await planForm(t.db, { userId, jobId, fields: labels.map((l, i) => ({ ...f(`m${i}`, l, ["Yes", "No"]), ...(hinted ? { slotHint: slots[i] } : {}) })) });
+      expect(plan.entries.map((e) => [e.key, e.status])).toEqual(labels.map((_, i) => [`m${i}`, "pending"]));
+    }
+    // Filed rightly, in words no rule knows: the profile still answers.
+    setProvider(createFakeProvider({ chat: () => ({ fields: [{ key: "ok", slot: "relocation", decision: "answer", options: ["Yes"], text: null, evidence: null }] }) }));
+    const plan = await planForm(t.db, { userId, jobId, fields: [f("ok", "Would you consider moving for this role?", ["Yes", "No"])] });
+    expect(plan.entries[0]).toMatchObject({ status: "ready", value: "Yes", source: "profile" });
   });
 
   it("sends a pick to the person when the evidence is no quote, the fact is missing, or the skill is not in the points", async () => {

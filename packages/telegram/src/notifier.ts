@@ -98,7 +98,7 @@ async function queueDue(deps: NotifierDeps, userId: string, linkedAt: Date, sett
     ...(settings.events.strongFit ? await strongFitEvents(db, userId, since, { webUrl, secret, now }) : []),
     ...(settings.events.submitted ? await submittedEvents(db, userId, since, webUrl) : []),
     ...(settings.events.needsUser ? await needsUserEvents(db, userId, since, webUrl) : []),
-    ...(settings.events.needsUser ? await codeNeededEvents(db, userId, since, webUrl) : []),
+    ...(settings.events.needsUser ? await codeNeededEvents(db, userId, since, webUrl, now) : []),
     ...(settings.events.needsUser ? await finishEvents(db, userId, since, webUrl) : []),
     ...(settings.events.inbox ? await inboxEvents(db, userId, since, webUrl) : []),
     ...(settings.events.submitted ? await batchSummaries(db, userId, webUrl) : []),

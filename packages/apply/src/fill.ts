@@ -12,11 +12,11 @@
  * condition (a listbox, a chip, a suggestion) with a short cap.
  */
 import { ControlStopped, fieldIdentity } from "./corrections.js";
-import { classifySlot, disabilityOption, EEO_SLOTS } from "@norinote/answers";
+import { classifySlot, disabilityOption, EEO_SLOTS, isNoticeToTick, STILL_THERE } from "@norinote/answers";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Locator, Page } from "playwright";
-import { runScript, BATCH_SET_SCRIPT, VALIDATION_SCRIPT, UPLOAD_STATE_SCRIPT, FIELD_BLOCK_TEXT_SCRIPT, SELECT_OPTIONS_SCRIPT, CHOICE_LABELS_SCRIPT } from "./dom.js";
+import { runScript, BATCH_SET_SCRIPT, VALIDATION_SCRIPT, UPLOAD_READY_SCRIPT, UPLOAD_STATE_SCRIPT, FIELD_BLOCK_TEXT_SCRIPT, SELECT_OPTIONS_SCRIPT, CHOICE_LABELS_SCRIPT } from "./dom.js";
 import {
   discoverFields, classifyField, comboboxOptionTexts, eeoValue, foreignWorkCountry, norm, pendingFromField, phoneCountryValue, phoneDialCode, profileValue, questionId, type DiscoveredField,
 } from "./form.js";
@@ -156,15 +156,20 @@ function resolve(ctx: DriverContext, fields: DiscoveredField[]): { todo: Resolve
     const i = fields.findIndex((f, j) => f.kind === "file" && !f.manualUpload && classes[j] === "custom");
     if (i >= 0) classes[i] = "resume";
   }
+  // Greenhouse's work history: a job the person still holds has no end date. "Current role" is ticked, which turns it off.
+  const entry = (f: DiscoveredField, re: RegExp) => re.exec(f.key ?? "")?.[1];
+  const held = new Set(fields.filter((f) => entry(f, /^end-date-(?:month|year)-(\d+)$/) && lookup(f) === STILL_THERE).map((f) => entry(f, /(\d+)$/)));
   for (const [i, field] of fields.entries()) {
+    if (held.size && held.has(entry(field, /^end-date-(?:month|year)-(\d+)$/))) { skipped.push(field); continue; }
+    if (held.size && held.has(entry(field, /^current-role-(\d+)$/))) { todo.push({ field, value: "Yes", source: "plan", cls: "custom" }); continue; }
     if (field.manualUpload) {
       if (field.required) pending.push(pendingFromField(field));
       else skipped.push(field);
       continue;
     }
-    const cls = field.kind === "file" || classes[i] !== "resume" ? classes[i]! : "custom";
+    const cls = isNoticeToTick(schema[i]!) || (field.kind !== "file" && classes[i] === "resume") ? "custom" : classes[i]!;
     // Prepared values can predate consent withdrawal. Resolve disclosures from the current profile only.
-    const disclosure = EEO_CLASSES.has(cls) || EEO_SLOTS.has(classifySlot(schema[i]!));
+    const disclosure = !isNoticeToTick(schema[i]!) && (EEO_CLASSES.has(cls) || EEO_SLOTS.has(classifySlot(schema[i]!)));
     let value = disclosure ? undefined : lookup(field);
     let source = "plan";
     if (value === "@resume") value = ctx.resumePdfPath;
@@ -184,6 +189,9 @@ function resolve(ctx: DriverContext, fields: DiscoveredField[]): { todo: Resolve
       source = "profile";
     }
     if (value === undefined) { value = eeoValue(cls, ctx.profile, field.options); source = "eeo"; }
+    // No choice in the profile and no way to decline: what the person answered for this application, or they would be asked
+    // for ever. Prepare never copies a profile disclosure there, so a stored one is their own.
+    if (value === undefined && disclosure) { value = lookup(field); source = "plan"; }
     // An EEO menu whose options are only known once it opens: its own decline option, picked on the page.
     const declineMenu = field.widget === "combobox" || field.widget === "button-select" || field.widget === "prompt" || field.combobox;
     if (value === undefined && field.required && EEO_CLASSES.has(cls) && declineMenu && !field.options?.length) { value = DECLINE_MARK; source = "eeo"; }
@@ -222,6 +230,7 @@ async function until(check: () => Promise<boolean>, capMs: number, stepMs = 80):
 // ---- widgets ----------------------------------------------------------------------------------------------------------
 
 export async function confirmUpload(page: Page, selector: string, file: string, select: () => Promise<void>) {
+  await until(() => runScript<boolean>(page, UPLOAD_READY_SCRIPT), 8000, 100);
   const id = randomUUID();
   const name = path.basename(file);
   const read = (selector?: string, previousStep = false) => runScript<string>(page, UPLOAD_STATE_SCRIPT, { selector, id, name, previousStep });
@@ -331,7 +340,9 @@ async function choiceGroup(page: Page, f: DiscoveredField, value: string): Promi
   const labels = await runScript<{ label: string; value: string }[]>(page, CHOICE_LABELS_SCRIPT, f.selector);
   const all = page.locator(f.selector);
   if (f.kind === "checkbox" && labels.length <= 1) {
-    const on = CHECK_ON.test(value.trim());
+    // Ticked by a yes, or by the person choosing the box's own words ("If selected, I understand that ...").
+    const own = labels.map((l) => norm(l.label)).filter(Boolean);
+    const on = CHECK_ON.test(value.trim()) || own.includes(norm(value)) || norm(f.label) === norm(value);
     const box = all.first();
     if ((await box.isChecked().catch(() => false)) !== on) {
       const id = await box.getAttribute("id").catch(() => null);

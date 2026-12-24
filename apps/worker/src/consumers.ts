@@ -13,7 +13,7 @@ import {
   checkMissedJobs, CreditLimitError, RateLimitedError, feedHost, fillJobDescription, HINT_SOURCES, missedJobsCheckDue, saveMissedJobsCheck, HostBackedOffError, loadCandidates, politeDownload, resolveHintNames,
   verifyCandidates, HostBackoff, maxPollsPerHost, nextBoards, pollBoard, resolveLogoDomains, sweepStaleJobs, type DueBoard,
 } from "@norinote/ingest";
-import { createResendForwarder, createStubForwarder, handleInboxReceive, smallModel } from "@norinote/inbox";
+import { createResendForwarder, handleInboxReceive, noForwarder, smallModel } from "@norinote/inbox";
 import {
   buildShortlist, enforceJobLimits, jobsFittingLanes, loadCurrentSpec, matchNewJobs, targetFamilyOf, understandJob, unspeccedJobsForBoard,
   unspeccedJobsForUser, withinMatchingLimit, type JobLimits,
@@ -164,7 +164,7 @@ const BOARD_DEDUPE_SECONDS = 15 * 60;
  * straight back to applying (the user already clicked). Returns what happened for the log. The attempt counter on the
  * application bounds how often this can repeat.
  */
-async function autoAnswerPending(db: Db, applicationId: string): Promise<{ answered: number; resumed: boolean }> {
+export async function autoAnswerPending(db: Db, applicationId: string): Promise<{ answered: number; resumed: boolean }> {
   const row = await loadApplication(db, applicationId);
   if (!row || row.status !== "needs_user" || !row.approvedAt || row.pendingQuestions.length === 0) return { answered: 0, resumed: false };
   // Paused: do not answer and send on the person's behalf. Nothing is lost; it resumes when they do.
@@ -547,11 +547,11 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   }));
 
   // inbox.receive: a stored inbound message: settle ambiguous ones with the small model, link, record outcomes, forward
-  // (stub until an outbound provider is configured). A waiting apply.run is woken through awaitVerification.
+  // (marked as not forwarded until an outbound provider is configured). A waiting apply.run is woken through awaitVerification.
   // Inbox mail goes on to the user's own address through Resend when the worker has its key and sender.
   const forwarder = config.resendApiKey && config.mailFrom
     ? createResendForwarder({ apiKey: config.resendApiKey, from: config.mailFrom })
-    : createStubForwarder((line) => log.info("inbox.forward", { line }));
+    : noForwarder;
   await queue.work(JOBS.inboxReceive, instrument(deps, JOBS.inboxReceive, async ({ messageId }) => handleInboxReceive(db, messageId, { model: smallModel, forwarder })));
 
   // graph.read-source: a source the person named for their career graph (their GitHub, their site); matching runs after review.

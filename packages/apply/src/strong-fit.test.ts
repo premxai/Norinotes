@@ -4,7 +4,7 @@ import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { placeInGroup, type DECISION_FIT_MAPS } from "@norinote/match/testing";
 import { saveNoriSettings } from "./batch.js";
 import { DEFAULT_SCHEDULE, saveSchedule } from "./schedule.js";
-import { APPLY_DECISION_STEP, autopilotOn, autopilotStrongFit, newStrongFits, prepareStrongFitsAhead, STRONG_FIT_STEP } from "./strong-fit.js";
+import { APPLY_DECISION_STEP, autoApplyPick, autopilotOn, autopilotStrongFit, newStrongFits, prepareStrongFitsAhead, STRONG_FIT_STEP } from "./strong-fit.js";
 
 let t: TestDb;
 beforeAll(async () => { t = await createTestDb(); });
@@ -77,6 +77,26 @@ describe("prepareStrongFitsAhead", () => {
     ]));
     expect(res.skipped.some((s) => s.reason === "same_company")).toBe(true);
     expect((await t.db.select().from(applications).where(eq(applications.userId, other))).length).toBe(0);
+  });
+
+  it("takes one person and one job, and says why when it does not start", async () => {
+    const u = await user();
+    const [good, stretch, workday] = [await job("One"), await job("Stretch"), await job("Wd2", { atsType: "workday" })];
+    for (const [j, group] of [[good, "strong"], [stretch, "stretch"], [workday, "strong"]] as const) { await fitOn(u, j.id, 0.6); await placeInGroup(t.db, u, j.id, group); }
+    const pick = (jobId: string) => autoApplyPick(t.db, { userId: u, jobId }, { now: NOW, atsTypes: ["greenhouse"] });
+    expect(await pick(stretch.id)).toEqual({ started: false, reason: "ask" });
+    expect(await pick(workday.id)).toEqual({ started: false, reason: "not_supported" });
+    expect(await pick("00000000-0000-4000-8000-000000000000")).toEqual({ started: false, reason: "not_found" });
+    const res = await pick(good.id);
+    expect(res).toMatchObject({ started: true });
+    // Twice for the same job: the second one starts nothing.
+    expect(await pick(good.id)).toMatchObject({ started: false });
+    await t.db.update(applications).set({ status: "prepared" }).where(eq(applications.id, (res as { applicationId: string }).applicationId));
+    expect(await autopilotStrongFit(t.db, (res as { applicationId: string }).applicationId, { now: NOW, atsTypes: ["greenhouse"] })).toMatchObject({ started: true });
+    await saveSchedule(t.db, u, { paused: true });
+    const other = await job("Other");
+    await fitOn(u, other.id, 0.9);
+    expect(await pick(other.id)).toEqual({ started: false, reason: "autopilot_off" });
   });
 
   it("never prepares a hard no of the apply decision", async () => {

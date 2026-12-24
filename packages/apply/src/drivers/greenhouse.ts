@@ -38,7 +38,7 @@ async function leaveEmbed(page: Page, ctx: DriverContext): Promise<void> {
 }
 
 const flow: FlowOptions = {
-  name: "greenhouse", preferredForms: GREENHOUSE_FORM_SELECTORS, formUrl: greenhouseFormUrl, beforeDiscover: leaveEmbed,
+  name: "greenhouse", receiptUrl: /\/jobs\/\d+\/confirmation\/?$/, preferredForms: GREENHOUSE_FORM_SELECTORS, formUrl: greenhouseFormUrl, beforeDiscover: leaveEmbed,
   firstField: "#first_name, form#application-form input, #application_form input, iframe#grnhse_iframe",
 };
 

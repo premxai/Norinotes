@@ -8,6 +8,8 @@ export type WorkerConfig = {
   /** Resend key and sender (MAIL_FROM, on a domain verified in Resend) for forwarding inbox mail. Both unset = not sent. */
   resendApiKey: string | undefined;
   mailFrom: string | undefined;
+  /** Domain Nori addresses are made on (INBOUND_EMAIL_DOMAIN), as in the API. Unset in production: none can be made. */
+  inboundEmailDomain: string | undefined;
   /** Parallel browser pages for apply.run (clamped 1 to 4 by the pool). Default 3. */
   browserPoolSize: number;
   /** How often the scheduler looks for boards that are due, in ms. Default 3 minutes. */
@@ -102,6 +104,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     databaseUrl: databaseUrl(env),
     resendApiKey: env.RESEND_API_KEY?.trim() || undefined,
     mailFrom: env.MAIL_FROM?.trim() || undefined,
+    inboundEmailDomain: env.INBOUND_EMAIL_DOMAIN?.trim() || (env.NODE_ENV === "production" ? undefined : "inbox.norinote.local"),
     browserPoolSize: int(env.BROWSER_POOL_SIZE, 3, 1),
     scheduleEveryMs: int(env.SCHEDULE_EVERY_MINUTES, 3, 1) * 60_000,
     boardsPerRun: int(env.BOARDS_PER_RUN, 100, 1),

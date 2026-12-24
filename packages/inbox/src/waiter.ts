@@ -56,9 +56,11 @@ function toResult(r: Row, accept: "code" | "link" | "any"): VerificationResult |
   const meta = (r.meta ?? {}) as InboxMeta;
   if (meta.spam) return null;
   const source = sourceOf(r.externalId);
+  // Good once, across restarts and retries: the page that asked for a used one is gone.
+  if (r.usedAt) return null;
   if (r.code && accept !== "link") return { type: "code", code: r.code, messageId: r.id, receivedAt: r.receivedAt, from: r.from, source };
   const link = meta.verificationLink ?? null;
-  if (link && !r.usedAt && accept !== "code") return { type: "link", link, messageId: r.id, receivedAt: r.receivedAt, from: r.from, source };
+  if (link && accept !== "code") return { type: "link", link, messageId: r.id, receivedAt: r.receivedAt, from: r.from, source };
   return null;
 }
 

@@ -61,6 +61,8 @@ export type DriverContext = {
   answers: Record<string, string>;
   /** When true the driver fills everything and never clicks submit. A real submit also needs ALLOW_REAL_SUBMIT=true. */
   dryRun: boolean;
+  /** How long to watch for the site's answer after a submit click (default 25 s). */
+  answerWaitMs?: number;
   /**
    * Called when the site emails a verification code. Resolves with the code, or null on timeout. Absent (the default
    * until the owned inbox is wired): the application is parked as needs_user with the reason.

@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { applications, authTokens, channelMessages, channels, companies, eq, jobs, profiles, shortlist, users, type Db } from "@norinote/db";
+import { applications, authTokens, channelMessages, channels, companies, eq, inboxAddresses, jobs, profiles, shortlist, users, type Db } from "@norinote/db";
 import { selectDigest } from "./digest.js";
 import { flushOutbox, queueMessage } from "./outbox.js";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
@@ -263,6 +263,20 @@ describe("events and quiet hours", () => {
     expect(fake.lastSent()!.text).toContain("Platform Engineer");
     expect(fake.lastSent()!.text).toContain("Thanks for applying");
     expect(fake.lastSent()!.reply_markup!.inline_keyboard![0]![0]!.text).toBe("Receipt");
+  });
+
+  it("lets Nori read a code sent to the Nori address, and asks for help only when none was found", async () => {
+    const u = await user();
+    await link(u.id, "7302");
+    await saveTelegramSettings(db, u.id, { quietHours: { enabled: false }, events: { digest: false, summary: false } });
+    await db.insert(inboxAddresses).values({ userId: u.id, address: `nori-${u.id.slice(0, 8)}@in.example.test` });
+    const j = await job({ title: "Data Engineer", company: "Foxtrot" });
+    await db.insert(applications).values({ userId: u.id, jobId: j.id, status: "awaiting_code", approvedAt: new Date() });
+    const fake = fakeBotApi();
+    await runTelegramTick(deps(fake, () => new Date()));
+    expect(fake.sent()).toHaveLength(0);
+    await runTelegramTick(deps(fake, () => new Date(Date.now() + 3 * 60_000)));
+    expect(fake.lastSent()!.text).toContain("Nori has not found it yet");
   });
 
   it("asks the person to type the code while a run waits for it", async () => {

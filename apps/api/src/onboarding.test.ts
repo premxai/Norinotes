@@ -216,6 +216,18 @@ describe("onboarding steps", () => {
     expect((await api.call("PUT", "/api/onboarding", { body: { step: "contact", data: {} } })).status).toBe(401);
   });
 
+  it("keeps the standing answers forms ask for: address, office work, every employer listed", async () => {
+    const { cookie } = await api.signup("standing@example.com");
+    const put = (body: unknown) => api.call("PUT", "/api/profile", { cookie, body });
+    expect((await api.call("GET", "/api/me", { cookie })).json.profile).toMatchObject({ address: null, zip: null, worksOnSite: null, listsAllEmployers: null });
+    const answers = { address: "100 Example Street", zip: "78701", worksOnSite: true, listsAllEmployers: false };
+    expect((await put(answers)).json).toMatchObject(answers);
+    expect((await put({ city: "Austin" })).json).toMatchObject({ ...answers, city: "Austin" });
+    // Taking an answer back makes Nori ask again.
+    expect((await put({ worksOnSite: null, zip: null })).json).toMatchObject({ address: "100 Example Street", zip: null, worksOnSite: null, listsAllEmployers: false });
+    expect((await put({ worksOnSite: "yes" })).status).toBe(400);
+  });
+
   it("updates the profile and its daily cap with PUT /api/profile", async () => {
     const { cookie } = await api.signup("profile@example.com");
     const res = await api.call("PUT", "/api/profile", { cookie, body: { autoApplyDailyCap: 5, phone: "  +44 20 7946 0958 ", preferences: { remote: "only" } } });

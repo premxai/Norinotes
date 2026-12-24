@@ -39,12 +39,13 @@ export async function prepareStrongFitsAhead(db: Db, userId: string, fits: reado
   if (mine.length === 0) return out;
   // Paused: Nori starts nothing on its own, so nothing is prepared ahead either.
   if (await isNoriPaused(db, userId)) return { created: [], skipped: mine.map((f) => ({ jobId: f.jobId, reason: "paused" })) };
-  if (!autopilotOn(await getSchedule(db, userId))) {
+  const schedule = await getSchedule(db, userId);
+  if (!autopilotOn(schedule)) {
     return { created: [], skipped: mine.map((f) => ({ jobId: f.jobId, reason: "autopilot_off" })) };
   }
   const settings = await getNoriSettings(db, userId);
   const [today] = await db.select({ n: sql<number>`count(*)::int` }).from(runEvents).innerJoin(applications, eq(applications.id, runEvents.applicationId))
-    .where(and(eq(applications.userId, userId), eq(runEvents.step, STRONG_FIT_STEP), gte(applications.createdAt, capDayStart(opts.now))));
+    .where(and(eq(applications.userId, userId), eq(runEvents.step, STRONG_FIT_STEP), gte(applications.createdAt, capDayStart(opts.now, schedule.timezone))));
   const used = (await dailyCapUse(db, userId, opts.now)).used;
   let room = settings.dailyLimit - Math.max(used, Number(today?.n ?? 0));
   const skip = new Set(settings.skipCompanies.map(normalizeCompany));
@@ -84,6 +85,20 @@ export async function prepareStrongFitsAhead(db: Db, userId: string, fits: reado
   return out;
 }
 
+/**
+ * "This person, this job": send a job Nori picked for someone without a click, when they turned automatic sending on.
+ * Every rule is asked here (paused, schedule, skip list, 60 days per company, first five with their OK, weekly pace,
+ * daily limit, the apply decision). Started: queue `prepare.application` for `applicationId`; the worker sends it once
+ * it is prepared (`autopilotStrongFit`, which asks the rules again). Not started: `reason` says why.
+ */
+export async function autoApplyPick(db: Db, pick: { userId: string; jobId: string }, opts: { now: Date; atsTypes?: readonly string[] | null }): Promise<{ started: true; applicationId: string } | { started: false; reason: string }> {
+  const [row] = await db.select({ fit: shortlist.fit }).from(shortlist).where(and(eq(shortlist.userId, pick.userId), eq(shortlist.jobId, pick.jobId))).limit(1);
+  if (!row) return { started: false, reason: "not_found" };
+  const res = await prepareStrongFitsAhead(db, pick.userId, [{ ...pick, fit: row.fit ?? 0 }], opts);
+  const made = res.created[0];
+  return made ? { started: true, applicationId: made.applicationId } : { started: false, reason: res.skipped[0]?.reason ?? "not_found" };
+}
+
 /** Whether autopilot acts on its own at all: the person turned the schedule on and has not paused it. */
 export function autopilotOn(schedule: NoriSchedule): boolean {
   return schedule.enabled && !schedule.paused;
@@ -102,7 +117,7 @@ export type AutopilotResult = { started: boolean; reason?: string; detail?: stri
  * what is left of today's limit as `maxSends`) says `send`: its group is sent without asking at the person's
  * aggressiveness, within the weekly pace, not a hard no (skip list and the 60-day company rule included). Only the job
  * systems Nori sends through. The decision is logged (`apply_decision` run event). When it does not send, the
- * application stays prepared for the person (the Telegram alert offers Apply and Skip, except for a hard no).
+ * application stays prepared: the schedule sends a held one when there is room, and the rest are for the person (the Telegram alert offers Apply and Skip, except for a hard no).
  * `started` means the caller must queue `apply.run` (trigger autopilot).
  */
 export async function autopilotStrongFit(db: Db, applicationId: string, opts: { now: Date; atsTypes?: readonly string[] | null }): Promise<AutopilotResult> {

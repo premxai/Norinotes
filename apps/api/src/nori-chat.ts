@@ -34,8 +34,8 @@ You can change things only through actions; list each change the person clearly 
 - remove_role: value = the role name exactly as listed in CONTEXT.
 - skip_company / unskip_company: value = the company name.
 - apply_now: value = how many Recommended jobs to send now (1-50, default 10). Only when they ask to apply or send now.
-- schedule_on: value = the time "HH:MM" (24-hour) to apply every chosen day, or "" to keep the current time. Turns the schedule on.
-- schedule_off: value = "". Pauses the schedule (the daily run); a running batch carries on.
+- schedule_on: value = the time "HH:MM" (24-hour) from which Nori works on each chosen day (until midnight), or "" to keep the current time. Turns the schedule on.
+- schedule_off: value = "". Pauses the schedule (automatic sending on the chosen days); a running batch carries on.
 - pause: value = "". Stops everything Nori does on its own, now: the schedule, a running batch, strong fits, answering
   questions and sending. Only when they ask Nori to stop, hold off or pause everything.
 - resume: value = "". Lets Nori work on its own again. Only when they ask Nori to carry on.
@@ -79,7 +79,7 @@ async function contextFor(db: Db, userId: string, now: Date): Promise<string> {
 async function scheduleLine(db: Db, userId: string, now: Date): Promise<string> {
   const s = await getSchedule(db, userId);
   if (!s.enabled) return "Schedule: off.";
-  return `Schedule: ${s.paused ? "paused" : "on"}, ${s.days.join(" ")} at ${s.time} (${s.timezone}); next run ${nextRunOn(s, now) ?? "none"}.`;
+  return `Schedule: ${s.paused ? "paused" : "on"}, ${s.days.join(" ")} from ${s.time} to midnight (${s.timezone}); next day ${nextRunOn(s, now) ?? "none"}.`;
 }
 
 async function remember(db: Db, userId: string, kind: string, before: Record<string, unknown>): Promise<string> {
@@ -176,7 +176,7 @@ async function act(db: Db, userId: string, a: z.infer<typeof Intent>["actions"][
       const saved = await saveSchedule(db, userId, next);
       return {
         kind: a.kind, undoId,
-        summary: a.kind === "schedule_on" ? `Schedule on: ${saved.days.join(" ")} at ${saved.time} (${saved.timezone})` : "Schedule paused",
+        summary: a.kind === "schedule_on" ? `Schedule on: ${saved.days.join(" ")} from ${saved.time} to midnight (${saved.timezone})` : "Schedule paused",
       };
     }
   }

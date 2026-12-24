@@ -1,4 +1,4 @@
-import { parseWorkAuthMap, type PendingQuestion } from "@norinote/shared";
+import { parseLocation, parseWorkAuthMap, type PendingQuestion } from "@norinote/shared";
 import { isNo, isYes, matchOption, normalizeQuestion } from "./text.js";
 
 /** What the profile row says, read tolerantly (the profile is jsonb, so keys may be spelled a few ways). */
@@ -33,7 +33,9 @@ export function factsFrom(profile: ProfileRowLike | undefined, userEmail = ""): 
   const tail = segs.at(-1) ?? "";
   const state = pick("state", "province");
   const isState = state && state.toLowerCase() === tail.toLowerCase();
-  const lastSegCountry = !isState && countryCode(tail) ? tail : "";
+  // "San Francisco, CA" ends in California, not Canada.
+  const tailCode = countryCode(tail);
+  const lastSegCountry = !isState && tailCode && (tail.length > 2 || parseLocation(location).countries.includes(tailCode)) ? tail : "";
   const address1 = pick("address1", "addressLine1", "address_line_1", "address", "street");
   const address2raw = pick("address2", "addressLine2", "address_line_2", "apt", "apartment", "unit");
   return {
@@ -56,12 +58,22 @@ const COUNTRIES: Record<string, string[]> = {
   US: ["united states", "united states of america", "usa", "u.s.", "us"], CA: ["canada"], GB: ["united kingdom", "uk", "great britain", "england"],
   IE: ["ireland"], DE: ["germany"], FR: ["france"], NL: ["netherlands"], ES: ["spain"], PT: ["portugal"], IT: ["italy"], SE: ["sweden"],
   CH: ["switzerland"], PL: ["poland"], IN: ["india"], AU: ["australia"], NZ: ["new zealand"], SG: ["singapore"], JP: ["japan"], IL: ["israel"],
-  BR: ["brazil"], MX: ["mexico"],
+  BR: ["brazil"], MX: ["mexico"], TR: ["turkey", "türkiye", "turkiye"], AT: ["austria"], BE: ["belgium"], DK: ["denmark"], FI: ["finland"], NO: ["norway"],
+  GR: ["greece"], CZ: ["czech republic", "czechia"], RO: ["romania"], HU: ["hungary"], BG: ["bulgaria"], UA: ["ukraine"], RS: ["serbia"], AR: ["argentina"], CL: ["chile"],
+  CO: ["colombia"], PH: ["philippines"], VN: ["vietnam"], ID: ["indonesia"], MY: ["malaysia"], TH: ["thailand"], KR: ["south korea"], CN: ["china"], TW: ["taiwan"],
+  HK: ["hong kong"], AE: ["united arab emirates", "uae"], SA: ["saudi arabia"], ZA: ["south africa"], NG: ["nigeria"], KE: ["kenya"], EG: ["egypt"], PK: ["pakistan"], BD: ["bangladesh"],
+  // Not a country, but a question or a notice about it is not about the United States either.
+  EU: ["european union", "european economic area", "europe", "eu", "eea"],
 };
+/** Short names that are also words, or codes, count only in capitals. */
+const CAPITALS_ONLY = new Set(["us", "uk", "eu", "eea", "uae"]);
 const DISPLAY: Record<string, string> = {
   US: "United States", CA: "Canada", GB: "United Kingdom", IE: "Ireland", DE: "Germany", FR: "France", NL: "Netherlands", ES: "Spain", PT: "Portugal",
   IT: "Italy", SE: "Sweden", CH: "Switzerland", PL: "Poland", IN: "India", AU: "Australia", NZ: "New Zealand", SG: "Singapore", JP: "Japan", IL: "Israel",
-  BR: "Brazil", MX: "Mexico",
+  BR: "Brazil", MX: "Mexico", TR: "Turkey", AT: "Austria", BE: "Belgium", DK: "Denmark", FI: "Finland", NO: "Norway", GR: "Greece", CZ: "Czech Republic", RO: "Romania",
+  HU: "Hungary", BG: "Bulgaria", UA: "Ukraine", RS: "Serbia", AR: "Argentina", CL: "Chile", CO: "Colombia", PH: "Philippines", VN: "Vietnam", ID: "Indonesia", MY: "Malaysia",
+  TH: "Thailand", KR: "South Korea", CN: "China", TW: "Taiwan", HK: "Hong Kong", AE: "United Arab Emirates", SA: "Saudi Arabia", ZA: "South Africa", NG: "Nigeria", KE: "Kenya",
+  EG: "Egypt", PK: "Pakistan", BD: "Bangladesh",
 };
 
 /** ISO code of a country given as a code or a name, or null. */
@@ -72,21 +84,77 @@ export function countryCode(v: string | null | undefined): string | null {
   return null;
 }
 
-/** The country a question names ("... to work in Canada?"), if any. "us" and "uk" count only when written in capitals. */
-export function countryIn(text: string): string | null {
-  for (const [code, names] of Object.entries(COUNTRIES)) {
-    for (const n of names) {
-      if (n === "us" || n === "uk") { if (new RegExp(`\\b${n.toUpperCase()}\\b`).test(text)) return code; continue; }
-      if (new RegExp(`(?<![a-z])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z])`, "i").test(text)) return code;
-    }
-  }
-  return null;
+/** Every country a text names, in the table's order (the United States first). "US", "UK" and "EU" count only in capitals. */
+export function countriesIn(text: string): string[] {
+  const t = text.replace(/\bnew mexico\b/gi, " ");
+  return Object.entries(COUNTRIES).filter(([, names]) => names.some((n) => CAPITALS_ONLY.has(n)
+    ? new RegExp(`\\b${n.toUpperCase()}\\b`).test(t)
+    : new RegExp(`(?<![a-z])${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z])`, "i").test(t))).map(([code]) => code);
 }
 
-/** Country of a job from its spec's countries, falling back to its location text. */
+/** The country a question names ("... to work in Canada?"), if any. */
+export const countryIn = (text: string): string | null => countriesIn(text)[0] ?? null;
+
+/** A country nobody could place: no fact about any country answers a question about it. */
+export const UNKNOWN_COUNTRY = "ZZ";
+
+/** Every other country, by its English name. Kept apart from the table above, whose names are also looked for in job locations, where "Georgia" or "Lebanon" is a US place. */
+const OTHER_COUNTRIES: [string, RegExp][] = (() => {
+  const names = new Intl.DisplayNames(["en"], { type: "region" });
+  const known = new Set(Object.values(COUNTRIES).flat());
+  const out: [string, RegExp][] = [];
+  const AZ = [..."ABCDEFGHIJKLMNOPQRSTUVWXYZ"];
+  for (const code of AZ.flatMap((a) => AZ.map((b) => a + b))) {
+    const name = names.of(code) ?? code;
+    if (code in COUNTRIES || name === code || known.has(name.toLowerCase()) || /^(Georgia|Jersey|Eurozone|United Nations|Unknown Region|Pseudo)/.test(name)) continue;
+    const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    out.push([code, new RegExp(`(?<![A-Za-z])(${esc}|${esc.toUpperCase()})(?![A-Za-z])`)]);
+  }
+  return out;
+})();
+
+/**
+ * The country a question about working somewhere names. A place nobody knows ("authorized to work in Ruritania") is
+ * UNKNOWN_COUNTRY, never silently the person's own: that would state a right to work they may not have.
+ */
+export function workCountryIn(text: string): string | null {
+  // "The United States and Canada" is one question about two countries: no single fact answers it.
+  if (countriesIn(text).length > 1) return UNKNOWN_COUNTRY;
+  const known = countryIn(text) ?? OTHER_COUNTRIES.find(([, re]) => re.test(text))?.[0];
+  if (known) return known;
+  const place = /\b[Ww]ork(?:ing)?\b[^.?!]{0,30}?\bin (?:the )?([A-Z][A-Za-z.'-]*(?: [A-Z][A-Za-z.'-]*)*)/.exec(text)?.[1];
+  if (!place || text === text.toUpperCase()) return null;
+  const found = parseLocation(place).countries;
+  return found.length === 1 ? found[0]! : UNKNOWN_COUNTRY;
+}
+
+/** Where the person lives, as a code: the country they gave, or the one their city and state are in. */
+export function homeCountry(facts: Facts): string | null {
+  const given = countryCode(facts.country);
+  if (given || facts.country) return given;
+  const found = parseLocation(facts.location).countries;
+  return found.length === 1 ? found[0]! : null;
+}
+
+/** The one country a job is in, or null when its posting names none or several: the form's question is then the person's. */
+export function onlyJobCountry(spec: { location?: { countries?: string[] } } | null | undefined, location: string | null | undefined): string | null {
+  const place = parseLocation(location ?? "");
+  const codes = new Set([...(spec?.location?.countries ?? []).map(countryCode), ...place.countries]);
+  const [only] = codes;
+  return codes.size === 1 && !place.regions.length && only && only !== "EU" ? only : null;
+}
+
+/** "US" as a form writes it: the name, or null for a code the table does not name. */
+export const countryDisplay = (code: string): string | null => DISPLAY[code] ?? null;
+
+/** Country of a job from its spec's countries, falling back to its location text. A place nobody could read is UNKNOWN_COUNTRY; "Remote" is null. */
 export function jobCountry(spec: { location?: { countries?: string[] } } | null | undefined, location: string | null | undefined): string | null {
   for (const c of spec?.location?.countries ?? []) { const code = countryCode(c); if (code) return code; }
-  return location ? countryIn(location) : null;
+  if (!location?.trim()) return null;
+  const named = countryIn(location);
+  if (named) return named;
+  const place = parseLocation(location);
+  return place.unknown && place.remote !== "remote" && !place.multiple ? UNKNOWN_COUNTRY : null;
 }
 
 type Auth = { authorized: boolean | null; needsSponsorship: boolean | null };
@@ -192,8 +260,8 @@ function salaryAnswer(q: PendingQuestion, label: string, facts: Facts): string |
 
 const HEAR = /(hear|heard|learn(ed)?|find|found) (out )?about (us|this|the|our)|how did you (find|hear|learn|discover|come across)|where did you (first )?(hear|find|see|learn)|referral source|source of (this )?application/;
 const SALARY = /salary|compensation|pay (expectation|range|requirement)|desired (pay|rate)|expected (pay|rate)|rate expectation/;
-const START = /start date|when (can|could|would) you (start|begin|join)|earliest (possible )?(start|date|availab)|available to start|availability (to start|date)|when would be your availability|how soon .{0,25}(start|begin|join)/;
-const AUTH = /(authori[sz]ed|authori[sz]ation|eligible|legally|right|permitted|legal right) to work|work authori[sz]ation|work permit|employment eligibility/;
+const START = /start date|when (can|could|would) you (start|begin|join)|when (can|could|would) you be (able|available|ready) to (start|begin|join)|earliest (possible )?(start|date|availab)|available to start|availability (to start|date)|when would be your availability|how soon .{0,25}(start|begin|join)/;
+const AUTH = /(authori[sz]ed|authori[sz]ation|eligible|legally|right|permitted|legal right) to (lawfully |legally )?work|work authori[sz]ation|work permit|employment eligibility/;
 const EMPLOYER_HELP = /\b((employer|company)('s)? (support|assistance|help)|(support|assistance|help) from ((your|the|an|our) (employer|company)|us))\b/;
 
 /** Employer help with a work permit is sponsorship, not evidence of current authorization. */
@@ -257,10 +325,15 @@ export function defaultAnswer(q: PendingQuestion, facts: Facts, ctx: { jobCountr
     return r === null || (q.options.length > 0 && !q.options.some((o) => isYes(o) || isNo(o))) ? null : yesNo(q, r);
   }
 
-  const target = countryIn(q.text) ?? ctx.jobCountry ?? countryCode(facts.country) ?? countryCode(str(facts.workAuth.country));
+  const target = workCountryIn(q.text) ?? ctx.jobCountry ?? countryCode(facts.country) ?? countryCode(str(facts.workAuth.country));
   const support = employerSupport(label);
   if (needsPersonalAuthAnswer(label, support)) return null;
+  // Whether an agency would clear someone is not in the profile, and "a citizen living in the US" is two facts.
+  if (/\bclearance\b/.test(label)) return null;
+  // Being a citizen here says nothing about a second citizenship.
+  if (/\b(dual|multiple|another|other|second)\b.{0,20}\b(citizen|national)/.test(label)) return null;
   if (CITIZENSHIP_QUESTION.test(label)) {
+    if (/\b(resid(e|es|ing)|living|located)\b/.test(label)) return null;
     // Only the citizenship and permanent residence the profile states; being authorised to work says neither.
     const a = target ? parseWorkAuthMap(facts.workAuth, countryCode(facts.country) ?? "US")[target] : undefined;
     if (!a) return null;
@@ -281,8 +354,16 @@ export function defaultAnswer(q: PendingQuestion, facts: Facts, ctx: { jobCountr
       return yesNo(q, a.authorized && !needs);
     }
     if (support) return yesNo(q, support === "required" ? needs : !needs);
-    // "Are you able to work without sponsorship?" asks the opposite way round.
-    const inverted = /without (any )?(future |visa |employer |company )*sponsorship|not (require|need) (visa |employer )?sponsorship|able to work (in|without)/.test(label);
+    // "Are you able to work without sponsorship?" asks the opposite way round. A "not" about the person in any other place
+    // could turn it round too, so that is theirs to answer: a wrong No here ends an application.
+    // Only the question is read: a note after it ("this applies even if you don't need sponsorship immediately") is not it.
+    const bare = label.replace(/\([^)]*(\)|$)/g, " ").replace(/\b(please )?note\b.*$/, " ");
+    const asked = (bare.match(/[^.?!;]*\?/g) ?? [bare]).join(" ").replace(/\s+/g, " ").trim() || label;
+    if (/\b(unable|cannot|can't|not able)\b[^.?;]{0,60}\bwithout\b[^.?;]{0,60}\bsponsor/.test(asked)) return null;
+    if (/\b(if|although|though|whether|unless)\b[^.?;]{0,60}(\bnot\b|n't\b)[^.?;]{0,80}\bsponsor/.test(asked)) return null;
+    const inverted = /\bwithout\b[^.?;]{0,60}\bsponsor|not (require|need) (visa |employer )?sponsorship|able to work (in|without)/.test(asked)
+      || /\b(you|i)\b[^.,?;]{0,25}(\bnot\b|n't\b)[^.,?;]{0,40}\b(require|need)\b[^.?;]{0,40}\bsponsor/.test(asked);
+    if (!inverted && /\b(you|i)\b[^.?;]{0,25}(\bnot\b|n't\b)[^.?;]{0,80}\bsponsor/.test(asked)) return null;
     if (inverted && (AUTH.test(label) || /able to work/.test(label))) {
       if (a.authorized === false || needs) return yesNo(q, false);
       if (a.authorized === null) return null;
@@ -310,7 +391,7 @@ export function defaultAnswer(q: PendingQuestion, facts: Facts, ctx: { jobCountr
     if (/^city\b/.test(label)) return value(q, facts.city);
     if (/^(state|province)\b|state\s*\/\s*province/.test(label)) return value(q, facts.state);
     if (/^country\b|country of residence|country.*(reside|live|based)/.test(label) && !/work|citizen/.test(label)) {
-      const code = countryCode(facts.country) ?? ctx.jobCountry;
+      const code = homeCountry(facts);
       if (!facts.country && !code) return null;
       if (q.options.length === 0) return facts.country || (code ? (DISPLAY[code] ?? null) : null);
       return matchOption(facts.country, q.options) ?? (code && DISPLAY[code] ? matchOption(DISPLAY[code], q.options) ?? q.options.find((o) => countryCode(o) === code) ?? null : null);

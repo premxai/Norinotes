@@ -38,9 +38,13 @@ export type Profile = {
   city: string | null;
   state: string | null;
   country: string | null;
+  address?: string | null;
+  zip?: string | null;
   pronouns: string | null;
   workAuth: { authorizedUS?: boolean; needsSponsorship?: boolean; status?: string; visaType?: string };
   willingToRelocate: boolean | null;
+  worksOnSite?: boolean | null;
+  listsAllEmployers?: boolean | null;
   remotePreference: string | null;
   heardAbout: string | null;
   salaryExpectation: { amount: number; currency?: string; period?: string } | null;
@@ -431,6 +435,9 @@ export type InboxMessage = {
   spam: boolean;
   /** When an application run took this message's code or link; null when Nori never used it. */
   usedAt: string | null;
+  forwardedAt?: string | null;
+  /** It should have gone to the person's own email and did not. */
+  forwardFailed?: boolean;
 };
 export type InboxSettings = { useInboxEmail?: boolean; forwardTo: string | null; forwardEnabled: boolean; retentionDays: number | null };
 

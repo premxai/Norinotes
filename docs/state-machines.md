@@ -105,12 +105,11 @@ Change a machine here first, then in code.
   `still_open` with `data.state` open, closed or unknown). Closed: `preparing → failed` or `applying → failed` with error
   "This job is no longer open: the company took the posting down." and the job's `closed_at` set. Unknown (network
   trouble) goes on. An open answer is trusted for 15 minutes. Retry works as for any failed application, and checks again.
-- **Recovery:** the worker's drain loop re-queues `preparing` / `applying` / `awaiting_code` rows untouched for 25 minutes (`staleRuns`). A row whose submit may already have been clicked is never re-sent: a run that comes back to it parks it as `needs_user` (the person answers with marked-sent or not-sent), and a run that breaks after its own click goes to `failed` with the same reason. When the queue uses up its own retries for an `apply.run` that throws, the row is failed at once (`failAbandonedRun`, "The apply run stopped before it finished: …") rather than waiting out those 25 minutes, and Cancel works without waiting either (a run counts as live only while it is held by this process or wrote something in the last 2 minutes).
+- **Recovery:** the worker's drain loop re-queues `preparing` / `applying` / `awaiting_code` rows untouched for 25 minutes (`staleRuns`), and, unless Nori is paused, work whose queue job was lost before a run began: a `queued` row, and a `prepared` one the person approved that never went to the form (a finished dry run is not one). A company another person is applying to at that moment is not a failure: the row stays `applying` and is picked up the same way. A row whose submit may already have been clicked is never re-sent: a run that comes back to it parks it as `needs_user` (the person answers with marked-sent or not-sent), and a run that breaks after its own click goes to `failed` with the same reason. When the queue uses up its own retries for an `apply.run` that throws, the row is failed at once (`failAbandonedRun`, "The apply run stopped before it finished: …") rather than waiting out those 25 minutes, and Cancel works without waiting either (a run counts as live only while it is held by this process or wrote something in the last 2 minutes).
 - **Who sends:** the prepare consumer sends approved applications (batch or not), and, when the person's schedule is on and
   not paused, a strong fit Nori prepared ahead that the apply decision sends (`autopilotStrongFit` calls `decideApplies`
   with what is left of today's limit: action `send` only, within the weekly pace, no hard no, no company applied to in
-  60 days, skip list, not a ghost job reposted 3 or more times in 60 days; `BATCH_ATS`; the daily limit counted atomically by `approveAndSubmit`). `ask`, `later` and `skip`
-  leave it `prepared` for the person; the batch drain sends the batch's prepared, unapproved ones. The API's `sendsOnItsOwn` tells the UI which ones go out without another OK.
+  60 days, skip list, not a ghost job reposted 3 or more times in 60 days; `BATCH_ATS`; the daily limit counted atomically by `approveAndSubmit`). `ask`, and `skip` leave it `prepared` for the person; one held as `later` goes out with the schedule's next look (`recommendedJobIds` counts it as unsent); the batch drain sends the batch's prepared, unapproved ones. The API's `sendsOnItsOwn` tells the UI which ones go out without another OK.
 
 ## Apply decision (`decideApplies`, no status of its own)
 
@@ -135,7 +134,9 @@ What Nori would do with a new match, recomputed from stored rows on every call a
 
 `running → done` (nothing left to send) or `→ stopped` (the person stopped it; final). The drain reopens `done` when a batch application comes back to send. A recommended batch started less than 60 s ago is reused, not duplicated, and is capped at what is left of today's limit.
 
-**The one pause** (`profiles.preferences.noriPaused`, `packages/apply/src/pause.ts`): while it is set, `drainBatches` approves nothing (a running batch keeps its place and its view reads `waitingFor: "paused"`), `runSchedules` starts nothing and marks no day as run, `autopilotStrongFit` answers `paused`, `prepareStrongFitsAhead` and `actsForPerson` create nothing, and the prepare consumer holds an application the person approved before the pause, as does the auto-answer step. The person's own clicks, Finish and Cancel still work. The flag has its own key and the scheduler's `lastRunOn` write is guarded on it, so no scheduler or settings write can clear it.
+**The schedule** (`profiles.preferences.noriSchedule`, `packages/apply/src/schedule.ts`): on a chosen day, from the chosen time to midnight in the person's time zone, `runSchedules` looks every 30 minutes (`lastCheckAt`) for jobs the decision sends and starts a batch with them, at most what is left of today's limit. The limit is a maximum: nothing is sent to fill it. While a batch Nori started is still running it adds nothing. Two workers cannot both take one look.
+
+**The one pause** (`profiles.preferences.noriPaused`, `packages/apply/src/pause.ts`): while it is set, `drainBatches` approves nothing (a running batch keeps its place and its view reads `waitingFor: "paused"`), `runSchedules` starts nothing and marks no look, `autopilotStrongFit` answers `paused`, `prepareStrongFitsAhead` and `actsForPerson` create nothing, and the prepare consumer holds an application the person approved before the pause, as does the auto-answer step. The person's own clicks, Finish and Cancel still work. The flag has its own key and the scheduler's `lastRunOn` write is guarded on it, so no scheduler or settings write can clear it.
 
 ## Jobs
 
@@ -220,7 +221,6 @@ Scored as how often (1–10) × how bad (1–10). Below 5: written down, code le
 | 4 | A drain pass between `startBatch` inserting the batch and linking its applications can mark it done and send a "0 sent" Telegram summary; the next pass reopens it. | `packages/apply/src/batch.ts` startBatch / drainBatches |
 | 4 | "Show earlier messages" double-click duplicates chat messages. | `apps/landing/components/app/NoriV2.tsx` |
 | 4 | A Telegram Apply on a job that has since closed still creates the application. | `apps/api/src/routes/applications.ts` |
-| 3 | Changing the schedule while the scheduler writes `lastRunOn` can run a second batch that day. | `packages/apply/src/schedule.ts` |
 | 3 | A double-click on the last onboarding step can create duplicate roles. | `apps/api/src/routes/onboarding.ts` |
 | 3 | A failed onboarding load shows the error with no retry button. | `apps/landing` onboarding steps |
 | 2 | A batch whose last item is an approved dry-run application can show `done` slightly early. | `apps/worker/src/consumers.ts` prepare consumer |

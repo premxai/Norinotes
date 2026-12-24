@@ -104,7 +104,7 @@ export async function workableFields(page: Page, fields: DiscoveredField[]): Pro
 
 const flow: FlowOptions = {
   name: "workable",
-  requireConfirmation: true,
+  singleClick: true,
   formUrl: workableFormUrl,
   enrich: workableFields,
   preferredForms: PREFERRED,

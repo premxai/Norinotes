@@ -3,7 +3,7 @@
  * entry exists), profile values, submit-button lookup and CAPTCHA detection. Filling lives in fill.ts. Every answer a form
  * needs is prepared before the click (prepare.ts), so an unknown required question becomes `pending`, never a guess.
  */
-import { countryIn, disabilityOption, employerSupport, needsPersonalAuthAnswer } from "@norinote/answers";
+import { asksAboutAnotherPerson, asksAboutWork, asksJobCountry, countryIn, disabilityOption, employerSupport, needsPersonalAuthAnswer, workCountryIn } from "@norinote/answers";
 import type { Locator, Page } from "playwright";
 import type { ApplicantProfile, FormField, PendingQuestion } from "./types.js";
 import { runScript, DISCOVER_SCRIPT, FIND_SUBMIT_SCRIPT, CAPTCHA_SCRIPT } from "./dom.js";
@@ -67,7 +67,12 @@ export function cleanLabel(raw: string, options: string[] = []): string {
 /** Find every input/textarea/select in the main application form. Tags the chosen form with data-norinote-form. */
 export async function discoverFields(page: Page, preferred: string[] = PREFERRED_FORM_SELECTORS, opts: { comboOptions?: boolean } = {}): Promise<DiscoveredField[]> {
   const fields = await runScript<DiscoveredField[]>(page, DISCOVER_SCRIPT, preferred);
-  for (const f of fields) f.label = cleanLabel(f.label, f.options);
+  for (const f of fields) {
+    f.label = cleanLabel(f.label, f.options);
+    // "Start date year" alone says nothing about which start.
+    if (/^(school|degree|discipline|(start|end)-(month|year))--\d+$/.test(f.key ?? "")) f.label += " (education)";
+    else if (/^(company-name|title|current-role|(start|end)-date-(month|year))-\d+$/.test(f.key ?? "")) f.label += " (work history)";
+  }
   for (const f of fields) {
     if (!f.combobox || !opts.comboOptions || f.widget === "location" || f.widget === "phone-country") continue;
     // react-select style: the listbox only renders while open, so open it, read the options, close it.
@@ -90,7 +95,9 @@ export function classifyField(field: Pick<FormField, "label" | "kind">): FieldCl
   // to work without sponsorship?") are not the profile field their words mention: the plan answers them or the person does.
   if (has(/^(if (yes|no|so|not|other|applicable|you (answered|selected|chose|checked))|please (explain|elaborate|specify|list|provide))\b/)) return "custom";
   if (has(/\b(i (understand|agree|acknowledge|consent|certify|confirm|attest)|by (providing|submitting|checking|clicking|applying)|you (agree|consent)|consent to)\b/)) return "custom";
-  if (has(/without (any )?(future |visa |employer |company )*sponsorship/)) return "custom";
+  if (has(/\b(without|not|don't|won't|cannot|unable)\b.{0,80}\bsponsor/)) return "custom";
+  // A referrer's name, a manager's email: never the person's own.
+  if (asksAboutAnotherPerson({ key: "", label: field.label, type: field.kind === "select" || field.kind === "radio" || field.kind === "checkbox" ? field.kind : "text", required: false, options: [] })) return "custom";
   const support = employerSupport(l);
   if (needsPersonalAuthAnswer(l, support)) return "custom";
   // Only the planner knows which country "this country" means. The fallback profile is US-only.
@@ -106,6 +113,10 @@ export function classifyField(field: Pick<FormField, "label" | "kind">): FieldCl
   // "How did you hear about us (eg LinkedIn, a friend)?" names a source in its example list: the profile's link is not
   // the answer. The plan answers it from the person's own answers, or it goes to them.
   if (has(/(how|where) did you (first )?(hear|find|learn|discover|come across)|hear about (us|this|the|our)|referral source|source of (this )?application/)) return "custom";
+  // "Experience with GitHub Actions", "email marketing": the words of a link or a contact, not the box for one.
+  if (asksAboutWork(l) && has(/linkedin|github|e-?mail|phone|mobile|website|portfolio|blog/)) return "custom";
+  // The job's country is not the person's.
+  if (asksJobCountry(l)) return "custom";
   if (has(/linkedin/)) return "linkedin";
   if (has(/github/)) return "github";
   if (has(/twitter|\bx\.com\b|\bx (handle|profile)\b|gitlab|mastodon|bluesky|dribbble|behance|stack ?overflow|facebook|instagram|tiktok/)) return "social";
@@ -186,19 +197,10 @@ export function phoneDialCode(profile: ApplicantProfile): string | undefined {
   return `+${digits}`;
 }
 
-const OTHER_COUNTRIES = [
-  "united kingdom", "uk", "great britain", "britain", "england", "scotland", "wales", "northern ireland", "ireland",
-  "canada", "australia", "new zealand", "india", "germany", "france", "spain", "portugal", "italy", "netherlands", "belgium",
-  "switzerland", "austria", "sweden", "norway", "denmark", "finland", "poland", "czech republic", "czechia", "romania", "greece",
-  "european union", "eu", "eea", "europe", "singapore", "japan", "china", "hong kong", "south korea", "korea", "taiwan", "israel",
-  "uae", "united arab emirates", "saudi arabia", "brazil", "mexico", "argentina", "chile", "colombia", "philippines", "vietnam",
-  "indonesia", "malaysia", "thailand", "south africa", "nigeria", "kenya", "egypt", "pakistan", "bangladesh", "turkey",
-];
-const OTHER_RE = new RegExp(String.raw`\b(${OTHER_COUNTRIES.join("|")}|u\.k\.)(?![a-z])`, "i");
-
-/** The non-US country a work-authorization or sponsorship question names, or null. The profile only knows the US answer. */
+/** The non-US country (or place nobody knows) a work-authorization or sponsorship question names, or null. The profile only knows the US answer. */
 export function foreignWorkCountry(label: string): string | null {
-  return OTHER_RE.exec(label)?.[1] ?? null;
+  const named = workCountryIn(label);
+  return named === "US" ? null : named;
 }
 
 const EEO_KEYS: Partial<Record<FieldClass, string[]>> = {

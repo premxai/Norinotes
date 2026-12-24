@@ -91,18 +91,18 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
   const [said, setSaid] = useState<Record<string, { text: string; tone: "ok" | "error" } | null>>({});
   const [c, setC] = useState({
     fullName: profile.fullName ?? "", email: profile.email ?? "", phone: profile.phone ?? "", city: profile.city ?? "", state: profile.state ?? "",
-    country: profile.country ?? "", linkedin: profile.linkedin ?? "", website: profile.website ?? "", github: profile.github ?? "",
+    country: profile.country ?? "", address: profile.address ?? "", zip: profile.zip ?? "", linkedin: profile.linkedin ?? "", website: profile.website ?? "", github: profile.github ?? "",
   });
   const [cErr, setCErr] = useState<{ fullName?: string | null; email?: string | null }>({});
   const [w, setW] = useState({
     authorized: yesNo(profile.workAuth.authorizedUS), sponsorship: yesNo(profile.workAuth.needsSponsorship), status: profile.workAuth.status ?? "",
-    visaType: profile.workAuth.visaType ?? "", relocate: yesNo(profile.willingToRelocate),
+    visaType: profile.workAuth.visaType ?? "", relocate: yesNo(profile.willingToRelocate), onSite: yesNo(profile.worksOnSite),
   });
   const [s, setS] = useState({
     years: String(profile.yearsExperience ?? ""), heard: profile.heardAbout ?? "",
     salary: profile.salaryExpectation ? profile.salaryExpectation.amount.toLocaleString("en-US") : "", period: profile.salaryExpectation?.period ?? "year",
     start: profile.earliestStartDate ?? "", notice: profile.noticePeriodWeeks != null ? String(profile.noticePeriodWeeks) : "",
-    clearance: profile.securityClearance ?? "None", over18: yesNo(profile.over18),
+    clearance: profile.securityClearance ?? "None", over18: yesNo(profile.over18), allEmployers: yesNo(profile.listsAllEmployers),
   });
   const yearsError = s.years.trim() && (!/^\d+$/.test(s.years.trim()) || Number(s.years) > 60)
     ? "Enter a whole number from 0 to 60." : null;
@@ -176,6 +176,8 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
           <div className="col-span-2 tablet:col-span-1">{cField("country", "Country", { autoComplete: "country-name" })}</div>
           <div>{cField("city", "City", { autoComplete: "address-level2" })}</div>
           <div>{cField("state", "State", { autoComplete: "address-level1" })}</div>
+          <div className="col-span-2 tablet:col-span-1">{cField("address", <Label optional>Street address</Label>, { autoComplete: "address-line1" })}</div>
+          <div className="col-span-2 tablet:col-span-1">{cField("zip", <Label optional>ZIP code</Label>, { autoComplete: "postal-code" })}</div>
           <div className="col-span-2 tablet:col-span-1">{cField("linkedin", <Label optional>LinkedIn</Label>, { type: "url" })}</div>
           <div className="col-span-2 tablet:col-span-1">{cField("website", <Label optional>Website or portfolio</Label>, { type: "url" })}</div>
           <div className="col-span-2 tablet:col-span-1">{cField("github", <Label optional>GitHub</Label>, { type: "url" })}</div>
@@ -193,6 +195,7 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
           void save("work", {
             workAuth: { authorizedUS: w.authorized ? w.authorized === "yes" : null, needsSponsorship: w.sponsorship ? w.sponsorship === "yes" : null, status: w.status || null, visaType: w.status === "visa" ? clean(w.visaType) : null },
             willingToRelocate: w.relocate ? w.relocate === "yes" : null,
+            worksOnSite: w.onSite ? w.onSite === "yes" : null,
           })
         }
       >
@@ -215,6 +218,10 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
           {w.status === "visa" && <Field id="form-visa" label="Visa type" value={w.visaType} placeholder="For example H-1B or F-1 OPT" onChange={(e) => (setW((x) => ({ ...x, visaType: e.target.value })), edited("work"))} />}
         </div>
         <ChoiceGroup legend={<Label optional>Open to relocating?</Label>} name="form-relocate" options={YES_NO} value={w.relocate} onChange={(relocate) => (setW((x) => ({ ...x, relocate })), edited("work"))} />
+        <div className="flex flex-col gap-1.5">
+          <ChoiceGroup legend={<Label optional>Can you work from an office, up to five days a week?</Label>} name="form-onsite" options={YES_NO} value={w.onSite} onChange={(onSite) => (setW((x) => ({ ...x, onSite })), edited("work"))} />
+          <p className={HINT}>Yes covers jobs in your city, and jobs elsewhere if you said you&rsquo;re open to relocating. If you choose No, Nori asks you for each job.</p>
+        </div>
       </Group>
 
       <Group
@@ -238,6 +245,7 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
             noticePeriodWeeks: s.notice.trim() ? Number(s.notice) : null,
             securityClearance: s.clearance,
             over18: s.over18 ? s.over18 === "yes" : null,
+            listsAllEmployers: s.allEmployers ? s.allEmployers === "yes" : null,
           });
         }}
       >
@@ -265,6 +273,10 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
           </div>
         </div>
         <ChoiceGroup legend="Are you 18 or older?" name="form-18" options={YES_NO} value={s.over18} onChange={(over18) => (setS((x) => ({ ...x, over18 })), edited("std"))} />
+        <div className="flex flex-col gap-1.5">
+          <ChoiceGroup legend={<Label optional>Does your career profile list every employer you&rsquo;ve had, including contract and temp work?</Label>} name="form-employers" options={YES_NO} value={s.allEmployers} onChange={(allEmployers) => (setS((x) => ({ ...x, allEmployers })), edited("std"))} />
+          <p className={HINT}>If yes, Nori can answer &ldquo;Have you worked here before?&rdquo; with No when the company isn&rsquo;t in your profile.</p>
+        </div>
       </Group>
 
       <Group
