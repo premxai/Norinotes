@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applications, eq } from "@norinote/db";
-import { ashbyDriver, driveApplication, markSent, retryApplication, runApplication, saveAnswers } from "@norinote/apply";
+import { ashbyDriver, driveApplication, markSent, preparedQuestions, retryApplication, runApplication, saveAnswers, storedCorrections } from "@norinote/apply";
 import { ASHBY_CHECK, ASHBY_GATE, ASHBY_PLACES, AshbyServer, type AshbyPage } from "../../../packages/apply/src/ashby-page.js";
 import { chromiumInstalled } from "../../../packages/apply/src/test-helpers.js";
 import { breakOff, html, json, startSendKit, type SendKit } from "./send-kit.js";
@@ -71,6 +71,30 @@ describe.skipIf(!chromiumInstalled()).concurrent("an Ashby application, start to
     await driveApplication(kit.db, app.id, kit.deps());
     expect((await retryApplication(kit.db, app.id)).ok).toBe(false);
     expect(app.e.taken).toBe(1);
+  }, TIMEOUT);
+
+  it("what the person corrected before sending is what Ashby holds, also in a renamed number box, and emptied boxes stay empty", async () => {
+    const { "field:q-pay": _pay, "field:q-why": _why, ...rest } = ANSWERS;
+    const app = await start({}, rest, "ok", { location: "Portland, Maine, United States", phone: "+1 415 555 0134" });
+    const field = (key: string, label: string, type: "text" | "textarea" | "number" = "text", required = false) => ({ key, label, type, required, options: [] });
+    const fields = [field("q-phone", "Phone Number"), field("_systemfield_location", "Location"), field("q-start", "When can you start?"),
+      field("gone-1", "Why do you want to work here?", "textarea", true), field("gone-2", "What is your desired pay?", "number", true)];
+    const receipt = { prepared: { questions: preparedQuestions(fields, { entries: [] }) } };
+    // The last two have names the page no longer uses: found by their question.
+    await saveAnswers(kit.db, app.id, storedCorrections(receipt, { "field:q-phone": "", "field:_systemfield_location": "", "field:q-start": "", "field:gone-1": "My own words.", "field:gone-2": "$150,000" }));
+    expect(await driveApplication(kit.db, app.id, kit.deps()), await kit.said(app.id)).toMatchObject({ status: "submitted" });
+    expect(app.e.posts).toMatchObject([{ "q-why": "My own words.", "q-pay": "150000", "q-team": "Platform" }]);
+    for (const empty of ["q-phone", "_systemfield_location", "q-start"]) expect(app.e.posts[0]![empty] ?? "").toBe("");
+    expect(JSON.stringify([app.e.posts, (await kit.row(app.id)).receipt!.sections])).not.toContain("@blank");
+  }, TIMEOUT);
+
+  it("an optional box the person was shown as left blank goes out blank, though the profile could fill it", async () => {
+    const app = await start({}, ANSWERS, "ok", { location: "Portland, Maine, United States", phone: "+1 415 555 0134" });
+    const receipt = { prepared: { questions: [{ id: "field:q-phone", text: "Phone Number", type: "text", options: [], required: false }] } };
+    await kit.db.update(applications).set({ receipt }).where(eq(applications.id, app.id));
+    expect(await driveApplication(kit.db, app.id, kit.deps()), await kit.said(app.id)).toMatchObject({ status: "submitted" });
+    expect(app.e.posts).toMatchObject([{ _systemfield_location: "Portland, Maine, United States" }]);
+    expect(app.e.posts[0]!["q-phone"] ?? "").toBe("");
   }, TIMEOUT);
 
   it("a company's own thank-you words are a receipt too, because they stand in Ashby's receipt box", async () => {

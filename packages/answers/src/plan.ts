@@ -27,7 +27,7 @@ import { candidatePrefix, isAiTrap, NEVER_DRAFT, PROSE } from "./draft.js";
 import { countryCode, countryDisplay } from "./defaults.js";
 import { onlyTheirs, asksAboutAnotherPerson, asksForNoAi, asksJobCountry, careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, SLOTS, slotValue, STANDING_SLOTS, type Slot, type SlotContext, type SlotField } from "./slots.js";
 import { findTerms, mentionsSkill } from "@norinote/tailor/terms";
-import { contentTokens, distinctiveTokens, isNo, isYes, matchOption, MULTI_SEPARATOR, normalizeQuestion } from "./text.js";
+import { contentTokens, distinctiveTokens, isNo, isYes, matchOption, MULTI_SEPARATOR, normalizeQuestion, NUMBERS_ONLY } from "./text.js";
 
 export type PlanField = SlotField & {
   /** Slot remembered for this label by the form recipe cache. Skips classification. */
@@ -124,7 +124,7 @@ export const isLongText = (f: SlotField): boolean =>
   !isChoice(f) && f.type !== "file" && (f.type === "textarea" || PROSE.test(f.label.toLowerCase()));
 
 export const toPending = (f: SlotField): PendingQuestion => ({
-  id: fieldAnswerKey(f.key), text: f.type === "number" ? `${f.label} (numbers only)` : f.label, required: f.required, options: f.options,
+  id: fieldAnswerKey(f.key), text: f.type === "number" ? f.label + NUMBERS_ONLY : f.label, required: f.required, options: f.options,
   type: f.type === "textarea" ? "textarea" : f.type === "file" ? "file" : isMulti(f) ? "multiselect"
     : f.options.length > 0 ? "select" : f.type === "checkbox" || f.type === "boolean" ? "boolean" : "text",
 });

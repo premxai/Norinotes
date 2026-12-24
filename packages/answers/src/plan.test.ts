@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createFakeProvider, setProvider, type ChatRequest } from "@norinote/ai";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { applications, eq, inboxAddresses, profiles } from "@norinote/db";
-import { asksForNoAi, attestationType, classifySlot, draftProblem, draftSimilarity, isAiTrap, LEAVE_BLANK, loadBank, NEAR_COPY, nearCopyOf, planForm, questionKind, saveAnswer, slotValue, careerFacts, factsFrom, ungroundedTokens, unsupportedSentences, type PlanField, type SlotField } from "./index.js";
+import { asksForNoAi, attestationType, classifySlot, draftProblem, draftSimilarity, isAiTrap, LEAVE_BLANK, loadBank, NEAR_COPY, nearCopyOf, planForm, questionKind, rememberAnswers, saveAnswer, slotValue, careerFacts, factsFrom, ungroundedTokens, unsupportedSentences, type PlanField, type SlotField } from "./index.js";
 import { addApplication, seedJob, seedUser } from "./test-fixtures.js";
 
 let t: TestDb;
@@ -303,6 +303,19 @@ describe("planForm", () => {
     expect((await planForm(t.db, input)).pending).toHaveLength(1);
     const plan = await planForm(t.db, { ...input, explicit: { "field:transition": "No" } });
     expect(plan.answers["field:transition"]).toBe("No");
+  });
+
+  it("an answer given in a digits-only box is remembered for the next form that asks the same", async () => {
+    const { userId } = await seedUser(t.db, "plan-digits");
+    const { jobId } = await seedJob(t.db, "plan-digits");
+    const label = "How many people have you managed?";
+    // Found by the question itself, not only by the search for similar ones.
+    setProvider({ ...createFakeProvider(), embed: async () => { throw new Error("no embeddings"); } });
+    const asked = (await planForm(t.db, { userId, jobId, fields: [f("q1", label, "number")] })).pending;
+    expect(asked).toMatchObject([{ text: "How many people have you managed? (numbers only)" }]);
+    await rememberAnswers(t.db, userId, jobId, asked, { [asked[0]!.id]: "4" });
+    const next = await planForm(t.db, { userId, jobId, fields: [f("other", label, "number")] });
+    expect(next.entries).toMatchObject([{ key: "other", source: "bank", value: "4" }]);
   });
 
   it("uses the person's earlier answers and the bank before any model", async () => {

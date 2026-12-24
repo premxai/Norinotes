@@ -3,7 +3,7 @@
  * entry exists), profile values, submit-button lookup and CAPTCHA detection. Filling lives in fill.ts. Every answer a form
  * needs is prepared before the click (prepare.ts), so an unknown required question becomes `pending`, never a guess.
  */
-import { asksAboutAnotherPerson, asksAboutWork, asksJobCountry, countryIn, disabilityOption, employerSupport, needsPersonalAuthAnswer, workCountryIn } from "@norinote/answers";
+import { asksAboutAnotherPerson, asksAboutWork, asksJobCountry, countryIn, disabilityOption, employerSupport, needsPersonalAuthAnswer, NUMBERS_ONLY, workCountryIn } from "@norinote/answers";
 import type { Locator, Page } from "playwright";
 import type { ApplicantProfile, FormField, PendingQuestion } from "./types.js";
 import { runScript, DISCOVER_SCRIPT, FIND_SUBMIT_SCRIPT, CAPTCHA_SCRIPT } from "./dom.js";
@@ -296,7 +296,7 @@ export function pendingFromField(field: FormField & { key?: string | null; numer
     : field.kind === "checkbox" ? ((field.options?.length ?? 0) > 1 ? "multiselect" : "boolean")
     : field.kind === "file" ? "file"
     : "text";
-  return { id: field.key ? `field:${field.key}` : questionId(field.label), text: field.numeric ? `${field.label} (numbers only)` : field.label, type, options: field.options ?? [], required: field.required };
+  return { id: field.key ? `field:${field.key}` : questionId(field.label), text: field.numeric ? field.label + NUMBERS_ONLY : field.label, type, options: field.options ?? [], required: field.required };
 }
 
 /** Locate the submit control (button text first, then type=submit in the form). Never clicks it. */

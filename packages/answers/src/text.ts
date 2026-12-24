@@ -1,8 +1,13 @@
 /** Text and vector helpers for matching form questions. Pure, no I/O. */
 
+/** Added to a question when its box takes digits only, so the person knows. Not a part of the question itself. */
+export const NUMBERS_ONLY = " (numbers only)";
+/** The question as the site asks it, to find its box or a remembered answer by. */
+export const asAsked = (text: string): string => text.endsWith(NUMBERS_ONLY) ? text.slice(0, -NUMBERS_ONLY.length) : text;
+
 /** Lowercase letters and digits only, single spaces. Two questions that differ in punctuation or case are the same. */
 export function normalizeQuestion(s: string): string {
-  return s.toLowerCase().replace(/[’`']/g, "").replace(/[^\p{L}\p{N}+#]+/gu, " ").trim();
+  return s.toLowerCase().replaceAll(NUMBERS_ONLY, "").replace(/[’`']/g, "").replace(/[^\p{L}\p{N}+#]+/gu, " ").trim();
 }
 
 export function cosine(a: readonly number[], b: readonly number[]): number {
