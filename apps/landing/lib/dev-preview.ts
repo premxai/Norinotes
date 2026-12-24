@@ -11,6 +11,7 @@ import type {
   InboxMessage,
   InboxSettings,
   JobListItem,
+  JobPick,
   JobPreview,
   Lane,
   NeedsItem,
@@ -655,6 +656,33 @@ export const DEMO_JOBS: JobListItem[] = [
   },
 ];
 
+/** The rest of the board in the demo: made-up employers outside the demo person's roles. */
+const DEMO_BOARD: JobListItem[] = ([
+  ["nurse", "Harborview Example Hospital", "Registered Nurse, Emergency Department", "Seattle, WA", "workday", 88000, 121000],
+  ["accountant", "Fabrikam Books", "Senior Accountant", "Chicago, IL", "greenhouse", 82000, 104000],
+  ["sales", "Northwind Freight", "Account Executive", "Austin, TX", "lever", null, null],
+  ["ml", "Contoso Robotics", "Machine Learning Engineer", "Boston, MA", "ashby", 170000, 210000],
+  ["teacher", "Example Learning", "Math Curriculum Designer", "Remote (US)", "workable", 70000, 90000],
+] as const).map(([id, companyName, title, location, atsType, min, max], i) => ({
+  job: {
+    id: `job-board-${id}`, companyName, companyLogoUrl: null, title, location, remote: location.startsWith("Remote"), atsType,
+    applyUrl: `https://example.com/jobs/${id}`, postedAt: hoursAgo(3 + i * 60), pay: min === null ? null : { min, max, currency: "USD", period: "year" },
+    employmentType: "full_time", workplace: location.startsWith("Remote") ? "remote" : "onsite", descriptionText: `${companyName} is looking for a ${title}.`,
+  },
+  match: null, applicationStatus: null, saved: false,
+}));
+
+/** The demo's Best Picks: the closest of its own roles, then one related role. No percentages: words, as on the live page. */
+const DEMO_PICKS: Record<string, JobPick> = {
+  "job-linear": { kind: "role", label: "strong", reasons: ["You have TypeScript, React and GraphQL", "Asks for 5 years, you have about 7 years", "Fits your place: San Francisco, CA"] },
+  "job-stripe": { kind: "role", label: "strong", reasons: ["You have TypeScript and React", "Your level", "Remote"] },
+  "job-raycast": { kind: "role", label: "strong", reasons: ["You have TypeScript, React and Node.js", "Your level", "Remote"] },
+  "job-figma": { kind: "role", label: "good", reasons: ["You have Design Systems and React", "Fits your place: San Francisco, CA"] },
+  "job-vercel": { kind: "role", label: "good", reasons: ["You have Next.js and React", "Remote"] },
+  "job-datadog": { kind: "role", label: "good", reasons: ["You have React", "Your level", "Fits your place: New York, NY"] },
+  "job-plaid": { kind: "related", label: "good", reasons: ["You have TypeScript and React", "Fits your place: San Francisco, CA"] },
+};
+
 export const DEMO_SHORTLIST: ShortlistEntry[] = DEMO_JOBS.slice(0, 5).map((item, i) => ({
   id: `sl-${i}`,
   jobId: item.job.id,
@@ -710,18 +738,23 @@ export const DEMO_APPLICATIONS: ApplicationRow[] = [
     resume: {
       id: "res-stripe",
       pages: 1,
+      gaps: [
+        { requirement: "Experience with Ruby in production", mustHave: true },
+        { requirement: "Background in tax or invoicing systems", mustHave: false },
+      ],
       createdAt: daysAgo(2),
       changes: [
         {
-          before: "Led checkout & merchant analytics platform",
+          before: "Led the checkout & billing platform: 40k req/s, $180M annual GMV, 99.98% uptime",
           after: "Led 40k req/s checkout & billing platform processing $180M annual GMV at 99.98% uptime",
-          reason: "Aligned directly to Stripe Billing throughput & reliability rubric",
+          reason: "Reordered, with the same facts",
         },
         {
-          before: "Improved frontend speed",
-          after: "Cut p95 dashboard interaction latency 48% (240ms to 38ms) with client-side incremental sync",
-          reason: "Quantified latency reduction from Career Graph",
+          before: "Reduced p95 dashboard interaction latency from 240ms to 38ms with client-side incremental sync",
+          after: "Cut p95 dashboard interaction latency from 240ms to 38ms with client-side incremental sync",
+          reason: "A different opening verb, so two lines don't start the same way",
         },
+        { before: "Organized the frontend reading group", after: "", reason: "Left off to keep the resume on one page: it says the least about this job" },
       ],
     },
   },
@@ -757,9 +790,9 @@ export const DEMO_APPLICATIONS: ApplicationRow[] = [
       createdAt: hoursAgo(1),
       changes: [
         {
-          before: "Built financial reporting views",
+          before: "Built real-time merchant ledger & payout visibility serving 40k req/s",
           after: "Architected real-time merchant ledger & payout visibility serving 40k req/s",
-          reason: "Matched Ramp fintech ledger domain",
+          reason: "A different opening verb, so two lines don't start the same way",
         },
       ],
     },
@@ -794,9 +827,9 @@ export const DEMO_APPLICATIONS: ApplicationRow[] = [
       createdAt: hoursAgo(0.5),
       changes: [
         {
-          before: "Owned internal component library",
+          before: "Own an accessible design system of 42 primitives, adopted across 12 collaborative web apps",
           after: "Owned 42-primitive accessible design system adopted across 12 collaborative web apps",
-          reason: "Highlighted collaborative workspace UI scale",
+          reason: "Past tense, because this job has ended",
         },
       ],
     },
@@ -858,9 +891,9 @@ export const DEMO_APPLICATIONS: ApplicationRow[] = [
       createdAt: daysAgo(3),
       changes: [
         {
-          before: "Created log viewer",
+          before: "Optimized virtualized log inspector: 50k rows, 60fps scroll, incremental SSE sync",
           after: "Optimized 50k-row virtualized log inspector maintaining 60fps scroll with incremental SSE sync",
-          reason: "Direct fit for Databricks Telemetry UI",
+          reason: "Reordered, with the same facts",
         },
       ],
     },
@@ -1405,7 +1438,22 @@ let previewGraph = structuredClone(DEMO_GRAPH);
 let previewSources: GraphSource[] = structuredClone(DEMO_GRAPH_SOURCES);
 let previewInboxSettings: InboxSettings = structuredClone(DEMO_INBOX_ADDRESS.settings);
 let previewChat: NoriMessage[] = structuredClone(DEMO_NORI_CHAT);
-let previewJobs: JobListItem[] = structuredClone(DEMO_JOBS);
+let previewJobs: JobListItem[] = structuredClone([...DEMO_JOBS, ...DEMO_BOARD]);
+/** Good enough for the demo: every word of a role is in the title, and the place's city is in the location. */
+const demoFits = (job: JobListItem["job"], roles: string[], places: string[]) => {
+  const title = job.title.toLowerCase();
+  const plain = (role: string) => role.toLowerCase().replace(/\b(?:senior|staff|junior)\b|,/g, " ").split(/\s+/).filter(Boolean);
+  return (!roles.length || roles.some((role) => plain(role).every((word) => title.includes(word))))
+    && (!places.length || places.some((place) => /^remote/i.test(place) ? job.remote : (job.location ?? "").toLowerCase().includes(place.toLowerCase().split(",")[0]!)));
+};
+const demoPreferences = () => {
+  const lanes = previewLanes.filter((lane) => lane.enabled);
+  const named = [...new Set(lanes.flatMap((lane) => lane.locations))].filter((place) => !/^remote/i.test(place));
+  return {
+    from: lanes.length ? "chosen" : "none", roles: [...new Set(lanes.flatMap((lane) => lane.titles))],
+    places: lanes.some((lane) => !lane.locations.length) ? [] : [...named, ...(lanes.some((lane) => lane.remote) ? ["Remote"] : [])],
+  };
+};
 const removedMatches = new Set<string>();
 let previewApps: ApplicationRow[] = structuredClone(DEMO_APPLICATIONS);
 let previewBatch: Batch = structuredClone(DEMO_BATCH);
@@ -1504,12 +1552,30 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
     const remote = qs.get("remote") === "true";
     const loc = (qs.get("location") ?? "").toLowerCase();
     let list = [...previewJobs];
+    if (view === "discover") {
+      const order = Object.keys(DEMO_PICKS);
+      list = list.filter((x) => DEMO_PICKS[x.job.id] && !removedMatches.has(x.job.id)).map((x) => ({ ...x, pick: DEMO_PICKS[x.job.id] }))
+        .sort((a, b) => order.indexOf(a.job.id) - order.indexOf(b.job.id));
+    }
+    if (view === "new") {
+      const mine = demoPreferences();
+      const chosen = (key: "roles" | "places") => (qs.get(key) === "mine" ? mine[key] : (qs.get(key) ?? "").split("|").filter(Boolean));
+      list = list.filter((x) => demoFits(x.job, chosen("roles"), chosen("places")));
+    }
     if (view === "best") list = list.filter((x) => (x.match?.score ?? 0) >= 0.82);
     if (view === "saved") list = list.filter((x) => x.saved);
     if (remote) list = list.filter((x) => x.job.remote);
     if (loc) list = list.filter((x) => (x.job.location ?? "").toLowerCase().includes(loc));
     if (q) list = list.filter((x) => `${x.job.companyName} ${x.job.title} ${x.job.location ?? ""}`.toLowerCase().includes(q));
     return ok(list);
+  }
+  if (clean === "/jobs/preferences") return ok(demoPreferences());
+  if (clean === "/jobs/picks-status") {
+    const picks = Object.entries(DEMO_PICKS).filter(([id]) => !removedMatches.has(id)).map(([, pick]) => pick);
+    return ok({
+      total: picks.length, strong: picks.filter((p) => p.label === "strong").length, related: picks.filter((p) => p.kind === "related").length,
+      checked: 214, lookedAt: new Date().toISOString(), rolesFrom: demoPreferences().from, roles: demoPreferences().roles,
+    });
   }
   if (clean === "/jobs/summary") return ok({ open: 21840, newToday: 412, fitsLanes: 18, hasLanes: true });
   if (clean === "/jobs/locations") {
@@ -1941,6 +2007,21 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
           { name: "Anduril", atsType: "greenhouse", errorStreak: 4, lastError: "Connection reset during job list pagination" },
           { name: "Scale AI", atsType: "ashby", errorStreak: 3, lastError: "GraphQL timeout after 15000ms" },
         ],
+      },
+      missedJobs: {
+        ranAt: hoursAgo(30), error: null, fileUpdatedAt: hoursAgo(41), days: 7, jobs: 262000, foundPct: 18.4, supportedPct: 57.2,
+        reasons: [
+          { label: "Job system not supported", jobs: 176000 },
+          { label: "The job system refuses us", jobs: 24100 },
+          { label: "Company not known", jobs: 9800 },
+          { label: "Board not read for 2 days", jobs: 3900 },
+        ],
+        systems: [
+          { system: "workday", jobs: 65300, sampled: 200, foundPct: 41, mainReason: "The job system refuses us" },
+          { system: "phenom", jobs: 32300, sampled: 0, foundPct: null, mainReason: "Job system not supported" },
+          { system: "greenhouse", jobs: 9000, sampled: 200, foundPct: 88, mainReason: "Company not known" },
+        ],
+        companies: [{ name: "Example Health", system: "workday", reason: "The job system refuses us" }],
       },
       telegramOutbox: {
         sent7d: 2840,

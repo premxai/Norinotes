@@ -101,10 +101,10 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   everything. Every fresh
   Greenhouse job is read and embedded, and Recommended is scored from all of them in the person's places (closeness to
   their graph, then evidence), not only titles that fit a role.
-- GET `/api/jobs` with `view` (best, new, today, saved, applied; default best), `sort` (best, new), `lanes` (true/false,
+- GET `/api/jobs` with `view` (discover, best, new, today, saved, applied; default best), `sort` (best, new), `lanes` (true/false,
   default true for `best`), `group` (true/false: one entry per role, default true), `maxAgeHours` (1 to 168, default 168,
   the 7-day window; with `view=new` 1 to 504, default 504, and after day 7 only jobs confirmed open in the last 24 hours; `view=today` is the last 24 hours), `clearance` (hide/show, default show), `minScore` (0 to 1),
-  `status` (open/all, default open), `q`, `limit` (1 to 200, default 50); only jobs posted in that window are listed,
+  `status` (open/all, default open), `q`, `limit` (1 to 200, default 50; up to 600 with `view=new`); only jobs posted in that window are listed,
   plus jobs the user added by link (always); returns
   `[{ job, match, applicationStatus?, locations?, locationNames? }]`; `job.companyName` is a non-null string.
   `job.companyLogoUrl` is the company's logo on Brandfetch's CDN, or null (no known domain, or `BRANDFETCH_CLIENT_ID`
@@ -113,6 +113,15 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   start a word there ("ai" is not in "retail"), and "remote" also finds jobs marked remote. A job whose posting names `q`
   as a skill matches too. When nothing matches as typed (not in `view=discover`), near spellings are returned instead,
   each with `closeMatch: true`. `ats` narrows to one of greenhouse, ashby, lever, workable, rippling, workday.
+- All Jobs (`view=new`) also takes `roles` and `places`: `mine` (the person's own) or a list separated by `|`, at most 30;
+  "Remote" is a place. Without them every job is listed. GET `/api/jobs/preferences` returns what `mine` means:
+  `{ from: "chosen" | "resume" | "none", roles, places }` (no places: anywhere).
+- Best Picks (`view=discover`, docs/matching.md): at most 50 jobs, closest first, each with `pick: { kind: "role" | "related",
+  label: "strong" | "good", reasons }`; `match` is set only when Nori has already scored the job, and `minScore` does not
+  apply. `locationNames` has one entry per posting (up to 50), which can itself hold several places joined with " | ".
+  The other filters narrow the list and never bring in others. GET `/api/jobs/picks-status` returns `{ total, strong,
+  related, checked, lookedAt, rolesFrom, roles }`: `checked` is how many open jobs in those roles it chose from. Reading
+  either writes nothing.
 - GET `/api/jobs/summary` returning `{ open, newToday, fitsLanes, hasLanes }` over the last 7 days, GET `/api/jobs/:id` returning `{ job, match }`, POST `/api/jobs/url` returning `{ job }` (and saving it for the user, so it always shows in their list).
 - Every `job` also carries what its listing states, else null (never estimated): `pay: { min, max, currency: "USD" |
   "EUR" | "GBP" | "CAD", period: "year" | "month" | "hour" } | null`, `employmentType: "full_time" | "part_time" |

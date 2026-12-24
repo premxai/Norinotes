@@ -247,6 +247,15 @@ export const jobStorage = pgTable("job_storage", {
   checkedAt: ts("checked_at").notNull().defaultNow(),
 });
 
+/** The weekly missed-jobs check (packages/ingest/src/missed-jobs.ts): one row per run, the last 60 are kept. */
+export const missedJobChecks = pgTable("missed_job_checks", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  ranAt: ts("ran_at").notNull().defaultNow(),
+  /** The report (`MissedJobsSummary`); null when the run failed. */
+  summary: jsonb("summary").$type<Record<string, unknown>>(),
+  error: text("error"),
+});
+
 export const jobSpecs = pgTable("job_specs", {
   id: id(),
   jobId: uuid("job_id").notNull().references(() => jobs.id, { onDelete: "cascade" }),

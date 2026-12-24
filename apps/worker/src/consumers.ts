@@ -10,7 +10,7 @@ import {
 import { AiUnavailableError } from "@norinote/ai";
 import { embedCareerPoints, profileEmbedding } from "@norinote/graph";
 import {
-  CreditLimitError, RateLimitedError, feedHost, fillJobDescription, HINT_SOURCES, HostBackedOffError, loadCandidates, politeDownload, resolveHintNames,
+  checkMissedJobs, CreditLimitError, RateLimitedError, feedHost, fillJobDescription, HINT_SOURCES, missedJobsCheckDue, saveMissedJobsCheck, HostBackedOffError, loadCandidates, politeDownload, resolveHintNames,
   verifyCandidates, HostBackoff, maxPollsPerHost, nextBoards, pollBoard, resolveLogoDomains, sweepStaleJobs, type DueBoard,
 } from "@norinote/ingest";
 import { createResendForwarder, createStubForwarder, handleInboxReceive, smallModel } from "@norinote/inbox";
@@ -53,7 +53,7 @@ export type Consumers = {
   flushMatchBatch(): Promise<void>;
   /** One run of the storage sweep (see `sweepStaleJobs`); logs and returns how many jobs it trimmed. A run already going is not doubled. */
   sweepJobs(): Promise<number>;
-  /** Ends a running sweep after its current batch and waits for it. */
+  /** Ends a running sweep after its current batch (and a missed-jobs check after its current request) and waits for it. */
   stopSweep(): Promise<void>;
   /** Once the AI service works again: redo what was done without it (see catch-up.ts). Logs and returns what it queued. */
   catchUp(): Promise<LogFields>;
@@ -63,6 +63,8 @@ export type Consumers = {
   verifyDiscoveredBoards(): Promise<number>;
   /** One run of the hint feeds (see `HINT_SOURCES` and `resolveHintNames`); logs and returns what it filed and resolved. */
   loadHintFeeds(): Promise<{ sources: number; listed: number; added: number; namesSaved: number; resolved: number; failed: number; dead: number }>;
+  /** Runs the missed-jobs check when it is due (off by default). True when it ran. */
+  checkMissedJobs(): Promise<boolean>;
   /** Queues again the applications a lost run left in preparing, applying or awaiting_code (see `staleRuns`). Returns how many. */
   recoverStaleRuns(): Promise<number>;
 };
@@ -312,6 +314,35 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   }
 
   let loadingHints: Promise<{ sources: number; listed: number; added: number; namesSaved: number; resolved: number; failed: number; dead: number }> | null = null;
+  let checkingMissed: Promise<boolean> | null = null;
+  const missedAbort = new AbortController();
+  /** Asked every hour; the stored runs say whether it is time, so a restart neither skips nor repeats a check. */
+  function runMissedJobsCheck(): Promise<boolean> {
+    return (checkingMissed ??= (async () => {
+      const started = Date.now();
+      try {
+        if (!config.missedJobsEveryMs || !await missedJobsCheckDue(db, now(), config.missedJobsEveryMs)) return false;
+        try {
+          const summary = await checkMissedJobs(db, { now: now(), engineAts: config.engineAts, fetch: deps.fetch, signal: missedAbort.signal });
+          await saveMissedJobsCheck(db, now(), { summary });
+          const { jobs, foundPct, supportedPct, reasons, cost } = summary;
+          log.info("jobs.missed", { ok: true, ms: Date.now() - started, jobs, foundPct, supportedPct, reasons, cost });
+        } catch (err) {
+          if (missedAbort.signal.aborted) return false;
+          const error = err instanceof Error ? err.message : String(err);
+          log.warn("jobs.missed", { ok: false, ms: Date.now() - started, error });
+          await saveMissedJobsCheck(db, now(), { error });
+        }
+        return true;
+      } catch (err) {
+        log.error("jobs.missed", { ok: false, ms: Date.now() - started, error: err instanceof Error ? err.message : String(err) });
+        return false;
+      } finally {
+        checkingMissed = null;
+      }
+    })());
+  }
+
   function loadHintFeeds(): Promise<{ sources: number; listed: number; added: number; namesSaved: number; resolved: number; failed: number; dead: number }> {
     return (loadingHints ??= (async () => {
       const started = Date.now();
@@ -563,6 +594,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   }
 
   return { enqueueDueBoards, enqueueValidations, flushMatchBatch: () => batcher.flush(), sweepJobs, findLogoDomains, verifyDiscoveredBoards, loadHintFeeds, recoverStaleRuns, catchUp: runCatchUp,
-    stopSweep: async () => { sweepAbort.abort(); await sweeping; },
+    checkMissedJobs: runMissedJobsCheck,
+    stopSweep: async () => { sweepAbort.abort(); missedAbort.abort(); await sweeping; await checkingMissed; },
   };
 }

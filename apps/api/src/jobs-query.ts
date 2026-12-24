@@ -1,8 +1,11 @@
 import { and, applications, companies, desc, eq, discoveryJobSql, freshJobSql, gte, inArray, isNotNull, isNull, jobBookmarks, jobs, jobSpecs, lanes, ne, or, profiles, queryRows, savedJobs, shortlist, sql, type Db } from "@norinote/db";
-import { engineJobSql, inlineLanesFitSql, laneFitsSql, loadTemporaryLane, needsUsCitizenshipOrClearance, notDismissedRoleSql, previewMatches } from "@norinote/match";
+import {
+  engineJobSql, inlineLanesFitSql, inlinePlacesFitSql, laneFitsSql, loadTemporaryLane, locationFits, previewTitleFilter, titleMatches, titleVariants,
+  needsUsCitizenshipOrClearance, notDismissedRoleSql, previewMatches, type PickKind, type PickLabel,
+} from "@norinote/match";
 import { companyKey, isSkippedCompany, readSkipCompanies } from "@norinote/shared";
 import type { SQL } from "drizzle-orm";
-import { discoverJobs, UNSCORED_DISMISSAL } from "./job-discovery.js";
+import { bestPicks, isRemotePlace, searchPreferences, UNSCORED_DISMISSAL, type Pick } from "./best-picks.js";
 import { PAY_SQL_PATTERN } from "./listing-facts.js";
 import { companyLogoDomain, toJob, toMatch, type JobRow, type LogoUrl } from "./serialize.js";
 
@@ -34,7 +37,31 @@ export type JobListParams = {
   ats?: JobRow["atsType"];
   /** The engine scope: only these systems' jobs with a form Nori can fill. Saved and Applied keep everything. */
   engineAts?: readonly string[] | null;
+  /** All Jobs: only these roles, or the person's own (`mine`). Titles are compared as the person's roles are. */
+  roles?: "mine" | string[];
+  /** All Jobs: only these places ("Remote" is one), or the person's own (`mine`). */
+  places?: "mine" | string[];
 };
+
+/** All Jobs narrowed to roles and places: the SQL that finds them, and the exact check on what it lets through. */
+async function searchFilter(db: Db, userId: string, p: JobListParams, now: Date) {
+  if (p.view !== "new" || (!p.roles?.length && !p.places?.length)) return null;
+  const mine = p.roles === "mine" || p.places === "mine" ? await searchPreferences(db, userId, now) : null;
+  const titles = titleVariants((p.roles === "mine" ? mine?.roles : p.roles) ?? []);
+  const named = (p.places === "mine" ? mine?.places : p.places) ?? [];
+  const remote = named.some(isRemotePlace);
+  const locations = named.filter((place) => !isRemotePlace(place));
+  const lane = { titles, locations, remote };
+  const remoteOnly = remote && !locations.length;
+  return {
+    where: and(
+      titles.length ? and(previewTitleFilter([lane]), inlineLanesFitSql([{ ...lane, locations: [] }])) : undefined,
+      remoteOnly ? eq(jobs.remote, true) : locations.length ? inlinePlacesFitSql([lane]) : undefined,
+    ),
+    fits: (job: { title: string; location: string | null; remote: boolean }) =>
+      (!titles.length || titles.some((t) => titleMatches(t, job.title))) && (remoteOnly ? job.remote : locationFits(lane, job)),
+  };
+}
 
 /**
  * The jobs this user added by pasting a link (`since`: only links added since then). Read first and listed by id: as a
@@ -123,6 +150,8 @@ export type JobListItem = {
   applicationStatus: string | null;
   /** The user saved this job (the Save button). */
   saved: boolean;
+  /** Best Picks: why it is on the list, in words. `related`: not one of their own roles, but close to one. */
+  pick?: { kind: PickKind; label: PickLabel; reasons: string[] };
   /** Nothing matched the search as typed: this job is a near spelling. */
   closeMatch?: true;
   locations?: number;
@@ -160,19 +189,25 @@ async function findJobs(db: Db, userId: string, p: JobListParams, now: Date, log
   const scope = engineJobSql(p.engineAts);
   if (scope && (p.view === "best" || discovery)) conds.push(scope);
   if (p.location) conds.push(placeSql(p.location));
-  if (!discovery && p.remote) conds.push(eq(jobs.remote, true));
-  if (!discovery && p.onsite) conds.push(eq(jobs.remote, false));
+  if (p.remote) conds.push(eq(jobs.remote, true));
+  if (p.onsite) conds.push(eq(jobs.remote, false));
   if (p.ats) conds.push(eq(jobs.atsType, p.ats));
   if (search) conds.push(search);
-  const discoveryPlaces = discovery && p.group ? new Map<string, Set<string>>() : undefined;
-  const discoveryRank = new Map<string, number>();
+  // Best Picks: the short list is chosen first, then the page's filters narrow it. A role posted in several cities is
+  // found by any of them, and opens the posting that fits the filters.
+  const picksById = new Map<string, Pick & { rank: number }>();
   if (discovery) {
-    const ids = await discoverJobs(db, userId, now, and(...conds), p, discoveryPlaces);
-    if (!ids.length) return [];
-    ids.forEach((id, rank) => discoveryRank.set(id, rank));
-    conds.push(inArray(jobs.id, ids));
+    const { picks: chosen } = await bestPicks(db, userId, now, p.engineAts);
+    if (!chosen.length) return [];
+    const passing = new Set((await db.select({ id: jobs.id }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
+      .where(and(...conds, inArray(jobs.id, chosen.flatMap((pick) => pick.ids))))).map((r) => r.id));
+    chosen.forEach((pick, rank) => {
+      for (const id of pick.ids.filter((i) => passing.has(i)).slice(0, p.group ? 1 : undefined)) picksById.set(id, { ...pick, rank });
+    });
+    if (!picksById.size) return [];
+    conds.push(inArray(jobs.id, [...picksById.keys()]));
   }
-  const minScore = discovery ? undefined : p.minScore;
+  const minScore = discovery ? undefined : p.minScore; // Picks carry words, not a score.
   const picks = p.view === "best" && p.lanes;
   const personalized = !ownList && (p.view === "best" || !!minScore);
   const skip = new Set<string>();
@@ -191,6 +226,8 @@ async function findJobs(db: Db, userId: string, p: JobListParams, now: Date, log
     freshOnly.push(p.view === "new" ? discoveryJobSql(now, p.maxAgeHours) : freshJobSql(now, today ? Math.min(24, p.maxAgeHours) : p.maxAgeHours));
     if (p.view !== "best") freshOnly.push(scope);
   }
+  const chosen = await searchFilter(db, userId, p, now);
+  if (chosen) freshOnly.push(chosen.where);
   if (p.view === "best" || (!ownList && minScore)) stored.push(or(isNull(shortlist.status), and(ne(shortlist.status, "dismissed"), ne(shortlist.lane, "hidden"))));
   if (picks) {
     // Keep the indexed shortlist query separate: OR-ing in lane matches scans the whole fresh index.
@@ -248,7 +285,7 @@ async function findJobs(db: Db, userId: string, p: JobListParams, now: Date, log
   const place = (page: Row[]) => {
     for (const row of page) {
       while (added[0] && before(added[0], row)) collect([added.shift()!]);
-      collect([row]);
+      if (!chosen || chosen.fits(row)) collect([row]);
     }
   };
   // Best first over every fresh job would sort them all. The scored ones (few) come first, then the rest newest first,
@@ -262,7 +299,7 @@ async function findJobs(db: Db, userId: string, p: JobListParams, now: Date, log
     ];
   let scanned = 0;
   for (const pass of passes) {
-    for (let offset = 0; scanned < MAX_SCAN && picked.size < p.limit; offset += pageSize) {
+    for (let offset = 0; scanned < Math.max(MAX_SCAN, p.limit * 8) && picked.size < p.limit; offset += pageSize) {
       const page = await fetchPage(offset, and(...stored, ...freshOnly, pass.where), pass.by);
       scanned += pageSize;
       place(page);
@@ -288,7 +325,7 @@ async function findJobs(db: Db, userId: string, p: JobListParams, now: Date, log
   }
 
   const rows = [...picked.entries()];
-  if (discovery && p.sort === "best") rows.sort(([a], [b]) => discoveryRank.get(a)! - discoveryRank.get(b)!);
+  if (discovery && p.sort === "best") rows.sort(([a], [b]) => picksById.get(a)!.rank - picksById.get(b)!.rank);
   // Pay is found in the full description of the jobs shown only (a regex over every scanned row made lists slow).
   const payTexts = new Map<string, string | null>();
   if (rows.length) {
@@ -305,8 +342,11 @@ async function findJobs(db: Db, userId: string, p: JobListParams, now: Date, log
       applicationStatus: row.appStatus,
       saved: row.savedAt !== null,
     };
-    const names = discoveryPlaces?.get(row.id);
-    if (names?.size) { item.locations = names.size; item.locationNames = [...names]; }
+    const pick = picksById.get(row.id);
+    if (pick) {
+      item.pick = { kind: pick.kind, label: pick.label, reasons: pick.reasons };
+      if (p.group && pick.places.length) { item.locations = pick.places.length; item.locationNames = pick.places.slice(0, 50); }
+    }
     const here = places?.get(key);
     if (here) { item.locations = here.count; item.locationNames = here.names; }
     return item;
@@ -321,7 +361,7 @@ async function postingPlaces(db: Db, companyIds: string[], now: Date, p: JobList
   const wanted = [...new Set(titles.map((t) => t.trim().toLowerCase()))];
   const rows = await db.select({ companyId: jobs.companyId, title: jobs.title, location: jobs.location }).from(jobs)
     .innerJoin(companies, eq(companies.id, jobs.companyId))
-    .where(and(inArray(jobs.companyId, [...new Set(companyIds)]), isNull(jobs.closedAt), freshJobSql(now, p.maxAgeHours),
+    .where(and(inArray(jobs.companyId, [...new Set(companyIds)]), isNull(jobs.closedAt), p.view === "new" ? discoveryJobSql(now, p.maxAgeHours) : freshJobSql(now, p.maxAgeHours),
       wanted.length ? sql`lower(btrim(${jobs.title})) in (${sql.join(wanted.map((t) => sql`${t}`), sql`, `)})` : undefined));
   for (const r of rows) {
     const key = `${r.companyId}|${r.title.trim().toLowerCase()}`;

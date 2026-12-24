@@ -2,16 +2,17 @@ import { z } from "zod";
 import { AiUnavailableError, complete } from "@norinote/ai";
 import type { Db } from "@norinote/db";
 import type { CareerPoint } from "@norinote/shared";
+import { addedWords } from "./claims.js";
 import { bulletSupports, coverageScore, requirementShown, resumeText, type EvidenceEntry } from "./evidence.js";
 import { STRONG_VERBS, WEAK_VERBS, bannedIn, bannedPhraseExamples, boilerplateIn, openerTense, openingWord } from "./phrases.js";
 import { containsPhrase, normPhrase } from "@norinote/shared";
-import { cleanStrength, isGenericField, roleFamily, roleHead, roleNoun, summarySkills } from "./summary.js";
+import { cleanStrength, isGenericField, roleFamily, notCredentials, roleHead, roleNoun, summarySkills } from "./summary.js";
 import { SOFT_BEHAVIOURS } from "@norinote/shared";
-import { roleYears, type Selection } from "./select.js";
+import { isCurrent, roleYears, type Selection } from "./select.js";
 import { countTerm, findTerms, mentionsName, mentionsSkill, numbersIn, wordCount } from "./text.js";
 import type { ResumeBullet, ResumeChange, ResumeContent } from "./types.js";
 import {
-  BULLET_MAX_WORDS, BULLET_MIN_WORDS, MAX_TERM_USES, yearClaims, gateBullet, supportOf, untruthfulTitle, validateSummary, type GateFailure, type GateResult, type Support, type Vocab,
+  BULLET_MAX_WORDS, BULLET_MIN_WORDS, MAX_TERM_USES, yearClaims, gateBullet, supportOf, untruthfulTitle, validateSummary, type GateFailure, type GateResult, type Support, type Vocab, withoutTarget,
 } from "./validate.js";
 
 /**
@@ -57,16 +58,17 @@ Input: the target job title; useTerms, the posting's terms that the person reall
 Hard rules (a bullet that breaks one is thrown away):
 - Use only facts in that bullet's source. Never add a skill, tool, employer, product, number, date, team size, scope or seniority the source does not state. Keep numbers exactly as written; when the source has no number, write none.
 - Never mention an avoidTerms term, not even as "familiar with" or "exposure to".
-- Do not raise ownership or scope: "helped", "supported" or "contributed" never become "led", "owned" or "drove"; "a team" never becomes "the company".
+- Do not raise ownership or scope: "helped", "supported" or "contributed" stay "helped", "supported" or "contributed"; "a team" never becomes "the company".
+- Use only the words of the source, the bullet's add list, and plain grammar. Never add a purpose, audience, cause or quality the source does not state: no "to improve...", "for stakeholders", "resulting in", "ensuring", "real-time", "healthy and performant". Every added word is checked, and one the source lacks loses the bullet.
 - No first person. Never use: ${bannedPhraseExamples().slice(0, 45).join(", ")}.
 
 Style:
 - Shape: strong action verb + what + how (tools named in the source) + result (only when the source states one).
 - 18 to 28 words, one sentence.
-- Keep the original opening verb when it is strong (${STRONG_VERBS.slice(0, 16).join(", ")}...), only putting it in the past tense; never trade any verb for a weaker generic one (${WEAK_VERBS.slice(0, 8).join(", ")}).
+- Keep the original opening verb when it is strong (${STRONG_VERBS.slice(0, 16).join(", ")}...), only putting it in the bullet's tense; never trade any verb for a weaker generic one (${WEAK_VERBS.slice(0, 8).join(", ")}).
 - Weave the posting's key noun phrase into what the person did (the work or its object: "Built production services in Go that..."), never append it after the result ("...from 3 days to 2 hours for production services"), and never copy requirement wording ("proficiency in", "strong understanding of", "ability to", "experience with", "demonstrated", "familiarity with").
 - Each bullet lists add (posting terms and phrases its source supports that the text lacks) and fix (problems to correct, such as tense or length). Use each posting phrase on one bullet only. A short bullet may stay short: never pad it with activities, outcomes or qualities the source does not state. Carry every add item the source truly shows and correct every fix item. When both lists are empty, return the bullet exactly as written: the person's own words beat a paraphrase.
-- Past tense for every bullet, the current role included ("Built", "Led", "Reduced"); never "Build" or "Leads".
+- Tense: each bullet has a tense. "past" ("Built", "Led", "Reduced"). "present" means the person still does this ("Care for", "Lead", "Prepare"): keep it in the present, never "Cared for". No full stop at the end of a bullet when its text has none.
 - Every bullet opens with a different verb; never reuse an opening verb from another bullet or from usedOpeningVerbs (bullets that stay as written).
 - Mirror the posting. Where the source shows a requirement, carry the posting's own words for it verbatim: the exact term from useTerms (source "Postgres", posting "PostgreSQL": write "PostgreSQL") and each phrase in the bullet's mirror list, word for word ("end-to-end", "production services", "large, heterogeneous datasets"), never a near synonym ("full lifecycle", "live systems").
 - When a bullet has a focus, open with that requirement in the posting's words; the bullets' focuses differ on purpose.
@@ -149,13 +151,36 @@ type Offer = {
   add: string[];
   /** What the original needs fixing (tense, length, generic wording, a repeated opening verb); empty when it is fine. */
   fix: string[];
-  /** The latest role's first bullet: always rewritten to lead with the posting's most important supported requirement. */
+  /** The latest role's first bullet, when it does not already carry the posting's most important supported requirement. */
   lead: boolean;
+  /** "present" for a duty of a job the person still has, written in the present; "past" otherwise. */
+  tense: "past" | "present";
+  /** Posting wording the source justifies without using it (a behaviour it shows). */
+  allowed: string[];
   /** Supported must-have terms or phrases this bullet's source shows that are not on the page yet. */
   mustAdd: string[];
 };
 
 const allBullets = (c: ResumeContent): ResumeBullet[] => [...c.experience.flatMap((r) => r.bullets), ...c.projects.flatMap((p) => p.bullets)];
+
+/** The words of a behaviour, which a line that shows the behaviour may carry ("from design to launch" is "end-to-end"). */
+const BEHAVIOUR_WORDS: Record<string, string> = {
+  "end-to-end": "end-to-end", ownership: "own ownership accountable accountability", stakeholders: "stakeholders cross-functional",
+  "self-driven": "independently autonomously self-directed self-driven self-motivated", ambiguity: "ambiguity ambiguous", mentoring: "mentor coach",
+};
+const behaviourWords = (e: EvidenceEntry): string => (e.soft ? BEHAVIOUR_WORDS[e.soft] ?? "" : "");
+
+/** Whether a line may say the posting's key phrase: every word of it is in the source, or names a behaviour the source shows. */
+const mayCarry = (e: EvidenceEntry, source: string): boolean => !!e.keyPhrase && addedWords(e.keyPhrase, source, [behaviourWords(e)]).length === 0;
+
+/** What a rewrite did, in words the person can check against the two lines. */
+function whyChanged(o: { original: string; mirror: string[]; useTerms: string[]; tense: "past" | "present" }, text: string): string {
+  const said = [...new Set([...o.mirror, ...o.useTerms])].filter((p) => containsPhrase(text, p) && !containsPhrase(o.original, p));
+  if (said.length) return `Uses the job posting's wording: ${said.map((p) => `"${p}"`).join(", ")}`;
+  if (o.tense === "past" && openerTense(o.original) === "present" && openerTense(text) !== "present") return "Past tense, because this job has ended";
+  if (wordCount(text) < wordCount(o.original)) return "Shorter, with the same facts";
+  return openingWord(text) !== openingWord(o.original) ? "A different opening verb, so two lines don't start the same way" : "Reordered, with the same facts";
+}
 
 /** The bullets offered for rewriting: every shown bullet of the top role, then the heaviest of the rest. */
 export function pickRewrites(content: ResumeContent, max = MAX_REWRITES): ResumeBullet[] {
@@ -189,14 +214,21 @@ const YEARS_ON_SKILLS = [
   /\b\d+\+?\s+years?\s+(?:of\s+(?!experience\b)|in\s+|with\s+|using\s+)([^.;]+)/i,
 ];
 
+/** Words any summary may use to introduce the person, beyond their own. */
+const SUMMARY_WORDS = "experience years working works worked role roles targeting target skilled skills graduate student background career recent recently";
+
 /** The checks a summary must pass: provenance, length, years, banned phrases, a truthful title, term overuse. */
 export function gateSummary(summary: string, ctx: {
   corpus: Support; vocab: Vocab; years: number | null; jobTitle: string; personTitles: readonly string[];
   termUses?: { counts: ReadonlyMap<string, number>; terms: readonly { key: string; jobString: string }[] };
   /** Shape rules (2 sentences, 25 to 45 words, role family, 2 to 4 skills, a concrete strength). Off for legacy callers. */
   shape?: { supportedTerms: readonly string[]; strengthHasNumber: boolean };
+  /** Reject ordinary words no career point uses ("clear, actionable solutions"). */
+  checkWords?: boolean;
 }): GateResult {
   const failures: GateFailure[] = [];
+  // "targeting FP&A analyst roles" names the job, not the person: it is no claim to check against their history.
+  const own = withoutTarget(summary, ctx.jobTitle);
   if (ctx.shape) {
     const sentences = summary.trim().split(/(?<=[.!?])\s+(?=[A-Z])/).filter(Boolean).length;
     const wc = wordCount(summary);
@@ -215,20 +247,24 @@ export function gateSummary(summary: string, ctx: {
     const boiler = boilerplateIn(summary, { forSummary: true });
     if (boiler.length) failures.push({ rule: "boilerplate", detail: `job-ad wording "${boiler.join('", "')}"` });
   }
-  const v = validateSummary(summary, ctx.corpus, ctx.vocab, { years: ctx.years });
+  const v = validateSummary(own, ctx.corpus, ctx.vocab, { years: ctx.years });
   if (!v.ok) failures.push({ rule: "source", detail: v.reason });
+  if (ctx.checkWords) {
+    const added = addedWords(own, ctx.corpus.text, [ctx.jobTitle, ...ctx.personTitles, SUMMARY_WORDS]);
+    if (added.length) failures.push({ rule: "added_claim", detail: `says "${added.slice(0, 6).join('", "')}", which nothing in the person's history says; use their own words` });
+  }
   const banned = bannedIn(summary);
   if (banned.length) failures.push({ rule: "banned_phrase", detail: `generic phrase(s): ${banned.join(", ")}` });
   // Every alias-table term (skills, tools, licences, domains) must be in the career points, as for bullets.
-  const terms = findTerms(summary).filter((t) => !mentionsSkill(ctx.corpus.text, t.as) && !mentionsSkill(ctx.corpus.text, t.key));
+  const terms = findTerms(own).filter((t) => !mentionsSkill(ctx.corpus.text, t.as) && !mentionsSkill(ctx.corpus.text, t.key));
   if (terms.length) failures.push({ rule: "tool", detail: `mentions ${terms.map((t) => t.as).join(", ")}, which the career points do not` });
   // Years belong to the role, not to a skill: "9 years of experience in SEO" claims more than the dates show.
   // Any "N years ... in/with/of X" fails, skill or domain alike ("4 years of experience in Finance roles").
-  const attached = YEARS_ON_SKILLS.map((re) => re.exec(summary)).find((m) => m !== null);
+  const attached = YEARS_ON_SKILLS.map((re) => re.exec(own)).find((m) => m !== null);
   if (attached) {
     failures.push({ rule: "source", detail: `attaches the years to a skill or field ("${attached[0].trim()}"); write "<title> with N years of experience" and list skills separately` });
   }
-  const claim = untruthfulTitle(summary, ctx.jobTitle, ctx.personTitles);
+  const claim = untruthfulTitle(own, ctx.jobTitle, ctx.personTitles);
   if (claim) failures.push({ rule: "title", detail: `presents the person as "${claim}", a title they have not held` });
   if (ctx.termUses) {
     const uses = ctx.termUses;
@@ -271,11 +307,15 @@ export async function optimise(input: OptimiseInput, content: ResumeContent): Pr
       roleLabel: container ? [container.title, container.org, [container.startDate, container.endDate ?? (container.kind === "role" ? "present" : "")].filter(Boolean).join(" to ")].filter(Boolean).join(", ") : "",
       roleYears: container?.kind === "role" ? roleYears(container) : undefined,
       supports,
+      // Only what this line itself says. A term the job's title or another line shows is on the page already; forced in
+      // here it reads as stuffing ("Cut inference cost in machine learning by...").
       // Fields and degrees ("Product Management", "BSN") stay in the skills list; as a bullet's object they read badly.
-      useTerms: terms.filter((t) => !isGenericField(t.jobString) && (mentionsSkill(source, t.jobString) || mentionsSkill(source, t.key))).map((t) => t.jobString),
-      mirror: [...new Set(sup.filter((e) => e.mirror && e.keyPhrase).map((e) => e.keyPhrase!))],
+      useTerms: terms.filter((t) => !isGenericField(t.jobString) && (mentionsSkill(b.text, t.jobString) || mentionsSkill(b.text, t.key))).map((t) => t.jobString),
+      mirror: [...new Set(sup.filter((e) => e.mirror && mayCarry(e, b.text)).map((e) => e.keyPhrase!))],
       focus: selection.focus.get(b.id) ?? null,
       add: [], fix: [], lead: false, mustAdd: [],
+      tense: container?.kind === "role" && isCurrent(container, now) && openerTense(b.text) !== "past" ? "present" : "past",
+      allowed: sup.map(behaviourWords).filter(Boolean),
     };
   };
 
@@ -291,16 +331,17 @@ export async function optimise(input: OptimiseInput, content: ResumeContent): Pr
   const leadId = content.experience[0]?.bullets[0]?.id ?? null;
   for (const o of offered) {
     o.add = [...new Set([...o.mirror, ...o.useTerms])].filter((p) => !containsPhrase(o.original, p) && !(o.mirror.includes(p) && containsPhrase(page, p)));
-    o.lead = o.bullet.id === leadId;
     // A supported must-have whose posting wording is not on the page yet, and that this bullet's source shows.
-    const src = selection.sources.get(o.bullet.id) ?? o.bullet.text;
+    const src = o.bullet.text;
     o.mustAdd = [...new Set(bulletSupports(evidence, src, o.bullet.careerPointIds).filter((e) => e.mustHave && e.mirror && !requirementShown(e, page, "phrase"))
-      .flatMap((e) => (e.supportedTerms.length ? e.supportedTerms.map((k) => e.terms.find((t) => t.key === k)!.jobString) : e.keyPhrase ? [e.keyPhrase] : [])))];
-    if (o.lead) o.fix.push(`lead bullet of the latest role: start with a strong past-tense verb and bring ${o.focus ? focusWords(o.focus) : "the posting's most important requirement this source shows"} into the first half of the line`);
+      .flatMap((e) => (e.supportedTerms.length ? e.supportedTerms.map((k) => e.terms.find((t) => t.key === k)!.jobString) : mayCarry(e, src) ? [e.keyPhrase!] : [])))];
+    // The person's own first line stays when it already says what the posting asks for.
+    o.lead = o.bullet.id === leadId && (o.add.length > 0 || o.mustAdd.length > 0);
+    if (o.lead) o.fix.push(`lead bullet of the latest role: start with a strong verb and bring ${o.focus ? focusWords(o.focus) : "the posting's most important requirement this source shows"} into the first half of the line`);
     if (o.mustAdd.length) o.fix.push(`must-have not on the page yet: work in ${o.mustAdd.map((p) => `"${p}"`).join(", ")} where the source shows it`);
     const wc = wordCount(o.original);
     const opener = openingWord(o.original);
-    if (openerTense(o.original) === "present") o.fix.push("past tense");
+    if (o.tense === "past" && openerTense(o.original) === "present") o.fix.push("past tense");
     if (wc > BULLET_MAX_WORDS) o.fix.push(`${wc} words; write 18 to 28`);
     if (bannedIn(o.original).length || boilerplateIn(o.original).length) o.fix.push(`generic wording: ${[...bannedIn(o.original), ...boilerplateIn(o.original)].join(", ")}`);
     if (allBullets(content).some((b) => b.id !== o.bullet.id && openingWord(b.text) === opener)) o.fix.push(`opening verb "${opener}" repeats another bullet`);
@@ -316,17 +357,17 @@ export async function optimise(input: OptimiseInput, content: ResumeContent): Pr
   const strengths = allBullets(content).filter((b) => b.weight > 0).sort((a, b) => Number(numbersIn(b.text).length > 0) - Number(numbersIn(a.text).length > 0) || b.weight - a.weight)
     .slice(0, 3).map((b) => cleanStrength(b.text));
   const summaryFacts = {
-    roleNoun: roleNoun(input.points, job.title),
+    roleNoun: roleNoun(input.points, job.title, now),
     roleFamily: roleFamily(job.title),
     personTitles: [...new Set(personTitles)].slice(0, 4),
     yearsOfExperience: selection.years,
-    topSkills: summarySkills(terms.map((t) => t.jobString), roleNoun(input.points, job.title)),
+    topSkills: summarySkills(notCredentials(terms.map((t) => t.jobString), input.points), roleNoun(input.points, job.title, now)),
     strengths,
     topRequirements: selection.topRequirements.slice(0, 4).map((r) => r.requirement),
   };
-  const shape = { supportedTerms: terms.map((t) => t.jobString), strengthHasNumber: strengths.some((t) => numbersIn(t).length > 0) };
+  const shape = { supportedTerms: notCredentials(terms.map((t) => t.jobString), input.points), strengthHasNumber: strengths.some((t) => numbersIn(t).length > 0) };
   const bulletPayload = (o: Offer, extra: Record<string, unknown> = {}) => ({
-    id: o.bullet.id, sourceId: o.sourceId, role: o.roleLabel, text: o.original, source: o.source, supports: o.supports, useTerms: o.useTerms, mirror: o.mirror,
+    id: o.bullet.id, sourceId: o.sourceId, role: o.roleLabel, text: o.original, source: o.source, supports: o.supports, useTerms: o.useTerms, mirror: o.mirror, tense: o.tense,
     ...(o.focus ? { focus: focusWords(o.focus) } : {}), add: o.add, fix: o.fix, ...extra,
   });
   const base = { job: { title: job.title }, useTerms: terms.map((t) => t.jobString), avoidTerms: [...evidence.lackedJobTerms.map((t) => t.jobString), ...gapPhrases] };
@@ -387,9 +428,9 @@ export async function optimise(input: OptimiseInput, content: ResumeContent): Pr
       });
       out.set(b.id, gateBullet(text, {
         source: supportOf([o.source, o.original]), original: o.original, vocab, lackedTerms, lackedPatterns, roleYears: o.roleYears, now,
-        mirrorPhrases: o.mirror,
-        // A short original may stay short (padding invents); the floor is the original's own length, at least 6 words.
-        minWords: Math.min(BULLET_MIN_WORDS, Math.max(6, wordCount(o.original))),
+        mirrorPhrases: o.mirror, allowedWording: o.allowed, tense: o.tense,
+        // A short original may stay short, and a line may get shorter (padding invents); at least 6 words.
+        minWords: Math.min(BULLET_MIN_WORDS, Math.max(6, Math.floor(wordCount(o.original) * 0.75))),
         phraseUses: { phrases: keyPhrases, others: othersText },
         otherBullets: othersText,
         usedOpeners: new Set(othersText.map(openingWord).filter(Boolean)),
@@ -404,7 +445,8 @@ export async function optimise(input: OptimiseInput, content: ResumeContent): Pr
       const o = offerById.get(b.id);
       if (!o) { result.rejected.push({ bulletId: b.id, text: b.text, reason: "not one of the bullets offered for rewriting" }); continue; }
       if (b.sourceId !== o.sourceId && !o.bullet.careerPointIds.includes(b.sourceId)) { result.rejected.push({ bulletId: b.id, text: b.text, reason: `cites ${b.sourceId}, not its source point` }); continue; }
-      if (!m.has(b.id)) m.set(b.id, b.text.trim());
+      // The person's punctuation: a full stop on some bullets only looks like a mistake, and is not an improvement.
+      if (!m.has(b.id)) m.set(b.id, /[.!?]$/.test(o.original.trim()) ? b.text.trim() : b.text.trim().replace(/\.$/, ""));
     }
     return m;
   };
@@ -416,18 +458,17 @@ export async function optimise(input: OptimiseInput, content: ResumeContent): Pr
     const r = reports.get(id) ?? { bulletId: id, sourceIds: bullet.careerPointIds, rewritten: false, attempts: 0, reverted: false, kept: false, gate };
     r.rewritten = true; r.reverted = false; r.gate = gate;
     reports.set(id, r);
-    const reason = o.supports.length ? `Reworded around "${o.supports[0]}" in the posting's terms` : "Reworded in the posting's vocabulary";
+    const reason = whyChanged(o, text);
     const existing = result.changes.find((c) => c.kind === "bullet" && c.bulletId === id);
-    if (existing) existing.after = text;
+    if (existing) { existing.after = text; existing.reason = reason; }
     else result.changes.push({ kind: "bullet", before: o.original, after: text, reason, careerPointIds: bullet.careerPointIds, bulletId: id });
   };
 
   // ---- 2. gate, then one retry with the reasons ---------------------------------------------------------------------
   /** What a rewrite adds: a supported posting term or key phrase the original lacks, or a fix (tense, length, generic words, a repeated verb). */
   const gains = (o: Offer, text: string): boolean => {
-    if (o.lead) return true;
-    if ([...o.mirror, ...o.useTerms].some((p) => containsPhrase(text, p) && !containsPhrase(o.original, p))) return true;
-    if (openerTense(o.original) === "present") return true;
+    if ([...o.mirror, ...o.useTerms, ...o.mustAdd].some((p) => containsPhrase(text, p) && !containsPhrase(o.original, p))) return true;
+    if (o.tense === "past" && openerTense(o.original) === "present") return true;
     if (bannedIn(o.original).length > 0 || boilerplateIn(o.original).length > 0) return true;
     if (wordCount(o.original) > BULLET_MAX_WORDS) return true;
     const opener = openingWord(o.original);
@@ -461,6 +502,7 @@ export async function optimise(input: OptimiseInput, content: ResumeContent): Pr
   const summaryGate = () => gateSummary(summaryText ?? "", {
     corpus: input.corpus, vocab, years: selection.years, jobTitle: job.title, personTitles, shape,
     termUses: { counts: termCounts(allBullets(content).map((b) => b.text), terms), terms },
+    checkWords: true,
   });
   let sGate = summaryText ? summaryGate() : null;
 
@@ -511,7 +553,10 @@ export async function optimise(input: OptimiseInput, content: ResumeContent): Pr
     const open = (e: EvidenceEntry) => e.supported && (!requirementShown(e, text) || (e.mustHave && e.mirror && !requirementShown(e, text, "phrase")));
     return evidence.entries.filter(open).map((entry) => ({
       entry,
-      candidates: allBullets(content).filter((b) => bulletSupports(evidence, selection.sources.get(b.id) ?? b.text, b.careerPointIds).includes(entry)).map((b) => b.id),
+      candidates: allBullets(content).filter((b) => {
+        const source = selection.sources.get(b.id) ?? b.text;
+        return bulletSupports(evidence, source, b.careerPointIds).includes(entry) && (entry.supportedTerms.length > 0 || mayCarry(entry, source));
+      }).map((b) => b.id),
     })).filter((g) => g.candidates.length > 0).sort((a, b) => Number(b.entry.mustHave) - Number(a.entry.mustHave) || b.entry.weight - a.entry.weight).slice(0, 6);
   };
   let lastFailures = [...reports.values()].filter((r) => r.reverted).length;

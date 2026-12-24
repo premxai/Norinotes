@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CareerPoint } from "@norinote/shared";
-import { cleanStrength, cleanTitle, degreeField, roleFamily, roleHead, roleNoun, summarySkills } from "./summary.js";
+import { cleanStrength, cleanTitle, degreeField, notCredentials, roleFamily, roleHead, roleNoun, summarySkills } from "./summary.js";
 
 const pt = (id: string, p: Partial<CareerPoint> & Pick<CareerPoint, "kind" | "title">): CareerPoint => ({
   id, org: null, startDate: null, endDate: null, text: "", skills: [], scope: {}, metrics: {}, sourceQuote: null, ...p,
@@ -38,5 +38,28 @@ describe("summary naming", () => {
     expect(summarySkills(["BSN", "nursing", "Epic", "BI", "Power BI", "Patient Education", "Telemetry", "ACLS"], "Registered nurse")).toEqual(["Epic", "BI", "Patient Education", "Telemetry"]);
     expect(summarySkills(["Power BI", "BI", "Excel"], "Financial analyst")).toEqual(["Power BI", "Excel"]);
     expect(cleanStrength("Precept new graduate nurses (5 in 2025); led a unit project that reduced falls by 28%.")).toBe("Precept new graduate nurses");
+  });
+});
+
+describe("roleNoun for people past school", () => {
+  const now = new Date("2026-06-01");
+  const degree = pt("e", { kind: "education", title: "B.S. Accounting", org: "Example College", endDate: "2020" });
+  const role = (title: string, startDate: string, endDate: string | null = null, org: string | null = "Acme") => pt(title, { kind: "role", title, org, startDate, endDate });
+
+  it("names the job they do, not the degree they once took", () => {
+    expect(roleNoun([degree, role("Staff Accountant", "2022-01")], "FP&A Analyst", now)).toBe("Staff accountant");
+    expect(roleNoun([{ ...degree, endDate: "2026-05" }, role("Software Engineering Intern", "2025-05", "2025-08")], "Data Analyst", now)).toBe("Accounting graduate");
+  });
+
+  it("never opens with a company line or a volunteer post when there is a real job", () => {
+    expect(roleNoun([role("Lakeview Medical Center", "2024-01", null, null), role("Registered Nurse", "2019-01", "2023-12")], "RN Case Manager", now)).toBe("Registered nurse");
+    expect(roleNoun([role("Learning Design Volunteer", "2025-01"), role("Science Teacher", "2018-08", "2026-05")], "Customer Success Manager", now)).toBe("Science teacher");
+  });
+});
+
+describe("notCredentials", () => {
+  it("keeps a licence out of the summary's skills unless the work shows it", () => {
+    const pts = [pt("c", { kind: "certification", title: "AWS Certified Solutions Architect" }), pt("b", { kind: "certification", title: "Basic Life Support (BLS)" }), pt("r", { kind: "role", title: "Engineer", org: "Acme", text: "Cut AWS spend by 27%" })];
+    expect(notCredentials(["AWS", "BLS", "ICU", "Epic"], pts)).toEqual(["AWS", "Epic"]);
   });
 });

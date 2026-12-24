@@ -53,6 +53,9 @@ const GENERIC = new Set(("provided provide providing support supported supportin
  * Typically written by a parser for a role the resume listed without bullets.
  */
 export function isFillerLine(line: string, title: string, org: string | null): boolean {
+  // The role's own header read back as a line: "Forklift Operator Dogwood Supply Co, Memphis, TN Mar 2022 - Jan 2024".
+  const low = line.toLowerCase();
+  if (org && low.startsWith(title.toLowerCase()) && low.includes(org.toLowerCase()) && line.length <= title.length + org.length + 60) return true;
   const known = new Set([...words(title), ...words(org ?? "")].map(stem));
   const content = words(line).filter((w) => w.length >= 3 && !STOP.has(w) && !GENERIC.has(w) && !known.has(stem(w)));
   return content.length < 2 && !/\d/.test(line);
@@ -73,7 +76,7 @@ const DEGREE = /^(?:bsn|msn|mba|phd|ph\.?d\.?|md|jd|b\.?\s?s\.?c?|b\.?\s?a\.?|m\
 export const isDegree = (s: string): boolean => DEGREE.test(s.trim());
 
 /** Lower-case names that are spelled that way on purpose. */
-const LOWER_BRANDS = new Set(["pandas", "dbt", "scikit-learn", "pytest", "npm", "yarn", "numpy", "matplotlib", "seaborn"]);
+const LOWER_BRANDS = new Set(["pgvector", "sentence-transformers", "vllm", "spacy", "pandas", "dbt", "scikit-learn", "pytest", "npm", "yarn", "numpy", "matplotlib", "seaborn"]);
 
 /**
  * How a skill is shown: as written, except an all-lower-case name takes the alias table's spelling ("ios" -> "iOS") or a

@@ -193,7 +193,7 @@ export function JobSearch() {
           <h2 id="salary-h" className={H2}>
             Salary
           </h2>
-          <p className={`${HINT} mt-1`}>The least you&rsquo;d take. Nori&rsquo;s Picks can still show jobs below this amount or without listed pay.</p>
+          <p className={`${HINT} mt-1`}>The least you&rsquo;d take. Best Picks leaves out jobs that list less. Jobs without listed pay can still show.</p>
         </div>
         <div className="max-w-[320px]">
           <Field id="search-salary" label="Minimum a year (US dollars)" inputMode="numeric" placeholder="95,000" value={salary} onChange={(e) => (setSalary(e.target.value), edited("salary"))} />

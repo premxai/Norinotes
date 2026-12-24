@@ -7,6 +7,11 @@ export type JobsView = {
   tab: "picks" | "all" | "saved" | "applied";
   search: string;
   place: string;
+  /** All Jobs: the roles and places it is narrowed to. `null`: the person's own; empty: any. */
+  roles: string[] | null;
+  places: string[] | null;
+  /** All Jobs: keep a typed search inside those roles and places. Without it a search covers every job. */
+  within: boolean;
   mode: "all" | "remote" | "onsite";
   /** Posted within this many hours; 0 is any time the list covers. */
   age: 0 | (typeof JOB_AGES)[number];
@@ -19,6 +24,11 @@ export type JobsView = {
 
 const oneOf = <T,>(values: readonly T[], value: unknown, fallback: T) => (values.includes(value as T) ? (value as T) : fallback);
 
+/** `any` clears the person's own roles or places; a list is separated by `|`; nothing means their own. */
+const readList = (value: string | null): string[] | null =>
+  value === null ? null : value === "any" ? [] : [...new Set(value.split("|").map((v) => v.trim().slice(0, 100)).filter(Boolean))].slice(0, 30);
+const writeList = (list: string[] | null) => (list === null ? null : list.length ? list.join("|") : "any");
+
 export function readJobsView(search: string): JobsView {
   const p = new URLSearchParams(search);
   const page = Number(p.get("page"));
@@ -26,6 +36,9 @@ export function readJobsView(search: string): JobsView {
     tab: oneOf(["picks", "all", "saved", "applied"] as const, p.get("tab"), "picks"),
     search: (p.get("q") ?? "").slice(0, 100),
     place: (p.get("place") ?? "").slice(0, 100),
+    roles: readList(p.get("roles")),
+    places: readList(p.get("places")),
+    within: p.get("within") === "mine",
     mode: oneOf(["all", "remote", "onsite"] as const, p.get("mode"), "all"),
     age: oneOf([0, ...JOB_AGES] as const, Number(p.get("age")), 0),
     fit: oneOf([0, ...JOB_FITS] as const, Number(p.get("fit")), 0),
@@ -44,6 +57,9 @@ export function writeJobsView(view: JobsView, current = ""): string {
   set("tab", view.tab, "picks");
   set("q", view.search.trim(), "");
   set("place", view.place.trim(), "");
+  set("roles", writeList(view.roles), null);
+  set("places", writeList(view.places), null);
+  set("within", view.within ? "mine" : null, null);
   set("mode", view.mode, "all");
   set("age", view.age, 0);
   set("fit", view.fit, 0);

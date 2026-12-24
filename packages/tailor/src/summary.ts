@@ -1,5 +1,7 @@
 import type { CareerPoint } from "@norinote/shared";
-import { functionWords, recency } from "./select.js";
+import { openerTense } from "./phrases.js";
+import { mentionsSkill } from "./text.js";
+import { functionWords, recency, yearsOfExperience } from "./select.js";
 
 /**
  * How the summary names the person and the role they target. Never a raw title string with course codes, units or
@@ -12,6 +14,14 @@ const LOWER_KEEP = /^[A-Z0-9&/+#.-]{2,}$/;
 
 const HEAD_NOUN = /\b(engineer|developer|manager|designer|analyst|scientist|nurse|executive|representative|specialist|director|consultant|administrator|architect|coordinator|technician|associate|accountant|researcher|writer|marketer|recruiter|lead|head|officer|strategist|advisor|planner|programmer|assistant|teacher|instructor|therapist|pharmacist|physician)s?\b/i;
 const LEVEL = /\b(i{1,3}|iv|ll|l[1-5])\b/gi;
+
+/** Whether a title names a role a person can hold ("Forklift Operator"), not a company or a duty. */
+export function namesRole(title: string): boolean {
+  const head = title.split(/,|\s(?:with|for|to|in|at|on|and)\s/i)[0]!.trim();
+  // "Lakeview Medical Center" ends like a role and is a place.
+  if (/\b(?:center|centre|computer|power|water|paper|river|tower|harbor)$/i.test(head)) return false;
+  return openerTense(head) !== "present" && (HEAD_NOUN.test(head) || /\w{3,}(?:er|or|ist|ian|man|person)$/i.test(head));
+}
 
 /** The part of a title that names the role: "OP Labs - Sr. Product Manager, Fintechs" -> "Sr. Product Manager"; "Director, Demand Generation" -> "Demand Generation Director". */
 function roleSegment(title: string): string {
@@ -53,16 +63,25 @@ export function degreeField(title: string): string | null {
 
 /**
  * The role noun the summary opens with: the person's latest title in the target function (cleaned) when they have held a
- * non-intern role there; else "<field> graduate" from their degree; else their latest title, cleaned.
+ * non-intern role there; else, for someone just out of school with little work behind them, "<field> graduate" (or
+ * "student"); else their latest title, cleaned. A nurse of ten years is a nurse, not a "Nursing graduate".
  */
-export function roleNoun(points: readonly CareerPoint[], jobTitle: string | null): string {
-  const roles = points.filter((p) => p.kind === "role").sort(recency);
+export function roleNoun(points: readonly CareerPoint[], jobTitle: string | null, now = new Date()): string {
+  // A company line read as a title never names the person.
+  const roles = points.filter((p) => p.kind === "role" && (p.org || namesRole(p.title))).sort(recency);
   const fn = functionWords(jobTitle ?? "");
-  const inFunction = roles.filter((r) => [...functionWords(r.title)].some((w) => fn.has(w)) && !/\b(intern|internship|trainee|apprentice)\b/i.test(r.title));
+  const junior = (r: CareerPoint) => /\b(intern|internship|trainee|apprentice|teaching assistant|volunteer)\b/i.test(r.title);
+  // The role itself, not its unit or course: "Teaching Assistant, Data Structures" is not a data role.
+  const inFunction = roles.filter((r) => [...functionWords(cleanTitle(r.title))].some((w) => fn.has(w)) && !junior(r));
   if (inFunction[0]) return cleanTitle(inFunction[0].title);
   const edu = points.filter((p) => p.kind === "education").sort(recency)[0];
   const field = edu ? degreeField(edu.title) : null;
-  if (field) return `${field} graduate`;
+  const worked = roles.filter((r) => !junior(r));
+  const ends = /^(\d{4})(?:-(\d{2}))?/.exec(edu?.endDate ?? "");
+  const monthsSince = ends ? (now.getFullYear() - Number(ends[1])) * 12 + now.getMonth() + 1 - Number(ends[2] ?? 6) : null;
+  const starting = (yearsOfExperience(worked, now) ?? 0) < 2 && (monthsSince === null || monthsSince <= 24);
+  if (field && (worked.length === 0 || starting)) return `${field} ${monthsSince !== null && monthsSince < 0 ? "student" : "graduate"}`;
+  if (worked[0]) return cleanTitle(worked[0].title);
   return roles[0] ? cleanTitle(roles[0].title) : "Candidate";
 }
 
@@ -71,6 +90,15 @@ const SUMMARY_SKILL_SKIP = /^(bsn|mba|phd|nursing|finance|marketing|sales|design
 
 /** A field or degree rather than a skill ("Product Management", "BSN"): fine in a skills list, wrong as the object of a bullet. */
 export const isGenericField = (term: string): boolean => SUMMARY_SKILL_SKIP.test(term.trim());
+
+const UNIT = /^(?:icu|micu|sicu|nicu|picu|ccu|ed|er|med[- ]surg|telemetry unit)$/i;
+
+/** The terms a summary may call skills: not a licence, a degree subject or a hospital unit the person's facts list as such. */
+export function notCredentials(terms: readonly string[], points: readonly CareerPoint[]): string[] {
+  const held = points.filter((p) => p.kind === "certification" || p.kind === "education").map((p) => [p.title, ...p.skills].join("\n"));
+  const used = points.filter((p) => p.kind === "role" || p.kind === "project" || p.kind === "achievement").map((p) => p.text);
+  return terms.filter((t) => !UNIT.test(t.trim()) && (!held.some((h) => mentionsSkill(h, t)) || used.some((u) => mentionsSkill(u, t))));
+}
 
 /** Up to `max` of the posting's skills for a summary: no fields or degrees, none already in the role noun, none inside another. */
 export function summarySkills(terms: readonly string[], noun: string, max = 4): string[] {

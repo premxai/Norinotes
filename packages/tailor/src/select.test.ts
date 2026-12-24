@@ -59,9 +59,11 @@ describe("selectContent", () => {
       pt("r6", { kind: "role", title: "Dev", org: "F", startDate: "2015-01", endDate: "2016-12", text: "Filed paperwork" }),
     ];
     const f = [fit("TypeScript", ["r2"], 0.9, true), fit("PostgreSQL", ["r3"], 0.8, true), fit("Redis", ["r4"], 0.7)];
-    const { content } = selectContent({ points: many, fitMap: f, spec: SPEC, contact, now: NOW });
-    // r1 is the latest (kept despite covering nothing); the three covering roles fill the rest; E and F are cut.
-    expect(content.experience.map((r) => r.company)).toEqual(["A", "B", "C", "D"]);
+    const { content, fill } = selectContent({ points: many, fitMap: f, spec: SPEC, contact, now: NOW });
+    // r1 is the latest (kept despite covering nothing); the three covering roles show their work. E and F are listed by
+    // employer, title and dates alone: a job that is simply missing reads as a gap in the career.
+    expect(content.experience.map((r) => [r.company, r.bullets.length])).toEqual([["A", 1], ["B", 1], ["C", 1], ["D", 1], ["E", 0], ["F", 0]]);
+    expect(fill.map((f) => f.bullet.text)).toEqual(["Answered phones", "Filed paperwork"]);
   });
 
   it("caps bullets by role position and includes only projects that cover a requirement", () => {
@@ -288,4 +290,12 @@ it("prefers a new nice-to-have over repeating a must-have across roles and proje
   expect(content.experience.map((r) => r.title)).toEqual(["Developer", "Engineer"]);
   expect(content.experience[1]!.bullets[0]!.id).toBe("prior#1");
   expect(content.projects[0]!.bullets[0]!.id).toBe("oss#1");
+});
+
+describe("certificationLines issuer", () => {
+  it("prints only an issuer the person wrote, not one the reader filled in", () => {
+    const cert = (sourceQuote: string) => certificationLines([pt("c", { kind: "certification", title: "Certified Public Accountant (CPA)", org: "AICPA", startDate: "2023", sourceQuote })]);
+    expect(cert("Certified Public Accountant (CPA), 2023")).toEqual(["Certified Public Accountant (CPA), 2023"]);
+    expect(cert("Certified Public Accountant (CPA), AICPA, 2023")).toEqual(["Certified Public Accountant (CPA), AICPA, 2023"]);
+  });
 });

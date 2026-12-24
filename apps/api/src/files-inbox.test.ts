@@ -36,6 +36,13 @@ describe("resumes", () => {
     expect(json.status).toBe(200);
     expect(json.json).toMatchObject({ id: resume!.id, applicationId: app.id, pages: 1, changes: [], atsChecks: [] });
 
+    // Certificates and honest gaps reach the person; the gaps of older reports, which named false ones, do not.
+    const report = (version: number) => ({ checks: [], tailoring: { version, aiUnavailable: true, gaps: [{ requirement: "Kubernetes", mustHave: true, lacking: ["Kubernetes"], related: [] }] } });
+    await api.db.update(resumes).set({ content: { name: "Ada", certifications: ["CPA, 2023"] }, atsChecks: report(2) }).where(eq(resumes.id, resume!.id));
+    expect((await api.call("GET", `/api/resumes/${resume!.id}`, { cookie: a.cookie })).json).toMatchObject({ content: { certifications: ["CPA, 2023"] }, gaps: [{ requirement: "Kubernetes", mustHave: true }], aiUnavailable: true });
+    await api.db.update(resumes).set({ atsChecks: report(1) }).where(eq(resumes.id, resume!.id));
+    expect((await api.call("GET", `/api/resumes/${resume!.id}`, { cookie: a.cookie })).json).not.toHaveProperty("gaps");
+
     const res = await api.app.request(`/api/resumes/${resume!.id}.pdf`, { headers: { cookie: a.cookie } });
     expect(res.status).toBe(200);
     expect(res.headers.get("content-type")).toBe("application/pdf");

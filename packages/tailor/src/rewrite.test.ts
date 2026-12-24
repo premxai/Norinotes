@@ -13,28 +13,33 @@ const NOW = new Date("2026-06-01");
 const pt = (id: string, p: Partial<CareerPoint> & Pick<CareerPoint, "kind" | "title">): CareerPoint => ({
   id, org: null, startDate: null, endDate: null, text: "", skills: [], scope: {}, metrics: {}, sourceQuote: null, ...p,
 });
-const points: CareerPoint[] = [
+const LEAD = "Built REST APIs in TypeScript serving 2M requests per day";
+/** A line that shows "high-volume transaction systems" in other words. */
+const VOLUME_LEAD = "Built REST APIs in TypeScript for transaction systems with high volume, serving 2M requests per day";
+const pointsWith = (lead: string): CareerPoint[] => [
   pt("acme", { kind: "role", title: "Backend Engineer", org: "Acme", startDate: "2021-03", skills: ["TypeScript", "PostgreSQL"],
-    text: "Built REST APIs in TypeScript serving 2M requests per day\nMigrated the billing service to Postgres, cutting query time by 40%\nWrote onboarding docs for new engineers" }),
+    text: lead + "\nMigrated the billing service to Postgres, cutting query time by 40%\nWrote onboarding docs for new engineers" }),
   pt("globex", { kind: "role", title: "Software Engineer", org: "Globex", startDate: "2018-01", endDate: "2020-12", text: "Built internal dashboards in React for the support team" }),
 ];
 const spec: JobSpec = { ...SPEC, mustHaves: ["Build REST APIs in TypeScript", "PostgreSQL experience", "Experience with high-volume transaction systems"], niceToHaves: ["Kubernetes"], skills: [] };
 const fitMap: FitMapEntry[] = [{ requirement: "Experience with high-volume transaction systems", mustHave: true, score: 0.6, careerPointIds: ["acme"] }];
 
-function setup() {
+function setup(lead = LEAD) {
+  const points = pointsWith(lead);
   const selection = selectContent({ points, fitMap, spec, contact: { name: "Ada" }, now: NOW });
   const vocab = buildVocab({ userSkills: ["TypeScript", "PostgreSQL", "React"], specSkills: [], orgs: ["Acme", "Globex"], titles: ["Backend Engineer", "Software Engineer"] });
   const input = { selection, points, job: { title: "Backend Engineer", company: "Initech" }, vocab, corpus: supportOf(points.map(pointCorpus)), now: NOW };
   return { selection, input, content: selection.content };
 }
 
+// Faithful rewrites: the person's facts in another order, and no word that says something new.
 const GOOD: Record<string, string> = {
-  "acme#0": "Engineered REST APIs in TypeScript that served 2M requests per day for the billing and account services at Acme",
-  "acme#1": "Migrated the billing service onto PostgreSQL and cut its query time by 40%, keeping billing records in one relational store",
-  "acme#2": "Wrote onboarding docs for new engineers that cover their first week, the team's conventions and where to ask for help",
-  "globex#0": "Delivered internal dashboards in React that gave the support team one place to follow customer tickets and requests",
+  "acme#0": "Engineered TypeScript REST APIs at Acme that served 2M requests per day",
+  "acme#1": "Migrated the billing service to PostgreSQL, cutting its query time by 40%",
+  "acme#2": "Wrote onboarding docs for engineers new to Acme",
+  "globex#0": "Delivered internal dashboards in React for the support team",
 };
-const SUMMARY = "Backend Engineer with 8 years of experience building REST APIs in TypeScript and PostgreSQL services for billing systems. Built REST APIs serving 2M requests per day and cut billing query time by 40%.";
+const SUMMARY = "Backend Engineer with 8 years of experience building REST APIs in TypeScript and PostgreSQL for a billing service. Built REST APIs serving 2M requests per day and cut billing query time by 40%.";
 type Req = { mode?: string; bullets: { id: string; sourceId: string; failures?: string[]; instructions?: string[] }[]; requirements?: { id: string; candidates: string[] }[] };
 const body = (req: ChatRequest) => JSON.parse(req.messages.at(-1)!.content) as Req;
 const reply = (bs: Req["bullets"], text: (id: string) => string, summary = "") => ({ safetyVeto: false, safetyVetoReason: null, summary, bullets: bs.map((b) => ({ id: b.id, sourceId: b.sourceId, text: text(b.id) })) });
@@ -79,7 +84,8 @@ describe("optimise", () => {
     expect(s.avoidTerms).toEqual(["Kubernetes"]);
     const b1 = s.bullets.find((b) => b.id === "acme#1")!;
     expect(b1.supports).toEqual(["PostgreSQL experience", "Experience with high-volume transaction systems"]);
-    expect((b1 as unknown as { mirror: string[] }).mirror).toEqual(["high-volume transaction systems"]);
+    // The line never says "high-volume" or "transaction", so the model is not asked to add the posting's phrase to it.
+    expect((b1 as unknown as { mirror: string[] }).mirror).toEqual([]);
     expect(b1.useTerms).toEqual(["PostgreSQL"]);
     // A line's source is its own words plus the role header, not the other lines of the role.
     expect(b1.source).not.toContain("onboarding");
@@ -114,12 +120,13 @@ describe("optimise", () => {
   });
 
   it("critique finds a supported gap, the revision shows it, then the loop stops", async () => {
-    const { input, content } = setup();
+    const { input, content } = setup(VOLUME_LEAD);
+    const first = { ...GOOD, "acme#0": "Engineered TypeScript REST APIs for transaction systems with high volume that served 2M requests per day" };
     let revised: Req | null = null;
     const p = script({
-      rewrite: (r) => reply(r.bullets, (id) => GOOD[id]!, SUMMARY),
+      rewrite: (r) => reply(r.bullets, (id) => first[id as keyof typeof first]!, SUMMARY),
       critique: (r) => ({ gaps: [{ requirementId: r.requirements![0]!.id, bulletId: "acme#0" }, { requirementId: "r99", bulletId: "acme#0" }], fixes: [{ bulletId: "globex#9", problem: "x" }] }),
-      revise: (r) => { revised = r; return reply(r.bullets, () => "Engineered REST APIs in TypeScript for high-volume transaction systems, serving 2M requests per day for billing at Acme"); },
+      revise: (r) => { revised = r; return reply(r.bullets, () => "Engineered TypeScript REST APIs for high-volume transaction systems that served 2M requests per day"); },
     });
     const r = await optimise(input, content);
     const rv = revised as unknown as Req;
@@ -232,8 +239,9 @@ describe("no-op rewrites and summary shape", () => {
       critique: noGaps,
     });
     const r = await optimise(input, selection.content);
-    // The latest role's first bullet is always rewritten; the other one added nothing, so the original stays ("kept").
-    expect(r.changes.filter((c) => c.kind === "bullet").map((c) => c.bulletId)).toEqual(["r#0"]);
+    // Neither adds anything, the latest role's first line included, so the person's own words stay ("kept").
+    expect(r.changes.filter((c) => c.kind === "bullet")).toEqual([]);
+    expect(r.bullets.find((b) => b.bulletId === "r#0")).toMatchObject({ kept: true, reverted: false });
     expect(r.bullets.find((b) => b.bulletId === "r#1")).toMatchObject({ kept: true, reverted: false });
   });
 
@@ -250,7 +258,7 @@ describe("no-op rewrites and summary shape", () => {
 
 describe("unchanged returns", () => {
   it("does not accept an unchanged bullet that still needs a fix, and tells the retry what to fix", async () => {
-    const pts: CareerPoint[] = [pt("r", { kind: "role", title: "Backend Engineer", org: "Acme", startDate: "2020-01",
+    const pts: CareerPoint[] = [pt("r", { kind: "role", title: "Backend Engineer", org: "Acme", startDate: "2020-01", endDate: "2025-12",
       text: "Own the TypeScript billing service and its PostgreSQL schema, serving 2M requests per day for the finance team at Acme" })];
     const selection = selectContent({ points: pts, fitMap: [], spec, contact: { name: "Ada" }, now: NOW });
     const vocab = buildVocab({ userSkills: ["TypeScript", "PostgreSQL"], specSkills: [], orgs: ["Acme"], titles: ["Backend Engineer"] });
@@ -278,12 +286,31 @@ describe("round 4 rewrite rules", () => {
   });
 
   it("tells the model the lead bullet and missing must-have phrases need work", async () => {
-    const { input, content } = setup();
+    const { input, content } = setup(VOLUME_LEAD);
     let sent: Req | null = null;
     script({ rewrite: (r) => { sent = r; return reply(r.bullets, (id) => GOOD[id]!, SUMMARY); }, critique: noGaps });
     await optimise(input, content);
     const bullets = (sent as unknown as { bullets: { id: string; fix: string[] }[] }).bullets;
     expect(bullets[0]!.fix.join(" ")).toMatch(/lead bullet of the latest role/);
     expect(bullets.some((b) => b.fix.join(" ").includes("high-volume transaction systems"))).toBe(true);
+  });
+
+  it("keeps a current job's duty in the present, and the person's punctuation", async () => {
+    const pts: CareerPoint[] = [pt("r", { kind: "role", title: "Staff Accountant", org: "Acme", startDate: "2022-01",
+      text: "Own month-end close for 3 entities in Postgres, cutting the close from 9 days to 5" })];
+    const selection = selectContent({ points: pts, fitMap: [], spec, contact: { name: "Ada" }, now: NOW });
+    const input = { selection, points: pts, job: { title: "Accountant", company: "Initech" }, vocab: buildVocab({ userSkills: [], specSkills: ["PostgreSQL"], orgs: ["Acme"], titles: [] }), corpus: supportOf(pts.map(pointCorpus)), now: NOW };
+    let sent: unknown = null;
+    script({ rewrite: (r) => { sent = r.bullets[0]; return reply(r.bullets, () => "Own month-end close in PostgreSQL for 3 entities, cutting the close from 9 days to 5."); }, critique: noGaps });
+    await optimise(input, selection.content);
+    expect(sent).toMatchObject({ tense: "present" });
+    expect(selection.content.experience[0]!.bullets[0]!.text).toBe("Own month-end close in PostgreSQL for 3 entities, cutting the close from 9 days to 5");
+  });
+
+  it("rejects a summary with words nothing in the history says", () => {
+    const { input } = setup();
+    const g = (s: string) => gateSummary(s, { corpus: input.corpus, vocab: input.vocab, years: 8, jobTitle: "Backend Engineer", personTitles: ["Backend Engineer"], checkWords: true }).failures;
+    expect(g(SUMMARY)).toEqual([]);
+    expect(g("Backend Engineer building REST APIs in TypeScript, explaining findings to non-technical colleagues.")).toEqual([{ rule: "added_claim", detail: expect.stringMatching(/explaining", "findings/) }]);
   });
 });

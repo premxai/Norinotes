@@ -41,6 +41,8 @@ kill_timeout = "60s"
   HINTS_EVERY_MINUTES = "1440"
   HINTS_RESOLVE_PER_RUN = "25"
   HINTS_WORKABLE_RESOLVE = "25"
+  # Once a week, compare a sample of recent US jobs in a public file with ours and say why any are missing (/ops).
+  MISSED_JOBS_EVERY_DAYS = "7"
   # Generated files: written here, copied to Supabase Storage (S3 API). Both apps must use the same ARTIFACTS_DIR so
   # the keys match. S3_ENDPOINT is https://<project-ref>.supabase.co/storage/v1/s3; the keys are secrets.
   # Database connections, over Supabase's direct connection (60 at most, shared by both apps; docs/deploy.md).

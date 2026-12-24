@@ -133,9 +133,16 @@ export type Requirements = {
   responsibilities?: string[];
 };
 /** A row of GET /api/jobs: the job, the person's fit (null when it hasn't been scored for them) and their application. */
-export type JobListItem = { job: Job; match: Match | null; applicationStatus: AppStatus | null; saved?: boolean; locations?: number; locationNames?: string[]; /** Nothing matched as typed: a near spelling. */ closeMatch?: boolean };
+export type JobListItem = { job: Job; match: Match | null; applicationStatus: AppStatus | null; saved?: boolean; locations?: number; locationNames?: string[]; /** Nothing matched as typed: a near spelling. */ closeMatch?: boolean; pick?: JobPick };
+/** Best Picks: why a job is on the list. `related`: close to the person's roles, not one of them. */
+export type JobPick = { kind: "role" | "related"; label: "strong" | "good"; reasons: string[] };
+/** `GET /api/jobs/picks-status`: how many picks, out of how many open jobs in the person's roles, and when. */
+export type PicksStatus = { total: number; strong: number; related: number; checked: number; lookedAt: string | null; rolesFrom: RolesFrom; roles: string[] };
+/** `GET /api/jobs/preferences`: what All Jobs opens on. No places: anywhere. */
+export type SearchPreferences = { from: RolesFrom; roles: string[]; places: string[] };
+export type RolesFrom = "chosen" | "resume" | "none";
 /** `saved`: the person's saved jobs, newest saved first, whatever their age. `location`: the place contains it. */
-export type JobsQuery = { view: "discover" | "best" | "new" | "saved"; sort?: "best" | "new"; q?: string; minScore?: number; maxAgeHours?: number; clearance?: "hide" | "show"; location?: string; remote?: boolean; onsite?: boolean; ats?: "greenhouse" | "ashby" | "lever" | "workable" | "rippling" | "workday"; lanes?: boolean; limit?: number };
+export type JobsQuery = { view: "discover" | "best" | "new" | "saved"; sort?: "best" | "new"; q?: string; minScore?: number; maxAgeHours?: number; clearance?: "hide" | "show"; location?: string; remote?: boolean; onsite?: boolean; ats?: "greenhouse" | "ashby" | "lever" | "workable" | "rippling" | "workday"; lanes?: boolean; limit?: number; /** All Jobs: the person's own (`mine`), or a list. */ roles?: "mine" | string[]; places?: "mine" | string[] };
 
 /** One row of today's shortlist (`GET /api/shortlist`). */
 export type ShortlistEntry = {
@@ -214,9 +221,15 @@ export type ResumeContent = {
   education: { school: string; degree: string | null; field: string | null; start: string | null; end: string | null }[];
   skills: { group: string; items: string[] }[];
   projects: { name: string; bullets: { id: string; text: string }[] }[];
+  certifications?: string[];
 };
 /** `id` (for GET /resumes/:id.pdf) and `content` come with every stored resume; older callers read only `changes`. */
-export type ResumeView = { id?: string; content?: ResumeContent; changes: { before: string; after: string; reason: string; bulletId?: string }[]; pages?: number; createdAt?: string };
+export type ResumeView = { id?: string; content?: ResumeContent; changes: { before: string; after: string; reason: string; bulletId?: string }[]; pages?: number; createdAt?: string;
+  /** What the job asks for that the person's facts don't show; absent on resumes made before Nori checked this properly. */
+  gaps?: { requirement: string; mustHave: boolean }[];
+  /** The AI service was down, so every line is the person's own wording. */
+  aiUnavailable?: boolean;
+};
 export type ApplicationDetail = { application: Application; job: Job; resume: ResumeView | null; events: RunEvent[] };
 export type AgentStatus = { dailyCap: number; usedToday: number; liveSubmit: boolean };
 
@@ -543,6 +556,19 @@ export type OpsOverview = {
     lastInboundAt: string | null;
     topFailingBoards: Array<{ name: string; atsType: string; errorStreak: number; lastError: string }>;
   };
+  /** The weekly missed-jobs check: how many recent US jobs of a public file Nori has, and why it lacks the rest. */
+  missedJobs: {
+    ranAt: string | null;
+    error: string | null;
+    fileUpdatedAt: string | null;
+    days: number;
+    jobs: number;
+    foundPct: number;
+    supportedPct: number | null;
+    reasons: Array<{ label: string; jobs: number }>;
+    systems: Array<{ system: string; jobs: number; sampled: number; foundPct: number | null; mainReason: string | null }>;
+    companies: Array<{ name: string; system: string; reason: string }>;
+  } | null;
   telegramOutbox: {
     sent7d: number;
     pending: number;
@@ -688,7 +714,7 @@ export const api = {
   job: (id: string) => call<{ job: Job }>(`/jobs/${encodeURIComponent(id)}`),
   // The Jobs page: open jobs from the last 7 days (all of them, or those that fit the person's searches), one job with
   // what it asks for and the person's fit, and the counts.
-  jobs: ({ view, sort, q, minScore, maxAgeHours, clearance, location, remote, onsite, ats, lanes, limit }: JobsQuery) => {
+  jobs: ({ view, sort, q, minScore, maxAgeHours, clearance, location, remote, onsite, ats, lanes, limit, roles, places }: JobsQuery) => {
     const p = new URLSearchParams({ view, lanes: String(lanes ?? view === "best"), limit: String(limit ?? 100) });
     if (sort) p.set("sort", sort);
     if (q) p.set("q", q);
@@ -699,6 +725,8 @@ export const api = {
     if (remote) p.set("remote", "true");
     if (onsite) p.set("onsite", "true");
     if (ats) p.set("ats", ats);
+    if (roles?.length) p.set("roles", roles === "mine" ? roles : roles.join("|"));
+    if (places?.length) p.set("places", places === "mine" ? places : places.join("|"));
     return call<JobListItem[]>(`/jobs?${p}`);
   },
   jobDetail: (id: string) => call<{ job: Job & { requirements?: Requirements | null; saved?: boolean; company?: JobCompany }; match: Match | null }>(`/jobs/${encodeURIComponent(id)}`),
@@ -706,6 +734,8 @@ export const api = {
   jobDescription: (id: string) => call<{ state: "ready" | "gone" | "unavailable"; descriptionText?: string }>(`/jobs/${encodeURIComponent(id)}/description`, { json: {} }),
   jobPreview: (id: string) => call<JobPreview>(`/jobs/${encodeURIComponent(id)}/preview`),
   jobsSummary: () => call<{ open: number; newToday: number; fitsLanes: number; hasLanes: boolean }>("/jobs/summary"),
+  jobPreferences: () => call<SearchPreferences>("/jobs/preferences"),
+  picksStatus: () => call<PicksStatus>("/jobs/picks-status"),
   /** The 30 most common places of open jobs, for the location filter. */
   jobLocations: () => call<{ locations: { name: string; count: number }[] }>("/jobs/locations"),
   /** Save (bookmark) a job for the Saved tab, or take it off. */
