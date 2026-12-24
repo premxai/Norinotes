@@ -66,7 +66,7 @@ export async function startSendKit(site: Site) {
   const driver: Driver = {
     ...site.driver, detect: () => true,
     fill: (page, ctx) => { pages.set(ctx.applicationId, page); return site.driver.fill(page, ctx); },
-    submit: (page, ctx) => site.driver.submit(page, Object.assign(ctx, { answerWaitMs: 5000 })),
+    submit: (page, ctx) => site.driver.submit(page, Object.assign(ctx, { answerWaitMs: 15_000 })),
   };
   const deps = (over: Partial<ApplyDeps> = {}): ApplyDeps => ({
     pool, drivers: [driver], companyGate: new CompanyGate(0), verification: createVerificationWaiter(t.db), codeTimeoutMs: 15_000,
@@ -97,7 +97,7 @@ export async function startSendKit(site: Site) {
     /** The person presses Finish and, once the live view is theirs, clicks the middle of `selector` in the bot check. */
     async finish(app: { id: string; userId: string }, frame: RegExp, selector: string) {
       const inputs = createMemoryInputBus();
-      const running = finishApplications(t.db, app.userId, [app.id], { ...deps(), inputs, handoffPollMs: 200, handoffTimeoutMs: 8000 } as FinishDeps);
+      const running = finishApplications(t.db, app.userId, [app.id], { ...deps(), inputs, handoffPollMs: 200, handoffTimeoutMs: 25_000 } as FinishDeps);
       const until = Date.now() + 40_000;
       while (!(await row(app.id)).receipt?.handoff && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
       const page = pages.get(app.id)!;

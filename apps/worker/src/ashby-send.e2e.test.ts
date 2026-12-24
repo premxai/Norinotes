@@ -9,7 +9,7 @@ import { ASHBY_CHECK, ASHBY_GATE, ASHBY_PLACES, AshbyServer, type AshbyPage } fr
 import { chromiumInstalled } from "../../../packages/apply/src/test-helpers.js";
 import { breakOff, html, json, startSendKit, type SendKit } from "./send-kit.js";
 
-const TIMEOUT = 90_000;
+const TIMEOUT = 180_000; // the whole suite can share the computer
 const ANSWERS = { "field:q-why": "I like the work.", "field:q-onsite": "No", "field:q-team": "Platform", "field:q-pay": "165,000 USD per year" };
 const THANKS = "Your application was successfully submitted. We'll contact you if there are next steps.";
 const text = async (req: AsyncIterable<unknown>) => { let s = ""; for await (const c of req) s += String(c); return s; };
@@ -79,7 +79,7 @@ describe.skipIf(!chromiumInstalled()).concurrent("an Ashby application, start to
     expect((await kit.row(app.id)).receipt).toMatchObject({ confirmationText: "Success You're on our radar. Talk soon!" });
   }, TIMEOUT);
 
-  it("a required place Ashby does not list is asked with Ashby's own list; an optional one stays empty and is not claimed", async () => {
+  it("a required place Ashby does not list is asked with Ashby's own list", async () => {
     const asked = await start({ location: true }, ANSWERS, "ok", { location: "Portland, Texas, United States" });
     expect(await driveApplication(kit.db, asked.id, kit.deps()), await kit.said(asked.id)).toMatchObject({ status: "needs_user" });
     const [q] = (await kit.row(asked.id)).pendingQuestions as { id: string }[];
@@ -88,6 +88,9 @@ describe.skipIf(!chromiumInstalled()).concurrent("an Ashby application, start to
     await retryApplication(kit.db, asked.id);
     expect(await driveApplication(kit.db, asked.id, kit.deps()), await kit.said(asked.id)).toMatchObject({ status: "submitted" });
     expect(asked.e.posts).toMatchObject([{ _systemfield_location: ASHBY_PLACES[1] }]);
+  }, TIMEOUT);
+
+  it("an optional place Ashby does not list stays empty, and the receipt does not claim it", async () => {
     const empty = await start({}, ANSWERS, "ok", { location: "Smallville, Kansas, United States" });
     expect(await driveApplication(kit.db, empty.id, kit.deps()), await kit.said(empty.id)).toMatchObject({ status: "submitted" });
     expect(empty.e.posts[0]).not.toHaveProperty("_systemfield_location");

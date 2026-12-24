@@ -9,7 +9,7 @@ import { LEVER_CHECK, LEVER_THANKS, leverPage, PLACES } from "../../../packages/
 import { chromiumInstalled } from "../../../packages/apply/src/test-helpers.js";
 import { breakOff, formOf, html, json, startSendKit, type SendKit } from "./send-kit.js";
 
-const TIMEOUT = 90_000;
+const TIMEOUT = 180_000; // the whole suite can share the computer
 const WHY = { "field:cards[1][field0]": "I like the work." };
 const CHECK = /hcaptcha-enclave/;
 

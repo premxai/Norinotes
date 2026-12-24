@@ -66,7 +66,7 @@ export class AshbyServer {
   open(o: AshbyPage): string {
     const r = { id: randomUUID(), questions: questions(o) };
     this.renders.set(r.id, r);
-    return page(r, o);
+    return page(r);
   }
   /** What is stored, by question id: what an employer would get. */
   stored(id: string): Record<string, string> {
@@ -98,7 +98,7 @@ function control(q: Question, render: string): string {
 }
 const entry = (render: string) => (q: Question) => `<div data-field-path="${q.path}" class="ashby-application-form-field-entry" ${q.hidden ? "hidden" : ""}><fieldset style="border:0">${label(q)}${control(q, render)}</fieldset></div>`;
 
-const page = (r: AshbyRender, o: AshbyPage) => `<!doctype html><html><head><title>Engineer @ Acme</title></head><body><div id="form">
+const page = (r: AshbyRender) => `<!doctype html><html><head><title>Engineer @ Acme</title></head><body><div id="form">
 <div class="ashby-application-form-autofill-pane"><p>Autofill from resume</p><input type="file" id="autofill" onchange="autofilled()"></div>
 <div class="ashby-application-form-container"><div id="corrections"></div>${r.questions.filter((q) => !q.survey).map(entry(r.id)).join("")}</div>
 <div class="ashby-survey-form-container"><div class="ashby-application-form-container">${r.questions.filter((q) => q.survey).map(entry(r.id)).join("")}</div></div>
