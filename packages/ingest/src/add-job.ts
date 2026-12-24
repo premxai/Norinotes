@@ -1,4 +1,4 @@
-import { eq, jobs } from "@norinote/db";
+import { eq, jobs, savedJobs } from "@norinote/db";
 import type { Db } from "@norinote/db";
 import { BlockedSourceError, isBlockedBoard, isBlockedCompany } from "./blocklist.js";
 import { matchJobUrl, SUPPORTED_ATS_TYPES } from "./connectors/index.js";
@@ -31,6 +31,8 @@ export type AddJobOptions = {
   lookup?: HostLookup;
   /** Other request knobs (tests). */
   http?: Omit<HttpOptions, "fetch">;
+  /** Who pasted the link: their `saved_jobs` row is written with the job, so the storage limits never see it unclaimed. */
+  importer?: string;
 };
 
 export type AddJobResult = {
@@ -76,10 +78,13 @@ export async function addJobByUrl(db: Db, url: string, opts: AddJobOptions = {})
   const now = opts.now ?? new Date();
   const companyId = await ensureCompany(db, connector.atsType, token, fetched.companyName, "url");
   // Whatever its age: the user picked this job, and an older one stored without its text gets it back here.
-  const { ids, newIds } = await upsertJobs(db, companyId, connector.atsType, [fetched], now, { keepText: true });
-  const id = ids[0];
-  if (!id) throw new Error("the job was not stored");
+  const { id, created } = await db.transaction(async (tx) => {
+    const { ids, newIds } = await upsertJobs(tx as unknown as Db, companyId, connector.atsType, [fetched], now, { keepText: true });
+    if (!ids[0]) throw new Error("the job was not stored");
+    if (opts.importer) await tx.insert(savedJobs).values({ userId: opts.importer, jobId: ids[0] }).onConflictDoNothing();
+    return { id: ids[0], created: newIds.length > 0 };
+  });
   const [job] = await db.select().from(jobs).where(eq(jobs.id, id)).limit(1);
   if (!job) throw new Error("the job was not stored");
-  return { job, created: newIds.length > 0 };
+  return { job, created };
 }

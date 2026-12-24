@@ -14,7 +14,10 @@ import {
   verifyCandidates, HostBackoff, maxPollsPerHost, nextBoards, pollBoard, resolveLogoDomains, sweepStaleJobs, type DueBoard,
 } from "@norinote/ingest";
 import { createResendForwarder, createStubForwarder, handleInboxReceive, smallModel } from "@norinote/inbox";
-import { buildShortlist, jobsFittingLanes, loadCurrentSpec, matchNewJobs, targetFamilyOf, understandJob, unspeccedJobsForBoard, unspeccedJobsForUser } from "@norinote/match";
+import {
+  buildShortlist, enforceJobLimits, jobsFittingLanes, loadCurrentSpec, matchNewJobs, targetFamilyOf, understandJob, unspeccedJobsForBoard,
+  unspeccedJobsForUser, withinMatchingLimit, type JobLimits,
+} from "@norinote/match";
 import { JOBS, type Handler, type JobContext, type JobName, type Payload, type QueueAdapter } from "@norinote/queue";
 import { boostCompaniesForUser, supplementThinLanes } from "./boost.js";
 import { catchUp } from "./catch-up.js";
@@ -238,7 +241,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   /** Queues understand.job for these jobs (deduplicated). Returns how many were newly queued. */
   async function enqueueUnderstand(jobIds: readonly string[]): Promise<number> {
     let queued = 0;
-    for (const jobId of jobIds) {
+    for (const jobId of config.jobLimits === "on" ? await withinMatchingLimit(db, jobIds) : jobIds) {
       const id = await queue.enqueue(JOBS.understandJob, { jobId }, { dedupeKey: jobId, dedupeSeconds: UNDERSTAND_DEDUPE_SECONDS });
       if (id) queued++;
     }
@@ -259,11 +262,20 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
 
   let sweeping: Promise<number> | null = null;
   const sweepAbort = new AbortController();
-  /** Lean storage: blank the text and drop specs and embeddings of jobs that aged out and nobody refers to. */
+  /** Lean storage: blank the text and drop specs and embeddings of jobs that aged out and nobody refers to. With the storage limits on: delete them. */
   function sweepJobs(): Promise<number> {
     return (sweeping ??= (async () => {
       const started = Date.now();
       try {
+        if (config.jobLimits === "on") {
+          const r = await enforceJobLimits(db, { now: now(), limits: config.jobLimitCounts, signal: sweepAbort.signal });
+          log.info("jobs.limits", { ok: true, ms: Date.now() - started, ...r, limits: config.jobLimitCounts });
+          for (const [kind, share] of Object.entries(r.near)) {
+            const k = kind as keyof JobLimits;
+            log.warn("jobs.limit_near", { kind, share, count: r.after[k], limit: config.jobLimitCounts[k] });
+          }
+          return Object.values(r.deleted).reduce((a, b) => a + b, 0);
+        }
         const r = await sweepStaleJobs(db, { now: now(), batchSize: config.jobSweepBatch, signal: sweepAbort.signal });
         log.info("jobs.sweep", { ok: true, ms: Date.now() - started, ...r });
         return r.jobs;
@@ -359,7 +371,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
     let result;
     try {
       result = await limiter.run(feedHost(company.atsType, company.atsToken), maxPollsPerHost(company.atsType, config.pollsPerHost), () =>
-        pollBoard(db, { atsType: company.atsType, token: company.atsToken }, { now: now(), fetch: deps.fetch, backoff, demand: demand.lanes, matching7d: demand.matching7d }));
+        pollBoard(db, { atsType: company.atsType, token: company.atsToken }, { now: now(), fetch: deps.fetch, backoff, demand: demand.lanes, matching7d: demand.matching7d, onlyFresh: config.jobLimits !== "off" }));
     } catch (err) {
       if (err instanceof HostBackedOffError) {
         // The host is refusing us: drop this poll without a request. The board stays due, so the scheduler takes it up
@@ -375,7 +387,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
     const wanted = await jobsFittingLanes(db, fresh, { now: now(), engineAts: config.engineAts });
     const understand = await enqueueUnderstand(wanted);
     return {
-      board: `${company.atsType}/${company.atsToken}`, added: result.added, updated: result.updated, closed: result.closed, total: result.total, trimmed: result.trimmed,
+      board: `${company.atsType}/${company.atsToken}`, added: result.added, updated: result.updated, closed: result.closed, total: result.total, trimmed: result.trimmed, ...(result.unstored ? { unstored: result.unstored } : {}),
       understand, notWanted: fresh.length - wanted.length, skipped: result.skipped,
       status: result.status, demand: demand.lanes, matching7d: demand.matching7d,
       ...(result.nextPollAt ? { nextPollMinutes: Math.round((result.nextPollAt.getTime() - now().getTime()) / 60_000) } : {}),
@@ -393,6 +405,8 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
     // is not fatal: the job is understood from its title and gets its text the next time.
     let described = "n/a";
     try { described = await fillJobDescription(db, jobId, { fetch: deps.fetch }); } catch (err) { described = "failed"; log.warn("understand.describe_failed", { jobId, error: err instanceof Error ? err.message : String(err) }); }
+    // Deleted since it was queued (it closed, aged out or was over a storage limit).
+    if (described === "missing") return { skipped: "job gone" };
     const r = await understandJob(db, jobId);
     batcher.add(jobId);
     return { described, skippedModel: r.skipped, embedded: r.embedded, heuristic: r.heuristic, embeddingPending: r.embeddingPending };

@@ -5,6 +5,7 @@ export {
   BOARD_BACKLOG_LIMIT, HEURISTIC_RETRY_AFTER_MS, HEURISTIC_UPGRADE_LIMIT, UNSPECCED_BACKLOG_LIMIT, heuristicOnlyJobs, jobsFittingLanes, unspeccedJobsForBoard,
   unspeccedJobsForUser,
 } from "./demand.js";
+export { countStorage, DEFAULT_JOB_LIMITS, enforceJobLimits, LIMIT_WARN_AT, withinMatchingLimit, type JobLimits, type LimitsResult } from "./limits.js";
 export { heuristicSpec, roleFamilyFromTitle, seniorityFromTitle, yearsFromText } from "./heuristic-spec.js";
 export type { HeuristicJob } from "./heuristic-spec.js";
 export { HARD_YEARS_GAP, SENIOR_MIN_YEARS, salaryState, checkGates, jobPlace, requiredYears } from "./gates.js";

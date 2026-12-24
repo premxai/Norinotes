@@ -20,4 +20,12 @@ export async function linkRepost(db: Pick<Db, "execute">, jobId: string): Promis
       original_posted_at = least(nearest.original, j.posted_at, j.first_seen_at, j.original_posted_at)
     FROM nearest WHERE j.id = ${jobId} AND nearest.distance <= 0.08
   `);
+  // A closed posting whose row is gone has no embedding left: the same title and place at the same company stands in.
+  await db.execute(sql`
+    UPDATE jobs j SET original_posted_at = least(s.known_at, j.posted_at, j.first_seen_at)
+    FROM (SELECT min(s.known_at) AS known_at FROM jobs j JOIN job_seen s ON s.company_id = j.company_id
+      AND s.repost_key = hashtextextended(j.dedupe_key, 0) AND s.gone_at IS NOT NULL
+      WHERE j.id = ${jobId} AND s.known_at < j.first_seen_at AND s.known_at >= j.first_seen_at - interval '120 days') s
+    WHERE j.id = ${jobId} AND s.known_at IS NOT NULL AND j.original_posted_at IS NULL
+  `);
 }

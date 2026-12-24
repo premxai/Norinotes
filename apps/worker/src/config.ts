@@ -1,4 +1,5 @@
 import { databaseUrl } from "@norinote/db";
+import { DEFAULT_JOB_LIMITS, type JobLimits } from "@norinote/match";
 
 /** Worker settings read from the environment. Everything has a default, so `npm run dev:worker` works with no setup. */
 export type WorkerConfig = {
@@ -41,6 +42,14 @@ export type WorkerConfig = {
   jobSweepEveryMs: number;
   /** Jobs per sweep batch (one short transaction each). Default 500. */
   jobSweepBatch: number;
+  /**
+   * The storage limits (JOB_LIMITS). "off" (default): every job a board lists gets a row and rows are never deleted.
+   * "store": only jobs that may be shown get a row, nothing is deleted. "on": the sweep also deletes what may no longer be
+   * shown and keeps the three counts below their limits.
+   */
+  jobLimits: "off" | "store" | "on";
+  /** JOB_MAX_ROWS (750,000), JOB_MAX_DESCRIPTIONS (150,000), JOB_MAX_MATCHING (50,000). */
+  jobLimitCounts: JobLimits;
   /** How often visible companies' postings are searched for their web domain (job card logos), in ms. 0 = off. Default 15 minutes. */
   logoDomainsEveryMs: number;
   /** Companies searched per run. Default 500. */
@@ -80,6 +89,12 @@ const int = (v: string | undefined, fallback: number, min = 0): number => {
   return Number.isFinite(n) && n >= min ? n : fallback;
 };
 
+/** A misspelt mode is off, never on: "on" deletes rows. */
+const jobLimitsMode = (v: string | undefined): WorkerConfig["jobLimits"] => {
+  const mode = v?.trim().toLowerCase();
+  return mode === "on" || mode === "store" ? mode : "off";
+};
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): WorkerConfig {
   return {
     databaseUrl: databaseUrl(env),
@@ -102,6 +117,12 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     explainTop: int(env.MATCH_EXPLAIN_TOP, 3),
     jobSweepEveryMs: int(env.JOB_SWEEP_EVERY_MINUTES, 60) * 60_000,
     jobSweepBatch: int(env.JOB_SWEEP_BATCH, 500, 1),
+    jobLimits: jobLimitsMode(env.JOB_LIMITS),
+    jobLimitCounts: {
+      jobs: int(env.JOB_MAX_ROWS, DEFAULT_JOB_LIMITS.jobs, 1000),
+      descriptions: int(env.JOB_MAX_DESCRIPTIONS, DEFAULT_JOB_LIMITS.descriptions, 1000),
+      matching: int(env.JOB_MAX_MATCHING, DEFAULT_JOB_LIMITS.matching, 1000),
+    },
     logoDomainsEveryMs: int(env.LOGO_DOMAINS_EVERY_MINUTES, 15) * 60_000,
     logoDomainsBatch: int(env.LOGO_DOMAINS_BATCH, 500, 1),
     brandfetchClientId: env.BRANDFETCH_CLIENT_ID?.trim() || undefined,

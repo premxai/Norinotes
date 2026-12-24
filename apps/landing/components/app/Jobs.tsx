@@ -291,13 +291,29 @@ export function Jobs() {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [retry, setRetry] = useState(0);
 
+  const [description, setDescription] = useState<{ state: "ready" | "gone" | "unavailable"; descriptionText?: string } | null>(null);
+
   const [detailId, setDetailId] = useState(drawerJobId);
   if (detailId !== drawerJobId) {
     setDetailId(drawerJobId);
     setDetail(null);
     setDetailError(null);
     setPreview(null);
+    setDescription(null);
   }
+
+  // Jobs are listed without their text until somebody opens one: then it is read from the employer's posting.
+  const needsText = detail?.job.id === drawerJobId && !detail?.job.descriptionText?.trim();
+  useEffect(() => {
+    if (!drawerJobId || !needsText) return;
+    let live = true;
+    void api.jobDescription(drawerJobId).then((r) => {
+      if (live) setDescription(r.ok ? r.data : { state: "unavailable" });
+    });
+    return () => {
+      live = false;
+    };
+  }, [drawerJobId, needsText]);
 
   useEffect(() => {
     if (!drawerJobId) return;
@@ -1073,9 +1089,24 @@ export function Jobs() {
 
                   <div>
                     <p className="text-[12px] font-semibold tracking-[0.06em] text-ink-2 uppercase">Role description</p>
-                    <p className="mt-2 text-[14px] leading-relaxed whitespace-pre-line text-ink">
-                      {drawerJob.descriptionText || detail?.job.requirements?.summary || "Open the original posting to read the complete role description."}
-                    </p>
+                    {drawerJob.descriptionText?.trim() || description?.descriptionText ? (
+                      <p className="mt-2 text-[14px] leading-relaxed whitespace-pre-line text-ink">
+                        {drawerJob.descriptionText?.trim() || description?.descriptionText}
+                      </p>
+                    ) : (
+                      <>
+                        {detail?.job.requirements?.summary && (
+                          <p className="mt-2 text-[14px] leading-relaxed whitespace-pre-line text-ink">{detail.job.requirements.summary}</p>
+                        )}
+                        <p role="status" className="mt-2 text-[14px] leading-relaxed text-ink-2">
+                          {!description && !detailError
+                            ? "Loading the description from the employer…"
+                            : description?.state === "gone"
+                              ? "This job is no longer on the employer's site. It may have closed."
+                              : "The description could not be loaded. Open the original posting to read it."}
+                        </p>
+                      </>
+                    )}
                   </div>
                 </div>
               )}
