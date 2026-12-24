@@ -11,6 +11,8 @@ const MIN_RECENT_SPECS = 5;
 const RULE_BASED_SHARE_DOWN = 0.8;
 /** The AI and worker answers are kept this long in production. */
 const HEALTH_CACHE_MS = 30_000;
+/** A database that takes longer than this counts as down, so one stuck query cannot hold the answer for good. */
+const WORKER_CHECK_TIMEOUT_MS = 10_000;
 
 export function healthRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
@@ -55,19 +57,26 @@ export function healthRoutes(ctx: Ctx): Hono<AppEnv> {
       down ? 503 : 200
     );
   });
-  // For an uptime monitor: is the worker alive and reading job boards? A dead worker cannot say so itself.
-  let workerCache: { at: number; stalled: boolean } | null = null;
+  // For an uptime monitor: is the worker alive and reading job boards? A dead worker cannot say so itself. Public, so it
+  // says yes or no only, and however many callers there are, the database gets one query at a time, at most every 30 seconds.
+  let workerCache: { at: number; ok: boolean } | null = null;
+  let workerCheck: Promise<boolean> | null = null;
   r.get("/worker", async (c) => {
     enforce(ctx.limiter, `health-worker:${clientIp(c, ctx.config)}`, 30, 60_000, "Too many health checks. Try again in a minute.");
     const now = ctx.now();
     if (!ctx.config.production || !workerCache || now.getTime() - workerCache.at >= HEALTH_CACHE_MS) {
-      try {
-        workerCache = { at: now.getTime(), stalled: await collectionStalled(ctx.db, now) };
-      } catch {
-        return c.json({ ok: false }, 503);
-      }
+      workerCheck ??= Promise.race([
+        collectionStalled(ctx.db, now).then((stalled) => !stalled, () => false),
+        new Promise<boolean>((resolve) => { setTimeout(() => resolve(false), WORKER_CHECK_TIMEOUT_MS).unref(); }),
+      ]).then((ok) => {
+        workerCache = { at: ctx.now().getTime(), ok };
+        workerCheck = null;
+        return ok;
+      });
+      const ok = await workerCheck;
+      return c.json({ ok }, ok ? 200 : 503);
     }
-    return c.json({ ok: !workerCache.stalled, time: now.toISOString() }, workerCache.stalled ? 503 : 200);
+    return c.json({ ok: workerCache.ok }, workerCache.ok ? 200 : 503);
   });
   return r;
 }

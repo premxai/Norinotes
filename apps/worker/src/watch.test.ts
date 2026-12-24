@@ -6,7 +6,7 @@ import { JOBS, MemoryQueue } from "@norinote/queue";
 import { loadConfig } from "./config.js";
 import { registerConsumers } from "./consumers.js";
 import { silentLogger } from "./log.js";
-import { createWatch, findProblems } from "./watch.js";
+import { createWatch, findProblems, type Problem } from "./watch.js";
 
 const NOW = new Date("2026-12-23T12:00:00Z");
 const ago = (minutes: number) => new Date(NOW.getTime() - minutes * 60_000);
@@ -63,6 +63,39 @@ describe("findProblems", () => {
     expect(await keys({ engineAts: ["greenhouse", "lever"] })).toEqual([]);
   });
 
+  it("leaves out hosts that refuse us, unless they hold too many of the boards", async () => {
+    const wd = (host: string, over = {}) => board({ atsType: "workday", host, nextPollAt: ago(48 * 60), ...over });
+    await t.db.insert(companies).values([
+      ...Array.from({ length: 60 }, () => board({ lastSuccessAt: ago(30) })),
+      ...Array.from({ length: 50 }, () => board({ lastSuccessAt: ago(300), nextPollAt: ago(25 * 60) })),
+      ...Array.from({ length: 48 }, () => wd("wd1.myworkdayjobs.com")),
+      ...Array.from({ length: 2 }, () => wd("wd1.myworkdayjobs.com", { lastSuccessAt: ago(400) })),
+    ]);
+    // 100 of 160 are overdue, but only 50 of the 110 that answer.
+    expect(await keys()).toEqual([]);
+    await t.db.insert(companies).values(Array.from({ length: 10 }, () => wd("wd3.myworkdayjobs.com")));
+    expect(await keys()).toEqual(["collection:behind"]);
+  });
+
+  it("notices too few good reads in an hour, only while enough boards that answer are due", async () => {
+    const due = (count: number, over = {}) => Array.from({ length: count }, () => board({ nextPollAt: ago(10), lastSuccessAt: ago(300), ...over }));
+    await t.db.insert(companies).values([...due(299), ...due(100, { atsType: "workday", host: "wd1.myworkdayjobs.com", lastSuccessAt: null, nextPollAt: ago(48 * 60) })]);
+    expect(await keys()).toEqual([]);
+    await t.db.insert(companies).values([...due(1), ...due(298, { lastSuccessAt: ago(59), nextPollAt: ago(-60) })]);
+    expect(await find()).toEqual([{ key: "collection:slow", checks: 3, text: "Nori worker: job collection is slow. Only 298 boards were read in the last hour, and 300 are due." }]);
+    await t.db.insert(companies).values(due(2, { lastSuccessAt: ago(1), nextPollAt: ago(-60) }));
+    expect(await keys()).toEqual([]);
+  });
+
+  it("lets postings wait while they are being worked off", async () => {
+    for (let i = 0; i < 13; i++) await waiting(JOBS.understandJob, 200);
+    const done = () => t.db.execute(sql`INSERT INTO pgboss.job (name, state, start_after, completed_on) VALUES (${JOBS.understandJob}, 'completed', ${ago(90).toISOString()}::timestamptz, ${ago(20).toISOString()}::timestamptz)`);
+    await done();
+    expect(await keys()).toEqual(["waiting:understand.job"]);
+    await done();
+    expect(await keys()).toEqual([]);
+  });
+
   it("notices work that waits too long, with a limit per queue", async () => {
     await waiting(JOBS.matchUser, 16);
     await waiting(JOBS.applyRun, 20);
@@ -86,7 +119,7 @@ describe("findProblems", () => {
 });
 
 describe("createWatch", () => {
-  const run = (find: () => Promise<{ key: string; text: string }[]>, timeoutMs?: number) => {
+  const run = (find: () => Promise<Problem[]>, timeoutMs?: number) => {
     const told: string[] = [];
     return { told, watch: createWatch({ find, log: silentLogger, onProblem: (key, text) => told.push(`${key}: ${text}`), timeoutMs }) };
   };
@@ -100,6 +133,17 @@ describe("createWatch", () => {
     expect(told).toEqual([]);
     await watch();
     expect(told).toEqual(["database: Nori worker: the database is not answering (Error ECONNREFUSED)."]);
+  });
+
+  it("tells about a problem that needs several checks only when they come in a row", async () => {
+    let slow = true;
+    const { told, watch } = run(async () => (slow ? [{ key: "s", text: "slow", checks: 3 }] : []));
+    await watch(); await watch();
+    slow = false; await watch();
+    slow = true; await watch(); await watch();
+    expect(told).toEqual([]);
+    await watch();
+    expect(told).toEqual(["s: slow"]);
   });
 
   it("counts a check that never ends as a failure", async () => {

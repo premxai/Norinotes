@@ -24,6 +24,15 @@ describe("createOperatorAlert", () => {
     expect(sent).toEqual(["first", "other", "again"]);
   });
 
+  it("does not wait for Telegram, and one that never answers holds up nothing else", () => {
+    const tried: string[] = [];
+    const alert = createOperatorAlert({ chatId: "1", now: () => 0, send: (_, text) => { tried.push(text); return new Promise(() => {}); } })!;
+    expect(alert("a", "first")).toBeUndefined();
+    for (let i = 0; i < 100; i++) alert("a", "repeat");
+    alert("b", "other");
+    expect(tried).toEqual(["first", "other"]);
+  });
+
   it("tries again after five minutes when Telegram did not take it, and reports the failure without its message", async () => {
     let clock = 0;
     let tries = 0;

@@ -45,8 +45,46 @@ describe("in the API", () => {
     await api.db.insert(companies).values({ atsType: "greenhouse", atsToken: "w", name: "W", lastPolledAt: new Date(Date.now() - 31 * 60_000) });
     const down = await api.call("GET", "/api/health/worker");
     expect(down.status).toBe(503);
-    expect(Object.keys(down.json).sort()).toEqual(["ok", "time"]);
+    expect(Object.keys(down.json).sort()).toEqual(["ok"]);
     await api.db.execute(sql`UPDATE companies SET last_polled_at = now()`);
     expect((await api.call("GET", "/api/health/worker")).status).toBe(200);
+  });
+
+  it("GET /api/health/worker asks the database once for many callers, also when it is down, and says no more than no", async () => {
+    let clock = Date.now();
+    let queries = 0;
+    let fail: (err: Error) => void = () => undefined;
+    const db = { execute: () => { queries++; return new Promise((_, reject) => { fail = reject; }); } } as unknown as typeof api.db;
+    // Production, so the 30-second memory is on.
+    const app = createApp({
+      db, config: { ...api.config, production: true }, now: () => new Date(clock), enqueue: async () => null, log: () => undefined, files: null,
+    });
+    const call = (i: number) => app.request("/api/health/worker", { headers: { "fly-client-ip": `10.0.0.${i}` } });
+    const many = Promise.all(Array.from({ length: 20 }, (_, i) => call(i)));
+    await new Promise((r) => setTimeout(r, 20));
+    expect(queries).toBe(1);
+    fail(new Error("connect postgres://user:pw@host"));
+    for (const res of await many) {
+      expect(res.status).toBe(503);
+      expect(await res.json()).toEqual({ ok: false });
+    }
+    clock += 29_000;
+    expect((await call(30)).status).toBe(503);
+    expect(queries).toBe(1);
+    clock += 1_000;
+    void call(31);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(queries).toBe(2);
+  });
+
+  it("answers normally without an alert chat", async () => {
+    const app = createApp({
+      db: api.db, config: api.config, enqueue: async () => null, log: () => undefined, files: null, alert: null,
+      authFetch: async () => { throw new Error("down"); },
+    });
+    for (let i = 0; i < 4; i++) {
+      const res = await app.request("/api/auth/login", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "a@example.test", password: "some password" }) });
+      expect(res.status).toBe(503);
+    }
   });
 });
