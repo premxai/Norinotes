@@ -277,6 +277,24 @@ export function draftProblem(d: z.infer<typeof LargeReply>["answers"][number], f
 
 const addUsage = (u: PlanUsage, x: Usage) => { u.costMicros += x.costMicros; };
 
+/**
+ * The words a question must use before a model (or a recipe it taught) may file it under a topic the profile answers. A
+ * "Yes, I would relocate" is not the answer to "Do you live in one of the regions we cannot hire in?".
+ */
+const FILED_WORDS: Partial<Record<Slot, RegExp>> = {
+  work_auth: AUTH_WORDS, sponsorship: AUTH_WORDS,
+  relocation: /relocat|\bmov(e|ing)\b/,
+  criminal: /convict|crim|felon|misdemean|offen[cs]e|arrest|background/,
+  age: /\bage\b|years old|\b18\b|eighteen|\bminor\b/,
+  start_date: /start|begin|\bjoin|availab/,
+  salary: /salar|compensation|\bpay\b|\brates?\b|remunerat|wage|\bote\b|earn|\$|\busd\b/,
+  consent: /consent|agree|acknowledg|accept|confirm|certif|attest|authori[sz]|permission|understand|privacy|terms|polic/,
+};
+const filedRight = (slot: Slot, label: string) => FILED_WORDS[slot]?.test(label.toLowerCase()) ?? true;
+
+/** A yes or no about where the person lives ("one of these states?", "within 50 miles?"): theirs, never a model's reading of an address. */
+const asksWhereTheyLive = (f: PlanField) => isChoice(f) && /\b(do|are|is) (you|your)\b[^.?]{0,50}\b(resid(e|es|ing|ence)|liv(e|ing)|located|based|local)\b/i.test(f.label);
+
 /** Build the answer plan for one form. See the file comment for the order of sources. */
 export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> {
   const t0 = Date.now();
@@ -305,8 +323,8 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
     // Stable keys and label rules first; the recipe's remembered slot only for what they cannot place.
     const own = classifySlot(f);
     const jobCountry = own === "custom" && f.type !== "file" && asksJobCountry(f.label);
-    const personal = (own === "custom" && (isServiceTransition(f.label) || asksAboutAnotherPerson(f))) || jobCountry;
-    const slot = !personal && own === "custom" && f.slotHint && f.slotHint !== "custom" ? f.slotHint : own;
+    const personal = (own === "custom" && (isServiceTransition(f.label) || asksAboutAnotherPerson(f) || asksWhereTheyLive(f))) || jobCountry;
+    const slot = !personal && own === "custom" && f.slotHint && f.slotHint !== "custom" && filedRight(f.slotHint, f.label) ? f.slotHint : own;
     slotOf.set(f.key, slot);
     const given = [fieldAnswerKey(f.key), questionSlug(f.label), f.label, f.key].map((k) => explicit[k]).find((v) => v !== undefined && v.trim() !== "");
     if (given !== undefined && !EEO_SLOTS.has(slot)) {
@@ -416,11 +434,11 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
         if (!r) { unresolved(f, "custom", "No rule or saved answer covers this question"); continue; }
         const slot = r.slot as Slot;
         if (slot !== "custom") {
-          learned[normalizeQuestion(f.label)] = slot;
           // Classified as a profile, legal or EEO slot: the value still comes from the profile, never from the model.
           // Work authorisation is a yes or no only for a question that asks about it, not for one a model filed there
           // ("Do you live in the US and can you work remotely?").
-          if ((slot === "work_auth" || slot === "sponsorship") && !AUTH_WORDS.test(f.label.toLowerCase())) { unresolved(f, slot, "Only you can answer this"); continue; }
+          if (!filedRight(slot, f.label)) { unresolved(f, "custom", "Only you can answer this"); continue; }
+          learned[normalizeQuestion(f.label)] = slot;
           const v = slotValue(slot, f, ctx.facts, career, about);
           if (v.status === "ready") { set(f, slot, { status: "ready", value: v.value, source: v.source }); continue; }
           if (LEGAL_SLOTS.has(slot) || EEO_SLOTS.has(slot)) { set(f, slot, { status: v.status, reason: v.reason }); continue; }

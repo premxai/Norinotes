@@ -147,7 +147,8 @@ const APPLY_SCRIPT = String.raw`function (linksOnly) {
  * what sits on top of its own area, and only an in-page button, never a link to another page.
  */
 export async function revealIframe(page: Page, frame: Frame): Promise<void> {
-  const el = await frame.frameElement();
+  const el = await frame.frameElement().catch(() => null);
+  if (!el) return; // the page put a new iframe in its place: the caller looks it up again
   const onTop = () => el.evaluate(String.raw`(e) => {
     e.scrollIntoView({ block: "start" });
     var r = e.getBoundingClientRect();

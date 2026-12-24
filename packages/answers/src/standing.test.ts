@@ -384,6 +384,25 @@ describe("found wrong on a second set of live forms, 24 Dec 2026", () => {
     expect(classifySlot(f("What is your Legal Name?", []))).toBe("full_name");
     expect(ask({ ...f("I accept the privacy notice for applicants in Costa Rica", []), type: "checkbox" }, { attestations: { privacy: true } })).toMatchObject(PENDING);
   });
+  it("does not agree to more than the person agreed to, or sign for them", () => {
+    const agreed = { attestations: { terms: true, privacy: true, accuracy: true } };
+    const box = (label: string, description: string | null = null) => ({ ...f(label, ["Agree"]), description });
+    expect(ask(box("By providing my digital signature, I hereby consent to the terms and conditions of application below:"), agreed)).toMatchObject(PENDING);
+    expect(ask(box("I agree to the terms and conditions below", "I grant permission to obtain employment records from my previous employers."), agreed)).toMatchObject(PENDING);
+    expect(ask(box("I accept the terms and conditions below", "Any dispute goes to binding arbitration."), agreed)).toMatchObject(PENDING);
+    expect(ask(box("I agree to the terms and conditions below", "We keep your application for one year."), agreed)).toMatchObject({ value: "Agree" });
+  });
+  it("finds the person's state in a menu of codes or of names", () => {
+    const at = (state: string) => ({ contact: { name: "A B", city: "Austin", state, country: "United States" } });
+    expect(ask(f("State", ["CA", "TN", "TX"]), {}, {}, at("Texas"))).toMatchObject({ value: "TX" });
+    expect(ask(f("State", ["California", "Tennessee", "Texas"]), {}, {}, at("TX"))).toMatchObject({ value: "Texas" });
+    expect(ask(f("State", ["CA", "TN"]), {}, {}, at("Texas"))).toMatchObject(PENDING);
+  });
+  it("answers an open question about countries, or a city with its state, in full or not at all", () => {
+    expect(ask(f("In what countries do you have the unrestricted right to work?", []), {}, {}, us(false))).toMatchObject(PENDING);
+    expect(ask(f("City and State ", []), {}, {}, { location: "Austin, TX" })).toMatchObject({ value: "Austin, TX" });
+    expect(ask(f("City", []), {}, {}, { location: "Austin, TX" })).toMatchObject({ value: "Austin" });
+  });
   it("knows the person's country from their city and state, never from the job", () => {
     expect(ask(f("Country", []), {}, {}, { contact: { name: "A B" }, location: "Austin, TX" })).toMatchObject({ value: "United States" });
     expect(ask(f("Country", []), {}, {}, { contact: { name: "A B" }, location: "" })).toMatchObject(PENDING);

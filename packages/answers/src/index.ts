@@ -10,7 +10,7 @@ export { applicationInbox } from "./answers.js";
 export type { Facts, ProfileRowLike } from "./defaults.js";
 export { isOpenEnded, draftAnswer, isAiTrap, AI_TRAP } from "./draft.js";
 export { matchOption, normalizeQuestion, sameSpecifics, distinctiveTokens, cosine } from "./text.js";
-export { SLOTS, LEGAL_SLOTS, EEO_SLOTS, STANDING_SLOTS, ATTESTATIONS, attestationType, classifySlot, STILL_THERE, asksAboutWork, asksAboutAnotherPerson, asksJobCountry, isServiceTransition, slotValue, careerFacts, phoneCountry, labelKey } from "./slots.js";
+export { SLOTS, LEGAL_SLOTS, EEO_SLOTS, STANDING_SLOTS, ATTESTATIONS, attestationType, classifySlot, STILL_THERE, asksAboutWork, asksAboutAnotherPerson, isNoticeToTick, asksJobCountry, isServiceTransition, slotValue, careerFacts, phoneCountry, labelKey } from "./slots.js";
 export type { SlotContext, Attestation, Slot, SlotField, SlotValue, FieldType, CareerFacts } from "./slots.js";
 export { planForm, fieldAnswerKey, questionSlug, ungroundedTokens, unsupportedSentences, isLongText, isCandidateClaim, questionKind, draftProblem, MAX_DRAFTS_PER_FORM, draftSimilarity, nearCopyOf, NEAR_COPY, RECENT_DRAFT_DAYS } from "./plan.js";
 export type { QuestionKind, EarlierDraft } from "./plan.js";

@@ -7,7 +7,7 @@
  * opportunity slots use the profile's choice, else the form's own "decline to self-identify" option.
  */
 import type { CareerPoint, PendingQuestion } from "@norinote/shared";
-import { parseWorkAuthMap } from "@norinote/shared";
+import { parseLocation, parseWorkAuthMap } from "@norinote/shared";
 import { authFor, CITIZENSHIP_QUESTION, countriesIn, countryCode, defaultAnswer, employerSupport, homeCountry, UNKNOWN_COUNTRY, workCountryIn, type Facts } from "./defaults.js";
 import { isNo, isYes, matchOption, normalizeQuestion } from "./text.js";
 
@@ -144,8 +144,8 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   [/e-?mail/, "email", isText],
   [/preferred (first )?name|nickname|name you go by|name you('d| would)? prefer/, "preferred_name"],
   [/^(\[?\(?optional\)?\]? )?preferred full name/, "full_name"],
-  [/^(legal )?(first|given) name|^forename/, "first_name"],
-  [/^(legal )?(last|family) name|^surname/, "last_name"],
+  [/^(what is your |your )?(legal )?(first|given) name|^forename/, "first_name"],
+  [/^(what is your |your )?(legal )?(last|family) name|^surname/, "last_name"],
   [/^(your )?(full |legal |complete )?name$|^full name|^legal name|^what is your legal name\??$|^name \(|what is your full legal name|\bfull legal (birth )?name\b/, "full_name"],
   [/^(phone|mobile|telephone|cell)( number)?$|^(your |best )?(phone|mobile)|phone number/, "phone", isText],
   [/website|portfolio|personal (site|url|page)|^url$|\bblog\b|^where can we (learn more about you|see your work)/, "website", isText],
@@ -158,6 +158,7 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   [/\bcity\b.{0,12}\bstate\b.{0,12}\b(zip|postal)\b/, "address", isText],
   [/street address|address( line)? ?1|^address$|^mailing address/, "address"],
   [/\b(zip|postal)( code)?\b/, "zip"],
+  [/^(current |home )?city ?(and|&|\/|,) ?(state|province)\b/, "location", isText],
   [/^city\b|^current address \(city\)/, "city"],
   // A state/province field, but not a compound "City, State/Province & Country" question, which is the person's whole
   // location and belongs to the location slot below.
@@ -200,6 +201,9 @@ export function asksAboutAnotherPerson(f: SlotField): boolean {
 }
 
 /** Deterministic slot for a field, or "custom" when nothing identifies it. */
+/** One box to tick under a long statement ("We are an equal opportunity employer ... I understand"): it asks nothing about gender or service, whatever it mentions. */
+export const isNoticeToTick = (f: Pick<SlotField, "label" | "options">) => f.options.length === 1 && f.label.length > 200 && /\b(understand|acknowledge|agree|accept|confirm)\b/i.test(f.options[0]!);
+
 export function classifySlot(f: SlotField): Slot {
   const keys = [f.key, f.name, f.id].filter((k): k is string => !!k).map((k) => k.toLowerCase());
   // Ashby's name entry is keyed `_systemfield_name` whether it holds the whole name or only the first or last of it: the
@@ -217,6 +221,7 @@ export function classifySlot(f: SlotField): Slot {
   }
   const label = lc(f.label).replace(/\*/g, "").trim();
   if (asksAboutAnotherPerson(f)) return "custom";
+  if (isNoticeToTick(f)) return "consent";
   if ((isChoiceLike(f) || /^(will|do|would|are|can)\b/.test(label)) && employerSupport(label)) return "sponsorship";
   for (const [re, slot, guard] of LABEL_RULES) if (re.test(label) && (!guard || guard(f))) return LINK_SLOTS.has(slot) && asksAboutWork(label) ? "custom" : slot;
   const ac = lc(f.autocomplete);
@@ -252,7 +257,7 @@ const ATTESTATION_RULES: [RegExp, Attestation][] = [
 ];
 
 /** The kind of attestation a consent field asks for, or null when it cannot tell. */
-export function attestationType(f: Pick<SlotField, "key" | "label">): Attestation | null {
+export function attestationType(f: Pick<SlotField, "key" | "label" | "description">): Attestation | null {
   const byKey = ATTESTATION_KEYS[f.key.toLowerCase()];
   if (byKey) return byKey;
   const l = lc(f.label);
@@ -260,6 +265,12 @@ export function attestationType(f: Pick<SlotField, "key" | "label">): Attestatio
   if (/\bdrugs?\b/.test(l)) return null;
   // Marketing mail is more than being contacted about jobs.
   if (/\bmarketing\b|newsletter|promotion(s|al)\b/.test(l)) return null;
+  // A signature is the person's own, whatever it stands under.
+  if (/\bsignature\b|\bsigning\b/.test(l)) return null;
+  // "I agree to the statement below", and the statement lets them ask former employers: more than its label says.
+  const below = lc(f.description);
+  if (/\b(employment|personnel) records?\b|(previous|former|past|prior) employers?|\breferences\b|\bdrugs?\b|\bjury\b|class action/.test(below)
+    || (/arbitrat/.test(below) && !/arbitrat/.test(l)) || (/background (check|screen|invest)/.test(below) && !/background/.test(l))) return null;
   // Giving up the right to go to court some other way than arbitration is not a privacy or accuracy consent.
   if (/\bdisputes?\b|class action|\bjury\b/.test(l) && !/arbitrat/.test(l)) return null;
   return ATTESTATION_RULES.find(([re]) => re.test(l))?.[1] ?? null;
@@ -358,6 +369,16 @@ function fit(f: SlotField, v: string | null | undefined): string | null {
   return matchOption(s, f.options);
 }
 
+/** A state in the menu's own form: "Texas" in a menu of "TX", "TX" in one of "Texas - TX". */
+function stateOption(f: SlotField, state: string): string | null {
+  const direct = fit(f, state);
+  if (direct || !state) return direct;
+  const codeOf = (s: string) => { const found = parseLocation(`Springfield, ${s.trim()}, United States`).states; return found.length === 1 ? found[0]! : null; };
+  const code = codeOf(state);
+  const hits = code ? f.options.filter((o) => codeOf(o) === code) : [];
+  return hits.length === 1 ? hits[0]! : null;
+}
+
 function yesNo(f: SlotField, yes: boolean): string | null {
   if (f.options.length === 0) return yes ? "Yes" : "No";
   return f.options.find((o) => (yes ? isYes(o) : isNo(o))) ?? null;
@@ -406,12 +427,14 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
     case "social": return missing(f, "social profile");
     case "location": return ready(fit(f, facts.location), "location");
     case "city": return ready(fit(f, facts.city || facts.location.split(",")[0]?.trim()), "city");
-    case "state": return ready(fit(f, facts.state), "state");
+    case "state": return ready(stateOption(f, facts.state), "state");
     case "zip": return ready(fit(f, facts.zip), "postal code");
     case "address": {
       const l = lc(f.label);
       if (/\bline ?2\b|address ?2\b|apartment|\bapt\b|\bsuite\b|\bunit\b/.test(l)) return ready(fit(f, facts.address2), "second address line");
-      if (!/\bcity\b/.test(l) || !/\b(zip|postal)\b/.test(l)) return ready(fit(f, facts.address1), "street address");
+      // "Full address" with help text that lists the parts asks for all of them.
+      const all = /\b(full|complete|entire)\b/.test(l) || (/\bcity\b/.test(l) && /\b(zip|postal)\b/.test(l));
+      if (!all || (/\bstreet\b/.test(l) && !/\bcity\b/.test(l))) return ready(fit(f, facts.address1), "street address");
       // "Street, City, State, Zip" in one box: every part it asks for, or the person.
       const parts = [.../\b(street|address)\b/.test(l) ? [facts.address1] : [], facts.city, `${facts.state} ${facts.zip}`.trim()];
       return ready(parts.every(Boolean) && facts.state && facts.zip ? parts.join(", ") : null, "full address");
@@ -467,7 +490,7 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
       if (no) return { status: "ready", value: no, source: "profile" };
       return { status: "pending", reason: `You chose not to agree to ${what}, and the form requires it` };
     }
-    case "eeo_signature": return { status: "skip", reason: "a signature is the person's own" };
+    case "eeo_signature": return { status: f.required ? "pending" : "skip", reason: "a signature is the person's own" };
     case "eeo_gender": case "eeo_race": case "eeo_hispanic": case "eeo_veteran": case "eeo_disability": case "eeo_orientation": {
       if (f.type === "text" && f.options.length === 0 && !f.required) return { status: "skip", reason: "optional free-text EEO" };
       // An optional self-identification question with no choice in the profile is left blank (declining it changes nothing).
@@ -489,6 +512,8 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
       if (slot === "salary" && /\b(bonus|equity|stock|rsus?|commission)\b/.test(lower) && !/\bbase\b/.test(lower)) return missing(f, "answer about bonus or equity");
       // "Details", "basis" or "type" in a text box wants more than yes or no.
       if (slot === "work_auth" && isText(f) && /\b(details?|explain|describe|basis|type|status)\b/.test(lower)) return missing(f, "work authorisation details");
+      // "In what countries may you work?" is a list, not a yes.
+      if (slot === "work_auth" && isText(f) && /^(in |for )?(what|which|where)\b/.test(lower)) return missing(f, "list of countries you may work in");
       // Someone who needs sponsorship may work, but not without limits.
       if (slot === "work_auth" && /\bunrestricted\b|\bany employer\b/.test(lower) && authFor(facts, workCountryIn(f.label) ?? ctx.jobCountry)?.needsSponsorship !== false) return missing(f, "answer about unrestricted work");
       const usPerson = usPersonOption(f, facts);

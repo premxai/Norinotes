@@ -6,7 +6,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { and, applications, applyBatches, asc, companies, desc, eq, inArray, inboxMessages, jobBookmarks, jobs, or, queryRows, resumes, runEvents, shortlist, sql, type Db } from "@norinote/db";
 import { applicationInFlight, runLastSeen, RUN_FRESH_MS, approveAndSubmit, approveBeforePrepared, clearSubmitClick, createApplication, dailyCapReached, LiveInput, liveFrameKey, logEvent, markSent, MAX_FINISH_BATCH, retryApplication, saveAnswers, submitMayHaveHappened, transitionApplication, unansweredQuestions, type ApplicationRow, type ApproveResult } from "@norinote/apply";
-import { saveAnswer } from "@norinote/answers";
+import { classifySlot, EEO_SLOTS, saveAnswer } from "@norinote/answers";
 import { loadCalibration } from "@norinote/match";
 import { JOBS } from "@norinote/queue";
 import { requireConfirmedEmail, requireUser } from "../auth/session.js";
@@ -127,6 +127,8 @@ export async function answerApplication(ctx: Ctx, userId: string, app: Applicati
     if (!value.trim()) continue;
     const question = asked.find((q) => q.id === key || q.text === key);
     if (!question) continue;
+    // Gender, race, service or disability: for this form only, never kept for another.
+    if (EEO_SLOTS.has(classifySlot({ key: question.id, label: question.text, type: "select", options: [], required: true }))) continue;
     try {
       await saveAnswer(db, userId, question.text, value.trim(), "user");
     } catch (err) {
