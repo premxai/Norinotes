@@ -21,7 +21,7 @@ const num = (name: string, fallback: number) => {
   if (!Number.isFinite(n) || n < 0) throw new Error(`--${name} needs a number`);
   return n;
 };
-const url = databaseUrl();
+const url = databaseUrl(process.env);
 if (!url) throw new Error("DATABASE_URL is not set");
 const apply = args.includes("--apply");
 const handle = await connect({ url });
