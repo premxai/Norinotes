@@ -230,16 +230,26 @@ export const DISCOVER_SCRIPT = String.raw`function (preferred) {
   function entryTitle(el) { var t = entryTitleEl(el); return t ? textOf(t) : ''; }
   function keyOf(el) {
     var n = el.getAttribute('name');
-    if (n) return n;
+    var entry = entryOf(el), path = entry && entry.getAttribute('data-field-path');
+    // Ashby names choices "<id of this page load>_<question>": only the question's own part is the same next time.
+    if (n) return path && n.slice(-path.length) === path ? path : n;
     if (el.id && !generatedId(el.id)) return el.id;
-    var entry = entryOf(el);
-    return entry ? entry.getAttribute('data-field-path') : null;
+    return path;
+  }
+  // The text Ashby shows under a question. What "I agree" signs stands there, so the person must see it with the question.
+  function addUnder(out, entry) {
+    var under = entry && entry.querySelector('.ashby-application-form-question-description');
+    var text = under ? clean(under.textContent).slice(0, 3000) : '';
+    if (!text) return;
+    out.description = text;
+    if ((out.options || []).some(function (o) { return /\b(agree|consent|acknowledge|accept|certify|attest|understand)\b/i.test(o); })) out.label += ': ' + text;
   }
   function finish(raw, required, kind, options, selector, el) {
     var req = !!required || /[*✱]/.test(raw) || (el ? entryRequired(el) : false);
     var out = { label: clean(String(raw || '').replace(/[*✱]/g, '')), kind: kind, required: req, selector: selector };
     if (options) out.options = options;
     if (el) {
+      addUnder(out, entryOf(el));
       out.key = keyOf(el);
       if (el.getAttribute('name')) out.name = el.getAttribute('name');
       if (el.id && !generatedId(el.id)) out.id = el.id;
@@ -260,8 +270,10 @@ export const DISCOVER_SCRIPT = String.raw`function (preferred) {
     var path = entry.getAttribute('data-field-path');
     var title = entry.querySelector('.ashby-application-form-question-title, label');
     var req = !!(title && /_required/.test(typeof title.className === 'string' ? title.className : ''));
-    fields.push({ label: clean((title ? textOf(title) : '').replace(/[*✱]/g, '')), kind: 'radio', required: req, options: ['Yes', 'No'],
-      selector: '[data-field-path=' + cssStr(path) + ']', key: path, widget: 'yesno' });
+    var yn = { label: clean((title ? textOf(title) : '').replace(/[*✱]/g, '')), kind: 'radio', required: req, options: ['Yes', 'No'],
+      selector: '[data-field-path=' + cssStr(path) + ']', key: path, widget: 'yesno' };
+    addUnder(yn, entry);
+    fields.push(yn);
     handled.push(entry);
   });
   Array.prototype.slice.call(root.querySelectorAll(FIELD_SEL)).forEach(function (el) {
@@ -481,7 +493,10 @@ export const REFUSED_FIELDS_SCRIPT = String.raw`function () {
     label = clean((said ? label.replace(said, '') : label).replace(/[*✱]/g, ''));
     if (label || said) add(label && said ? label + ': ' + said : label || said);
   });
-  if (!out.length) Array.prototype.slice.call(root.querySelectorAll('.error, .field-error, [role=alert], .invalid-feedback')).filter(visible).forEach(function (e) { add(e.textContent); });
+  if (!out.length) Array.prototype.slice.call(root.querySelectorAll('.error, .field-error, [role=alert], .invalid-feedback')).filter(visible).forEach(function (e) {
+    var list = e.querySelectorAll('li');
+    if (list.length) Array.prototype.slice.call(list).forEach(function (li) { add(li.textContent); }); else add(e.textContent);
+  });
   return out.slice(0, 5);
 }`;
 

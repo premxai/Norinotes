@@ -383,12 +383,15 @@ async function yesNoButtons(page: Page, f: DiscoveredField, value: string): Prom
   const yes = polarity(value) !== "no";
   const entry = page.locator(f.selector).first();
   const button = entry.getByRole("button", { name: yes ? /^\s*yes\s*$/i : /^\s*no\s*$/i }).first();
-  await button.click({ timeout: 4000 });
+  // Pressing the chosen button again takes the answer back.
+  if (await button.getAttribute("aria-pressed", { timeout: 4000 }) !== "true") await button.click({ timeout: 4000 });
   const ok = await until(async () => button.evaluate((b) => {
     const e = b as unknown as { className: unknown; textContent: string | null; getAttribute(n: string): string | null; closest(s: string): { querySelector(s: string): { checked: boolean } | null } | null };
     const cls = typeof e.className === "string" ? e.className : "";
+    const pressed = e.getAttribute("aria-pressed");
+    if (pressed !== null) return pressed === "true";
     const box = e.closest("[data-field-path]")?.querySelector("input[type=checkbox]") ?? null;
-    return /active|selected|checked/i.test(cls) || e.getAttribute("aria-pressed") === "true" || (box !== null && box.checked === (e.textContent ?? "").trim().toLowerCase().startsWith("y"));
+    return /active|selected|checked/i.test(cls) || (box !== null && box.checked === (e.textContent ?? "").trim().toLowerCase().startsWith("y"));
   }), 1500);
   if (!ok) throw new Error("the yes/no choice did not read back");
   return yes ? "Yes" : "No";
@@ -741,6 +744,7 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
       uploads.push({ r, upload });
     } catch (err) { fail(r, err); return uploadFailure(); }
   }
+  if (uploads.length) await ctx.saved?.();
   timings.filesMs = Date.now() - t;
 
   // 2. Plain text in one round trip; anything that did not stick is typed.
@@ -749,7 +753,11 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
   if (texts.length) {
     const next = await resume();
     if (next) return next;
-    const after = await runScript<(string | null)[]>(page, BATCH_SET_SCRIPT, texts.map((r) => [r.field.selector, r.value])).catch(() => texts.map(() => null));
+    const after: (string | null)[] = [];
+    for (const group of ctx.saved ? texts.map((r) => [r]) : [texts]) {
+      after.push(...await runScript<(string | null)[]>(page, BATCH_SET_SCRIPT, group.map((r) => [r.field.selector, r.value])).catch(() => group.map(() => null)));
+      await ctx.saved?.();
+    }
     for (const [i, r] of texts.entries()) {
       // A phone widget with a country code beside it empties a value set with the code in it: type the digits instead.
       if (after[i] === r.value && classifyField(r.field) === "phone") {
@@ -777,6 +785,7 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
     try {
       const res = await fillOne(page, r.field, r.value, hintFor(r.field));
       healed ||= res.healed;
+      await ctx.saved?.();
       record(r, res.value, res.strategy, Date.now() - t1);
     } catch (err) { fail(r, err); }
   }

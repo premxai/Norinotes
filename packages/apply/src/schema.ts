@@ -190,6 +190,7 @@ export function schemaFieldsFromDom(fields: DiscoveredField[]): SchemaField[] {
       ...(f.manualUpload ? { manualUpload: true } : {}),
       key: f.key ?? f.name ?? f.id ?? f.label, name: f.name ?? null, id: f.id ?? null, label: f.label, type, required: f.required,
       options: f.widget === "yesno" ? ["Yes", "No"] : f.options ?? [], autocomplete: f.autocomplete ?? null, placeholder: f.placeholder ?? null,
+      ...(f.description ? { description: f.description } : {}),
       section: /^eeo\[|^surveysResponses/.test(f.name ?? "") ? "eeo" : "main",
     };
   });

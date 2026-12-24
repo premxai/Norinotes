@@ -23,6 +23,8 @@ export type DiscoveredField = FormField & {
   id?: string;
   autocomplete?: string;
   placeholder?: string;
+  /** The text the form shows under the question. */
+  description?: string;
   /** How the filler should set it (see WidgetStrategy in recipes.ts). */
   widget?: "text" | "native-select" | "combobox" | "radio-label" | "checkbox-label" | "checkbox" | "yesno" | "file" | "location" | "phone-country" | "date"
     | "button-select" | "prompt";
