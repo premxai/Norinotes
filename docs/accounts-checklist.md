@@ -17,7 +17,8 @@ Project links use the live Supabase project; for a rehearsal, use the same pages
 ## 2. Supabase: addresses ([URL configuration](https://supabase.com/dashboard/project/vwqdgsoqbgykgiuukkbr/auth/url-configuration))
 
 - [ ] Site URL: `https://norinote.xyz` (no slash at the end).
-- [ ] Redirect URLs: only `https://api.norinote.xyz/api/auth/google/callback`.
+- [ ] Redirect URLs: Google sign-in no longer returns through Supabase, so none are needed. Keep
+      `https://api.norinote.xyz/api/auth/google/callback` until the new version is live and works, then remove it.
 
 ## 3. Supabase: email sender ([SMTP](https://supabase.com/dashboard/project/vwqdgsoqbgykgiuukkbr/auth/smtp))
 
@@ -44,9 +45,13 @@ shared by everyone. Nori already limits each visitor. Suggested starting values:
 
 ## 6. Google (optional; can be added later)
 
-- [ ] Google Cloud, OAuth client (web): authorised redirect URI `https://vwqdgsoqbgykgiuukkbr.supabase.co/auth/v1/callback`.
-- [ ] Consent screen: published, with only the email and profile scopes.
-- [ ] Supabase, Google provider: on, with that client ID and secret. They do not go into Nori.
+- [ ] Google Cloud, OAuth client (web): authorised redirect URI `https://api.norinote.xyz/api/auth/google/callback`.
+      Keep `https://vwqdgsoqbgykgiuukkbr.supabase.co/auth/v1/callback` until the new version is live and Google sign-in
+      works, then remove it.
+- [ ] Consent screen: published, with only the email and profile scopes. App name `Nori`, home page `https://norinote.xyz`,
+      authorised domain `norinote.xyz`. Google may keep showing the domain, not the name, until it verifies the brand.
+- [ ] Supabase, Google provider: on, with that client ID and secret. **Skip nonce checks: off.**
+- [ ] The same client ID and secret go into Nori too (section 8). If the two client IDs differ, every Google sign-in fails.
 
 ## 7. Supabase: files
 
@@ -62,8 +67,9 @@ Get both keys from [API keys](https://supabase.com/dashboard/project/vwqdgsoqbgy
 - [ ] `SUPABASE_PUBLISHABLE_KEY`
 - [ ] `SUPABASE_SECRET_KEY`
 - [ ] `SUPABASE_GOOGLE_ENABLED` = `true` only after section 6; otherwise `false`.
+- [ ] `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`: the same values as in section 6. Without both, the Google button is hidden.
 - [ ] `OPS_TOKEN`: check that it is set, so you can open the operator page before your account exists.
 - [ ] After you sign up: `OPS_ADMIN_IDS` = your user ID from Supabase → Authentication → Users. It replaces
       `OPS_ADMIN_EMAILS`, which no longer does anything.
 - [ ] Unchanged: `SESSION_SECRET`, `DATABASE_URL`, `S3_*`. The worker needs no new secret.
-- [ ] No longer used, remove once live: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `OPS_ADMIN_EMAILS`.
+- [ ] No longer used, remove once live: `OPS_ADMIN_EMAILS`.

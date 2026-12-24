@@ -19,8 +19,21 @@ export const AUTH_PAGES: Record<string, { scene: AuthScene; switch: { text: stri
 
 export { isAuthPath };
 
-/** The email typed on one auth page, offered on the next (WCAG 3.3.7), and the plan picked on the landing page. */
-export const carried = { email: "", plan: null as "pro" | null };
+/**
+ * The email typed on one auth page, offered on the next (WCAG 3.3.7), the plan picked on the landing page, and a line
+ * for the sign-in page about what just happened.
+ */
+export const carried = { email: "", plan: null as "pro" | null, notice: "" };
+
+/** A wait in words: "42 seconds", "about 12 minutes". */
+export function waitText(seconds: number): string {
+  if (seconds <= 90) return seconds === 1 ? "1 second" : `${seconds} seconds`;
+  return `about ${Math.ceil(seconds / 60)} minutes`;
+}
+
+/** An API failure in words, with how long to wait when the API says. */
+export const failureText = (r: { error: string; retryAfter?: number }) =>
+  r.retryAfter ? `${r.error.replace(/ ?Try again later\.$/, "")} Try again in ${waitText(r.retryAfter)}.` : r.error;
 
 export const checkEmail = (v: string) => (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v.trim()) ? null : "Enter an email address, like name@example.com");
 export const checkNewPassword = (v: string) => (v.length >= 8 ? null : "Use at least 8 characters");
@@ -46,7 +59,7 @@ export function oauthErrorMessage(code: string | null): string | null {
     case "google_cancelled":
       return "Google sign-in was cancelled. Try again or use email and password.";
     case "google_state":
-      return "Your Google sign-in session expired. Please try again.";
+      return "Google sign-in took too long, or your browser blocked our cookies. Allow cookies for Nori and try again.";
     case "google_unverified":
       return "Your Google account email must be verified before you can sign in.";
     case "google_not_configured":

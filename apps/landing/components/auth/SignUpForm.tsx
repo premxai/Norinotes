@@ -3,17 +3,16 @@
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { carried, checkEmail, checkNewPassword, noriReact, oauthErrorMessage } from "@/lib/auth-flow";
+import { carried, checkEmail, checkNewPassword, failureText, noriReact, oauthErrorMessage } from "@/lib/auth-flow";
 import { SwitchLink } from "./AuthFrame";
 import { GoogleButton } from "./GoogleButton";
+import { MAIL_WAIT_S, ResendLink } from "./ResendLink";
 import { AuthHeading, Field, FormError, PasswordField, PlanChip, ResultPanel, StatusLine, SubmitButton, useDesktopAutofocus } from "./fields";
 import { useAuthForm, useQueryParam, useSignedInRedirect } from "./useAuthForm";
 
-/** /signup (auth spec sections 9 and 14): email and password, then "Check your email", then sign in. */
+/** /signup (auth spec sections 9 and 14): email and password, then "Check your email", which moves on once the link was opened. */
 export function SignUpForm() {
   const form = useAuthForm();
-  const [sending, setSending] = useState(false);
-  const [resent, setResent] = useState<string | null>(null);
   const [email, setEmail] = useState(carried.email);
   const [password, setPassword] = useState("");
   const emailRef = useRef<HTMLInputElement>(null);
@@ -26,13 +25,20 @@ export function SignUpForm() {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (form.phase !== "idle") return;
-    if (!form.check([["email", checkEmail(email), emailRef], ["password", checkNewPassword(password), passwordRef]])) return;
-    form.start();
-    const r = await api.signup(email.trim(), password);
+    // From the fields themselves: a password manager can fill them before the page is listening.
+    const to = (emailRef.current?.value ?? email).trim();
+    const chosen = passwordRef.current?.value ?? password;
+    setEmail(to);
+    setPassword(chosen);
+    if (!form.check([["email", checkEmail(to), emailRef], ["password", checkNewPassword(chosen), passwordRef]]) || !form.start()) return;
+    const r = await api.signup(to, chosen);
+    carried.email = to;
     if (!r.ok) {
-      return form.fail({ text: r.error }, r.status);
+      const soon = r.status === 429 && (r.retryAfter ?? 999) <= MAIL_WAIT_S;
+      return form.fail(soon
+        ? { text: `${failureText(r)} Check your inbox. Already confirmed?`, link: { href: "/signin", label: "Sign in" } }
+        : { text: failureText(r) }, r.status);
     }
-    carried.email = email.trim();
     if (pro) carried.plan = "pro";
     form.succeed();
     void noriReact({ event: "email-sent", say: "Check your inbox." });
@@ -43,26 +49,13 @@ export function SignUpForm() {
       <div className="flex flex-col gap-4">
         <ResultPanel
           title="Check your email"
-          body={`If ${email.trim()} is new, open the confirmation link before signing in. Already registered? Sign in instead.`}
+          body={`We've sent a message to ${email.trim()}. If the address is new, open the link in it to confirm. If you already have an account, sign in.`}
           action={{ label: "Sign in", href: "/signin" }}
         />
-        <p role="status" className="text-center text-small text-ink-2">
-          No email?{" "}
-          <button
-            type="button"
-            className="font-semibold text-ink underline decoration-1 underline-offset-[3px]"
-            disabled={sending}
-            onClick={async () => {
-              setSending(true);
-              const r = await api.resendVerification(email.trim());
-              setSending(false);
-              setResent(r.ok ? "If your address is awaiting confirmation, check your inbox." : r.error);
-            }}
-          >
-            {sending ? "Sending…" : "Send it again"}
-          </button>
-          {resent && <span className="block">{resent}</span>}
-        </p>
+        <div className="flex flex-col">
+          <p className="text-small text-ink-2">No email after a minute? Look in your spam folder too.</p>
+          <ResendLink email={email.trim()} label="Send it again" wait={MAIL_WAIT_S} />
+        </div>
       </div>
     );
 

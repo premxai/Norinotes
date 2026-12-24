@@ -289,6 +289,9 @@ export function AppShell({ children }: { children: ReactNode }) {
     (rows) => rows?.some(isMoving) ? 4000 : 30_000);
   const inbox = usePolling(gate === "in" ? "inbox-shell" : null, api.inbox, 60_000);
 
+  // The session ended while this page was open. A banner, not a redirect: that would lose what was being typed.
+  const signedOut = me.status === 401 || inbox.status === 401;
+
   const name = me.data?.profile.fullName ?? me.data?.user.name ?? "";
   const email = me.data?.user.email ?? "";
   const unverified = !!me.data && !me.data.user.emailVerifiedAt;
@@ -540,6 +543,16 @@ export function AppShell({ children }: { children: ReactNode }) {
           {/* Main Workspace Area */}
           <div className="flex min-h-svh min-w-0 flex-col bg-bg">
             <div className="sticky top-0 z-20 hidden h-11 shrink-0 items-center justify-end border-b border-line bg-surface px-4 tablet:flex">{badge}</div>
+            {signedOut && (
+              <div role="alert" className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-warning-tint px-4 py-2 text-[13px] text-ink tablet:px-6">
+                <span>
+                  <strong className="font-semibold">You&apos;ve been signed out.</strong> Copy anything you haven&apos;t saved, then sign in again.
+                </span>
+                <Link href={`/signin?next=${encodeURIComponent(path)}`} className="font-semibold text-ink underline underline-offset-2 hover:text-info">
+                  Sign in
+                </Link>
+              </div>
+            )}
             {unverified && gate === "in" && (
               <div
                 role="status"
