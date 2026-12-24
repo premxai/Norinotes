@@ -482,6 +482,75 @@ export function ApplyAtsSection({ data, p }: { data: OpsOverview; p: Palette }) 
 }
 
 /** Section 5: Live API Telemetry, Worker Heartbeats, Services Matrix, Telegram Outbox, Scraper Boards & Security. */
+/** The weekly missed-jobs check: how much of a public job file Nori has, and why it lacks the rest. */
+function MissedJobs({ missed, p }: { missed: NonNullable<OpsOverview["missedJobs"]>; p: Palette }) {
+  const box = { backgroundColor: p.bg, borderColor: p.border };
+  return (
+    <section className="rounded-[8px] border p-5" style={{ backgroundColor: p.card, borderColor: p.border }}>
+      <h2 className="text-[14px] font-semibold tracking-[-0.01em]" style={{ color: p.ink }}>
+        Missed Jobs
+      </h2>
+      <p className="mt-0.5 text-[12px]" style={{ color: p.muted }}>
+        {missed.ranAt
+          ? `${fmtExact(missed.jobs)} US jobs posted in ${missed.days} days, from a public file · checked ${fmtAgo(missed.ranAt)}`
+          : "No check has worked yet"}
+      </p>
+      {missed.error && (
+        <p className="mt-2 text-[12px]" style={{ color: p.ochre }}>
+          The last check failed: {missed.error}
+        </p>
+      )}
+      {missed.ranAt && (
+        <>
+          <p className="mt-3 text-[13px]" style={{ color: p.ink }}>
+            Nori has about <strong>{missed.foundPct}%</strong> of them
+            {missed.supportedPct !== null && <>, and <strong>{missed.supportedPct}%</strong> of those on the job systems it reads</>}.
+          </p>
+          <div className="mt-4 grid grid-cols-1 items-start gap-6 laptop:grid-cols-2">
+            <table className="w-full text-left text-[12px]" style={{ color: p.ink }}>
+              <caption className="pb-1 text-left text-[11px]" style={{ color: p.muted }}>Why the others are missing (estimate)</caption>
+              <tbody>
+                {missed.reasons.map((r) => (
+                  <tr key={r.label} className="border-t" style={{ borderColor: p.border }}>
+                    <td className="py-1.5">{r.label}</td>
+                    <td className="py-1.5 text-right font-mono tabular-nums">{fmtNum(r.jobs)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <table className="w-full text-left text-[12px]" style={{ color: p.ink }}>
+              <caption className="pb-1 text-left text-[11px]" style={{ color: p.muted }}>Largest job systems</caption>
+              <thead>
+                <tr style={{ color: p.muted }}>
+                  <th scope="col" className="py-1.5 font-normal">System</th>
+                  <th scope="col" className="py-1.5 text-right font-normal">Jobs</th>
+                  <th scope="col" className="py-1.5 pl-4 text-right font-normal">Nori has</th>
+                  <th scope="col" className="py-1.5 pl-4 font-normal">Main reason missing</th>
+                </tr>
+              </thead>
+              <tbody>
+                {missed.systems.map((s) => (
+                  <tr key={s.system} className="border-t" style={{ borderColor: p.border }}>
+                    <td className="py-1.5 font-mono">{s.system}</td>
+                    <td className="py-1.5 pl-3 text-right font-mono tabular-nums">{fmtNum(s.jobs)}</td>
+                    <td className="py-1.5 pl-4 text-right font-mono tabular-nums">{s.foundPct === null ? "—" : `${s.foundPct}%`}</td>
+                    <td className="py-1.5 pl-4" style={{ color: p.muted }}>{s.mainReason ?? "None missing"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          {missed.companies.length > 0 && (
+            <p className="mt-4 rounded-[6px] border px-3 py-2 text-[12px]" style={{ ...box, color: p.muted }}>
+              Seen missing in the sample: {missed.companies.map((c) => `${c.name} (${c.system}: ${c.reason.toLowerCase()})`).join(", ")}
+            </p>
+          )}
+        </>
+      )}
+    </section>
+  );
+}
+
 export function InfraApiSection({ data, p }: { data: OpsOverview; p: Palette }) {
   const { apiTelemetry: apiM, workerFreshness, services, telegramOutbox, inventory, security } = data;
   const totalReq = Math.max(1, apiM.requests1h);
@@ -689,6 +758,8 @@ export function InfraApiSection({ data, p }: { data: OpsOverview; p: Palette }) 
           )}
         </section>
       </div>
+
+      {data.missedJobs && <MissedJobs missed={data.missedJobs} p={p} />}
 
       {/* Third-Party & Core Service Status */}
       <section className="rounded-[8px] border p-5" style={{ backgroundColor: p.card, borderColor: p.border }}>

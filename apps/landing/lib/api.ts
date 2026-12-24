@@ -539,6 +539,19 @@ export type OpsOverview = {
     lastInboundAt: string | null;
     topFailingBoards: Array<{ name: string; atsType: string; errorStreak: number; lastError: string }>;
   };
+  /** The weekly missed-jobs check: how many recent US jobs of a public file Nori has, and why it lacks the rest. */
+  missedJobs: {
+    ranAt: string | null;
+    error: string | null;
+    fileUpdatedAt: string | null;
+    days: number;
+    jobs: number;
+    foundPct: number;
+    supportedPct: number | null;
+    reasons: Array<{ label: string; jobs: number }>;
+    systems: Array<{ system: string; jobs: number; sampled: number; foundPct: number | null; mainReason: string | null }>;
+    companies: Array<{ name: string; system: string; reason: string }>;
+  } | null;
   telegramOutbox: {
     sent7d: number;
     pending: number;

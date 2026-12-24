@@ -414,6 +414,32 @@ text back and the model is not paid to read those jobs again. Postings dropped b
 5. `VACUUM (FULL, ANALYZE) jobs;` gives the space back to the disk. It locks the table while it copies what is left.
 6. Set `JOB_LIMITS=on`.
 
+## Missed-jobs check
+
+Which recent US jobs does Nori not have, and why? `checkMissedJobs` (packages/ingest/src/missed-jobs.ts) compares Nori with
+Stapply's public daily file. `MISSED_JOBS_EVERY_DAYS=7` on the worker runs it weekly (0 or unset: off). On demand:
+`npx tsx scripts/missed-jobs.mts` prints the same report for the database in `DATABASE_URL` (`--save` also stores it). It only
+measures: nothing from the file is stored as a job, and no board is added.
+
+- **Licence** (https://www.stapply.ai/terms, read 2026-12-24): CC0 1.0. Any use, also commercial, without attribution, except
+  `taiwanjobs` and `teaching_vacancies` (credit required; not US, so not used). Reading parts of the files is expected use;
+  "excessive automated requests" are not allowed. The paid Stapply API is something else and is not used.
+- **Reading** (`stapply-file.ts`): the file is 5 GB of Parquet, stored by column. The check reads the country, date and
+  system columns with range requests, one at a time, then five more columns for the parts that hold a sampled job. Limits:
+  300 MB and 30 minutes. Measured on 24 December 2026: 62 MB, 1,114 requests, 6.4 minutes, 299 MB of memory at the peak for
+  the whole process, 296,000 US jobs counted. It stops, and says why, when the file is over 3 days old, changes while it is read, is not the size
+  the manifest gives, or a column is missing or has another type.
+- **Counting**: US jobs posted in the 7 days before the file, not marked stale, per job system. Other job boards in the file
+  (Built In, Wellfound, Y Combinator, ...) are left out. Jobs on systems Nori does not read are counted, not sampled.
+- **Sample**: 200 random jobs per system Nori reads, looked up by the job system's own id, then scaled up. With 200 jobs a
+  system's share is right to about 7 points either way.
+- **Reasons**: `MISSED_REASONS`. "The job system refuses us" means the board was blocked, or under a quarter of the boards on its host
+  were read in the last 2 days.
+- **Not exact**: an employer that lists one job on two systems (Phenom in front of Workday) counts twice, and jobs without a
+  date are left out.
+- **Result**: one row in `missed_job_checks` (60 are kept), one `jobs.missed` log line, and "Missed Jobs" on `/ops`. A failed
+  run is stored with its error and tried again a day later.
+
 ## Company logos
 
 Job cards show the company's logo from Brandfetch's Logo API, which looks logos up by web domain. Seeds know almost no
