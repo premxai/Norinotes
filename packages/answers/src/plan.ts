@@ -27,7 +27,7 @@ import { candidatePrefix, isAiTrap, NEVER_DRAFT, PROSE } from "./draft.js";
 import { countryCode, countryDisplay } from "./defaults.js";
 import { asksAboutAnotherPerson, asksJobCountry, careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, SLOTS, slotValue, STANDING_SLOTS, type Slot, type SlotContext, type SlotField } from "./slots.js";
 import { findTerms, mentionsSkill } from "@norinote/tailor/terms";
-import { contentTokens, distinctiveTokens, matchOption, MULTI_SEPARATOR, normalizeQuestion } from "./text.js";
+import { contentTokens, distinctiveTokens, isNo, isYes, matchOption, MULTI_SEPARATOR, normalizeQuestion } from "./text.js";
 
 export type PlanField = SlotField & {
   /** Slot remembered for this label by the form recipe cache. Skips classification. */
@@ -295,6 +295,23 @@ const filedRight = (slot: Slot, label: string) => FILED_WORDS[slot]?.test(label.
 /** A yes or no about where the person lives ("one of these states?", "within 50 miles?"): theirs, never a model's reading of an address. */
 const asksWhereTheyLive = (f: PlanField) => isChoice(f) && /\b(do|are|is) (you|your)\b[^.?]{0,50}\b(resid(e|es|ing|ence)|liv(e|ing)|located|based|local)\b/i.test(f.label);
 
+const FOLLOW_UP = /^if (?:you )?(?:(?:have )?(?:answered|selected|chose|checked|said|responded) )?["“”'’]*(yes|no|not|so)\b/i;
+
+/**
+ * "N/A" for a required box that only matters after the other answer to the question it follows. The question must be the
+ * one just before it (or the sponsorship one it names), and Nori must have answered that one itself.
+ */
+export function notApplicable(f: PlanField, fields: readonly PlanField[], entries: ReadonlyMap<string, Pick<PlanEntry, "status" | "value" | "slot">>): string | null {
+  const m = FOLLOW_UP.exec(f.label.trim());
+  if (!m || !f.required || isChoice(f) || f.type === "file") return null;
+  const bySponsor = /sponsor/i.test(f.label) ? fields.filter((x) => entries.get(x.key)?.slot === "sponsorship") : [];
+  const asked = bySponsor.length === 1 ? bySponsor[0] : bySponsor.length ? undefined : fields[fields.findIndex((x) => x.key === f.key) - 1];
+  const said = asked && isChoice(asked) ? entries.get(asked.key) : undefined;
+  if (said?.status !== "ready" || !said.value) return null;
+  const wantsYes = /^(yes|so)$/i.test(m[1]!);
+  return (wantsYes ? isNo(said.value) : isYes(said.value)) ? "N/A" : null;
+}
+
 /** Build the answer plan for one form. See the file comment for the order of sources. */
 export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> {
   const t0 = Date.now();
@@ -389,6 +406,12 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
       await markUsed(db, used);
     }
   }
+  // "If you answered No above, which countries ...?" after a Yes: the form insists on words, and "N/A" is the true answer.
+  rest = rest.filter((f) => {
+    const value = notApplicable(f, fields, entries);
+    if (value) set(f, "custom", { status: "ready", value, source: "profile" });
+    return !value;
+  });
   timings.bankMs = Date.now() - t1;
 
   // Claims about the candidate are grounded in their own facts only; the posting may support what is said about the
