@@ -1622,6 +1622,7 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
   }
 
   if (clean === "/graph" && method === "GET") return ok(previewGraph);
+  if (clean === "/graph/review" && method === "GET") return ok({ points: [] });
   if (clean === "/graph/facts" && method === "POST") {
     const text = (body as { text?: string })?.text ?? "";
     const id = `n-fact-${Date.now()}`;
