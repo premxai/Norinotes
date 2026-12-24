@@ -360,6 +360,11 @@ export const DISCOVER_SCRIPT = String.raw`function (preferred) {
     if (greenhouseDial || (kind === 'select' && isPhoneCountry(el, rawLabel))) { f.group = 'phone_country'; f.label = 'Phone country code'; f.widget = 'phone-country'; }
     fields.push(f);
   });
+  // In the page's order: yes/no pairs were read first, and "If yes to the previous question" means the one above it.
+  var at = fields.map(function (f, i) { var el = null; try { el = document.querySelector(f.selector); } catch (e) {} return { f: f, i: i, el: el }; });
+  if (at.every(function (x) { return x.el; })) {
+    fields = at.sort(function (a, b) { return a.el === b.el ? a.i - b.i : a.el.compareDocumentPosition(b.el) & 4 ? -1 : 1; }).map(function (x) { return x.f; });
+  }
   return fields;
 }`;
 

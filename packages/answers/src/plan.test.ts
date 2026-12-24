@@ -202,6 +202,18 @@ describe("planForm", () => {
     expect(plan.pending.map((p) => p.id)).toEqual(["related", "who"].map((k) => expect.stringContaining(k)));
   });
 
+  it("leaves an optional follow-up to the other answer empty, whatever the model would write in it", async () => {
+    const { userId } = await seedUser(t.db, "plan-follow-up-optional", { workAuth: { US: { authorized: true, needsSponsorship: false } } });
+    const { jobId } = await seedJob(t.db, "plan-follow-up-optional");
+    setProvider(createFakeProvider({ chat: () => ({ fields: [{ key: "basis", slot: "sponsorship", decision: "answer", options: [], text: "No", evidence: null }] }) }));
+    const plan = await planForm(t.db, { userId, jobId, fields: [
+      f("sponsor", "Will you now or in the future require sponsorship to work in the US?", "select", ["Yes", "No"]),
+      f("basis", 'If "YES", what is the basis of your current employment authorization? If H-1B, is there an approved I-140?', "text", [], false),
+    ] });
+    expect(plan.answers).toMatchObject({ "field:sponsor": "No" });
+    expect(plan.answers).not.toHaveProperty("field:basis");
+  });
+
   it.each([
     { authorized: true, needsSponsorship: false, permit: "Yes", support: "No" },
     { authorized: null, needsSponsorship: true, permit: null, support: "Yes" },

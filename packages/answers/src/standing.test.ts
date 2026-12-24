@@ -70,12 +70,24 @@ describe("office attendance", () => {
   });
 });
 
+describe("wordings met on Ashby forms", () => {
+  it("gives the whole name when a box asks for first and last", () => {
+    const name = (label: string) => ask({ ...f(label, []), key: "_systemfield_name" });
+    expect(name("First Name and Last Name")).toMatchObject({ value: "Ada Lovelace" });
+    expect(name("First Name")).toMatchObject({ value: "Ada" });
+  });
+});
+
 describe("moving for the job", () => {
   const MOVE = { willingToRelocate: true };
   it("says yes, and never that the move is already planned", () => {
     const label = "If you are not currently located in the San Francisco Bay Area, would you be willing to relocate?";
     expect(ask(f(label, ["Yes, I'm already planning to relocate", "Yes", "Unsure", "No"]), MOVE)).toMatchObject({ value: "Yes" });
     expect(ask(f(label, ["Yes, I'm already planning to relocate", "Yes, with assistance", "No"]), MOVE)).toMatchObject(PENDING);
+  });
+  it("does not give a bare yes to two questions at once", () => {
+    expect(ask(f("Do you live in NYC? If not, are you open to relocate?"), MOVE)).toMatchObject(PENDING);
+    expect(ask(f("Are you located in the San Francisco-area and/or willing to relocate?"), MOVE)).toMatchObject({ value: "Yes" });
   });
   it("does not say where they will live once they would move", () => {
     for (const label of ["What will your working location be?", "Please tell us where you'll be located", "What city and country will you be working from if you join our team?"]) {

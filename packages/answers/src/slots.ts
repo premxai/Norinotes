@@ -222,6 +222,7 @@ export function classifySlot(f: SlotField): Slot {
   // label says which, so "First name" never gets "Ada Lovelace" and "Last name" never gets the whole name.
   if (keys.includes("_systemfield_name")) {
     const l = lc(f.label).replace(/\*/g, "").trim();
+    if (/\b(first|given) name\b.*\b(last|family) name\b/.test(l)) return "full_name";
     if (/^(first|given) name\b|^forename\b/.test(l)) return "first_name";
     if (/^(last|family) name\b|^surname\b/.test(l)) return "last_name";
   }
@@ -577,6 +578,8 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
       if (v && slot === "relocation" && /\b(based|located|live|living|reside)\b.{0,40}\bor\b|\bor\b.{0,40}\b(based|located|live|living|reside)\b|\blocal to\b/.test(lc(f.label)) && isNo(v)) {
         return f.required ? { status: "pending", reason: "It depends on where you live now" } : { status: "skip", reason: "depends on where the person lives" };
       }
+      // "Do you live in NYC? If not, are you open to relocate?": a bare yes does not say which of the two it answers.
+      if (v && slot === "relocation" && /\b(live|reside|based|located)\b[^?]*\?\s*if (not|no)\b/.test(lower) && /^\W*(yes|no)\W*$/i.test(v)) return missing(f, "answer that covers both where you live and moving");
       return v ? { status: "ready", value: v, source: "profile" } : missing(f, LEGAL_WHAT[slot] ?? "answer");
     }
     case "criminal": {

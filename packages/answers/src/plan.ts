@@ -413,8 +413,9 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
   // "If you answered No above, which countries ...?" after a Yes: the form insists on words, and "N/A" is the true answer.
   const sayNotApplicable = () => {
     for (const f of fields.filter((x) => (entries.get(x.key)?.status ?? "pending") === "pending")) {
-      const value = notApplicable(f, fields, entries);
-      if (value) set(f, "custom", { status: "ready", value, source: "profile" });
+      const value = notApplicable({ ...f, required: true }, fields, entries);
+      // One the form can do without stays empty, and no model writes in it.
+      if (value) set(f, "custom", f.required ? { status: "ready", value, source: "profile" } : { status: "skip", reason: "only for the other answer" });
     }
   };
   sayNotApplicable();
