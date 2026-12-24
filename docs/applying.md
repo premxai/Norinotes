@@ -336,7 +336,10 @@ form, so Nori does not click again.
 `apps/worker/src/lever-send.e2e.test.ts` runs each ending from "applying" on, on a stand-in with the behaviour above
 (`packages/apply/src/lever-page.ts`; written for the tests, not Lever's code).
 
-**Measured on live forms.** @@LEVER@@
+**Measured on live forms.** 70 forms from 70 companies, nothing sent (24 Dec 2026): 31 needed nothing from the person,
+37 were filled once questions were answered, and 2 need a file only the person has. Two of the 20 companies the fixed code had
+never seen still had a wrong answer (since fixed). Median 7.6 s to prepare and 11.7 s in the browser. Details, with what still
+stops a form: docs/eval/lever-live-run1.md.
 
 ## Safety
 
