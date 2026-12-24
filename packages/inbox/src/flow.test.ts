@@ -105,6 +105,8 @@ describe("linking", () => {
     expect(linkApplication([d], { from: "talent@initrode-careers.com", fromName: "", subject: "Hello", text: "About your application" }, "recruiter_reply").app?.id).toBe("dom");
     const e = cand({ id: "board", companyName: "Pied Piper", atsToken: "piedpiper" });
     expect(linkApplication([e, cand({ companyName: "Hooli", atsToken: "hooli" })], { from: "x@greenhouse-mail.io", fromName: "Greenhouse", subject: "Update", text: "See https://boards.greenhouse.io/piedpiper/jobs/42" }, "other").app?.id).toBe("board");
+    const eu = cand({ id: "eu", companyName: "Pied Piper", atsType: "lever", atsToken: "piedpiper" });
+    expect(linkApplication([eu, cand({ companyName: "Hooli", atsToken: "hooli" })], { from: "no-reply@hire.lever.co", fromName: "Lever", subject: "Update", text: "See https://jobs.eu.lever.co/piedpiper/42" }, "other").app?.id).toBe("eu");
   });
 
   it("prefers the application waiting for a code, then the most recent", () => {

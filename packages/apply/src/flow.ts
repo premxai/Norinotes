@@ -20,6 +20,8 @@ export type FlowOptions = {
   submitRejection?: RegExp;
   /** The address of the system's own receipt page ("/confirmation"): proof on its own, whatever text a company put there. */
   receiptUrl?: RegExp;
+  /** The form's selector on a site that answers a refused form by loading the form page again (no script marks the errors). */
+  returnedForm?: string;
   /** Never click submit again after a solved captcha, even when the form is still there. */
   singleClick?: boolean;
   preferredForms?: string[];
@@ -406,6 +408,7 @@ export type AfterSubmit = {
   seen: readonly string[];
   receiptUrl?: RegExp;
   rejection?: RegExp;
+  returnedForm?: string;
   frame?: FlowOptions["frame"];
   /** A code was just typed: the same prompt still showing means "wrong code" only once the site refused the request. */
   codeEntered?: boolean;
@@ -457,7 +460,7 @@ export async function raceAfterSubmit(page: Page, after: AfterSubmit): Promise<O
       form.getByText(CONFIRM_RE).first().waitFor({ state: "visible", timeout }).catch(() => {}),
     ]);
   };
-  while (Date.now() < deadline) {
+  const look = async (): Promise<Outcome | null> => {
     await signal(await formOf(page, after.frame)).catch(() => {});
     try {
       const form = await formOf(page, after.frame);
@@ -470,7 +473,10 @@ export async function raceAfterSubmit(page: Page, after: AfterSubmit): Promise<O
         if (!after.codeEntered || refused()) return "verify";
       } else {
         if (receipt) return "confirmed";
-        const formGone = (await form.locator("[data-norinote-form]").count()) === 0 || form.url() !== after.startUrl;
+        const marked = await form.locator("[data-norinote-form]").count();
+        // A fresh copy of the form, in a new page, is the site's way of saying no.
+        if (after.returnedForm && settled && !marked && (await form.locator(after.returnedForm).count()) > 0) return "errors";
+        const formGone = marked === 0 || form.url() !== after.startUrl;
         // An error left over from before the click may still show while a slow site answers: it has to last.
         const wrong = (await runScript<number>(form, ERRORS_SCRIPT)) > 0 || (FAIL_TEXT_RE.test(text) && !formGone);
         errorsSince = wrong ? errorsSince ?? Date.now() : null;
@@ -480,8 +486,26 @@ export async function raceAfterSubmit(page: Page, after: AfterSubmit): Promise<O
       // Navigation in progress; the next signal will tell.
     }
     await tick();
+    return null;
+  };
+  // A form that goes out as a page load holds every read of the page until the site answers, so the time limit is kept out here.
+  while (Date.now() < deadline) {
+    let timer: NodeJS.Timeout | undefined;
+    const outcome = await Promise.race([look(), new Promise<null>((resolve) => { timer = setTimeout(resolve, deadline - Date.now(), null); })]);
+    clearTimeout(timer);
+    if (outcome) return outcome;
   }
+  await stopLoading(page);
   return "timeout";
+}
+
+/** Give up on a page load that never got an answer, so the page can be read (and photographed) again. */
+async function stopLoading(page: Page): Promise<void> {
+  try {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Page.stopLoading");
+    await cdp.detach();
+  } catch { /* the page is gone, or not Chromium */ }
 }
 
 async function enterCode(page: Page, code: string): Promise<void> {
@@ -500,17 +524,28 @@ async function clickSubmit(form: Page, ctx: DriverContext): Promise<string> {
   if (!btn) throw new Error("Submit button not found");
   await ctx.recordSubmitClick();
   ctx.onEvent("submit", `Clicking "${btn.label}"`, { label: btn.label });
-  await btn.locator.click();
+  // A plain form post is a page load: waiting for it here would hide a site that never answers behind a click that "failed".
+  await btn.locator.click({ noWaitAfter: true });
   return btn.label;
 }
 
-/** The host, and whether it is a captcha call: the company's name in between ("/datadog/jobs/1") says nothing about the request. */
-const sentTo = (url: string) => { try { const u = new URL(url); return `${u.hostname} ${/recaptcha|hcaptcha/i.test(u.pathname) ? "recaptcha" : ""}`; } catch { return url; } };
+const NOT_SUBMIT = /recaptcha|hcaptcha|cdn-cgi|google|analytics|segment|sentry|datadog/i;
 
-/** The submit request: a POST, PUT or GraphQL mutation to the form's own site (not analytics or captcha). */
-export function isSubmitRequest(req: Pick<Request, "url" | "method">, formUrl: string): boolean {
-  const host = (() => { try { return new URL(formUrl).hostname.split(".").slice(-2).join("."); } catch { return ""; } })();
-  return ["POST", "PUT"].includes(req.method()) && !/recaptcha|hcaptcha|google|analytics|segment|sentry|datadog/i.test(sentTo(req.url())) && (!host || req.url().includes(host));
+/**
+ * The submit request: a POST, PUT or GraphQL mutation to the form's own site (not analytics, a captcha or a bot check). A
+ * part of the form's own address says nothing: companies are called Datadog, Segment and Acme Analytics.
+ */
+export function isSubmitRequest(req: Pick<Request, "method" | "url">, formUrl: string): boolean {
+  if (!["POST", "PUT"].includes(req.method())) return false;
+  try {
+    const to = new URL(req.url());
+    const site = new URL(formUrl).hostname.split(".").slice(-2).join(".");
+    const own = new Set(formUrl.split(/[/?&=#]/));
+    const rest = [to.hostname, ...to.pathname.split("/")].filter((part) => !own.has(part)).join("/");
+    return to.hostname.endsWith(site) && !NOT_SUBMIT.test(rest);
+  } catch {
+    return false;
+  }
 }
 
 const waitForSubmitResponse = (page: Page, formUrl: string, ms: number): Promise<Response | null> =>
@@ -521,7 +556,7 @@ const waitForSubmitResponse = (page: Page, formUrl: string, ms: number): Promise
  * was not there before the click, or the system's own receipt page. Every other ending after the click keeps the click
  * mark and goes to the person, with what the site said when it said anything.
  */
-export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<FlowOptions, "name" | "submitRejection" | "receiptUrl" | "singleClick" | "frame">): Promise<SubmitResult> {
+export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<FlowOptions, "name" | "submitRejection" | "receiptUrl" | "singleClick" | "frame" | "returnedForm">): Promise<SubmitResult> {
   const started = Date.now();
   if (!submitAllowed(ctx)) {
     ctx.onEvent("submit_refused", "Not submitting: dry run, or ALLOW_REAL_SUBMIT is not \"true\"", undefined, "warn");
@@ -544,7 +579,7 @@ export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<Flow
     const answer = (ms: number) => waitForSubmitResponse(page, startUrl, ms);
     const seen = await receiptsAround(page, first).catch(() => []);
     const race = (over: Partial<AfterSubmit> & Pick<AfterSubmit, "response">) =>
-      raceAfterSubmit(page, { startUrl, ms: ctx.answerWaitMs ?? 25_000, seen, receiptUrl: opts.receiptUrl, rejection: opts.submitRejection, frame: opts.frame, ...over });
+      raceAfterSubmit(page, { startUrl, ms: ctx.answerWaitMs ?? 25_000, seen, receiptUrl: opts.receiptUrl, rejection: opts.submitRejection, returnedForm: opts.returnedForm, frame: opts.frame, ...over });
     const response = answer(25_000);
     await clickSubmit(first, ctx);
     clicked = true;

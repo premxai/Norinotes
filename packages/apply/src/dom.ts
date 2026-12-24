@@ -105,7 +105,8 @@ export const DISCOVER_SCRIPT = String.raw`function (preferred) {
         if (!sib.matches('input,select,textarea,button,script,style')) {
           if (sib.querySelector(FIELD_SEL)) return '';
           var t = textOf(sib);
-          if (t) return t.slice(0, 300);
+          // Whole statements: what an "I certify ..." goes on to allow must not be cut off.
+          if (t) return t.slice(0, 3000);
         }
         sib = sib.previousElementSibling;
       }
@@ -334,7 +335,8 @@ export const DISCOVER_SCRIPT = String.raw`function (preferred) {
     else f.widget = 'text';
     var where = [rawLabel, el.getAttribute('name') || '', el.id || '', (entryOf(el) && entryOf(el).getAttribute('data-field-path')) || ''].join(' ');
     var autocompleting = combo || !!el.getAttribute('aria-autocomplete') || /location/i.test(el.getAttribute('name') || '');
-    if (autocompleting && /location|(^|\W)city\b/i.test(where) && !(combo && el.closest('.select__container'))) f.widget = 'location';
+    // A plain menu of offices has a location in its name but nothing to type into.
+    if (autocompleting && el.tagName !== 'SELECT' && /location|(^|\W)city\b/i.test(where) && !(combo && el.closest('.select__container'))) f.widget = 'location';
     if (/candidate-location/.test(el.id || '')) f.widget = 'location';
     // Greenhouse's deeply nested dial picker shares the residence key, including on handoff rediscovery.
     var greenhouseDial = combo && el.id === 'country' && el.closest('.phone-input__country');
@@ -625,6 +627,8 @@ export const UPLOAD_STATE_SCRIPT = String.raw`function ({ selector, id, name, pr
   }
   var text = clean(block.innerText);
   function shown(sel) { return Array.from(block.querySelectorAll(sel)).some(visible); }
+  // Lever could not read the file to prefill the form ("Couldn't auto-read resume"). The file is still attached and is sent.
+  if (shown('.resume-upload-failure') && !shown('.resume-upload-oversize') && input && input.files[0]?.name === name) return confirmed();
   if (block.querySelector('input[type=file][aria-invalid=true]') ||
       shown('.resume-upload-failure, .resume-upload-oversize, [data-upload-status=failed]') ||
       Array.from(block.querySelectorAll('[class*=error i], [id$=-error], .invalid-feedback, [role=alert]')).some(function (e) {
@@ -632,7 +636,7 @@ export const UPLOAD_STATE_SCRIPT = String.raw`function ({ selector, id, name, pr
       }) ||
       /\b(failed|failure|error|rejected|could not|couldn.t|unable to|too large|unsupported|try again|not uploaded)\b/i.test(text)) return 'failed';
   if (shown('[aria-busy=true], progress, [role=progressbar], [class*=loadingIcon], .resume-upload-working') ||
-      /\b(uploading|analyzing|processing|in progress|pending)\b/i.test(text)) return 'waiting';
+      /\b(uploading|analyzing|processing|in progress|pending)\b/i.test(text)) return 'working';
   if (shown('.resume-upload-success')) return confirmed();
   if (!text.includes(name)) return 'waiting';
   if (!block.querySelector('input[type=file]') && shown('button[aria-label*="remove" i], .remove-attachment')) return confirmed();

@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { and, eq, evidenceState, jobs, resumes } from "@norinote/db";
-import { rememberCorrection } from "@norinote/answers";
+import { LEAVE_BLANK, rememberCorrection } from "@norinote/answers";
 import { isAiTrap, safeCorrection, unsafeControl } from "@norinote/shared/autofill";
 import {
   ashbyFormUrl, greenhouseFormUrl, learnable, leverFormUrl, loadApplicant, loadRecipe,
@@ -46,8 +46,8 @@ export async function bundle(ctx: Ctx, app: ApplicationRow) {
   const recipe = typeof fingerprint === "string" ? await loadRecipe(ctx.db, fingerprint) : null;
   return {
     ...job,
-    answers: Object.fromEntries(Object.entries(app.answers).filter(([key]) =>
-      key.startsWith("field:") && !unsafeControl.test(key) && !isAiTrap(key))),
+    answers: Object.fromEntries(Object.entries(app.answers).filter(([key, value]) =>
+      value !== LEAVE_BLANK && key.startsWith("field:") && !unsafeControl.test(key) && !isAiTrap(key))),
     slots: {
       first_name: p.firstName, last_name: p.lastName, full_name: p.fullName, email: p.email,
       phone: p.phone, linkedin: p.linkedin, github: p.github, website: p.website, location: p.location,

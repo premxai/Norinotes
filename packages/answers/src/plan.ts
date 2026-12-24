@@ -25,9 +25,9 @@ import { fitAnswer, loadContext, pickBankAnswer } from "./answers.js";
 import { DEFAULT_MATCH_THRESHOLD, findSimilar, loadBank, markUsed, saveAnswer, type BankRow } from "./bank.js";
 import { candidatePrefix, isAiTrap, NEVER_DRAFT, PROSE } from "./draft.js";
 import { countryCode, countryDisplay } from "./defaults.js";
-import { asksAboutAnotherPerson, asksJobCountry, careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, SLOTS, slotValue, STANDING_SLOTS, type Slot, type SlotContext, type SlotField } from "./slots.js";
+import { asksAboutAnotherPerson, asksForNoAi, asksJobCountry, careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, SLOTS, slotValue, STANDING_SLOTS, type Slot, type SlotContext, type SlotField } from "./slots.js";
 import { findTerms, mentionsSkill } from "@norinote/tailor/terms";
-import { contentTokens, distinctiveTokens, matchOption, MULTI_SEPARATOR, normalizeQuestion } from "./text.js";
+import { contentTokens, distinctiveTokens, isNo, isYes, matchOption, MULTI_SEPARATOR, normalizeQuestion } from "./text.js";
 
 export type PlanField = SlotField & {
   /** Slot remembered for this label by the form recipe cache. Skips classification. */
@@ -81,6 +81,9 @@ export type PlanFormInput = {
 
 export const fieldAnswerKey = (key: string): string => `field:${key}`;
 
+/** The stored answer of a question the person emptied before sending: the form gets nothing there, not even a profile value. */
+export const LEAVE_BLANK = "@blank";
+
 /** Same slug as @norinote/apply's questionId: lower case, dashes, at most 80 characters. */
 export function questionSlug(label: string): string {
   const slug = label.toLowerCase().replace(/\*/g, "").replace(/\s+/g, " ").trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -120,7 +123,7 @@ const isMulti = (f: SlotField) => f.type === "multiselect" || (f.type === "check
 export const isLongText = (f: SlotField): boolean =>
   !isChoice(f) && f.type !== "file" && (f.type === "textarea" || PROSE.test(f.label.toLowerCase()));
 
-const toPending = (f: SlotField): PendingQuestion => ({
+export const toPending = (f: SlotField): PendingQuestion => ({
   id: fieldAnswerKey(f.key), text: f.label, required: f.required, options: f.options,
   type: f.type === "textarea" ? "textarea" : f.type === "file" ? "file" : isMulti(f) ? "multiselect"
     : f.options.length > 0 ? "select" : f.type === "checkbox" || f.type === "boolean" ? "boolean" : "text",
@@ -295,6 +298,23 @@ const filedRight = (slot: Slot, label: string) => FILED_WORDS[slot]?.test(label.
 /** A yes or no about where the person lives ("one of these states?", "within 50 miles?"): theirs, never a model's reading of an address. */
 const asksWhereTheyLive = (f: PlanField) => isChoice(f) && /\b(do|are|is) (you|your)\b[^.?]{0,50}\b(resid(e|es|ing|ence)|liv(e|ing)|located|based|local)\b/i.test(f.label);
 
+const FOLLOW_UP = /^if (?:you )?(?:(?:have )?(?:answered|selected|chose|checked|said|responded) )?["“”'’]*(yes|no|not|so)\b/i;
+
+/**
+ * "N/A" for a required box that only matters after the other answer to the question it follows. The question must be the
+ * one just before it (or the sponsorship one it names), and Nori must have answered that one itself.
+ */
+export function notApplicable(f: PlanField, fields: readonly PlanField[], entries: ReadonlyMap<string, Pick<PlanEntry, "status" | "value" | "slot">>): string | null {
+  const m = FOLLOW_UP.exec(f.label.trim());
+  if (!m || !f.required || isChoice(f) || f.type === "file") return null;
+  const bySponsor = /sponsor/i.test(f.label) ? fields.filter((x) => entries.get(x.key)?.slot === "sponsorship") : [];
+  const asked = bySponsor.length === 1 ? bySponsor[0] : bySponsor.length ? undefined : fields[fields.findIndex((x) => x.key === f.key) - 1];
+  const said = asked && isChoice(asked) ? entries.get(asked.key) : undefined;
+  if (said?.status !== "ready" || !said.value) return null;
+  const wantsYes = /^(yes|so)$/i.test(m[1]!);
+  return (wantsYes ? isNo(said.value) : isYes(said.value)) ? "N/A" : null;
+}
+
 /** Build the answer plan for one form. See the file comment for the order of sources. */
 export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> {
   const t0 = Date.now();
@@ -306,7 +326,8 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
   const explicit = input.explicit ?? {};
   const about: SlotContext = { jobCountry: ctx.job.country, company: ctx.job.company, jobLocation: ctx.job.location, employers: points.filter((p) => p.kind === "role").map((p) => p.org ?? "").filter(Boolean) };
   const threshold = input.threshold ?? DEFAULT_MATCH_THRESHOLD;
-  const noModel = input.noModel || input.ownDataOnly;
+  // An employer that asks for no AI gets no words from one.
+  const noModel = input.noModel || input.ownDataOnly || input.fields.some((f) => asksForNoAi(f.label, f.description));
   const entries = new Map<string, PlanEntry>();
   const learned: Record<string, Slot> = {};
   const fields = input.fields;
@@ -326,7 +347,9 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
     const personal = (own === "custom" && (isServiceTransition(f.label) || asksAboutAnotherPerson(f) || asksWhereTheyLive(f))) || jobCountry;
     const slot = !personal && own === "custom" && f.slotHint && f.slotHint !== "custom" && filedRight(f.slotHint, f.label) ? f.slotHint : own;
     slotOf.set(f.key, slot);
-    const given = [fieldAnswerKey(f.key), questionSlug(f.label), f.label, f.key].map((k) => explicit[k]).find((v) => v !== undefined && v.trim() !== "");
+    const stored = [fieldAnswerKey(f.key), questionSlug(f.label), f.label, f.key].map((k) => explicit[k]).find((v) => v !== undefined && v.trim() !== "");
+    if (stored === LEAVE_BLANK && !f.required) { set(f, slot, { status: "skip", reason: "You left this one blank" }); continue; }
+    const given = stored === LEAVE_BLANK ? undefined : stored;
     if (given !== undefined && !EEO_SLOTS.has(slot)) {
       const fitted = f.type === "file" ? given : isChoice(f) && f.options.length ? fitAnswer(toPending(f), given) : given.trim();
       if (fitted) { set(f, slot, { status: "ready", value: fitted, source: "answers" }); continue; }
@@ -340,6 +363,9 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
       if (value) { set(f, slot, { status: "ready", value, source: "job" }); continue; }
     }
     if (personal) { unresolved(f, slot, "Only you can answer this"); continue; }
+    if (asksForNoAi(f.label, f.description)) { unresolved(f, slot, "The employer asks you not to use AI, and Nori is one, so only you should answer this"); continue; }
+    // "I understand that my employment is at will", "I authorize you to contact my references": theirs to agree to, and no model's.
+    if (own === "custom" && isChoice(f) && /^i (understand|acknowledge|agree|authori[sz]e|consent|accept|certify|confirm)\b/i.test(f.label.trim())) { unresolved(f, own, "Only you can agree to this"); continue; }
     // Before any rule, bank or model: a question with instructions aimed at AI tools is the person's alone.
     if (isAiTrap(f.label, f.description, f.placeholder)) { unresolved(f, slot, "This question has instructions aimed at AI tools, so only you should answer it"); continue; }
     if (slot !== "custom") {
@@ -389,6 +415,15 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
       await markUsed(db, used);
     }
   }
+  // "If you answered No above, which countries ...?" after a Yes: the form insists on words, and "N/A" is the true answer.
+  const sayNotApplicable = () => {
+    for (const f of fields.filter((x) => (entries.get(x.key)?.status ?? "pending") === "pending")) {
+      const value = notApplicable(f, fields, entries);
+      if (value) set(f, "custom", { status: "ready", value, source: "profile" });
+    }
+  };
+  sayNotApplicable();
+  rest = rest.filter((f) => !entries.has(f.key));
   timings.bankMs = Date.now() - t1;
 
   // Claims about the candidate are grounded in their own facts only; the posting may support what is said about the
@@ -513,6 +548,8 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
       set(f, "custom", { status: "ready", value: text, source: "large" });
     }
   }
+  // Again, for a follow-up to a question the model answered.
+  sayNotApplicable();
   timings.largeMs = Date.now() - t3;
   await Promise.all(saves);
 

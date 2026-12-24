@@ -55,7 +55,8 @@ the version that is live today still has the wrong answers listed in the results
    this is the only application that can go out. Do not use Pause all for this: it would hold this application too.
 4. **Rehearse.** Have the worker run with `ALLOW_REAL_SUBMIT` set to `"false"` ([deploy.md](deploy.md)). Press Apply. Nori
    does everything except Submit. This switch is for everyone who uses Nori, so keep the rehearsal short.
-5. **Read every answer** in the application's list, and open the resume. If one is wrong, stop there and report it.
+5. **Read every answer** under "Your answers" on the application, and open the resume. Correct a wrong one with Change. If
+   the page says the form could not be read ahead of time, stop there: pick another job for the first one.
 6. **Send.** Set the switch back to `"true"`, then press Send on the same application. Keep its page open.
 7. **Watch.** "Sent" must come with the employer's own words and a screenshot. If a code is asked for, it should be typed
    within a minute. If a check for humans appears, press Finish.

@@ -269,7 +269,13 @@ describe.skipIf(!chromiumInstalled()).concurrent("a Greenhouse application, star
   /** Where the check's button is on the 1280 x 900 page, found the way a person does: by looking. */
   async function spot(id: string): Promise<{ x: number; y: number }> {
     const page = pages.get(id)!;
-    const b = (await page.frames().find((f) => /bframe/.test(f.url()))!.locator("button").boundingBox())!;
+    // An expired check is replaced while we look at it: look again, at the new one.
+    let b: { x: number; y: number; width: number; height: number } | null = null;
+    for (let i = 0; i < 40 && !b; i++) {
+      b = await page.frames().find((f) => /bframe/.test(f.url()) && !f.isDetached())?.locator("button").boundingBox({ timeout: 1000 }).catch(() => null) ?? null;
+      if (!b) await new Promise((r) => setTimeout(r, 50));
+    }
+    if (!b) throw new Error("no check on the page");
     const v = page.viewportSize()!;
     return { x: (b.x + b.width / 2) / v.width, y: (b.y + b.height / 2) / v.height };
   }

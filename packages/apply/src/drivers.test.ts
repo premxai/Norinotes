@@ -146,6 +146,10 @@ describe("field classification and labels", () => {
     expect(cleanLabel("Full name✱")).toBe("Full name");
     expect(cleanLabel("Email address *")).toBe("Email address");
     expect(cleanLabel("RaceHispanic or LatinoWhite", ["Hispanic or Latino", "White"])).toBe("Race");
+    expect(cleanLabel("Please confirmI agree", ["I agree"])).toBe("Please confirm");
+    // A statement that names one of its own options is what the person agrees to: all of it is shown.
+    const statement = 'Electronic Signature: By choosing "I Accept", I hereby consent to the release of my personal information.';
+    expect(cleanLabel(statement, ["I Accept", "I do not wish to continue"])).toBe(statement);
   });
 
   it("makes stable question ids", () => {

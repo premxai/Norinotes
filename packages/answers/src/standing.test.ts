@@ -3,7 +3,7 @@ import { createFakeProvider, setProvider } from "@norinote/ai";
 import { eq, jobs, jobSpecs, profiles } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import type { PendingQuestion } from "@norinote/shared";
-import { attestationType, careerFacts, classifySlot, countryIn, factsFrom, jobCountry, learnProfileFacts, planForm, slotValue, type SlotContext, type SlotField } from "./index.js";
+import { attestationType, careerFacts, classifySlot, countryIn, factsFrom, jobCountry, learnProfileFacts, notApplicable, planForm, slotValue, type SlotContext, type SlotField } from "./index.js";
 import { q, seedJob, seedUser } from "./test-fixtures.js";
 
 /* Asked once: what the person told Nori answers every wording of the question, and an answer typed on one form fills the
@@ -19,6 +19,24 @@ const base = {
 const ask = (field: SlotField, preferences: Record<string, unknown> = {}, ctx: Partial<SlotContext> = {}, over: Partial<NonNullable<Row>> = {}) =>
   slotValue(classifySlot(field), field, factsFrom({ ...base, ...over, preferences }), careerFacts([]), { jobCountry: "US", company: "Initech", jobLocation: "San Francisco, CA", employers: ["Acme"], ...ctx });
 const PENDING = { status: "pending" };
+
+describe("a box that only matters after the other answer", () => {
+  const yes = f("Are you a U.S. person?"), box = (label: string, required = true): SlotField => ({ ...f(label, []), key: "then", required });
+  const after = (value: string, label: string, required = true) => notApplicable(box(label, required), [yes, box(label, required)], new Map([["q", { status: "ready", value, slot: "custom" }]]));
+  it("says N/A only when Nori gave the other answer itself", () => {
+    expect(after("Yes", "If you answered “No” to the above, please provide the country of which you are a citizen")).toBe("N/A");
+    expect(after("No", "If you answered “No” to the above, please provide the country of which you are a citizen")).toBeNull();
+    expect(after("No", "If YES, please explain")).toBe("N/A");
+    expect(after("Yes", "If YES, please explain")).toBeNull();
+    expect(after("Yes", "If no, please explain", false)).toBeNull();
+    expect(after("Yes", "If \"Other\" please explain:")).toBeNull();
+    expect(notApplicable(box("If no, please explain"), [yes, box("If no, please explain")], new Map())).toBeNull();
+  });
+  it("finds the sponsorship question a box names further up the form", () => {
+    const between = { ...f("Describe a system you built", []), key: "mid" }, last = box("If you selected “Yes” to requiring sponsorship now or in the future, please specify your current visa status");
+    expect(notApplicable(last, [yes, between, last], new Map([["q", { status: "ready", value: "No", slot: "sponsorship" }], ["mid", { status: "ready", value: "x", slot: "custom" }]]))).toBe("N/A");
+  });
+});
 
 describe("office attendance", () => {
   const yes = { worksOnSite: true, willingToRelocate: true };
@@ -407,6 +425,23 @@ describe("found wrong on a second set of live forms, 24 Dec 2026", () => {
     expect(ask(f("What is your desired OTE?", []))).toMatchObject(PENDING);
     expect(ask(f("What are your base salary expectations?", []))).toMatchObject({ status: "ready" });
   });
+  it("does not sign a statement that goes further than being accurate", () => {
+    const agreed = { attestations: { accuracy: true, terms: true, privacy: true } };
+    const certify = "I hereby certify that the information contained in this application is true and accurate, and I understand that any misrepresentation may result in dismissal. ";
+    const notice = (label: string) => ({ ...f(label.padEnd(220, " ."), ["Yes I Acknowledge"]) });
+    expect(ask(notice(certify), agreed)).toMatchObject({ value: "Yes I Acknowledge" });
+    expect(ask(notice(`${certify}I authorize any former employer(s) to furnish employment information.`), agreed)).toMatchObject(PENDING);
+    expect(ask(notice(`${certify}I release the company and its agents from all liability arising out of it.`), agreed)).toMatchObject(PENDING);
+    expect(ask(notice(`${certify}My employment would be at-will.`), agreed)).toMatchObject(PENDING);
+  });
+  it("does not promise for the person that no AI was used", () => {
+    const agreed = { attestations: { ai_policy: true, terms: true, accuracy: true } };
+    // Airbnb, 24 Dec 2026: the label only names the pledge, the text under it makes it.
+    const airbnb = { ...f("Candidate AI Usage Attestation:", ["I agree"]), description: "I further attest that all materials I submit represent my own original work and were completed without the use of AI Tools." };
+    expect(attestationType(airbnb)).toBeNull();
+    expect(attestationType(f("I agree not to use any forms of AI in the application.", ["I agree"]))).toBeNull();
+    expect(ask(f("I acknowledge the company's AI policy", ["I acknowledge"]), agreed)).toMatchObject({ status: "ready" });
+  });
   it("finds the person's state in a menu of codes or of names", () => {
     const at = (state: string) => ({ contact: { name: "A B", city: "Austin", state, country: "United States" } });
     expect(ask(f("State", ["CA", "TN", "TX"]), {}, {}, at("Texas"))).toMatchObject({ value: "TX" });
@@ -417,6 +452,82 @@ describe("found wrong on a second set of live forms, 24 Dec 2026", () => {
     expect(ask(f("In what countries do you have the unrestricted right to work?", []), {}, {}, us(false))).toMatchObject(PENDING);
     expect(ask(f("City and State ", []), {}, {}, { location: "Austin, TX" })).toMatchObject({ value: "Austin, TX" });
     expect(ask(f("City", []), {}, {}, { location: "Austin, TX" })).toMatchObject({ value: "Austin" });
+  });
+  it("does not say yes to clinical work, or to a commute from another city", () => {
+    const yes = { worksOnSite: true, willingToRelocate: true };
+    expect(classifySlot(f("Are you highly proficient and completely comfortable operating as a solo on-site provider performing independent IV access and medication administration?"))).toBe("custom");
+    const commute = f("This role requires at least 3 days a week in the office, are you able to easily commute to the location the role is based in?");
+    expect(ask(commute, yes)).toMatchObject(PENDING);
+    expect(ask(commute, yes, { jobLocation: "Austin, TX" })).toMatchObject({ value: "Yes" });
+  });
+  it("gives a yearly figure only where one is asked", () => {
+    expect(ask(f("Compensation Expectations (hourly):", []))).toMatchObject(PENDING);
+    expect(ask(f("What is your desired hourly rate?", []), {}, {}, { salaryExpectation: { amount: 70, currency: "USD", period: "hour" } })).toMatchObject({ value: "70 USD per hour" });
+    expect(ask(f("What is your target annual salary?", []), {}, {}, { salaryExpectation: { amount: 70, currency: "USD", period: "hour" } })).toMatchObject(PENDING);
+    expect(ask(f("What is your target annual salary?", []))).toMatchObject({ value: "150,000 USD per year" });
+  });
+  it("gives no yearly figure for a day, and takes either where either is asked", () => {
+    expect(ask(f("Please state your gross DAILY expected compensation rate (USD)?", []))).toMatchObject(PENDING);
+    expect(ask(f("What is your expected monthly salary?", []))).toMatchObject(PENDING);
+    expect(ask(f("Please provide your desired salary or hourly wage.", []))).toMatchObject({ value: "150,000 USD per year" });
+    expect(ask(f("If offered the position, would you be willing to allow Initech, Inc. to do a background check?"), { attestations: { background_check: true } })).toMatchObject({ value: "Yes" });
+  });
+  it("picks willing to move, never a plan already made, and leaves the timeline to the person", () => {
+    const options = ["I already live in Dallas/Fort Worth", "I already have plans to relocate to Dallas/Fort Worth", "I am willing to relocate to Dallas/Fort Worth", "I'm not able to relocate to Dallas/Fort Worth"];
+    expect(ask(f("Are you willing to relocate to Dallas, TX?", options), { willingToRelocate: true })).toMatchObject({ value: options[2] });
+    expect(ask(f("Are you willing to relocate to Dallas, TX?", options))).toMatchObject(PENDING);
+    expect(ask(f("If you are not currently residing near Santa Fe, are you planning to relocate, and what is your expected timeline?", []), { willingToRelocate: true })).toMatchObject(PENDING);
+  });
+  it("answers a right to work asked under another heading, or with proof of it", () => {
+    expect(ask(f("Visa status - Are you authorized to work in the US?"))).toMatchObject({ value: "Yes" });
+    expect(ask(f("If hired, can you provide verification of US citizenship or your legal right to work in the US?"))).toMatchObject({ value: "Yes" });
+    expect(ask(f("What is your visa status?", []))).toMatchObject(PENDING);
+    // An acknowledgement is not a question about the person: only they can say they understand it.
+    expect(classifySlot(f("I understand that I will be required to provide current legal authorization to work in the United States."))).toBe("custom");
+    expect(ask(f("Do you have a valid visa and are you authorized to work in the US?"))).toMatchObject(PENDING);
+    expect(ask(f("Can you provide verification of US citizenship?"))).not.toMatchObject({ status: "ready" });
+  });
+  it("does not sign a statement that goes further than being accurate", () => {
+    const agreed = { attestations: { accuracy: true, terms: true, privacy: true } };
+    const certify = "I hereby certify that the information contained in this application is true and accurate, and I understand that any misrepresentation may result in dismissal. ";
+    const notice = (label: string) => ({ ...f(label.padEnd(220, " ."), ["Yes I Acknowledge"]) });
+    expect(ask(notice(certify), agreed)).toMatchObject({ value: "Yes I Acknowledge" });
+    expect(ask(notice(`${certify}I authorize any former employer(s) to furnish employment information.`), agreed)).toMatchObject(PENDING);
+    expect(ask(notice(`${certify}I release the company and its agents from all liability arising out of it.`), agreed)).toMatchObject(PENDING);
+    expect(ask(notice(`${certify}My employment would be at-will.`), agreed)).toMatchObject(PENDING);
+  });
+  it("finds a state or a country asked for two countries at once", () => {
+    const at = { contact: { name: "A B", city: "Austin", state: "Texas", country: "United States" } };
+    expect(ask(f("What U.S state or Canadian province/territory do you currently live in?", ["Alberta", "Texas", "Utah"]), {}, {}, at)).toMatchObject({ value: "Texas" });
+    expect(ask(f("Are you currently located in Canada or the U.S?", ["Canada", "US", "Other"]), {}, {}, at)).toMatchObject({ value: "US" });
+    expect(classifySlot(f("Are you currently located in Canada or the U.S?"))).toBe("custom");
+  });
+  it("writes the start date the way the form asks", () => {
+    const start = { startDate: "2027-02-01" };
+    expect(ask(f("When are you able to start? (MM.YYYY)", []), {}, {}, start)).toMatchObject({ value: "02.2027" });
+    expect(ask(f("Start date (DD/MM/YYYY)", []), {}, {}, start)).toMatchObject({ value: "01/02/2027" });
+    expect(ask(f("Start date (MM/DD/YYYY)", []), {}, {}, start)).toMatchObject({ value: "02/01/2027" });
+    expect(ask(f("When are you able to start?", []), {}, {}, start)).toMatchObject({ value: "2027-02-01" });
+  });
+  it("gives a whole address where a whole address is asked", () => {
+    const over = { contact: { name: "A B", address1: "1 Main St", address2: "Apt 4", city: "Austin", state: "TX", zip: "78701", country: "United States" } };
+    expect(ask(f("Enter your full physical address (Street, Apt, City, State Zip)", [], "textarea"), {}, {}, over)).toMatchObject({ value: "1 Main St, Apt 4, Austin, TX 78701" });
+    expect(ask(f("What is your mailing address?", []), {}, {}, over)).toMatchObject({ value: "1 Main St, Apt 4, Austin, TX 78701" });
+    expect(ask(f("Mailing Address", []), {}, {}, over)).toMatchObject({ value: "1 Main St" });
+    expect(ask(f("What is your email address?", []), {}, {}, over)).not.toMatchObject({ value: "1 Main St, Apt 4, Austin, TX 78701" });
+  });
+  it("reads the job's duties, a finished degree and Lever's own boxes for what they are", () => {
+    expect(classifySlot(f("Are you able to perform the essential functions of the job (with or without reasonable accommodation)? Please do not tell us about a disability."))).toBe("custom");
+    expect(classifySlot(f("Current Job", [], "textarea"))).toBe("current_title");
+    const career = careerFacts([{ kind: "education", title: "B.S. Computer Science", org: "State University", startDate: "2012-08", endDate: "2016-05" } as never]);
+    const degree = f("What is your highest level of education?", ["High School Degree/Associates", "Will have Bachelors within the next 6 months", "Bachelors Degree", "Masters Degree"]);
+    expect(slotValue("degree", degree, factsFrom(base), career, { jobCountry: "US" })).toMatchObject({ value: "Bachelors Degree" });
+    const link = (label: string) => classifySlot({ ...f(label, []), key: "urls[Other]", required: false });
+    expect([link("Acme"), link("Other website"), link("Other URL"), link("Portfolio, Website, or Bio URL")]).toEqual(["social", "website", "website", "website"]);
+    const consent = (key: string, label: string) => ({ ...f(label, ["Yes"], "checkbox"), key });
+    expect(ask(consent("consent[store]", "By applying for this position, your data will be processed as per Acme's ."), { attestations: { privacy: true } })).toMatchObject({ value: "Yes" });
+    expect(ask(consent("consent[store]", "By applying for this position, your data will be processed as per Acme's ."))).toMatchObject(PENDING);
+    expect(ask({ ...consent("consent[marketing]", "Acme has my consent to contact me about future job opportunities."), required: false }, { attestations: { contact: true, retention: true } })).toMatchObject({ status: "skip" });
   });
   it("knows the person's country from their city and state, never from the job", () => {
     expect(ask(f("Country", []), {}, {}, { contact: { name: "A B" }, location: "Austin, TX" })).toMatchObject({ value: "United States" });
