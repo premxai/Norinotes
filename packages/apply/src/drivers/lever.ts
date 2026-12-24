@@ -31,6 +31,8 @@ async function leverFields(page: Page, fields: DiscoveredField[]): Promise<Disco
   return fields.flatMap((f) => {
     if (f.name === "location" && structured) return [{ ...f, widget: "location" as const, mustPick: true }];
     if (f.name === "eeo[disability]" && !f.required) return [];
+    // The button's own words are part of the label on the page ("Resume/CV ATTACH RESUME/CV").
+    if (f.name === "resume") return [{ ...f, label: f.label.replace(/\s*attach resume\/cv\s*$/i, "") || "Resume/CV" }];
     if (f.name === "eeo[disabilitySignature]") return [{ ...f, label: "Your signature on the self-identification form (type your full name)" }];
     if (f.name === "eeo[disabilitySignatureDate]") return [{ ...f, label: "The date you signed the self-identification form (MM/DD/YYYY)" }];
     return [f];

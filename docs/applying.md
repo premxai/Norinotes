@@ -297,6 +297,41 @@ embedded one. Set `TIMINGS=<file>` to write the live-view times: 24 Dec 2026, Fi
 
 **Measured on live forms.** @@MEASURED@@
 
+## Lever
+
+The plain-words version, with every ending, is [lever.md](lever.md).
+
+**How the questions are read before the click.** Lever publishes no questions, so `readFormFromPage` opens
+`jobs.lever.co/{company}/{id}/apply` (or `jobs.eu.lever.co`) and reads it. `leverFields` (drivers/lever.ts) corrects what the
+shared reader cannot see, at that read and again at the click (`Driver.enrich`): the location box must be picked
+(`mustPick`), the optional disability question is dropped, and its signature boxes say what they are.
+
+**What is special when filling.** Found on Lever's own page code and a live page, 24 Dec 2026:
+
+- Choosing a file posts it to `/parseResume`, and the answer is typed into every box still empty: company, phone, links,
+  address, location. Files go first, Nori's values replace the guesses, and `CLEAR_GUESSES_SCRIPT` empties the ones Nori
+  has no value for. "Couldn't auto-read resume" is not a failed upload: the file is sent with the form.
+- The location box is emptied when it loses focus without a choice from its list. A `mustPick` field therefore has no typed
+  fallback: an optional place stays empty, a required one is asked with Lever's own suggestions as the options.
+- `#btn-submit` runs hCaptcha, whose callback presses a hidden submit button. The browser's built-in checks then stop an
+  incomplete form with a bubble only: no error text, no request. `REFUSED_SCRIPT` reads the same checks before the click,
+  so such a form is a question for the person and not an "unconfirmed" application.
+- The form goes out as a plain form post, a page load. While it is unanswered every read of the page waits, so
+  `raceAfterSubmit` keeps its time limit outside those reads and then stops the load.
+
+**What counts as proof that it was sent.** Lever's own `/{company}/{id}/thanks` page, or a thank-you message that was not on
+the page before the click.
+
+**Every way it can stop.** As for Greenhouse, except: Lever has shown no emailed code; a refused form is Lever loading the
+form page again (`FlowOptions.returnedForm`), and what a real refusal says has not been seen, because nothing was sent. The
+bot check opens in hCaptcha's own frame over the page; the person passes it in the live view and Lever's callback sends the
+form, so Nori does not click again.
+
+`apps/worker/src/lever-send.e2e.test.ts` runs each ending from "applying" on, on a stand-in with the behaviour above
+(`packages/apply/src/lever-page.ts`; written for the tests, not Lever's code).
+
+**Measured on live forms.** @@LEVER@@
+
 ## Safety
 
 - One application per user and job, and per user and canonical job URL (`applications.canonical_url`, unique with the
