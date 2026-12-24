@@ -30,6 +30,9 @@ export type Attestation = (typeof ATTESTATIONS)[number];
 /** The parts of the API's `toProfile` that onboarding reads. */
 export type Profile = {
   fullName: string | null;
+  /** As forms get them: worked out from the full name unless the person set them. */
+  firstName?: string | null;
+  lastName?: string | null;
   email: string | null;
   phone: string | null;
   linkedin: string | null;

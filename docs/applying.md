@@ -363,6 +363,8 @@ stops a form: docs/eval/lever-live-run1.md.
   optional answer they empty is stored as `@blank`, so the profile does not fill the box again. A form that could not be
   read ahead of time has no list, and the page says so. An optional question the list shows as left blank goes out blank,
   even when the profile could fill it (`leftBlank`, read when the browser step starts).
+- First and last name come from the full name (`splitName`: first word, and last word with its "van", "de la" or "Jr."),
+  unless the person set them under Settings, Profile. A new full name drops what was set for the old one.
 - The employer gets the resume as `First_Last_Resume.pdf` (`resumeFileName`): a copy beside the stored PDF, which keeps its
   id as its name.
 - Run events: `prepare_form`, `discovered`, `field_filled` (strategy, source, ms), `validation`, `timing`
