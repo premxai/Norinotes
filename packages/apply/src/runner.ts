@@ -209,7 +209,8 @@ export type StaleRun = { applicationId: string; status: "preparing" | "applying"
  *
  * The same for work whose queue job was lost before any run began: an application still `queued`, and a prepared one the
  * person approved with Apply that was never taken to the form. `prepare.application` carries both on. A batch approves
- * its own, and while Nori is paused both wait for the person.
+ * its own, and while Nori is paused both wait for the person. A finished dry run looks the same (back to prepared, still
+ * approved, attempts 0) but nothing was lost: it is left alone, so it never runs again, or for real, by itself.
  */
 export async function staleRuns(db: Db, opts: { now?: Date; olderThanMs?: number; limit?: number } = {}): Promise<StaleRun[]> {
   const cutoff = new Date((opts.now ?? new Date()).getTime() - (opts.olderThanMs ?? STALE_RUN_MS));
@@ -219,7 +220,8 @@ export async function staleRuns(db: Db, opts: { now?: Date; olderThanMs?: number
       inArray(applications.status, ["preparing", "applying", "awaiting_code"]),
       and(
         sql`coalesce(${profiles.preferences} ->> 'noriPaused', 'false') <> 'true'`,
-        or(eq(applications.status, "queued"), and(eq(applications.status, "prepared"), isNotNull(applications.approvedAt), isNull(applications.batchId), eq(applications.attempts, 0))),
+        or(eq(applications.status, "queued"), and(eq(applications.status, "prepared"), isNotNull(applications.approvedAt), isNull(applications.batchId), eq(applications.attempts, 0),
+          sql`coalesce(${applications.receipt} ->> 'dryRun', 'false') <> 'true'`)),
       ),
     )))
     .orderBy(asc(applications.updatedAt)).limit(opts.limit ?? 50);

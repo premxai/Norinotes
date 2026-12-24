@@ -778,6 +778,7 @@ describe("attempts, retries and lost runs", () => {
     for (const [name, set, paused] of [
       ["queued", { status: "queued" }, false], ["approved", { status: "prepared", approvedAt: old }, false],
       ["waits for a click", { status: "prepared" }, false], ["retried", { status: "prepared", approvedAt: old, attempts: 1 }, false], ["paused", { status: "prepared", approvedAt: old }, true],
+      ["dry run done", { status: "prepared", approvedAt: old, receipt: { dryRun: true, submitted: false } }, false],
     ] as const) {
       const { app } = await seedApp();
       await t.db.update(applications).set({ ...set, updatedAt: old }).where(eq(applications.id, app.id));
@@ -787,6 +788,14 @@ describe("attempts, retries and lost runs", () => {
     const found = (await staleRuns(t.db, { now })).filter((r) => Object.values(ids).includes(r.applicationId));
     // `prepare.application` carries both on: the worker sends an approved one as soon as it is prepared.
     expect(found.map((r) => [r.applicationId, r.status]).sort()).toEqual([[ids.queued, "preparing"], [ids.approved, "preparing"]].sort());
+  });
+
+  it("never picks up a finished dry run by itself", async () => {
+    const { app, d } = await prepared(deps({}));
+    await approveAndSubmit(t.db, app.id);
+    expect(await runApplication(t.db, app.id, d)).toMatchObject({ status: "prepared" });
+    expect(await getApp(app.id)).toMatchObject({ attempts: 0, approvedAt: expect.any(Date), receipt: { dryRun: true } });
+    expect((await staleRuns(t.db, { now: new Date(Date.now() + 2 * STALE_RUN_MS) })).map((r) => r.applicationId)).not.toContain(app.id);
   });
 
   it("waits for its turn at a busy company instead of failing", async () => {
