@@ -346,7 +346,7 @@ board, of unknown age, so those undated jobs never count. Older jobs stay in the
 The one exception is a job the user added by pasting its link (`saved_jobs`): it always shows for that user, whatever its age
 or lane fit.
 
-All Jobs (`view=discover`) reaches further back: a dated US job up to 21 days old (`DISCOVERY_AGE_HOURS`, `discoveryJobSql`), but
+All Jobs (`view=new`) reaches further back: a dated US job up to 21 days old (`DISCOVERY_AGE_HOURS`, `discoveryJobSql`), but
 after day 7 only while a read in the last 24 hours still listed it. Picks, matching and automatic applications stay on 7 days.
 
 ## Lean storage

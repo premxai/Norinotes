@@ -1,4 +1,4 @@
-import { asyncBufferFromUrl, parquetMetadataAsync, parquetReadObjects, type FileMetaData } from "hyparquet";
+import { parquetMetadataAsync, parquetReadObjects, type AsyncBuffer, type FileMetaData } from "hyparquet";
 import { compressors } from "hyparquet-compressors";
 import { USER_AGENT } from "./http.js";
 
@@ -99,7 +99,7 @@ export async function openStapplyFile(name: string, columns: Record<string, "tex
   // Every part must come from the same version of the file, and be exactly the part asked for: a server that ignored
   // the range would send gigabytes.
   let etag: string | null = null;
-  const buffer: Awaited<ReturnType<typeof asyncBufferFromUrl>> = {
+  const buffer: AsyncBuffer = {
     byteLength: size,
     slice: (from: number, to = size) => get(url, { range: `bytes=${from}-${to - 1}`, ...(etag ? { "if-match": etag } : {}) }, (res) => {
       if (res.status !== 206) throw new StapplyFileError(res.status === 412 ? "the file changed while it was read" : `HTTP ${res.status} for a part of the file`);

@@ -44,7 +44,7 @@ async function seedUser(db: Db, opts: { workAuth?: Record<string, unknown> } = {
 // Ingest -> understand -> match
 // ---------------------------------------------------------------------------------------------------------------------
 
-const BOARD_URL = "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true";
+const BOARD_URL = "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true&pay_transparency=true";
 const feed = {
   jobs: [
     {
@@ -242,7 +242,7 @@ describe("worker: prepare and apply", () => {
     const [app] = await t.db.select().from(applications).where(eq(applications.id, appId));
     const [job] = await t.db.select().from(jobs).where(eq(jobs.id, app!.jobId));
     const posting = (async (input: string | URL | Request) => {
-      if (String(input) !== `https://boards-api.greenhouse.io/v1/boards/lean-acme/jobs/${job!.externalId}?content=true`) return new Response("not found", { status: 404 });
+      if (String(input) !== `https://boards-api.greenhouse.io/v1/boards/lean-acme/jobs/${job!.externalId}?content=true&pay_transparency=true`) return new Response("not found", { status: 404 });
       return new Response(JSON.stringify({
         id: job!.externalId, title: "Backend Engineer", absolute_url: "https://boards.greenhouse.io/lean-acme/jobs/1", location: { name: "Remote" },
         company_name: "Acme Robotics", content: "&lt;p&gt;Build backend APIs in Python.&lt;/p&gt;",

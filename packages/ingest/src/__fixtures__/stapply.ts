@@ -1,9 +1,11 @@
 import { parquetWriteBuffer } from "hyparquet-writer";
 
+type Entry = Record<string, unknown>;
+export type StapplyManifest = { updated_at?: unknown; all: Entry; by_ats: Record<string, Entry> };
 export type StapplyRow = Record<string, string | boolean | null>;
 type Changes = {
   /** Changes the manifest before it is served. */
-  manifest?: (m: Record<string, any>) => void;
+  manifest?: (m: StapplyManifest) => void;
   /** Looks at every request for the data file; a returned response replaces the real one. */
   onPart?: (range: string, count: number, headers: Record<string, string>) => Response | undefined;
 };
@@ -17,7 +19,7 @@ export function stapplyServer(name: string, rows: StapplyRow[], updatedAt: Date,
   }));
   const url = `https://storage.stapply.ai/jobs/v1/${name === "all" ? "all" : `${name}/jobs`}.parquet`;
   const entry = { parquet: url, parquet_size_bytes: file.byteLength, rows: rows.length };
-  const manifest: Record<string, any> = { updated_at: updatedAt.toISOString(), all: entry, by_ats: { [name]: entry } };
+  const manifest: StapplyManifest = { updated_at: updatedAt.toISOString(), all: entry, by_ats: { [name]: entry } };
   opts.manifest?.(manifest);
   const parts: string[] = [];
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {

@@ -105,8 +105,9 @@ it("keeps eligible cities when an older scored copy wins the group", async () =>
   expect(await list("&sort=new&limit=1")).toMatchObject([{ job: { id: newer.id } }]);
 });
 
-it("adds only dated, recently confirmed older jobs, including for dismissal", async () => {
-  const { cookie, list, seed } = await setup("WeekTwo");
+it("All Jobs adds only dated, recently confirmed older jobs, and Picks none", async () => {
+  const { cookie, list: picks, seed } = await setup("WeekTwo");
+  const list = async (extra = "") => (await api.call("GET", "/api/jobs?view=new&q=WeekTwo" + extra, { cookie })).json;
   const older = (company: string) => seed(company, { hoursAgo: 10 * 24 });
   const open = await older("Current");
   const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000);
@@ -121,10 +122,12 @@ it("adds only dated, recently confirmed older jobs, including for dismissal", as
   await api.db.update(jobs).set({ postedAt: ago(20 * 24) }).where(eq(jobs.id, open.id));
   expect(await list("&maxAgeHours=336")).toEqual([]);
   expect(await list("&maxAgeHours=504")).toHaveLength(1);
-  expect((await api.call("GET", "/api/jobs?view=discover&maxAgeHours=505", { cookie })).status).toBe(400);
-  expect((await api.call("GET", "/api/jobs?view=new&q=WeekTwo", { cookie })).json).toEqual([]);
+  expect((await api.call("GET", "/api/jobs?view=new&maxAgeHours=505", { cookie })).status).toBe(400);
+  expect((await api.call("GET", "/api/jobs?view=discover&maxAgeHours=169", { cookie })).status).toBe(400);
+  expect(await picks()).toEqual([]);
   expect((await api.call("POST", "/api/shortlist/" + open.id + "/dismiss", { cookie, body: {} })).status).toBe(200);
-  expect(await list()).toEqual([]);
+  // Like a newer one, a skipped job stays in All Jobs.
+  expect(await list()).toHaveLength(1);
 });
 
 it("requires distinct approved skills and role meaning for unfamiliar titles, even beyond the preview", async () => {
@@ -338,4 +341,25 @@ it("lists every eligible city for identical postings even after filling the feed
     job: { id: first.id }, locations: 2, locationNames: ["Golden, CO", "San Francisco, CA"],
   }]);
   expect(await list()).toHaveLength(2);
+});
+
+it("reads the employer's stated facts: hybrid is not remote, pay is on the card, and the header does not split a group", async () => {
+  const { list, seed } = await setup("Facts");
+  const text = "Build APIs in TypeScript.";
+  const places = "Austin, TX | Boston, MA | Chicago, IL | Denver, CO | Miami, FL | New York, NY | Phoenix, AZ | Portland, OR | Seattle, WA | London";
+  const far = await seed("Far", { location: "Chicago, IL", remote: false, description: "Workplace: Hybrid\n\n" + text });
+  const ten = await seed("Near", { location: places, remote: false, description: "Salary: $150,000 - $180,000 per year\nWorkplace: Hybrid\n\n" + text, hoursAgo: 1 });
+  const twin = await seed("Twin", { location: "Austin, TX", remote: false, description: "Salary: $140,000 - $170,000 per year\nWorkplace: Hybrid\n\n" + text, hoursAgo: 2 });
+  await api.db.update(jobs).set({ companyId: ten.companyId }).where(eq(jobs.id, twin.id));
+  const found = await list();
+  expect(found.map((x) => x.job.id)).not.toContain(far.id);
+  expect(found).toMatchObject([{ job: { id: ten.id, location: places, workplace: "hybrid", pay: { min: 150000, max: 180000, currency: "USD", period: "year" } }, locations: 2 }]);
+});
+
+it("offers each place of a job with several as its own filter choice", async () => {
+  const { cookie, seed } = await setup("Choices");
+  await seed("Two", { location: "Boise, ID | Fargo, ND", remote: false });
+  const res = await api.call<{ locations: { name: string; count: number }[] }>("GET", "/api/jobs/locations", { cookie });
+  const names = res.json.locations.map((l) => l.name);
+  expect(names.some((n) => n.includes(" | "))).toBe(false);
 });

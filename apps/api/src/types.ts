@@ -8,6 +8,7 @@ import type { ApiConfig } from "./config.js";
 import { HttpError } from "./http.js";
 import type { Mailer } from "./mailer.js";
 import type { ApiMetrics } from "./metrics.js";
+import type { OperatorAlert } from "@norinote/telegram";
 import { enforce, type RateLimiter } from "./security.js";
 
 export type EnqueueFn = <N extends JobName>(name: N, payload: PayloadInput<N>, opts?: EnqueueOptions) => Promise<string | null>;
@@ -26,6 +27,8 @@ export type ApiDeps = {
   /** Replaces ingest.discoverCompany (tests: no network). */
   discoverCompany?: typeof discoverCompany;
   log?: (line: string) => void;
+  /** Tells the operator when requests keep failing (server-errors.ts). Unset = log only. */
+  alert?: OperatorAlert | null;
   limiter?: RateLimiter;
   metrics?: ApiMetrics;
   /** Object storage for generated files, read when the file is not on this machine. Default: from S3_* (none if unset). */
@@ -45,7 +48,7 @@ export type ApiDeps = {
 export type TelegramOverrides = { fetch?: typeof fetch; perChatIntervalMs?: number };
 
 /** `ApiDeps` with every default filled in; what route modules receive. */
-export type Ctx = Required<Omit<ApiDeps, "limiter" | "metrics" | "telegram">> & { limiter: RateLimiter; metrics: ApiMetrics; telegram?: TelegramOverrides };
+export type Ctx = Required<Omit<ApiDeps, "alert" | "limiter" | "metrics" | "telegram">> & { limiter: RateLimiter; metrics: ApiMetrics; telegram?: TelegramOverrides };
 
 export type SessionUser = { id: string; email: string; emailVerifiedAt: Date | null; createdAt: Date };
 

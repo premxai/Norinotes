@@ -33,13 +33,12 @@ the dashboard (route group `(app)`: `/overview`, `/jobs`, `/applications`, `/inb
    isolated, synthetic stack with workers, outbound integrations and schedules disabled. Restore a seeded database
    and its matching object snapshot to a new target, verify row counts, owner-only file access and checksums,
    and record elapsed time and recovery point. Never restore over the live project as a test.
-4. After approval deploy API first, then worker. Check `/api/health`, `/api/health/ai`, worker polling and the
+4. After approval deploy API first, then worker. Check `/api/health`, `/api/health/ai`, `/api/health/worker`, worker polling and the
    Vercel site. Check that submission settings agree across both services. On regression stop rollout and restore the previous compatible
    images and frontend; do not reverse migrations automatically.
 5. Monitor HTTP 5xx (`api.error`), requests taking at least two seconds (`api.slow`) and operator p95 latency.
-   Configure an independent uptime monitor for both health paths and alert on stale worker polling. The optional
-   worker Telegram notifier reports AI cooldowns and final handler failures once per reason or queue per hour.
-   Check `worker.alert_failed` and job logs; reconcile employer receipts before considering retries.
+   Keep the outside monitor and Telegram alerts on ([alerts](alerts.md)). Check `worker.problem`, `worker.alert_failed`
+   and job logs; reconcile employer receipts before considering retries.
 
 ## DNS
 
@@ -117,7 +116,7 @@ Set once per app with `fly secrets set NAME=value -a <app>`, never in the toml f
 | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` ([cutover checklist](accounts.md)) | yes | |
 | `RESEND_API_KEY` | yes ("You already have an account" email) | yes (forwarding) |
 | `OPS_ADMIN_IDS` (Supabase Auth UUIDs of verified accounts) or `OPS_TOKEN` | for operator access | |
-| `ALERT_TELEGRAM_CHAT_ID` (private operator chat) | | for alerts |
+| `ALERT_TELEGRAM_CHAT_ID` (private operator chat, [alerts](alerts.md)) | for alerts | for alerts |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` | yes | yes |
 | `INBOUND_WEBHOOK_SECRET` | yes | |
 | `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | yes | yes |

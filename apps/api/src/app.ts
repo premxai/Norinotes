@@ -8,6 +8,7 @@ import { fileStoreFromEnv } from "@norinote/shared/files";
 import { sharedMemoryInputBus } from "@norinote/apply";
 import { createMailer } from "./mailer.js";
 import { ApiMetrics } from "./metrics.js";
+import { createServerErrorAlert } from "./server-errors.js";
 import { errorHandler, HttpError } from "./http.js";
 import { browserOrigins, originGuard, RateLimiter, securityHeaders } from "./security.js";
 import type { ApiDeps, AppEnv, Ctx } from "./types.js";
@@ -63,6 +64,7 @@ export function createApp(deps: ApiDeps): Hono<AppEnv> {
     ...(deps.telegram ? { telegram: deps.telegram } : {}),
   };
 
+  const serverError = deps.alert ? createServerErrorAlert(deps.alert) : null;
   const app = new Hono<AppEnv>();
   app.use("/api/*", async (c, next) => {
     const t0 = Date.now();
@@ -71,6 +73,7 @@ export function createApp(deps: ApiDeps): Hono<AppEnv> {
     const route = routePath(c, -1);
     const status = c.res.status;
     ctx.metrics.record(c.req.method, route, status, ms);
+    if (status >= 500) serverError?.(c.req.method, route, status, c.error ? safeReason(c.error) : "");
     if (status >= 500 || ms >= 2_000) {
       ctx.log(JSON.stringify({ event: status >= 500 ? "api.error" : "api.slow", method: c.req.method, route, status, ms, ...(status >= 500 && c.error ? { error: safeReason(c.error) } : {}) }));
     }

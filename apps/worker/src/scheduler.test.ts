@@ -27,7 +27,7 @@ const ghBoard = (token: string, titles: string[]) => ({
 });
 const greenhouseFetch = (boards: Record<string, string[]>): typeof fetch => (async (input: string | URL | Request) => {
   const url = String(input);
-  const m = url.match(/boards\/([^/]+)\/jobs\?content=true$/);
+  const m = url.match(/boards\/([^/]+)\/jobs\?content=true&pay_transparency=true$/);
   const titles = m ? boards[m[1]!] : undefined;
   if (!titles) return new Response("not found", { status: 404 });
   return new Response(JSON.stringify(ghBoard(m![1]!, titles)), { status: 200, headers: { "content-type": "application/json" } });

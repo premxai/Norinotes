@@ -1,10 +1,10 @@
-import { and, applications, companies, desc, eq, discoveryJobSql, freshJobSql, inArray, isNotNull, isNull, jobBookmarks, jobs, lanes, ne, or, profiles, queryRows, savedJobs, shortlist, sql, type Db } from "@norinote/db";
+import { and, applications, companies, desc, eq, discoveryJobSql, freshJobSql, gte, inArray, isNotNull, isNull, jobBookmarks, jobs, jobSpecs, lanes, ne, or, profiles, queryRows, savedJobs, shortlist, sql, type Db } from "@norinote/db";
 import { engineJobSql, inlineLanesFitSql, laneFitsSql, loadTemporaryLane, needsUsCitizenshipOrClearance, notDismissedRoleSql, previewMatches } from "@norinote/match";
 import { companyKey, isSkippedCompany, readSkipCompanies } from "@norinote/shared";
 import type { SQL } from "drizzle-orm";
 import { discoverJobs, UNSCORED_DISMISSAL } from "./job-discovery.js";
 import { PAY_SQL_PATTERN } from "./listing-facts.js";
-import { companyLogoDomain, toJob, toMatch, type LogoUrl } from "./serialize.js";
+import { companyLogoDomain, toJob, toMatch, type JobRow, type LogoUrl } from "./serialize.js";
 
 const LIST_DESCRIPTION_CHARS = 1200;
 /** The most rows one list request reads while it filters and groups. */
@@ -31,16 +31,65 @@ export type JobListParams = {
   /** Remote jobs only. */
   remote?: boolean;
   onsite?: boolean;
-  ats?: "greenhouse" | "ashby" | "lever";
+  ats?: JobRow["atsType"];
   /** The engine scope: only these systems' jobs with a form Nori can fill. Saved and Applied keep everything. */
   engineAts?: readonly string[] | null;
 };
 
-/** The user added this job by pasting its link (`since`: only links added since then). */
-const savedByUser = (userId: string, since?: Date) =>
-  sql`EXISTS (SELECT 1 FROM ${savedJobs} WHERE ${savedJobs.userId} = ${userId} AND ${savedJobs.jobId} = ${jobs.id}${since ? sql` AND ${savedJobs.createdAt} >= ${since.toISOString()}::timestamptz` : sql``})`;
+/**
+ * The jobs this user added by pasting a link (`since`: only links added since then). Read first and listed by id: as a
+ * condition beside the freshness window ("fresh OR added by link") Postgres cannot use the recency index and reads every
+ * open job.
+ */
+async function linkedJobIds(db: Db, userId: string, since?: Date): Promise<string[]> {
+  const rows = await db.select({ id: savedJobs.jobId }).from(savedJobs)
+    .where(and(eq(savedJobs.userId, userId), since ? gte(savedJobs.createdAt, since) : undefined));
+  return rows.map((row) => row.id);
+}
 
 const likePattern = (q: string) => `%${q.replace(/[\\%_]/g, (m) => `\\${m}`)}%`;
+
+/** The words of a search, without the punctuation around them ("Austin, TX" is `austin` and `tx`); at most 8. */
+export function searchWords(q: string): string[] {
+  const words = q.toLowerCase().split(/[\s,;|/]+/).map((w) => w.replace(/^[^\p{L}\p{N}.]+|[^\p{L}\p{N}+#]+$/gu, "")).filter(Boolean);
+  return [...new Set(words)].slice(0, 8);
+}
+
+/**
+ * Every word is somewhere in the title, company or place, in any order ("designer austin"). A word of one or two letters
+ * must start a word there: "ai" is not in "retail". "remote" also finds jobs marked remote.
+ */
+function wordsSql(words: readonly string[]): SQL | undefined {
+  return and(...words.map((word) => {
+    const has = (column: SQL | typeof jobs.title | typeof jobs.location | typeof companies.name) => word.length <= 2
+      ? sql`${column} ~* ${`\\m${word.replace(/[^\p{L}\p{N}]/gu, "\\$&")}`}`
+      : sql`${column} ilike ${likePattern(word)}`;
+    return or(has(jobs.title), has(companies.name), has(jobs.location), word === "remote" ? eq(jobs.remote, true) : undefined);
+  }));
+}
+
+const STATES: Record<string, string> = Object.fromEntries((
+  "alabama:al,alaska:ak,arizona:az,arkansas:ar,california:ca,colorado:co,connecticut:ct,delaware:de,florida:fl,georgia:ga,hawaii:hi,idaho:id,illinois:il,indiana:in,iowa:ia,kansas:ks,kentucky:ky,louisiana:la,maine:me,maryland:md,massachusetts:ma,michigan:mi,minnesota:mn,mississippi:ms,missouri:mo,montana:mt,nebraska:ne,nevada:nv,new hampshire:nh,new jersey:nj,new mexico:nm,new york:ny,north carolina:nc,north dakota:nd,ohio:oh,oklahoma:ok,oregon:or,pennsylvania:pa,rhode island:ri,south carolina:sc,south dakota:sd,tennessee:tn,texas:tx,utah:ut,vermont:vt,virginia:va,washington:wa,west virginia:wv,wisconsin:wi,wyoming:wy"
+).split(",").map((pair) => pair.split(":") as [string, string]));
+
+/** The place contains this text; a state is found by its name or its code ("Texas" and "TX"), and "CA" is not in "Chicago". */
+function placeSql(place: string): SQL | undefined {
+  const name = place.trim().toLowerCase();
+  const isCode = Object.values(STATES).includes(name);
+  const code = isCode ? name : STATES[name];
+  const full = isCode ? Object.keys(STATES).find((state) => STATES[state] === name)! : place;
+  // The code in capitals, as listings write it: "in" and "or" are also words.
+  return or(sql`${jobs.location} ilike ${likePattern(full)}`, code ? sql`${jobs.location} ~ ${`\\m${code.toUpperCase()}\\M`}` : undefined);
+}
+
+/** The posting names this as a skill. The text index narrows the specs; the skill names decide. */
+const skillSql = (skill: string) => sql`${jobs.id} IN (SELECT ${jobSpecs.jobId} FROM ${jobSpecs}
+  WHERE to_tsvector('simple', ${jobSpecs.spec}) @@ plainto_tsquery('simple', ${skill})
+    AND EXISTS (SELECT 1 FROM jsonb_path_query(${jobSpecs.spec}, '$.skills[*].name') AS s(name) WHERE lower(s.name #>> '{}') = ${skill.toLowerCase()}))`;
+
+/** For a search that found nothing: each word is close to one in the title or company ("enginer"). Short words must be right. */
+const closeness = (word: string) => sql`greatest(word_similarity(${word}, ${jobs.title}), word_similarity(${word}, ${companies.name}), word_similarity(${word}, coalesce(${jobs.location}, '')))`;
+const closeWordsSql = (words: readonly string[]) => and(...words.map((word) => word.length < 5 ? wordsSql([word]) : sql`${closeness(word)} >= 0.4`));
 
 /** Does one of the user's enabled lanes fit this job? */
 const laneExists = (userId: string) => sql`EXISTS (SELECT 1 FROM ${lanes} WHERE ${lanes.userId} = ${userId} AND ${lanes.enabled} AND ${laneFitsSql()})`;
@@ -74,6 +123,8 @@ export type JobListItem = {
   applicationStatus: string | null;
   /** The user saved this job (the Save button). */
   saved: boolean;
+  /** Nothing matched the search as typed: this job is a near spelling. */
+  closeMatch?: true;
   locations?: number;
   locationNames?: string[];
 };
@@ -82,32 +133,37 @@ export type JobListItem = {
  * The jobs list for one user: open jobs from the shared index (one indexed scan, newest or best-fit first), joined with the
  * user's shortlist fit and application state. Filters that SQL cannot express (the US-citizenship / clearance detector) and
  * grouping by company and title run on pages of rows until `limit` results are found. Outside Picks, jobs the user added by link always
- * belong, whatever their age or lane fit (in New today: links added in the last 24 hours).
+ * belong, whatever their age or lane fit (in New today: links added in the last 24 hours). A search that finds nothing is
+ * tried once more with near spellings, closest first, marked `closeMatch`.
  */
 export async function listJobs(db: Db, userId: string, p: JobListParams, now: Date, logo: LogoUrl = () => null): Promise<JobListItem[]> {
+  const words = p.q ? searchWords(p.q) : [];
+  const found = await findJobs(db, userId, p, now, logo, p.q ? or(wordsSql(words), skillSql(p.q)) : undefined);
+  if (found.length || p.view === "discover" || !words.some((word) => word.length >= 5)) return found;
+  const closest = sql`${sql.join(words.map(closeness), sql` + `)} desc`;
+  return (await findJobs(db, userId, p, now, logo, closeWordsSql(words), closest)).map((item) => ({ ...item, closeMatch: true as const }));
+}
+
+async function findJobs(db: Db, userId: string, p: JobListParams, now: Date, logo: LogoUrl, search: SQL | undefined, closest?: SQL): Promise<JobListItem[]> {
   const discovery = p.view === "discover";
   const today = p.view === "today";
   const bookmarks = p.view === "saved";
   const applied = p.view === "applied";
   const ownList = bookmarks || applied;
-  const saved = savedByUser(userId, today ? new Date(now.getTime() - 24 * 3_600_000) : undefined);
+  const linked = ownList || discovery ? [] : await linkedJobIds(db, userId, today ? new Date(now.getTime() - 24 * 3_600_000) : undefined);
   const conds: (SQL | undefined)[] = [eq(companies.blocked, false)];
   // Saved: every bookmarked job, open or closed, whatever its age (job.closedAt says when one closed).
   if (bookmarks) conds.push(isNotNull(jobBookmarks.createdAt));
   else if (applied) conds.push(isNotNull(applications.id));
-  else if (discovery) conds.push(discoveryJobSql(now, p.maxAgeHours), isNull(jobs.closedAt));
-  else conds.push(or(freshJobSql(now, today ? Math.min(24, p.maxAgeHours) : p.maxAgeHours), saved));
+  else if (discovery) conds.push(freshJobSql(now, p.maxAgeHours), isNull(jobs.closedAt));
   if (p.status === "open" && !ownList && !discovery) conds.push(isNull(jobs.closedAt));
   const scope = engineJobSql(p.engineAts);
-  if (!ownList && scope) conds.push(p.view === "best" || discovery ? scope : or(scope, saved));
-  if (p.location) conds.push(sql`${jobs.location} ilike ${likePattern(p.location)}`);
+  if (scope && (p.view === "best" || discovery)) conds.push(scope);
+  if (p.location) conds.push(placeSql(p.location));
   if (!discovery && p.remote) conds.push(eq(jobs.remote, true));
   if (!discovery && p.onsite) conds.push(eq(jobs.remote, false));
   if (p.ats) conds.push(eq(jobs.atsType, p.ats));
-  if (p.q) {
-    const pattern = likePattern(p.q);
-    conds.push(or(sql`${jobs.title} ilike ${pattern}`, sql`${companies.name} ilike ${pattern}`, sql`${jobs.location} ilike ${pattern}`));
-  }
+  if (search) conds.push(search);
   const discoveryPlaces = discovery && p.group ? new Map<string, Set<string>>() : undefined;
   const discoveryRank = new Map<string, number>();
   if (discovery) {
@@ -128,38 +184,48 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     for (const name of readSkipCompanies(profile?.preferences)) skip.add(companyKey(name));
   }
   const stored: (SQL | undefined)[] = [];
+  /** What a job must be to be listed without the user having added it by link. */
+  const freshOnly: (SQL | undefined)[] = [];
+  if (!ownList && !discovery) {
+    // Only All Jobs goes past the 7 days of Picks, matching and automatic applications.
+    freshOnly.push(p.view === "new" ? discoveryJobSql(now, p.maxAgeHours) : freshJobSql(now, today ? Math.min(24, p.maxAgeHours) : p.maxAgeHours));
+    if (p.view !== "best") freshOnly.push(scope);
+  }
   if (p.view === "best" || (!ownList && minScore)) stored.push(or(isNull(shortlist.status), and(ne(shortlist.status, "dismissed"), ne(shortlist.lane, "hidden"))));
   if (picks) {
     // Keep the indexed shortlist query separate: OR-ing in lane matches scans the whole fresh index.
     stored.push(isNotNull(shortlist.id), eq(shortlist.status, "new"));
   } else if (p.lanes && !ownList && !discovery) {
     const fits = await laneCondition(db, userId, now);
-    if (fits) stored.push(or(fits, saved));
+    if (fits) freshOnly.push(fits);
   }
   if (minScore) stored.push(sql`${shortlist.fit} >= ${minScore}`);
 
   // Keep the indexed Picks order where dismissed rows are already excluded.
   const sortFit = p.view === "best" ? shortlist.fit
     : sql`case when ${shortlist.laneReason} = ${UNSCORED_DISMISSAL} then null else ${shortlist.fit} end`;
-  const order = bookmarks
+  const newest = [desc(sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`), jobs.id];
+  const order = closest
+    ? [closest, ...newest]
+    : bookmarks
     ? [desc(jobBookmarks.createdAt), jobs.id]
     : applied
     ? [desc(applications.createdAt), jobs.id]
     : p.sort === "best"
-    ? [sql`${sortFit} desc nulls last`, sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt}) desc`, jobs.id]
-    : [desc(sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`), jobs.id];
+    ? [sql`${sortFit} desc nulls last`, ...newest]
+    : newest;
 
   const needFullText = p.clearance === "hide";
   const select = columns(needFullText ? jobs.descriptionText : sql<string>`left(${jobs.descriptionText}, ${LIST_DESCRIPTION_CHARS})`);
   const pageSize = needFullText || p.group ? Math.min(300, Math.max(60, p.limit * 3)) : p.limit;
 
-  const fetchPage = (offset: number, ids?: string[]) => db.select(select).from(jobs)
+  const fetchPage = (offset: number, where: SQL | undefined, by = order, limit = pageSize) => db.select(select).from(jobs)
     .innerJoin(companies, eq(companies.id, jobs.companyId))
     .leftJoin(shortlist, and(eq(shortlist.jobId, jobs.id), eq(shortlist.userId, userId)))
     .leftJoin(applications, and(eq(applications.jobId, jobs.id), eq(applications.userId, userId)))
     .leftJoin(jobBookmarks, and(eq(jobBookmarks.jobId, jobs.id), eq(jobBookmarks.userId, userId)))
-    .where(and(...conds, ids ? and(inArray(jobs.id, ids), isNull(shortlist.id), isNull(applications.id)) : and(...stored)))
-    .orderBy(...order).limit(ids?.length ?? pageSize).offset(offset);
+    .where(and(...conds, where))
+    .orderBy(...by).limit(limit).offset(offset);
 
   type Row = Awaited<ReturnType<typeof fetchPage>>[number];
   const picked = new Map<string, Row>();
@@ -173,17 +239,43 @@ export async function listJobs(db: Db, userId: string, p: JobListParams, now: Da
     }
   }
 
-  for (let offset = 0; offset < MAX_SCAN && picked.size < p.limit; offset += pageSize) {
-    const page = await fetchPage(offset);
-    collect(page);
-    if (page.length < pageSize) break;
+  // Jobs added by link are few: read them all, and let each take its place among the pages below.
+  const added = linked.length ? await fetchPage(0, and(...stored, inArray(jobs.id, linked)), order, linked.length) : [];
+  const recency = (row: Row) => (row.postedAt ?? row.firstSeenAt).getTime();
+  const fitOf = (row: Row) => row.laneReason === UNSCORED_DISMISSAL && p.view !== "best" ? -1 : row.fit ?? -1;
+  const before = (a: Row, b: Row) => (p.sort === "best" && fitOf(a) !== fitOf(b) ? fitOf(a) > fitOf(b)
+    : recency(a) !== recency(b) ? recency(a) > recency(b) : a.id < b.id);
+  const place = (page: Row[]) => {
+    for (const row of page) {
+      while (added[0] && before(added[0], row)) collect([added.shift()!]);
+      collect([row]);
+    }
+  };
+  // Best first over every fresh job would sort them all. The scored ones (few) come first, then the rest newest first,
+  // which the recency index gives in order. Lists of scored jobs only need no second pass.
+  const scoredOnly = picks || !!minScore;
+  const passes = closest || p.sort !== "best" || ownList || discovery || scoredOnly
+    ? [{ where: undefined, by: order }]
+    : [
+      { where: and(isNotNull(shortlist.fit), sql`${shortlist.laneReason} is distinct from ${UNSCORED_DISMISSAL}`), by: order },
+      { where: or(isNull(shortlist.fit), eq(shortlist.laneReason, UNSCORED_DISMISSAL)), by: newest },
+    ];
+  let scanned = 0;
+  for (const pass of passes) {
+    for (let offset = 0; scanned < MAX_SCAN && picked.size < p.limit; offset += pageSize) {
+      const page = await fetchPage(offset, and(...stored, ...freshOnly, pass.where), pass.by);
+      scanned += pageSize;
+      place(page);
+      if (page.length < pageSize) break;
+    }
   }
+  collect(added);
 
   if (!ownList && !picked.size && (picks || minScore)) {
-    const matches = await previewMatches(db, userId, now, and(...conds));
+    const matches = await previewMatches(db, userId, now, and(...conds, ...freshOnly));
     const scores = new Map(matches.filter((m) => m.fit >= (minScore ?? 0)).map((m) => [m.jobId, m]));
     if (scores.size) {
-      const page = await fetchPage(0, [...scores.keys()]);
+      const page = await fetchPage(0, and(...freshOnly, inArray(jobs.id, [...scores.keys()]), isNull(shortlist.id), isNull(applications.id)), order, scores.size);
       for (const row of page) {
         const match = scores.get(row.id)!;
         row.fit = match.fit;
@@ -258,8 +350,9 @@ export async function jobsSummary(db: Db, userId: string, now: Date, engineAts?:
 /** The most common locations of open jobs from the last 7 days, for the Jobs page's location filter. */
 export async function jobLocations(db: Db, now: Date, limit = 30): Promise<{ name: string; count: number }[]> {
   return queryRows<{ name: string; count: number }>(db, sql`
-    SELECT ${jobs.location} AS name, count(*)::int AS count
+    SELECT place AS name, count(*)::int AS count
     FROM ${jobs} INNER JOIN ${companies} ON ${companies.id} = ${jobs.companyId}
-    WHERE ${jobs.closedAt} IS NULL AND ${companies.blocked} = false AND ${freshJobSql(now)} AND ${jobs.location} IS NOT NULL AND ${jobs.location} <> ''
-    GROUP BY ${jobs.location} ORDER BY count(*) DESC, ${jobs.location} LIMIT ${limit}`);
+      CROSS JOIN LATERAL unnest(string_to_array(${jobs.location}, ' | ')) AS place
+    WHERE ${jobs.closedAt} IS NULL AND ${companies.blocked} = false AND ${freshJobSql(now)} AND ${jobs.location} IS NOT NULL AND place <> ''
+    GROUP BY place ORDER BY count(*) DESC, place LIMIT ${limit}`);
 }

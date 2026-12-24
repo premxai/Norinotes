@@ -17,7 +17,9 @@ import {
   type SkipReason,
 } from "@/lib/api";
 import { useJobFeed } from "@/lib/use-job-feed";
+import { JOB_AGES, JOB_FITS, JOB_SOURCES, readJobsView, writeJobsView, type JobsView } from "@/lib/jobs-url";
 import { safeHref } from "@/lib/safe-url";
+import { allPlaces, shortPlace } from "@/lib/places";
 import { usePanel } from "./AppShell";
 import { CompanyLogo } from "./CompanyLogo";
 import {
@@ -33,10 +35,14 @@ import {
 import { statusLabel } from "./LivePanel";
 import { StatusChip, type ChipTone } from "./v2/StatusChip";
 
-type Tab = "picks" | "all" | "saved" | "applied";
 type DTab = "overview" | "insights" | "preview" | "company";
 
 const PAGE_SIZE = 9;
+/** The most jobs one list holds. */
+const LIST_LIMIT = 180;
+const TABS = [["picks", "Nori's Picks"], ["all", "All Jobs"], ["saved", "Saved"], ["applied", "Applied"]] as const;
+const AGE_LABEL = { 24: "Last 24 hours", 72: "Last 3 days", 168: "Last 7 days" } as const;
+const SELECT = "h-8 max-w-full rounded-[7px] border border-line bg-bg px-2 text-[12px] font-medium text-ink";
 const MOVING: AppStatus[] = ["queued", "preparing", "applying", "awaiting_code"];
 const TONE: Record<AppStatus, ChipTone> = {
   queued: "waiting",
@@ -55,6 +61,8 @@ const ATS_LABEL: Record<string, string> = {
   lever: "Lever",
   ashby: "Ashby",
   workday: "Workday",
+  workable: "Workable",
+  rippling: "Rippling",
 };
 
 function atsName(t?: string) {
@@ -66,10 +74,14 @@ function payText(pay: JobPay | null | undefined) {
   if (!pay || (pay.min === null && pay.max === null)) return null;
   const sym = pay.currency === "USD" ? "$" : pay.currency === "EUR" ? "€" : pay.currency === "GBP" ? "£" : `${pay.currency} `;
   const one = (n: number) => (pay.period === "year" && n >= 1000 ? `${sym}${Math.round(n / 1000)}k` : `${sym}${n.toLocaleString()}`);
-  if (pay.min !== null && pay.max !== null && pay.min !== pay.max) return `${one(pay.min)} – ${one(pay.max)}`;
-  if (pay.min !== null) return `From ${one(pay.min)}`;
-  return `Up to ${one(pay.max!)}`;
+  const per = pay.period === "year" ? "" : ` / ${pay.period}`;
+  if (pay.min !== null && pay.max !== null) return `${pay.min === pay.max ? one(pay.min) : `${one(pay.min)} – ${one(pay.max)}`}${per}`;
+  if (pay.min !== null) return `From ${one(pay.min)}${per}`;
+  return `Up to ${one(pay.max!)}${per}`;
 }
+
+/** What a card says when the listing names no place. */
+const noPlace = (job: Job) => (job.remote ? "Remote (US)" : "Location not listed");
 
 function ago(job: Job) {
   const iso = job.postedAt ?? job.firstSeenAt ?? null;
@@ -79,6 +91,13 @@ function ago(job: Job) {
   if (h < 24) return `${h}h ago`;
   return `${Math.floor(h / 24)}d ago`;
 }
+
+const EMPTY: Record<JobsView["tab"], [string, string]> = {
+  picks: ["No personal matches yet", "Check your target roles or browse All Jobs while you wait for new matches."],
+  all: ["No open jobs right now", "New jobs are added through the day. Check back soon."],
+  saved: ["No saved jobs yet", "Save a job with its bookmark and it stays here, even after it closes."],
+  applied: ["No applications yet", "Jobs you apply to appear here."],
+};
 
 type CardTriage = { verdict: "unscored" | "apply" | "stretch" | "skip"; label: "Unscored" | "Apply" | "Stretch" | "Skip"; reason: string };
 
@@ -151,17 +170,21 @@ export function Jobs() {
   const drawerRef = useRef<HTMLDialogElement | null>(null);
 
   // View tabs, filters, pagination
-  const [tab, setTab] = useState<Tab>("picks");
-  const [search, setSearch] = useState("");
-  const [workMode, setWorkMode] = useState<"all" | "remote" | "onsite">("all");
-  const [fitFilter, setMinFit] = useState<number>(0);
+  // The address is read once (AppShell renders the page only in the browser) and kept in step below.
+  const [first] = useState(() => readJobsView(typeof window === "undefined" ? "" : window.location.search));
+  const [tab, setTab] = useState(first.tab);
+  const [search, setSearch] = useState(first.search);
+  const [place, setPlace] = useState(first.place);
+  const [workMode, setWorkMode] = useState(first.mode);
+  const [age, setAge] = useState(first.age);
+  const [fitFilter, setMinFit] = useState(first.fit);
   const minFit = tab === "picks" ? 0 : fitFilter;
-  const [atsFilter, setAtsFilter] = useState<"all" | "greenhouse" | "ashby" | "lever">("all");
-  const [sortBy, setSortBy] = useState<"fit" | "newest">("fit");
-  const [pageNum, setPageNum] = useState(1);
+  const [atsFilter, setAtsFilter] = useState(first.source);
+  const [sortBy, setSortBy] = useState(first.sort);
+  const [pageNum, setPageNum] = useState(first.page);
 
   // Right slide-over drawer state
-  const [drawerJobId, setDrawerJobId] = useState<string | null>(null);
+  const [drawerJobId, setDrawerJobId] = useState(first.job);
   const [detailTab, setDetailTab] = useState<DTab>("overview");
   const [dismissOpen, setDismissOpen] = useState(false);
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set());
@@ -171,6 +194,7 @@ export function Jobs() {
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
   const [adding, setAdding] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   async function addUrl(url: string) {
     setAdding(true);
     const res = await api.addJobUrl(url.trim());
@@ -182,24 +206,78 @@ export function Jobs() {
     void feed.refresh();
   }
 
-  // Open drawer automatically if ?job=... is in URL
+  // Opening a job adds a history entry, so Back closes it; everything else edits the current one.
+  const pushed = useRef(false);
+  const shown = useRef(first.job);
   useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      const id = new URLSearchParams(window.location.search).get("job");
-      if (id) setDrawerJobId(id);
+    const query = writeJobsView({ tab, search, place, mode: workMode, age, fit: fitFilter, source: atsFilter, sort: sortBy, page: pageNum, job: drawerJobId }, window.location.search);
+    const opening = !!drawerJobId && !shown.current;
+    shown.current = drawerJobId;
+    if (query === window.location.search) return;
+    const url = `${window.location.pathname}${query}`;
+    if (opening) {
+      pushed.current = true;
+      window.history.pushState(null, "", url);
+    } else window.history.replaceState(null, "", url);
+  }, [tab, search, place, workMode, age, fitFilter, atsFilter, sortBy, pageNum, drawerJobId]);
+
+  useEffect(() => {
+    const onPop = () => {
+      if (window.location.pathname !== "/jobs") return;
+      const view: JobsView = readJobsView(window.location.search);
+      pushed.current = false;
+      shown.current = view.job;
+      setDrawerJobId(view.job);
+      setDismissOpen(false);
+    };
+    addEventListener("popstate", onPop);
+    return () => removeEventListener("popstate", onPop);
+  }, []);
+
+  function closeJob() {
+    setDismissOpen(false);
+    if (pushed.current) {
+      pushed.current = false;
+      window.history.back();
+    }
+    setDrawerJobId(null);
+  }
+
+  function clearFilters() {
+    setSearch("");
+    setPlace("");
+    setWorkMode("all");
+    setAge(0);
+    setMinFit(0);
+    setAtsFilter("all");
+  }
+
+  // The most common places, offered while typing one.
+  const [places, setPlaces] = useState<string[]>([]);
+  useEffect(() => {
+    let live = true;
+    void api.jobLocations().then((r) => {
+      if (live && r.ok) setPlaces(r.data.locations.map((l) => l.name));
     });
-    return () => cancelAnimationFrame(frame);
+    return () => {
+      live = false;
+    };
   }, []);
 
   // Debounce server search query so Postgres trigram search fires cleanly across the full index
-  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState(first.search.trim());
+  const [debouncedPlace, setDebouncedPlace] = useState(first.place.trim());
   useEffect(() => {
-    const t = setTimeout(() => setDebouncedSearch(search.trim()), 250);
+    const t = setTimeout(() => {
+      setDebouncedSearch(search.trim());
+      setDebouncedPlace(place.trim());
+    }, 250);
     return () => clearTimeout(t);
-  }, [search]);
+  }, [search, place]);
+  const typing = search.trim() !== debouncedSearch || place.trim() !== debouncedPlace;
 
   // Reset to page 1 when filters or tabs change
-  const filters = JSON.stringify([tab, search, workMode, minFit, atsFilter, sortBy]);
+  const filters = JSON.stringify([tab, search, place, age, workMode, minFit, atsFilter, sortBy]);
   const [previousFilters, setPreviousFilters] = useState(filters);
   if (filters !== previousFilters) {
     setPreviousFilters(filters);
@@ -209,17 +287,22 @@ export function Jobs() {
   const queryView = tab === "applied" ? null : tab === "all" ? "new" : tab === "picks" ? "discover" : tab;
   const serverSort = sortBy === "fit" ? "best" : "new";
   const serverMinScore = minFit > 0 ? minFit / 100 : undefined;
-  const filtered = debouncedSearch || workMode !== "all" || minFit > 0 || atsFilter !== "all" || sortBy !== "fit";
-  const jobsRes = useJobFeed(queryView, 180, filtered ? {
+  // Saved and Applied list everything of the person's, whatever its age.
+  const dated = tab === "picks" || tab === "all";
+  const maxAgeHours = dated && age ? age : undefined;
+  const filtered = debouncedSearch || debouncedPlace || maxAgeHours || workMode !== "all" || minFit > 0 || atsFilter !== "all" || sortBy !== "fit";
+  const jobsRes = useJobFeed(queryView, LIST_LIMIT, filtered ? {
     sort: serverSort,
     q: debouncedSearch || undefined,
+    location: debouncedPlace || undefined,
+    maxAgeHours,
     minScore: serverMinScore,
     remote: workMode === "remote",
     onsite: workMode === "onsite",
     ats: atsFilter === "all" ? undefined : atsFilter,
   } : undefined);
   const feed = tab === "applied" ? appsRes : jobsRes;
-  const updating = feed.loading || (tab !== "applied" && search.trim() !== debouncedSearch);
+  const updating = feed.loading || (tab !== "applied" && typing);
 
   const appByJob = useMemo(() => {
     const map = new Map<string, Application>();
@@ -232,7 +315,8 @@ export function Jobs() {
     const base: JobListItem[] = tab === "applied" ? (appsRes.data ?? []).map((r) => ({
       job: r.job, match: r.match ?? null, saved: r.saved, applicationStatus: r.application.status,
     })) : jobsRes.data ?? [];
-    const q = search.trim().toLowerCase();
+    const words = search.toLowerCase().split(/[\s,]+/).filter(Boolean);
+    const near = place.trim().toLowerCase();
     const visible = base.filter((item) => {
       if (tab === "saved") return savedOverrides[item.job.id] !== false;
       if (tab !== "applied") return !dismissedIds.has(item.job.id);
@@ -241,15 +325,17 @@ export function Jobs() {
       if (workMode === "onsite" && job.remote) return false;
       if (minFit && (item.match?.score ?? 0) < minFit / 100) return false;
       if (atsFilter !== "all" && job.atsType?.toLowerCase() !== atsFilter) return false;
-      return !q || `${job.companyName} ${job.title} ${job.location ?? ""}`.toLowerCase().includes(q);
+      if (near && !(job.location ?? "").toLowerCase().includes(near)) return false;
+      const text = `${job.companyName} ${job.title} ${job.location ?? ""}`.toLowerCase();
+      return words.every((word) => text.includes(word));
     });
     // Picks can rank jobs without stored match scores. Preserve the server's order.
-    if (tab === "picks") return visible;
+    if (tab === "picks" || visible[0]?.closeMatch) return visible;
     return visible.sort((a, b) => {
       if (sortBy === "fit") return (b.match?.score ?? 0) - (a.match?.score ?? 0);
       return Date.parse(b.job.postedAt ?? b.job.firstSeenAt ?? "") - Date.parse(a.job.postedAt ?? a.job.firstSeenAt ?? "");
     });
-  }, [tab, appsRes.data, jobsRes.data, dismissedIds, savedOverrides, sortBy, search, workMode, minFit, atsFilter]);
+  }, [tab, appsRes.data, jobsRes.data, dismissedIds, savedOverrides, sortBy, search, place, workMode, minFit, atsFilter]);
 
   const totalPages = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const safePage = Math.min(pageNum, totalPages);
@@ -266,8 +352,7 @@ export function Jobs() {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (e.key === "Escape") {
-        setDrawerJobId(null);
-        setDismissOpen(false);
+        closeJob();
       } else if ((e.key === "ArrowRight" || e.key === "j") && activeIdx >= 0 && activeIdx < rows.length - 1) {
         e.preventDefault();
         setDrawerJobId(rows[activeIdx + 1]!.job.id);
@@ -365,8 +450,7 @@ export function Jobs() {
 
   async function dismissJob(jobId: string, reason?: SkipReason) {
     setActionMsg(null);
-    setDismissOpen(false);
-    setDrawerJobId(null);
+    closeJob();
     const result = await api.dismiss(jobId, reason);
     if (!result.ok) return setActionMsg(result.error);
     setDismissedIds((prev) => new Set(prev).add(jobId));
@@ -377,7 +461,7 @@ export function Jobs() {
     topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
-  const hasFilters = Boolean(search.trim()) || workMode !== "all" || minFit > 0 || atsFilter !== "all";
+  const hasFilters = Boolean(search.trim() || place.trim() || maxAgeHours) || workMode !== "all" || minFit > 0 || atsFilter !== "all";
   const drawerJob = detail?.job ?? activeItem?.job ?? null;
   const drawerOpen = !!drawerJobId && !!drawerJob;
   useEffect(() => {
@@ -421,7 +505,7 @@ export function Jobs() {
         <div role="alert" className="fixed inset-x-4 top-16 z-[70] mx-auto flex max-w-lg items-center gap-3 rounded-lg border border-line bg-surface p-3 text-sm text-ink">
           <span>Couldn’t load job details. {detailError}</span>
           <button type="button" onClick={() => { setDetailError(null); setRetry((n) => n + 1); }}>Retry</button>
-          <button type="button" onClick={() => setDrawerJobId(null)}>Close</button>
+          <button type="button" onClick={closeJob}>Close</button>
         </div>
       )}
     </>
@@ -437,7 +521,7 @@ export function Jobs() {
             {tab === "picks"
               ? "Fresh roles in your search, including related titles and jobs that match your Career Graph skills."
               : tab === "all"
-                ? "All open US roles indexed across Greenhouse, Ashby, and Lever."
+                ? "Open US roles posted in the last 3 weeks, from employers' own job boards."
                 : tab === "saved"
                   ? "Roles you bookmarked to review or apply to later."
                   : "Roles you have already started or submitted applications for."}
@@ -445,19 +529,21 @@ export function Jobs() {
         </div>
 
         <div role="tablist" aria-label="Job sections" className="inline-flex flex-wrap rounded-[8px] border border-line bg-surface p-0.5">
-          {(
-            [
-              ["picks", "Nori's Picks"],
-              ["all", "All Jobs"],
-              ["saved", "Saved"],
-              ["applied", "Applied"],
-            ] as const
-          ).map(([id, label]) => (
+          {TABS.map(([id, label], i) => (
             <button
               key={id}
               type="button"
               role="tab"
               aria-selected={tab === id}
+              tabIndex={tab === id ? 0 : -1}
+              onKeyDown={(e) => {
+                const step = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+                if (!step) return;
+                e.preventDefault();
+                const to = (i + step + TABS.length) % TABS.length;
+                setTab(TABS[to]![0]);
+                (e.currentTarget.parentElement?.children[to] as HTMLElement | undefined)?.focus();
+              }}
               onClick={() => setTab(id)}
               className={`inline-flex h-8 items-center gap-1.5 rounded-[6px] px-3 text-[13px] font-medium transition-colors ${
                 tab === id ? "bg-tint text-ink" : "text-ink-2 hover:text-ink"
@@ -488,9 +574,24 @@ export function Jobs() {
             maxLength={100}
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search company, role, city…"
+            aria-label="Search jobs"
+            placeholder="Job title, skill or company"
             className="h-8 w-full rounded-[7px] border border-line bg-bg pr-3 pl-8 text-[13px] text-ink placeholder:text-ink-2/70 focus:border-accent focus:outline-none"
           />
+        </div>
+        <div className="relative min-w-[160px] flex-1 tablet:max-w-[260px]">
+          <span aria-hidden="true" className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-ink-2"><MapPinIcon size={14} /></span>
+          <input
+            type="search"
+            maxLength={100}
+            list="job-places"
+            value={place}
+            onChange={(e) => setPlace(e.target.value)}
+            aria-label="Location"
+            placeholder="City or state"
+            className="h-8 w-full rounded-[7px] border border-line bg-bg pr-3 pl-8 text-[13px] text-ink placeholder:text-ink-2/70 focus:border-accent focus:outline-none"
+          />
+          <datalist id="job-places">{places.map((name) => <option key={name} value={name} />)}</datalist>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -504,6 +605,7 @@ export function Jobs() {
             <button
               key={m}
               type="button"
+              aria-pressed={workMode === m}
               onClick={() => setWorkMode(m)}
               className={`h-8 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors ${
                 workMode === m ? "bg-ink text-bg" : "bg-bg text-ink-2 hover:text-ink"
@@ -515,53 +617,31 @@ export function Jobs() {
 
           <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
 
-          {tab !== "picks" && [0, 60, 80, 85, 90].map((v) => (
-            <button
-              key={v}
-              type="button"
-              onClick={() => setMinFit(v)}
-              className={`h-8 rounded-[7px] px-2.5 font-mono text-[12px] font-medium tabular-nums transition-colors ${
-                minFit === v ? "bg-info-tint text-info" : "bg-bg text-ink-2 hover:text-ink"
-              }`}
-            >
-              {v === 0 ? "Any fit" : `${v}%+`}
-            </button>
-          ))}
-
-          {tab !== "picks" && <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />}
-
-          {(["all", "greenhouse", "ashby", "lever"] as const).map((a) => (
-            <button
-              key={a}
-              type="button"
-              onClick={() => setAtsFilter(a)}
-              className={`h-8 rounded-[7px] px-2.5 text-[12px] font-medium transition-colors ${
-                atsFilter === a ? "bg-tint text-ink" : "bg-bg text-ink-2 hover:text-ink"
-              }`}
-            >
-              {a === "all" ? "All ATS" : atsName(a)}
-            </button>
-          ))}
-
-          <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
-
-          <button
-            type="button"
-            onClick={() => setSortBy((s) => (s === "fit" ? "newest" : "fit"))}
-            className="h-8 rounded-[7px] border border-line bg-bg px-2.5 text-[12px] font-medium text-ink hover:bg-tint"
-          >
-            Sort: {sortBy === "fit" ? "Best match" : "Newest"}
-          </button>
+          {dated && (
+            <select aria-label="Date posted" value={age} onChange={(e) => setAge(Number(e.target.value) as JobsView["age"])} className={SELECT}>
+              <option value={0}>Any date</option>
+              {JOB_AGES.filter((hours) => tab === "all" || hours < 168 || hours === age).map((hours) => <option key={hours} value={hours}>{AGE_LABEL[hours]}</option>)}
+            </select>
+          )}
+          {tab !== "picks" && (
+            <select aria-label="Match" value={fitFilter} onChange={(e) => setMinFit(Number(e.target.value) as JobsView["fit"])} className={SELECT}>
+              <option value={0}>Any match</option>
+              {JOB_FITS.map((v) => <option key={v} value={v}>{v}% match or more</option>)}
+            </select>
+          )}
+          <select aria-label="Job system" value={atsFilter} onChange={(e) => setAtsFilter(e.target.value as JobsView["source"])} className={SELECT}>
+            <option value="all">Any job system</option>
+            {JOB_SOURCES.map((a) => <option key={a} value={a}>{atsName(a)}</option>)}
+          </select>
+          <select aria-label="Sort" value={sortBy} onChange={(e) => setSortBy(e.target.value as JobsView["sort"])} className={SELECT}>
+            <option value="fit">Best match first</option>
+            <option value="newest">Newest first</option>
+          </select>
 
           {hasFilters && (
             <button
               type="button"
-              onClick={() => {
-                setSearch("");
-                setWorkMode("all");
-                setMinFit(0);
-                setAtsFilter("all");
-              }}
+              onClick={clearFilters}
               className="h-8 rounded-[7px] px-2 text-[12px] font-medium text-info hover:underline"
             >
               Clear
@@ -611,9 +691,12 @@ export function Jobs() {
           </StatusChip>
         </div>
       )}
-      {feed.error && !pageRows.length && (tab === "applied" || search.trim() === debouncedSearch) ? (
+      {feed.error && !pageRows.length && (tab === "applied" || !typing) ? (
         <div role="alert" className="rounded-[10px] border border-line bg-surface p-5 text-center">
-          Couldn’t load jobs. <button className="text-info underline" onClick={() => void feed.refresh()}>Retry</button>
+          Couldn’t load jobs. <button type="button" disabled={retrying} className="text-info underline disabled:opacity-50" onClick={() => {
+            setRetrying(true);
+            void feed.refresh().finally(() => setRetrying(false));
+          }}>{retrying ? "Retrying…" : "Retry"}</button>
         </div>
       ) : updating && !pageRows.length ? (
         <div className="grid grid-cols-1 gap-3.5 tablet:grid-cols-2 desktop:grid-cols-3">
@@ -624,21 +707,14 @@ export function Jobs() {
       ) : pageRows.length === 0 ? (
         <div className="rounded-[10px] border border-line bg-surface p-10 text-center">
           <p className="text-[15px] font-semibold text-ink">
-            {tab === "picks" && !filtered ? "No personal matches yet" : "No jobs match these filters"}
+            {hasFilters ? "No jobs match these filters" : EMPTY[tab][0]}
           </p>
-          <p className="mt-1 text-[13px] text-ink-2">{tab === "picks" && !filtered
-            ? "Check your target roles or browse All Jobs while you wait for new matches."
-            : "Try clearing your search or choosing a different work mode."}</p>
+          <p className="mt-1 text-[13px] text-ink-2">{hasFilters ? "Try fewer words, another place or a wider date." : EMPTY[tab][1]}</p>
           <div className="mt-4 flex items-center justify-center gap-2">
             {hasFilters && (
               <button
                 type="button"
-                onClick={() => {
-                  setSearch("");
-                  setWorkMode("all");
-                  setMinFit(0);
-                  setAtsFilter("all");
-                }}
+                onClick={clearFilters}
                 className="h-8 rounded-[7px] border border-line bg-bg px-3 text-[13px] font-medium text-ink hover:bg-tint"
               >
                 Reset filters
@@ -656,14 +732,18 @@ export function Jobs() {
           </div>
         </div>
       ) : (
+        <>
+        {pageRows[0]?.closeMatch && (
+          <p className="text-[13px] text-ink-2">Nothing matches “{debouncedSearch}” exactly. These are the closest spellings.</p>
+        )}
         <section aria-label="Job cards" className="grid grid-cols-1 gap-3.5 tablet:grid-cols-2 desktop:grid-cols-3">
           {pageRows.map((item) => {
             const isSelected = drawerJobId === item.job.id;
             const fitPct = item.match ? Math.round(item.match.score * 100) : null;
             const app = appByJob.get(item.job.id);
             const saved = savedOverrides[item.job.id] ?? item.saved ?? false;
-            const groupedPlaces = tab === "picks" ? item.locationNames?.join(" · ") : undefined;
-            const place = groupedPlaces ?? item.job.location ?? item.locationNames?.[0] ?? (item.job.remote ? "Remote (US)" : "United States");
+            const groupedPlaces = tab === "picks" ? item.locationNames?.map((name) => shortPlace(name)).join(" · ") : undefined;
+            const place = groupedPlaces ?? shortPlace(item.job.location ?? item.locationNames?.[0]) ?? noPlace(item.job);
             const extraLocs = groupedPlaces ? 0 : Math.max(0, (item.locations ?? item.locationNames?.length ?? 1) - 1);
             const pay = payText(item.job.pay);
             const triage = cardTriage(item);
@@ -671,21 +751,12 @@ export function Jobs() {
             return (
               <article
                 key={item.job.id}
-                onClick={() => {
+                onClick={(e) => {
+                  // The title is the control; focus comes back to it when the job closes.
+                  e.currentTarget.querySelector<HTMLElement>("h2 button")?.focus({ preventScroll: true });
                   setDrawerJobId(item.job.id);
                   setDetailTab("overview");
                   setDismissOpen(false);
-                }}
-                role="button"
-                tabIndex={0}
-                onKeyDown={(e) => {
-                  if (e.target !== e.currentTarget) return;
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    setDrawerJobId(item.job.id);
-                    setDetailTab("overview");
-                    setDismissOpen(false);
-                  }
                 }}
                 className={`group flex cursor-pointer flex-col justify-between rounded-[10px] border bg-surface p-4 text-left transition-all ${
                   isSelected
@@ -718,7 +789,8 @@ export function Jobs() {
                       )}
                       <button
                         type="button"
-                        aria-label={saved ? "Unsave job" : "Save job"}
+                        aria-label={`${saved ? "Unsave" : "Save"} ${item.job.title}`}
+                        aria-pressed={saved}
                         disabled={saving.has(item.job.id)}
                         onClick={(e) => {
                           e.stopPropagation();
@@ -735,7 +807,7 @@ export function Jobs() {
 
                   {/* Role Title */}
                   <h2 className="mt-3 line-clamp-2 text-[15px] leading-[1.35] font-semibold tracking-[-0.015em] text-ink group-hover:text-info">
-                    {item.job.title}
+                    <button type="button" aria-haspopup="dialog" className="text-left">{item.job.title}</button>
                   </h2>
 
                   {/* Location + Salary + Remote chips */}
@@ -750,6 +822,7 @@ export function Jobs() {
                     {pay && <span className="font-mono text-[12px] font-medium text-ink">{pay}</span>}
                   </div>
 
+                  {triage.verdict !== "unscored" && (
                   <div className="mt-2.5 flex items-center gap-2 rounded-[6px] bg-bg px-2.5 py-1.5 text-[12px]">
                     <span
                       className={`flex-none rounded-full px-1.5 py-0.5 text-[10px] font-semibold tracking-wide uppercase ${
@@ -764,6 +837,7 @@ export function Jobs() {
                     </span>
                     <span className="min-w-0 truncate text-ink-2">{triage.reason}</span>
                   </div>
+                  )}
                 </div>
 
                 {/* Card Footer CTAs */}
@@ -803,6 +877,7 @@ export function Jobs() {
             );
           })}
         </section>
+        </>
       )}
 
       {/* Multi-Page Pagination Bar */}
@@ -812,7 +887,8 @@ export function Jobs() {
           className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-line bg-surface px-4 py-2.5 laptop:pr-32"
         >
           <p className="font-mono text-[12px] text-ink-2 tabular-nums">
-            Showing {startIdx + 1}–{Math.min(startIdx + PAGE_SIZE, rows.length)} of {rows.length} jobs
+            Showing {startIdx + 1}–{Math.min(startIdx + PAGE_SIZE, rows.length)} of {rows.length >= LIST_LIMIT ? `the first ${rows.length}` : rows.length} {rows.length === 1 ? "job" : "jobs"}
+            {rows.length >= LIST_LIMIT && <span className="block font-sans">Search or filter to see others.</span>}
           </p>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -835,6 +911,7 @@ export function Jobs() {
                     key={p}
                     type="button"
                     aria-current={p === safePage ? "page" : undefined}
+                    aria-label={`Page ${p}`}
                     onClick={() => goToPage(p)}
                     className={`grid h-8 min-w-8 place-items-center rounded-[7px] px-2 font-mono text-[12px] font-medium tabular-nums transition-colors ${
                       p === safePage ? "bg-ink text-bg" : "border border-line bg-bg text-ink-2 hover:bg-tint hover:text-ink"
@@ -864,17 +941,14 @@ export function Jobs() {
         <dialog
           ref={drawerRef}
           aria-label={`${drawerJob.title} at ${drawerJob.companyName}`}
-          onCancel={() => { setDrawerJobId(null); setDismissOpen(false); }}
+          onCancel={closeJob}
           className="fixed inset-0 m-0 h-full max-h-none w-full max-w-none justify-end bg-transparent p-0 text-ink open:flex backdrop:bg-transparent"
         >
           {alerts}
           {/* Backdrop */}
           <div
             className="fixed inset-0 bg-ink/25 backdrop-blur-[1px]"
-            onClick={() => {
-              setDrawerJobId(null);
-              setDismissOpen(false);
-            }}
+            onClick={closeJob}
             aria-hidden="true"
           />
 
@@ -920,10 +994,7 @@ export function Jobs() {
 
               <button
                 type="button"
-                onClick={() => {
-                  setDrawerJobId(null);
-                  setDismissOpen(false);
-                }}
+                onClick={closeJob}
                 aria-label="Close job details"
                 className="grid size-7 place-items-center rounded-[6px] text-ink-2 hover:bg-tint hover:text-ink"
               >
@@ -952,11 +1023,11 @@ export function Jobs() {
                     <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-ink-2">
                       <span className="inline-flex items-center gap-1">
                         <MapPinIcon size={13} />
-                        {(activeItem?.locationNames?.length ? activeItem.locationNames.join(" · ") : drawerJob.location) ?? "Remote (US)"}
+                        {allPlaces(activeItem?.locationNames?.length ? activeItem.locationNames : [drawerJob.location]) ?? noPlace(drawerJob)}
                       </span>
                       {payText(drawerJob.pay) && (
                         <span className="font-mono text-[12px] font-medium text-ink">
-                          {payText(drawerJob.pay)} / {drawerJob.pay?.period ?? "year"}
+                          {payText(drawerJob.pay)}{drawerJob.pay?.period === "year" ? " / year" : ""}
                         </span>
                       )}
                     </div>
@@ -1029,6 +1100,10 @@ export function Jobs() {
                 )}
               </div>
 
+              {drawerJob.closedAt && (
+                <p className="rounded-[8px] border border-line bg-bg px-3 py-2 text-[13px] text-ink">The employer has closed this job. It no longer takes applications.</p>
+              )}
+
               {canSkip && dismissOpen && (
                 <div className="flex flex-wrap items-center gap-1.5 rounded-[8px] border border-line bg-bg p-2.5">
                   <span className="mr-1 text-[12px] text-ink-2">Why skip?</span>
@@ -1058,6 +1133,7 @@ export function Jobs() {
                   <button
                     key={id}
                     type="button"
+                    aria-pressed={detailTab === id}
                     onClick={() => setDetailTab(id)}
                     className={`border-b-2 pb-2.5 text-[13px] font-medium transition-colors ${
                       detailTab === id ? "border-accent text-ink" : "border-transparent text-ink-2 hover:text-ink"
