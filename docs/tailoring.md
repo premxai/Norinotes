@@ -7,6 +7,13 @@ person lacks is a gap in the report, never a line on the resume.
 
 ## Pipeline (`tailorResume` in tailor.ts)
 
+0. **The person's own facts, once each.** A resume is read twice (rules, then the model) and both readings are stored.
+   `stated.ts` keeps only skills the person named: the graph files Dagster under Airflow and "on-call" under Site
+   Reliability Engineering so that matching can compare people, and on a resume that would be an invention, so the tool
+   they named takes its place. `consolidate.ts` makes one entry of a job, degree or licence that was read twice, puts a
+   three-line job header back together from the uploaded text, and never lists a sentence about work as a certificate.
+   Skills in the resume's own skills section count too (`listedSkills` in packages/graph), unless the person has
+   corrected a fact since the upload; then the upload's text is no longer trusted for new facts.
 1. **Evidence** (`evidence.ts`). Requirements come from the job spec (must-haves, nice-to-haves, listed skills not already
    named) or the fit map. Each names terms found through the alias table (`aliases.ts`, about 290 canonical terms with
    aliases and acronyms across tech, business and healthcare; short ambiguous names such as Go, R, ED, Epic match only
@@ -20,7 +27,8 @@ person lacks is a gap in the report, never a line on the resume.
 2. **Selection** (`select.ts`, no model). A bullet's weight is the requirements its own text supports, must-haves
    counting double (plus a little for a number). Roles: the latest always, the rest by coverage, shown newest first. The
    latest and recent (ended within 3 years) or relevant (75% of the best role's coverage) roles get 3 to 5 bullets, older
-   ones 1 to 2. Bullets in a role go best first, except that the latest role's first three each lead with a different
+   ones 1 to 2. Up to 10 jobs are listed; one with no bullet shows employer, title and dates, since a missing job reads as
+   a gap in the career. Bullets in a role go best first, except that the latest role's first three each lead with a different
    supported must-have (its `focus`); the one-page fitter never cuts a role's heaviest bullet. Skills:
    every skill the job names that the person shows anywhere (skills lists or text), in the job's spelling and order, with
    the long form or acronym once when the person writes the other one ("Amazon Web Services (AWS)"), then the rest.
@@ -34,19 +42,22 @@ person lacks is a gap in the report, never a line on the resume.
    3 sentence summary. Each bullet also carries `add` (supported posting terms and phrases the text lacks) and `fix`
    (tense, too long, generic wording, a repeated opening verb); with both empty the model returns it as written. Style:
    verb, what, how, result; 18 to 28 words, but a short original may stay short (never padded); keep a strong original
-   verb (built, led, migrated...) in the past tense and never trade any verb for a generic one (developed, helped,
-   supported...); past tense for every bullet, the current role included; the posting's key noun phrase woven into the
+   verb (built, led, migrated...) and never trade any verb for a generic one (developed, helped, supported...); past
+   tense, except a duty the person still has ("Care for 2 patients per shift"); the posting's key noun phrase woven into the
    work, never tacked on after the result and never as job-ad wording ("proficiency in", "ability to"); each phrase on one
    bullet only, each key term at most 3 times; numbers exactly as written (units may be spelled out); no generic phrases
-   (`phrases.ts`). The latest role's first bullet is always rewritten, and a bullet whose source shows a supported
-   must-have not yet on the page is told to work it in; otherwise a bullet with nothing to add or fix is kept.
+   (`phrases.ts`). A bullet may only take a posting term that its own line states in other words; one the job title
+   or another line shows is on the page already, and forced in it reads as stuffing. A bullet with nothing to add or fix
+   is kept, the first one included.
 4. **Gate** (`gateBullet` in validate.ts), per bullet, all failures reported: every number (digits or words), tool or
    skill term, employer and title must be in the cited source (alias aware); no term of a requirement the person lacks;
    no key phrase of an unsupported requirement, no wording of an unshown soft requirement; no tool released after the role
-   ended (`release-years.ts`); 16 to 30 words (or the original's own length when shorter); no banned phrase; no job-ad
+   ended (`release-years.ts`); no ordinary word, purpose or cause the source does not state ("resulting in", "ensuring
+   stability"; `claims.ts`), no word said twice that the person said once, and none of their numbers or details dropped;
+   at most 30 words and at least three quarters of the original's length (16 at most, 6 at least); no banned phrase; no job-ad
    boilerplate; no key phrase in the last 4 words after a number or result; a strong original verb kept (another strong
-   verb only when another bullet already uses it) and no downgrade to a generic verb; opening verb unused elsewhere; past
-   tense with a past-tense action verb first; no phrase already on another bullet; no fact (a number with its nearby
+   verb only when another bullet already uses it) and no downgrade to a generic verb; opening verb unused elsewhere; the
+   tense the job calls for, action verb first; no phrase already on another bullet; no fact (a number with its nearby
    words) already shown in another bullet; no term past 3 uses; no first person; no raised ownership. A rewrite that
    adds no supported term or phrase and fixes nothing is not applied: the original stays and counts as "kept", not
    reverted, with no retry. Failing bullets are retried once in one
@@ -62,10 +73,18 @@ person lacks is a gap in the report, never a line on the resume.
    faithfulness fixes. Revisions go through the same gate; an unfaithful rewrite that cannot be fixed reverts; a round
    that lowers coverage is undone. Stops when nothing is open, when coverage stops improving, or after round 2
    (`nextRound`).
-6. **Render** to one page and store: `resumes.changes` (each bullet change with its source ids, gate result and attempts)
+6. **Render** to one page. With room left, the person's other lines and projects are added at normal size, best first
+   (`fitToPages`); too long, the type tightens and then the lightest bullets go. Store: `resumes.changes` (each bullet change with its source ids, gate result and attempts)
    and `resumes.ats_checks.tailoring` (`TailoringReport`: supported must-have coverage for the resume as written, after
    selection and final, alias aware, exact spelling and verbatim key phrase; gaps with lacking terms; per-bullet results;
    rounds; calls and cost).
+
+**What the person sees.** `toResume` (apps/api) sends the gaps of version 2 reports and whether the AI service was down.
+The Resume tab, the approval box and the Resume page show each changed line before and after with the reason, what was
+left off, how many of its own wordings Nori threw out, and what the job asks for that Nori could not match
+(`ResumeNotes.tsx`). `honestGaps` leaves out what the facts answer in other words (a degree, years, "NetSuite or similar", a licence
+by its initials). The person can make a fresh copy until the application is under way. The PDF shown is the stored file
+the application uploads.
 
 Without the AI service (`AiUnavailableError`, budget, malformed reply) steps 3 to 5 are skipped: evidence, selection,
 ordering, skills and a facts-only summary still produce a complete resume, and the report says why.
@@ -73,7 +92,7 @@ ordering, skills and a facts-only summary still produce a complete resume, and t
 ## Cost
 
 One gpt-4.1 call (about 1,700 tokens in, 350 out) is about 0.6 cents; retries, critique and revisions run on gpt-4.1-mini.
-Eval run 3: $0.0107 mean, $0.0163 max per resume (runs 3b and 3c: about 1.2 to 1.4 cents on top pairs).
+Quality run (docs/eval/resume-quality.md): $0.0109 mean. Eval run 3: $0.0107 mean, $0.0163 max per resume (runs 3b and 3c: about 1.2 to 1.4 cents on top pairs).
 
 ## Eval
 
@@ -87,3 +106,8 @@ Run 1 (docs/eval/tailor-run1.md): coverage 80.5% -> 90.5%, judge truthfulness 4.
 verbs kept, tacked-on phrases, boilerplate, no-op rewrites, summary shape) and sample PDFs in data/samples; its
 follow-up runs 3b and 3c on top pairs reached judge truthfulness 4.8 and 5.0 with 0 fabrications and every summary in
 shape, but on 3c's pairs the stricter keep-the-original rule gained no coverage (an open tuning point).
+
+`npx tsx scripts/eval/resume-quality.mts --out <dir> --label <name> [--ai down]` runs 7 made-up people against 14 made-up
+postings through the real path (reading, matching, tailoring, PDF) and checks each PDF's text for inventions, lost skills,
+repeated jobs, reading order and false gaps. Replies are cached in `<dir>`, spending is capped with `--cap`. Results:
+docs/eval/resume-quality.md.

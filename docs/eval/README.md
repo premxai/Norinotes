@@ -46,6 +46,12 @@ Used for the cross-ATS end-to-end verification (PRE-55 / NORI-26, report in the 
 The two outputs are joined by target id (`token-jobid`): `verify-decisions` says what the pipeline would do, the
 apply-live run says what filling actually looks like.
 
+## Resume quality (`scripts/eval/resume-quality.mts`)
+
+Seven made-up people and 14 made-up postings, from the uploaded text to the finished PDF, with checks for inventions, lost
+skills, repeated jobs, reading order and false gaps. Needs a model key (spending is capped with `--cap`), or `--ai down` to
+measure an outage for free. Latest results: [resume-quality.md](resume-quality.md).
+
 ## The calibration fixtures (`scripts/eval/fixtures/calibration.json`)
 
 A synthetic, fully labelled calibration set for the fit scale (PRE-61): synthetic on-lane postings across function

@@ -193,6 +193,7 @@ export function toResume(r: ResumeRow) {
     }),
     skills: (Array.isArray(c.skills) ? c.skills : []).map((s) => ({ group: str(rec(s).group) ?? "", items: strs(rec(s).items) })),
     projects: (Array.isArray(c.projects) ? c.projects : []).map((p) => ({ name: str(rec(p).name) ?? "", bullets: bullets(rec(p).bullets) })),
+    certifications: strs(c.certifications),
   };
   const allBullets = [...content.experience.flatMap((e) => e.bullets), ...content.projects.flatMap((p) => p.bullets)];
   const changes = r.changes.map((raw, i) => {
@@ -210,6 +211,9 @@ export function toResume(r: ResumeRow) {
   });
   const report = rec(r.atsChecks);
   const checks = Array.isArray(report.checks) ? report.checks : [];
+  // Reports before version 2 called things missing that the resume showed, so their gaps are not repeated to the person.
+  const tailoring = rec(report.tailoring);
+  const gaps = Array.isArray(tailoring.gaps) && Number(tailoring.version) >= 2 ? tailoring.gaps : null;
   return {
     id: r.id,
     applicationId: r.applicationId,
@@ -220,6 +224,8 @@ export function toResume(r: ResumeRow) {
       const o = rec(raw);
       return { id: str(o.id) ?? "", label: str(o.label) ?? "", pass: o.pass === true, ...(str(o.detail) ? { detail: str(o.detail) } : {}), ...(typeof o.weight === "number" ? { weight: o.weight } : {}) };
     }),
+    ...(gaps ? { gaps: gaps.map((g) => ({ requirement: str(rec(g).requirement) ?? "", mustHave: rec(g).mustHave === true })).filter((g) => g.requirement) } : {}),
+    ...(tailoring.aiUnavailable === true ? { aiUnavailable: true } : {}),
     createdAt: r.createdAt.toISOString(),
   };
 }

@@ -7,7 +7,7 @@ import { JOBS } from "@norinote/queue";
 import { JobSpec } from "@norinote/shared";
 import { requireUser } from "../auth/session.js";
 import { HttpError, intParam, notFound, parseBody, parseWith, uuidParam } from "../http.js";
-import { UNSCORED_DISMISSAL } from "../job-discovery.js";
+import { picksStatus, searchPreferences, UNSCORED_DISMISSAL } from "../best-picks.js";
 import { jobPreview } from "../job-preview.js";
 import { jobLocations, jobsSummary, listJobs, type JobListParams } from "../jobs-query.js";
 import { PAY_SQL_PATTERN, parsePay } from "../listing-facts.js";
@@ -20,14 +20,22 @@ const int = (min: number, max: number) => z.coerce.number().int().min(min).max(m
 /** The job systems a list can be narrowed to. */
 const LISTED_ATS = ["greenhouse", "ashby", "lever", "workable", "rippling", "workday"] as const;
 
-const queryFor = (maxHours: number) => z.object({
+/** `mine` (the person's own roles or places), or a list separated by `|`. */
+const chosen = z.string().trim().max(2000).optional().transform((v) => {
+  if (!v) return undefined;
+  return v === "mine" ? v : v.split("|").map((x) => x.trim().slice(0, 100)).filter(Boolean).slice(0, 30);
+});
+
+const queryFor = (maxHours: number, maxLimit = 200) => z.object({
   view: z.enum(["discover", "best", "new", "today", "saved", "applied"]).default("best"),
   sort: z.enum(["best", "new"]).optional(),
   lanes: z.enum(["true", "false", "1", "0"]).optional(),
   group: flag(true),
   maxAgeHours: int(1, maxHours).default(maxHours),
   clearance: z.enum(["hide", "show"]).default("show"),
-  limit: int(1, 200).default(50),
+  limit: int(1, maxLimit).default(50),
+  roles: chosen,
+  places: chosen,
   q: z.string().trim().max(100).optional(),
   minScore: z.coerce.number().min(0).max(1).optional(),
   status: z.enum(["open", "all"]).default("open"),
@@ -38,7 +46,8 @@ const queryFor = (maxHours: number) => z.object({
 });
 
 const Query = queryFor(MAX_JOB_AGE_HOURS);
-const AllJobsQuery = queryFor(DISCOVERY_AGE_HOURS);
+/** All Jobs goes back 21 days and can be read further down than the lists Nori chooses. */
+const AllJobsQuery = queryFor(DISCOVERY_AGE_HOURS, 600);
 
 const SUMMARY_TTL_MS = 5 * 60_000;
 /** How long an opened job waits for its text. */
@@ -63,7 +72,7 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
       lanes: q.lanes === undefined ? q.view === "best" : q.lanes === "true" || q.lanes === "1",
       maxAgeHours: q.maxAgeHours, clearance: q.clearance, limit: q.limit, q: q.q || undefined, minScore: q.minScore, status: q.status,
       group: q.view === "saved" || q.view === "applied" ? false : q.group, location: q.location || undefined, remote: q.remote,
-      engineAts: ctx.config.engineAts, ats: q.ats, onsite: q.onsite,
+      engineAts: ctx.config.engineAts, ats: q.ats, onsite: q.onsite, roles: q.roles, places: q.places,
     };
     return c.json(await listJobs(db, c.get("user").id, params, ctx.now(), logo));
   });
@@ -80,6 +89,12 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
     summaries.set(userId, { at, value });
     return c.json(value);
   });
+
+  /** The roles and places All Jobs opens on, and where they come from (`chosen`, `resume`, or `none` yet). */
+  r.get("/preferences", auth, async (c) => c.json(await searchPreferences(db, c.get("user").id, ctx.now())));
+
+  /** How many Best Picks there are, out of how many jobs checked, and when. */
+  r.get("/picks-status", auth, async (c) => c.json(await picksStatus(db, c.get("user").id, ctx.now(), ctx.config.engineAts)));
 
   r.get("/locations", auth, async (c) => c.json({ locations: await jobLocations(db, ctx.now()) }));
 

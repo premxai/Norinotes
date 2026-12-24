@@ -15,7 +15,9 @@ import {
   UploadIcon,
   XIcon,
 } from "./Icons";
+import { changedCount, sortChanges } from "@/lib/resume-changes";
 import { ResumeBuilder } from "./ResumeBuilder";
+import { ResumeChanges, ResumeGaps } from "./ResumeNotes";
 
 type ResumeTab = "builder" | "tailored" | "answers";
 type TailoredViewMode = "pdf" | "diffs";
@@ -33,7 +35,7 @@ function TailoredResumeSheet({
 }) {
   const content: ResumeContent | undefined = row.resume?.content;
   const changes = row.resume?.changes ?? [];
-  const changedIds = new Set(changes.map((c) => c.bulletId).filter(Boolean));
+  const changedIds = new Set(sortChanges(changes).reworded.map((c) => c.bulletId).filter(Boolean));
   const contact = (content?.contact ?? {}) as Record<string, string | undefined>;
 
   const name = content?.name || profile?.fullName || "Candidate Name";
@@ -50,7 +52,7 @@ function TailoredResumeSheet({
 
   return (
     <article
-      aria-label={`Full 1-page tailored resume for ${row.job.companyName}`}
+      aria-label={`Tailored resume for ${row.job.companyName}`}
       className="mx-auto w-full max-w-[740px] min-h-[920px] rounded-[4px] border border-line bg-white px-9 py-7 text-black shadow-e1"
       style={{
         fontFamily: '"Times New Roman", Times, Georgia, serif',
@@ -64,13 +66,10 @@ function TailoredResumeSheet({
       </header>
 
       {/* Summary */}
-      {(content?.summary || changes.length > 0) && (
+      {content?.summary && (
         <section className="mt-3">
           <h4 className="m-0 border-b border-black pb-[1px] text-[11px] font-bold text-black">Summary</h4>
-          <p className="mt-1 text-black">
-            {content?.summary ||
-              `Tailored for ${row.job.title} at ${row.job.companyName}. Focused on verified production experience, measurable impact, and direct technical alignment with the role requirements.`}
-          </p>
+          <p className="mt-1 text-black">{content.summary}</p>
         </section>
       )}
 
@@ -127,19 +126,6 @@ function TailoredResumeSheet({
             })}
           </div>
         </section>
-      ) : changes.length > 0 ? (
-        <section className="mt-3">
-          <h4 className="m-0 border-b border-black pb-[1px] text-[11px] font-bold text-black">
-            Tailored Experience Highlights
-          </h4>
-          <ul className="mt-1.5 flex list-disc flex-col gap-1.5 pl-4">
-            {changes.map((c, i) => (
-              <li key={i} className="m-0">
-                {c.after}
-              </li>
-            ))}
-          </ul>
-        </section>
       ) : null}
 
       {/* Education */}
@@ -184,6 +170,16 @@ function TailoredResumeSheet({
               </div>
             ))}
           </div>
+        </section>
+      )}
+
+      {/* Certifications */}
+      {content?.certifications && content.certifications.length > 0 && (
+        <section className="mt-3">
+          <h4 className="m-0 border-b border-black pb-[1px] text-[11px] font-bold text-black">Certifications</h4>
+          <ul className="mt-1 list-disc pl-4">
+            {content.certifications.map((c) => <li key={c} className="m-0">{c}</li>)}
+          </ul>
         </section>
       )}
     </article>
@@ -289,7 +285,7 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
         <div>
           <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-ink">Resume & Answer Bank</h1>
           <p className="mt-0.5 text-[13px] text-ink-2">
-            Manage your base resume, inspect job-tailored 1-page PDFs, and edit reusable answers Nori applies on forms.
+            Manage your base resume, check the resume Nori made for each job, and edit reusable answers Nori applies on forms.
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -447,7 +443,7 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
               <FileTextIcon size={24} className="text-ink-2/60" />
               <p className="text-[14px] font-medium text-ink">No tailored job PDFs yet</p>
               <p className="max-w-md text-[13px] text-ink-2">
-                When Nori prepares or sends an application, its full 1-page Workday/ATS PDF and bullet rationale appear here.
+                When Nori prepares or sends an application, the resume it made shows here, with what changed and why.
               </p>
             </div>
           ) : (
@@ -476,16 +472,17 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
                       </span>
                       <span className="truncate text-[12px] text-ink-2">{row.job.title}</span>
                       <span className="mt-0.5 font-mono text-[11px] text-ink-2">
-                        {row.resume?.pages ?? 1}p · {row.resume?.changes.length ?? 0} edits
+                        {row.resume?.pages ?? 1}p · {changedCount(row.resume?.changes ?? []) || "your own lines"}
                       </span>
                     </button>
                   );
                 })}
               </div>
 
-              {/* Right Stage: Full 1-Page PDF Viewer (clean, un-cluttered) */}
+              {/* Right Stage: the PDF, or what changed in it */}
               {selectedTailored && (() => {
-                const editCount = selectedTailored.resume?.changes.length ?? 0;
+                const resume = selectedTailored.resume!;
+                const editCount = sortChanges(resume.changes).reworded.length;
 
                 return (
                   <div className="flex flex-col bg-bg/50">
@@ -496,7 +493,7 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
                           {selectedTailored.job.companyName} · {selectedTailored.job.title}
                         </h2>
                         <p className="text-[12px] text-ink-2">
-                          {selectedTailored.resume?.pages ?? 1}-page ATS Standard PDF · verified against Career Graph
+                          {resume.pages ?? 1}-page PDF · made from your Career Graph
                         </p>
                       </div>
 
@@ -509,7 +506,7 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
                               tailoredView === "pdf" ? "bg-surface text-ink shadow-xs" : "text-ink-2 hover:text-ink"
                             }`}
                           >
-                            Full 1-Page PDF
+                            Resume
                           </button>
                           <button
                             type="button"
@@ -518,7 +515,7 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
                               tailoredView === "diffs" ? "bg-surface text-ink shadow-xs" : "text-ink-2 hover:text-ink"
                             }`}
                           >
-                            Edits ({editCount})
+                            What changed ({editCount})
                           </button>
                         </div>
 
@@ -557,7 +554,7 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
                           <iframe
                             key={pdfUrl}
                             src={`${pdf.url}#toolbar=1&navpanes=0&view=FitH`}
-                            title={`Tailored 1-page PDF for ${selectedTailored.job.companyName}`}
+                            title={`Tailored resume PDF for ${selectedTailored.job.companyName}`}
                             className="mx-auto block h-[920px] w-full max-w-[760px] rounded-[6px] border border-line bg-white shadow-e1"
                           />
                         ) : (
@@ -567,24 +564,11 @@ export function ResumePage({ initialTab = "builder" }: { initialTab?: ResumeTab 
                             email={me.data?.user.email}
                           />
                         )
-                      ) : editCount > 0 ? (
-                        <div className="mx-auto flex max-w-[740px] flex-col gap-3">
-                          {selectedTailored.resume!.changes.map((c, idx) => (
-                            <div key={idx} className="rounded-[10px] border border-line bg-surface p-4 text-[13px]">
-                              {c.before && (
-                                <p className="text-ink-2 line-through opacity-75">{c.before}</p>
-                              )}
-                              <p className="mt-1.5 font-medium text-ink">{c.after}</p>
-                              {c.reason && (
-                                <p className="mt-2 text-[12px] text-info">Why: {c.reason}</p>
-                              )}
-                            </div>
-                          ))}
-                        </div>
                       ) : (
-                        <p className="mx-auto max-w-[740px] rounded-[10px] border border-line bg-surface p-5 text-[13px] text-ink-2">
-                          No bullet rewrites were needed — your verified Career Graph matched this role directly and formatted cleanly to 1 page.
-                        </p>
+                        <div className="mx-auto flex max-w-[740px] flex-col gap-4">
+                          <ResumeGaps gaps={resume.gaps} />
+                          <ResumeChanges changes={resume.changes} />
+                        </div>
                       )}
                     </div>
                   </div>

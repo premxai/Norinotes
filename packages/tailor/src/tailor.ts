@@ -4,6 +4,7 @@ import path from "node:path";
 import type { Browser } from "playwright";
 import { z } from "zod";
 import { embed } from "@norinote/ai";
+import { listedSkills } from "@norinote/graph";
 import {
   and, approvedEvidence, evidenceState, applications, careerPointEmbeddings, careerPoints, verifiedFact, companies, desc, eq, inboxAddresses, jobSpecs, jobs, profiles, resumes, shortlist, users, type Db,
 } from "@norinote/db";
@@ -11,13 +12,15 @@ import { CareerPoint, FitMapEntry, JobSpec, type CareerPoint as CareerPointT } f
 import { artifactsRoot, fileStoreFromEnv, storageKey, type FileStore } from "@norinote/shared/files";
 import { aliasGroupOf } from "./aliases.js";
 import { atsChecks } from "./ats.js";
+import { consolidatePoints } from "./consolidate.js";
+import { statedSkills } from "./stated.js";
 import { buildEvidence, buildRequirements, coverageScore, pointCorpus, type EvidenceIndex, type SimilarityFn } from "./evidence.js";
 import { fitLoop, type RenderScorer } from "./fitloop.js";
 import { renderResumePdf, type PdfRenderer } from "./pdf.js";
 import { MAX_REWRITES, optimise, type OptimiseResult, type RejectedRewrite } from "./rewrite.js";
-import { baselineContent, selectContent, type Selection } from "./select.js";
-import { joinList, numbersIn, wordCount } from "./text.js";
-import { cleanStrength, roleFamily, roleHead, roleNoun, summarySkills } from "./summary.js";
+import { baselineContent, selectContent, yearsOfExperience, type Selection } from "./select.js";
+import { findTerms, joinList, mentionsSkill, norm, numbersIn, sameSkill, wordCount } from "./text.js";
+import { cleanStrength, notCredentials, roleFamily, roleHead, roleNoun, summarySkills } from "./summary.js";
 import { openerTense } from "./phrases.js";
 import type { AtsReport, FontId, PageSize, ResumeBullet, ResumeChange, ResumeContact, ResumeContent, ResumeTemplate, TailoringReport } from "./types.js";
 import { buildVocab, enforceFactCheckGate, supportOf, validateBullet, validateContent, type ContentCheck, type Support, type Vocab } from "./validate.js";
@@ -85,17 +88,33 @@ function toCareerPoints(rows: (typeof careerPoints.$inferSelect)[]): CareerPoint
   }));
 }
 
+/** The id prefix of a skill read from the person's own skills list, which is not a stored career point. */
+const LISTED = "listed:";
+
+/**
+ * The skills the person listed on their resume that their stored facts no longer carry (the graph keeps only skills seen
+ * in a job). Each stands on its own: it can be listed and named in the summary, and never moves into a job's bullet.
+ */
+function listedPoints(text: string | null, points: readonly CareerPointT[]): CareerPointT[] {
+  if (!text) return [];
+  return listedSkills(text).filter((s) => !points.some((p) => p.skills.some((x) => sameSkill(x, s)) || (p.kind === "skill" && sameSkill(p.title, s))))
+    .map((s) => ({ id: `${LISTED}${norm(s)}`, kind: "skill", title: s, org: null, startDate: null, endDate: null, text: "", skills: [], scope: {}, metrics: {}, sourceQuote: null }) as CareerPointT);
+}
+
 const TITLE_LIKE = new Set(["registered nurse", "account executive", "charge nurse", "api"]);
 
+/** How much a line reads as a finished result: a number, and a verb that says it is done ("Cut" is its own past tense). */
+const resultScore = (text: string): number => (numbersIn(text).length > 0 ? 2 : 0) + (openerTense(text) === "past" || /^(?:cut|set|put)\b/i.test(text) ? 1 : 0);
+
 /** A summary built from facts only, used when the model's is missing or rejected. */
-export function factsSummary(points: CareerPointT[], selection: Selection, spec: JobSpec | null, jobTitle: string | null = null): string | undefined {
+export function factsSummary(points: CareerPointT[], selection: Selection, spec: JobSpec | null, jobTitle: string | null = null, now = new Date()): string | undefined {
   void spec;
   if (points.length === 0) return undefined;
   const fromEvidence = selection.evidence.supportedJobTerms.filter((t) => !TITLE_LIKE.has(aliasGroupOf(t.jobString)?.key ?? "")).map((t) => t.jobString);
   // A role noun the person truthfully is (never a raw title with course codes), the target role family when it differs.
-  const noun = roleNoun(points, jobTitle);
+  const noun = roleNoun(points, jobTitle, now);
   // Only skills the career points really show; never the posting's list when the person has none of it.
-  const skills = summarySkills(fromEvidence, noun);
+  const skills = summarySkills(notCredentials(fromEvidence, points), noun);
   const family = jobTitle ? roleFamily(jobTitle) : null;
   const head = jobTitle ? roleHead(jobTitle) : null;
   const years = selection.years;
@@ -103,7 +122,7 @@ export function factsSummary(points: CareerPointT[], selection: Selection, spec:
   const first = `${noun}${years !== null && years >= 2 ? ` with ${years} years of experience` : ""}${targeting}${skills.length ? `, working with ${joinList(skills)}` : ""}.`;
   // One concrete strength: the heaviest shown bullet with a number that keeps the summary within 45 words.
   const bullets = selection.content.experience.flatMap((r) => r.bullets).filter((b) => b.weight > 0)
-    .sort((a, b) => Number(numbersIn(b.text).length > 0) - Number(numbersIn(a.text).length > 0) || b.weight - a.weight);
+    .sort((a, b) => resultScore(b.text) - resultScore(a.text) || b.weight - a.weight);
   for (const b of bullets) {
     const clean = cleanStrength(b.text);
     // A finished result reads as one past-tense sentence; skip present-tense lines ("Carry a quota...") and fragments.
@@ -111,7 +130,8 @@ export function factsSummary(points: CareerPointT[], selection: Selection, spec:
     const second = `${clean}.`;
     if (wordCount(first) + wordCount(second) <= 45) return `${first} ${second}`;
   }
-  return first;
+  // A bare title says nothing the first job does not.
+  return first === `${noun}.` ? undefined : first;
 }
 
 /**
@@ -203,24 +223,71 @@ async function loadSimilarity(db: Db, userId: string, texts: string[]): Promise<
   }
 }
 
+const DEGREE_ASKED = /\b(?:bachelor|undergraduate degree|college degree|b\.?s\.? degree)/i;
+const DEGREE_HELD = /^(?:b\.?\s?[a-z]|m\.?\s?[a-z]|ph\.?\s?d|bachelor|master|doctor)/i;
+
+/**
+ * A requirement the facts answer in a way the term match cannot see: a degree, a count of years, a licence by its
+ * initials, "NetSuite or similar", a trade the person's title names. Telling someone they lack what their resume shows is
+ * as wrong as hiding a real gap.
+ */
+function alreadyMet(requirement: string, points: readonly CareerPointT[], now: Date): boolean {
+  if (points.length === 0) return false;
+  const text = requirement.trim().replace(/\.$/, "");
+  const all = points.map(pointCorpus).join("\n");
+  const years = /^(?:at least |minimum (?:of )?)?(\d+)\s*(?:\+|or more)?\s*years?(?: of)?(?: (?:professional|work|working|relevant|total|overall))* experience$/i.exec(text);
+  if (years) return (yearsOfExperience([...points], now) ?? 0) >= Number(years[1]);
+  if (DEGREE_ASKED.test(text)) {
+    const held = points.filter((p) => p.kind === "education" && DEGREE_HELD.test(p.title));
+    const fields = /\b(?:in|of)\s+(?!science\b|arts\b)(.+)$/i.exec(text)?.[1]?.split(/,|\bor\b|\band\b/).map((f) => f.trim()).filter(Boolean) ?? [];
+    return held.length > 0 && (fields.length === 0 || fields.some((f) => held.some((p) => norm(p.title).includes(norm(f)))));
+  }
+  const holds = (t: string) => t.trim().length > 1 && mentionsSkill(all, t.trim());
+  if (/\bor (?:a |an |any )?(?:similar|equivalent|comparable)\b/i.test(text) && findTerms(text).some((t) => holds(t.as))) return true;
+  const pair = /^([^()]+?)\s*\(([^)]+)\)$/.exec(text);
+  if (pair) return holds(pair[1]!) || holds(pair[2]!);
+  const licence = /^(?:(?:active|current|valid)\s+)?(.+?)\s+(?:licen[sc]e|licensure|certification)$/i.exec(text);
+  if (licence) return points.some((p) => p.kind === "certification" && mentionsSkill(pointCorpus(p), licence[1]!));
+  const trade = /^((?:\S+\s){0,3}\S+)ing$/i.exec(text)?.[1];
+  return !!trade && points.some((p) => p.kind === "role" && ` ${norm(p.title)} `.includes(` ${norm(trade)} `));
+}
+
+/**
+ * What the posting asks for and the resume does not show, as the person will read it: each thing once, must-haves first,
+ * and nothing that matching already found in their history under other words.
+ */
+export function honestGaps(evidence: EvidenceIndex, fitMap: readonly FitMapEntry[], posting: string | null = null, points: readonly CareerPointT[] = [], now = new Date()): TailoringReport["gaps"] {
+  const display = (k: string, e: EvidenceIndex["entries"][number]) => e.terms.find((t) => t.key === k)?.jobString ?? k;
+  const covered = new Set(fitMap.filter((f) => f.score >= 0.6).map((f) => norm(f.requirement)));
+  const open = evidence.entries.filter((e) => (e.terms.length > 0 ? e.lackedTerms.length > 0 : !e.supported && !covered.has(norm(e.text))));
+  const out: TailoringReport["gaps"] = [];
+  // A full requirement says more than the bare skill taken from it, so it is kept and the skill is not repeated.
+  for (const e of [...open.filter((x) => x.kind !== "skill"), ...open.filter((x) => x.kind === "skill")]) {
+    const lacking = e.lackedTerms.map((k) => display(k, e)).filter((t) => posting === null || mentionsSkill(posting, t));
+    if (e.lackedTerms.length > 0 && lacking.length === 0) continue;
+    if (alreadyMet(e.text, points, now)) continue;
+    const said = (t: string) => out.some((g) => g.lacking.some((l) => sameSkill(l, t)) || norm(g.requirement).includes(norm(t)));
+    if (lacking.length > 0 ? lacking.every(said) : said(e.text)) continue;
+    out.push({ requirement: e.text, mustHave: e.mustHave, lacking, related: e.related });
+  }
+  return out.sort((a, b) => Number(b.mustHave) - Number(a.mustHave));
+}
+
 /** The report stored with the resume. */
 function buildReport(
-  evidence: EvidenceIndex, before: ResumeContent, selected: ResumeContent, after: ResumeContent, opt: OptimiseResult,
+  evidence: EvidenceIndex, fitMap: readonly FitMapEntry[], posting: string | null, points: readonly CareerPointT[], now: Date, before: ResumeContent, selected: ResumeContent, after: ResumeContent, opt: OptimiseResult,
   summarySource: TailoringReport["summary"]["source"],
   renderLoop: TailoringReport["renderLoop"] = null,
   provenanceIssues: ContentCheck[] = [],
 ): TailoringReport {
-  const display = (k: string, e: EvidenceIndex["entries"][number]) => e.terms.find((t) => t.key === k)?.jobString ?? k;
   return {
-    version: 1,
+    version: 2,
     coverage: {
       before: coverageScore(evidence, before), selected: coverageScore(evidence, selected), after: coverageScore(evidence, after),
       exactBefore: coverageScore(evidence, before, "exact"), exactAfter: coverageScore(evidence, after, "exact"),
       phraseBefore: coverageScore(evidence, before, "phrase"), phraseAfter: coverageScore(evidence, after, "phrase"),
     },
-    gaps: evidence.entries.filter((e) => !e.supported || e.lackedTerms.length > 0).map((e) => ({
-      requirement: e.text, mustHave: e.mustHave, lacking: e.lackedTerms.map((k) => display(k, e)), related: e.related,
-    })),
+    gaps: honestGaps(evidence, fitMap, posting, points, now),
     keyPhrases: [...new Set(evidence.entries.filter((e) => e.supported && e.mirror && e.keyPhrase).map((e) => e.keyPhrase!))],
     bullets: opt.bullets,
     summary: { source: summarySource, failures: opt.summary.failures },
@@ -241,12 +308,15 @@ const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 /**
  * Build, check and render the resume for one job.
  *
+ * 0. Only skills the person named (stated.ts), one entry per job, degree and licence (consolidate.ts), and the skills
+ *    the person listed themselves.
  * 1. Evidence: each requirement of the job against the career points (exact or alias match first, the fit map and
  *    embedding similarity for descriptive requirements). Unsupported requirements are gaps.
  * 2. Selection, deterministic: roles, bullets heaviest-first by supported must-haves, skills in the job's spelling.
  * 3. Model: one large-model rewrite of the top bullets and the summary, the gate on every bullet, one retry, then up to
  *    two critique-and-revise rounds (see rewrite.ts). Without the AI service the selection stands as written.
- * 4. Render to PDF, trimming the lowest-weight bullets until it is one page; store changes, ATS checks and the report.
+ * 4. Render to PDF: with room left, add the person's other lines; too long, trim the lowest-weight bullets until it is one
+ *    page. Store changes, ATS checks and the report.
  */
 export async function tailorResume(db: Db, input: TailorInput): Promise<TailorResult> {
   const { userId, jobId } = input;
@@ -255,22 +325,32 @@ export async function tailorResume(db: Db, input: TailorInput): Promise<TailorRe
     .from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, jobId)).limit(1);
   if (!jobRow) throw new Error(`Job ${jobId} not found`);
 
-  const [specRow] = await db.select({ spec: jobSpecs.spec }).from(jobSpecs).where(eq(jobSpecs.jobId, jobId)).orderBy(desc(jobSpecs.version)).limit(1);
+  const [specRow] = await db.select({ spec: jobSpecs.spec, model: jobSpecs.model }).from(jobSpecs).where(eq(jobSpecs.jobId, jobId)).orderBy(desc(jobSpecs.version)).limit(1);
   const specParsed = specRow ? JobSpec.safeParse(specRow.spec) : null;
   const spec = specParsed?.success ? specParsed.data : null;
 
   const [fitRow] = await db.select({ fitMap: shortlist.fitMap }).from(shortlist).where(and(eq(shortlist.userId, userId), eq(shortlist.jobId, jobId))).limit(1);
-  const fitMap = z.array(FitMapEntry).catch([]).parse(fitRow?.fitMap ?? []);
+  const storedFitMap = z.array(FitMapEntry).catch([]).parse(fitRow?.fitMap ?? []);
 
-  const { version } = await evidenceState(db, userId);
+  const { version, corrected } = await evidenceState(db, userId);
   const approved = await approvedEvidence(db, userId);
-  const points = toCareerPoints(approved.map(({ p }) => p));
-  if (points.length === 0) throw new Error(`User ${userId} has no career points to build a resume from`);
+  const stored = toCareerPoints(approved.map(({ p }) => p));
+  if (stored.length === 0) throw new Error(`User ${userId} has no career points to build a resume from`);
   const applicationId = await resolveApplication(db, input);
   const [profile] = await db.select().from(profiles).where(eq(profiles.userId, userId)).limit(1);
   const [user] = await db.select({ email: users.email }).from(users).where(eq(users.id, userId)).limit(1);
   const [inbox] = await db.select({ address: inboxAddresses.address }).from(inboxAddresses)
     .where(eq(inboxAddresses.userId, userId)).orderBy(inboxAddresses.createdAt).limit(1);
+  // One job, one entry, whichever reading of the resume it came from. The person's own skills list is read from the resume
+  // text, unless they corrected their facts since: the old text may then say something they took back.
+  const edited = corrected || approved.some(({ supports }) => supports.some((s) => s.source === "resume" && s.revision > 1));
+  const resumeText = edited ? null : profile?.resumeText ?? null;
+  const fromResume = new Map(approved.map(({ p, supports }) => [p.id, supports.every((s) => s.source === "resume")]));
+  // The upload still tells which skills the person named, also after they corrected something else in it.
+  const named = statedSkills(stored, { resumeText: profile?.resumeText ?? null, fromResume: (id) => fromResume.get(id) ?? false });
+  const { points: merged, mergedInto } = consolidatePoints(named, resumeText);
+  const points = [...merged, ...listedPoints(resumeText, merged)];
+  const fitMap = storedFitMap.map((f) => ({ ...f, careerPointIds: [...new Set(f.careerPointIds.map((id) => mergedInto.get(id) ?? id))] }));
   const contact = contactFrom(profile, user?.email ?? "");
   const prefs = (profile?.preferences ?? {}) as Record<string, unknown>;
   const inboxPref = (prefs.inbox && typeof prefs.inbox === "object" && !Array.isArray(prefs.inbox) ? prefs.inbox : {}) as Record<string, unknown>;
@@ -309,6 +389,15 @@ export async function tailorResume(db: Db, input: TailorInput): Promise<TailorRe
     }
   }
 
+  for (const r of selection.omittedRoles) {
+    changes.push({
+      kind: "trim", before: [r.title, r.org].filter(Boolean).join(", "), after: null,
+      reason: "An older job, left off to keep the resume on one page", careerPointIds: [r.id],
+    });
+  }
+  // The person's own wording of every line on the page: what a rejected rewrite goes back to.
+  const asWritten = clone(content);
+
   const corpus = supportOf(points.map(pointCorpus));
   const vocab = buildVocab({
     userSkills: points.flatMap((p) => [...p.skills, ...(p.kind === "skill" ? [p.title] : [])]),
@@ -328,41 +417,45 @@ export async function tailorResume(db: Db, input: TailorInput): Promise<TailorRe
   changes.push(...opt.changes);
 
   // Summary: the model's if it passed the gate, else facts only.
-  const topIds = [...new Set(selection.topRequirements.slice(0, 4).flatMap((r) => r.careerPointIds))].slice(0, 6);
+  const topIds = [...new Set(selection.topRequirements.slice(0, 4).flatMap((r) => r.careerPointIds))].filter((id) => !id.startsWith(LISTED)).slice(0, 6);
   let summarySource: TailoringReport["summary"]["source"] = "none";
   if (opt.summary.text) {
     content.summary = opt.summary.text;
     summarySource = "model";
-    changes.push({ kind: "summary", before: null, after: content.summary, reason: "Written around the top supported requirements of the posting", careerPointIds: topIds });
+    changes.push({ kind: "summary", before: null, after: content.summary, reason: "Written from your own facts, around what the job asks for", careerPointIds: topIds });
   } else {
-    const fallback = factsSummary(points, selection, spec, jobRow.title);
+    const fallback = factsSummary(points, selection, spec, jobRow.title, now);
     if (fallback) {
       content.summary = fallback;
       summarySource = "facts";
-      const why = opt.summary.failures.length ? `model summary rejected (${opt.summary.failures.map((f) => f.detail).join("; ")})` : opt.error ? "model unavailable" : "no model summary";
-      changes.push({ kind: "summary", before: null, after: fallback, reason: `Built from your career points only: ${why}`, careerPointIds: topIds });
+      // Why the model's was not used is in the report (summary.failures); the person reads what this one is.
+      changes.push({ kind: "summary", before: null, after: fallback, reason: "Put together from your own facts", careerPointIds: topIds });
     }
   }
 
   // 3.5. Hard fact-check gate: revert or drop any bullet, skill, or summary whose numbers, tools, titles,
   // or proper nouns are not backed by the user's source career points — before rendering the PDF.
   const baseline = baselineContent(points, contact);
-  const gated = enforceFactCheckGate(content, baseline, points, jobRow.title);
+  const facts = { years: selection.years };
+  const gated = enforceFactCheckGate(content, asWritten, points, jobRow.title, facts);
   content = gated.content;
   if (gated.summaryBlocked) {
-    const fallback = factsSummary(points, selection, spec, jobRow.title);
-    if (fallback) {
-      content.summary = fallback;
-      summarySource = "facts";
-    } else {
-      summarySource = "none";
-    }
+    // The blocked text is not on the resume, so the list of changes must not say it is. The facts summary stands in when
+    // it was the model's text that failed; when the facts summary itself failed there is none.
+    const blockedText = gated.blocked.find((b) => b.section === "summary")?.before;
+    for (let i = changes.length - 1; i >= 0; i--) if (changes[i]!.kind === "summary" && changes[i]!.after === blockedText) changes.splice(i, 1);
+    const fallback = summarySource === "model" ? factsSummary(points, selection, spec, jobRow.title, now) : undefined;
+    const ok = fallback && enforceFactCheckGate({ ...content, summary: fallback }, asWritten, points, jobRow.title, facts).content.summary;
+    if (ok) content.summary = ok;
+    summarySource = ok ? "facts" : "none";
   }
   for (const b of gated.blocked) {
+    // The bullet's own change said the rejected text is on the page; what follows says what happened instead.
+    for (let i = changes.length - 1; i >= 0; i--) if (b.bulletId && changes[i]!.bulletId === b.bulletId && changes[i]!.after === b.before) changes.splice(i, 1);
     changes.push({
       kind: b.section === "summary" ? "summary" : "bullet",
       before: b.before,
-      after: b.after,
+      after: b.section === "summary" ? content.summary ?? null : b.after,
       reason: `Blocked by fact-check gate (${b.issues.map((i) => i.detail).join("; ")})`,
       careerPointIds: [],
       bulletId: b.bulletId,
@@ -370,13 +463,15 @@ export async function tailorResume(db: Db, input: TailorInput): Promise<TailorRe
   }
 
   // 4. Render, trimming to one page.
-  const rendered = await renderResumePdf(content, { template: input.template, font: input.font, size: input.size, browser: input.browser, renderer: input.renderer });
+  const rendered = await renderResumePdf(content, { template: input.template, font: input.font, size: input.size, browser: input.browser, renderer: input.renderer, fill: selection.fill });
   for (const b of rendered.dropped) {
-    changes.push({ kind: "trim", before: b.text, after: null, reason: "Dropped to keep the resume on one page (it covered the least of the posting)", careerPointIds: b.careerPointIds, bulletId: b.id });
+    changes.push({ kind: "trim", before: b.text, after: null, reason: "Left off to keep the resume on one page: it says the least about this job", careerPointIds: b.careerPointIds, bulletId: b.id });
   }
   const finalContent = rendered.content;
-  const provenanceIssues = validateContent(finalContent, points, jobRow.title);
-  const report = buildReport(evidence, baseline, selected, finalContent, opt, summarySource, renderLoop, provenanceIssues);
+  const provenanceIssues = validateContent(finalContent, points, jobRow.title, facts);
+  // A posting read by rules alone can name skills it never mentions; those are not shown as the person's gaps.
+  const posting = specRow?.model === "heuristic" ? `${jobRow.title}\n${jobRow.descriptionText ?? ""}` : null;
+  const report = buildReport(evidence, fitMap, posting, points, now, baseline, selected, finalContent, opt, summarySource, renderLoop, provenanceIssues);
   const ats: AtsReport = { ...atsChecks(finalContent, rendered.html, spec, rendered.pages), tailoring: report };
 
   const resumeId = randomUUID();
