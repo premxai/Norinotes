@@ -25,7 +25,7 @@ import { fitAnswer, loadContext, pickBankAnswer } from "./answers.js";
 import { DEFAULT_MATCH_THRESHOLD, findSimilar, loadBank, markUsed, saveAnswer, type BankRow } from "./bank.js";
 import { candidatePrefix, isAiTrap, NEVER_DRAFT, PROSE } from "./draft.js";
 import { countryCode, countryDisplay } from "./defaults.js";
-import { asksAboutAnotherPerson, asksForNoAi, asksJobCountry, careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, SLOTS, slotValue, STANDING_SLOTS, type Slot, type SlotContext, type SlotField } from "./slots.js";
+import { onlyTheirs, asksAboutAnotherPerson, asksForNoAi, asksJobCountry, careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, SLOTS, slotValue, STANDING_SLOTS, type Slot, type SlotContext, type SlotField } from "./slots.js";
 import { findTerms, mentionsSkill } from "@norinote/tailor/terms";
 import { contentTokens, distinctiveTokens, isNo, isYes, matchOption, MULTI_SEPARATOR, normalizeQuestion } from "./text.js";
 
@@ -341,7 +341,7 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
     // Stable keys and label rules first; the recipe's remembered slot only for what they cannot place.
     const own = classifySlot(f);
     const jobCountry = own === "custom" && f.type !== "file" && asksJobCountry(f.label);
-    const personal = (own === "custom" && (isServiceTransition(f.label) || asksAboutAnotherPerson(f) || asksWhereTheyLive(f))) || jobCountry;
+    const personal = (own === "custom" && (isServiceTransition(f.label) || asksAboutAnotherPerson(f) || asksWhereTheyLive(f) || onlyTheirs(f))) || jobCountry;
     const slot = !personal && own === "custom" && f.slotHint && f.slotHint !== "custom" && filedRight(f.slotHint, f.label) ? f.slotHint : own;
     slotOf.set(f.key, slot);
     const given = [fieldAnswerKey(f.key), questionSlug(f.label), f.label, f.key].map((k) => explicit[k]).find((v) => v !== undefined && v.trim() !== "");

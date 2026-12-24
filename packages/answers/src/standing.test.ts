@@ -71,6 +71,11 @@ describe("office attendance", () => {
 });
 
 describe("wordings met on Ashby forms", () => {
+  it("leaves a box for what was not listed above to the person, and keeps an amount an amount", () => {
+    for (const label of ["School Name(s) - If not indicated above", "Please indicate how you heard about us if it was not listed in the previous question. Otherwise, please type N/A."]) expect(classifySlot(f(label, []))).toBe("custom");
+    expect(ask(f("What is your expected annual salary (please provide dollar amount only)?", []))).toMatchObject({ value: "150000" });
+    expect(classifySlot(f("Home Address", []))).toBe("address");
+  });
   it("gives the whole name when a box asks for first and last", () => {
     const name = (label: string) => ask({ ...f(label, []), key: "_systemfield_name" });
     expect(name("First Name and Last Name")).toMatchObject({ value: "Ada Lovelace" });
@@ -84,6 +89,9 @@ describe("moving for the job", () => {
     const label = "If you are not currently located in the San Francisco Bay Area, would you be willing to relocate?";
     expect(ask(f(label, ["Yes, I'm already planning to relocate", "Yes", "Unsure", "No"]), MOVE)).toMatchObject({ value: "Yes" });
     expect(ask(f(label, ["Yes, I'm already planning to relocate", "Yes, with assistance", "No"]), MOVE)).toMatchObject(PENDING);
+  });
+  it("does not agree to a move with dates in it", () => {
+    expect(classifySlot(f("Are you able to work in Austin TX until March 2027 and then relocate to work on-site in Stockton, CA until June 2027?"))).toBe("custom");
   });
   it("does not give a bare yes to two questions at once", () => {
     expect(ask(f("Do you live in NYC? If not, are you open to relocate?"), MOVE)).toMatchObject(PENDING);

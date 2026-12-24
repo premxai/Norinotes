@@ -256,7 +256,7 @@ function salaryAnswer(q: PendingQuestion, label: string, facts: Facts): string |
     }
     return null;
   }
-  if (/number|numeric|digits|\busd\b|\(\$\)|\$/.test(label) || /^\d+$/.test(String(amount)) && /\b(usd|\$)\b/i.test(label)) return String(Math.round(amount));
+  if (/number|numeric|digits|\bamount only\b|\busd\b|\(\$\)|\$/.test(label) || /^\d+$/.test(String(amount)) && /\b(usd|\$)\b/i.test(label)) return String(Math.round(amount));
   const currency = str(s.currency) || "USD";
   const period = str(s.period);
   return `${Math.round(amount).toLocaleString("en-US")} ${currency}${period ? ` per ${period}` : ""}`;

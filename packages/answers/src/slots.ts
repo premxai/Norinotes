@@ -106,6 +106,10 @@ function livesInAsked(label: string): string | null {
   return code === "EU" ? null : code;
 }
 
+const NOT_ABOVE = /\bif (it (was|is) |they (were|are) )?not (already )?(indicated|listed|mentioned|included|shown|given)\b/;
+const DATED_MOVE = /\buntil\b.{0,80}\breloca|\breloca.{0,80}\buntil\b/;
+/** Theirs to say, whatever a model reads in the facts: a box for what stood in no list above, and a move with dates. */
+export const onlyTheirs = (f: SlotField) => (isText(f) && NOT_ABOVE.test(lc(f.label))) || DATED_MOVE.test(lc(f.label));
 const WHOLE_ADDRESS = /\bcity\b.{0,12}\bstate\b.{0,12}\b(zip|postal)\b/;
 const VISA_HEADING = /^visa status\W+are you (currently |legally )*(authori[sz]ed|eligible) to work\b/;
 
@@ -113,6 +117,10 @@ const VISA_HEADING = /^visa status\W+are you (currently |legally )*(authori[sz]e
 const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   // A free-text follow-up ("If yes, what type of sponsorship?", "If other, please explain") is its own question.
   [/^(if ["“”']?(yes|so|not|other|applicable|you (answered|selected|chose|checked))|please (explain|elaborate|specify|provide (more|further|additional)))\b/, "custom", isText],
+  // "School names, if not indicated above" only matters when the box above did not take the answer.
+  [NOT_ABOVE, "custom", isText],
+  // "Can you work in Austin until March and then relocate until June?" is a plan with dates, not a willingness.
+  [DATED_MOVE, "custom"],
   [/cover letter/, "cover_letter", (f) => f.type === "file" || f.type === "textarea"],
   [/\b(resume|cv|résumé|curriculum vitae)(?!\p{L}|\p{N}|_)/u, "resume", (f) => f.type === "file"],
   [/^(resume|cv)\b.*\b(text|paste)|paste (your )?(resume|cv)/, "resume_text"],
@@ -165,7 +173,7 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   [/address( line)? ?2|\bline ?2\b|apartment|\bapt\b|\bsuite\b/, "custom", (f) => !WHOLE_ADDRESS.test(lc(f.label))],
   [WHOLE_ADDRESS, "address", isText],
   [/^what is your (current |full |complete |home |mailing |physical |street )*address\??$/, "address", isText],
-  [/street address|address( line)? ?1|^address$|^mailing address/, "address"],
+  [/street address|address( line)? ?1|^address$|^(mailing|home|residential) address/, "address"],
   [/\b(zip|postal)( code)?\b/, "zip"],
   [/^(current |home )?city ?(and|&|\/|,) ?(state|province)\b/, "location", isText],
   [/^city\b|^current address \(city\)/, "city"],
