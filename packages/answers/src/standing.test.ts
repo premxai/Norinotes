@@ -78,7 +78,8 @@ describe("moving for the job", () => {
     expect(ask(f(label, ["Yes, I'm already planning to relocate", "Yes, with assistance", "No"]), MOVE)).toMatchObject(PENDING);
   });
   it("does not say where they will live once they would move", () => {
-    for (const label of ["What will your working location be?", "Please tell us where you'll be located"]) {
+    for (const label of ["What will your working location be?", "Please tell us where you'll be located", "What city and country will you be working from if you join our team?"]) {
+      expect(classifySlot(f(label, []))).toBe("location");
       expect(slotValue("location", f(label, []), factsFrom({ ...base, preferences: MOVE }), careerFacts([]), { jobCountry: "US" })).toMatchObject(PENDING);
       expect(slotValue("location", f(label, []), factsFrom({ ...base, preferences: {} }), careerFacts([]), { jobCountry: "US" })).toMatchObject({ value: "Austin, TX" });
     }

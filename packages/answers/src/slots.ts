@@ -177,6 +177,7 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   // "Are you located in Canada or the US?" over a menu of countries asks which one.
   [/^are you (currently |presently )?(located|based|living|residing) in\b.*\bor\b/, "country", (f) => f.options.length > 1 && !f.options.some((o) => isYes(o) || isNo(o)) && f.options.every((o) => /^other\b/i.test(o) || countryCode(o) !== null)],
   [/^country\b|country of residence|which country|^what is your country\b|country (do you|where you) (live|reside)|country (in which|where) you are (located|based)|what country are you (based|located)|country are you applying from/, "country", (f) => !asksJobCountry(f.label) && !/work|citizen|authori/.test(lc(f.label))],
+  [/what will your (work(ing)? )?location be|where (you will|you['’]ll) be (located|based|living|working)|(city|country|state|where) will you be (working|based|located|living)/, "location", isText],
   [/^(current )?location\b|location \(city\)|where are you (currently )?(based|located)|where (do you|will you) (currently )?(live|plan on working|plan to work)|from where do you (intend|plan) to work|address from which you plan|what is your (current )?location|current (city|address)|city and state/, "location", notProse],
 ];
 

@@ -164,7 +164,7 @@ type Result = {
 };
 
 /** What a person might type or pick, to go on with. It is typed into a page that cannot send it. */
-const standIn = (q: { options?: string[]; type: string }) => q.options?.length ? q.options.find((o) => /^(yes|no)\b/i.test(o)) ?? q.options.at(-1)! : q.type === "boolean" ? "Yes" : q.type === "number" ? "5" : "Example answer";
+const standIn = (q: { options?: string[]; type: string; text?: string }) => q.options?.length ? q.options.find((o) => /^(yes|no)\b/i.test(o)) ?? q.options.at(-1)! : q.type === "boolean" ? "Yes" : /\(numbers only\)$/.test(q.text ?? "") ? "5" : "Example answer";
 
 /** Everything the form would send, read from the page: what the person's receipt is checked against. */
 const FORM_DATA = `(() => { const f = document.querySelector("#application-form"); return f ? Object.fromEntries([...new FormData(f)].filter(([k, v]) => v && !/baseTemplate|accountId|captcha/.test(k)).map(([k, v]) => [k, typeof v === "string" ? v : "file " + v.name])) : {}; })()`;
