@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { companies, eq, jobs } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { BOARD_REGISTRY } from "./board-registry.js";
-import { maxPollsPerHost, nextBoards, seedCompanies } from "./companies.js";
+import { maxPollsPerHost, nextBoards, PROBE_BOARDS, seedCompanies } from "./companies.js";
 
 let t: TestDb;
 beforeAll(async () => { t = await createTestDb(); });
@@ -102,18 +102,27 @@ describe("nextBoards", () => {
     expect(await nextBoards(t.db, { now })).toHaveLength(3);
   });
 
+  it("asks a host that has stopped answering through a few boards only, so the run goes to the others", async () => {
+    const row = (n: number, wd: string) => ({ atsType: "workday" as const, atsToken: `t${n}|${wd}|Jobs`, host: `${wd}.myworkdayjobs.com`, name: `${wd} ${n}` });
+    await t.db.insert(companies).values([...Array.from({ length: 8 }, (_, i) => row(i, "wd1")), ...Array.from({ length: 8 }, (_, i) => row(i, "wd2"))]);
+    const hosts = (await nextBoards(t.db, { now, limit: 11, perHostLimit: 8, probeHosts: ["wd1.myworkdayjobs.com"] })).map((b) => b.host);
+    expect(hosts.filter((h) => h.startsWith("wd1."))).toHaveLength(PROBE_BOARDS);
+    expect(hosts.filter((h) => h.startsWith("wd2."))).toHaveLength(8);
+  });
+
   const add = (token: string, over: Partial<typeof companies.$inferInsert> = {}) =>
     t.db.insert(companies).values({ atsType: "greenhouse", atsToken: token, name: token, ...over });
   const tokens = async (opts: Partial<Parameters<typeof nextBoards>[1]> = {}) => (await nextBoards(t.db, { now, limit: 50, ...opts })).map((b) => b.token);
 
-  it("orders by priority, then by how long a board has been due (never-polled first)", async () => {
+  it("alternates the best boards by priority with the longest overdue (never-polled first)", async () => {
     await add("old", { nextPollAt: ago(10) });
     await add("oldest", { nextPollAt: ago(50) });
     await add("never");
     await add("curated", { priority: 100, nextPollAt: ago(1) });
     await add("empty", { priority: -10, nextPollAt: ago(80) });
     await add("later", { nextPollAt: later(1) });
-    expect(await tokens()).toEqual(["curated", "never", "oldest", "old", "empty"]);
+    await add("curated2", { priority: 100, nextPollAt: ago(1) });
+    expect(await tokens()).toEqual(["curated", "never", "curated2", "empty", "oldest", "old"]);
     const [first] = await nextBoards(t.db, { now, limit: 1 });
     expect(first).toMatchObject({ token: "curated", atsType: "greenhouse", status: "active", priority: 100, host: "boards-api.greenhouse.io" });
   });
@@ -129,7 +138,8 @@ describe("nextBoards", () => {
     await add("curated", { priority: 100, nextPollAt: ago(1) });
     await add("boosted", { priority: 0, nextPollAt: ago(1), boostUntil: later(5) });
     await add("lapsed", { priority: 0, nextPollAt: ago(50), boostUntil: ago(1) });
-    expect(await tokens()).toEqual(["boosted", "curated", "lapsed"]);
+    expect((await tokens())[0]).toBe("boosted");
+    expect(await tokens({ perHostLimit: 2 })).toEqual(["boosted", "lapsed"]);
     const [first] = await nextBoards(t.db, { now, limit: 1 });
     expect(first?.priority).toBe(200);
   });
@@ -184,6 +194,29 @@ describe("nextBoards", () => {
     expect(byHost.get("wd5.myworkdayjobs.com")).toHaveLength(2);
     expect(byHost.get("wd1.myworkdayjobs.com")).toEqual(["c|wd1|S"]);
     expect((await nextBoards(t.db, { now, limit: 3, perHostLimit: 2 }))).toHaveLength(3);
+  });
+
+  it("keeps half of a host's share for the longest overdue, however many better boards are due", async () => {
+    for (let i = 0; i < 12; i++) await add(`curated${i}`, { priority: 100, nextPollAt: ago(1) });
+    for (let i = 0; i < 6; i++) await add(`forgotten${i}`, { nextPollAt: ago(900 - i) });
+    const got = await tokens({ perHostLimit: 8 });
+    expect(got).toHaveLength(8);
+    expect(got.filter((x) => x.startsWith("forgotten"))).toEqual(["forgotten0", "forgotten1", "forgotten2", "forgotten3"]);
+  });
+
+  it("takes the hosts in turn, so a host whose boards are all longer overdue cannot fill the run", async () => {
+    for (let i = 0; i < 10; i++) await t.db.insert(companies).values({ atsType: "workday", atsToken: `w${i}|wd1|S`, name: `W${i}`, host: "wd1.myworkdayjobs.com", nextPollAt: ago(900) });
+    for (let i = 0; i < 10; i++) await add(`gh${i}`, { nextPollAt: ago(5) });
+    const got = await nextBoards(t.db, { now, limit: 10, perHostLimit: 10 });
+    expect(got.filter((b) => b.atsType === "greenhouse")).toHaveLength(5);
+  });
+
+  it("does not pick a board that is already in the queue", async () => {
+    await add("waiting", { nextPollAt: ago(50) });
+    await add("next", { nextPollAt: ago(5) });
+    const [first] = await nextBoards(t.db, { now, limit: 1 });
+    expect(first!.token).toBe("waiting");
+    expect(await tokens({ excludedIds: [first!.id] })).toEqual(["next"]);
   });
 
   it("treats rows without a host as one group per job system", async () => {
