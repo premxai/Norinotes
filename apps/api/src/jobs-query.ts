@@ -350,8 +350,9 @@ export async function jobsSummary(db: Db, userId: string, now: Date, engineAts?:
 /** The most common locations of open jobs from the last 7 days, for the Jobs page's location filter. */
 export async function jobLocations(db: Db, now: Date, limit = 30): Promise<{ name: string; count: number }[]> {
   return queryRows<{ name: string; count: number }>(db, sql`
-    SELECT ${jobs.location} AS name, count(*)::int AS count
+    SELECT place AS name, count(*)::int AS count
     FROM ${jobs} INNER JOIN ${companies} ON ${companies.id} = ${jobs.companyId}
-    WHERE ${jobs.closedAt} IS NULL AND ${companies.blocked} = false AND ${freshJobSql(now)} AND ${jobs.location} IS NOT NULL AND ${jobs.location} <> ''
-    GROUP BY ${jobs.location} ORDER BY count(*) DESC, ${jobs.location} LIMIT ${limit}`);
+      CROSS JOIN LATERAL unnest(string_to_array(${jobs.location}, ' | ')) AS place
+    WHERE ${jobs.closedAt} IS NULL AND ${companies.blocked} = false AND ${freshJobSql(now)} AND ${jobs.location} IS NOT NULL AND place <> ''
+    GROUP BY place ORDER BY count(*) DESC, place LIMIT ${limit}`);
 }

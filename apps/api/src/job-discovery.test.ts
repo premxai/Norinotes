@@ -342,3 +342,24 @@ it("lists every eligible city for identical postings even after filling the feed
   }]);
   expect(await list()).toHaveLength(2);
 });
+
+it("reads the employer's stated facts: hybrid is not remote, pay is on the card, and the header does not split a group", async () => {
+  const { list, seed } = await setup("Facts");
+  const text = "Build APIs in TypeScript.";
+  const places = "Austin, TX | Boston, MA | Chicago, IL | Denver, CO | Miami, FL | New York, NY | Phoenix, AZ | Portland, OR | Seattle, WA | London";
+  const far = await seed("Far", { location: "Chicago, IL", remote: false, description: "Workplace: Hybrid\n\n" + text });
+  const ten = await seed("Near", { location: places, remote: false, description: "Salary: $150,000 - $180,000 per year\nWorkplace: Hybrid\n\n" + text, hoursAgo: 1 });
+  const twin = await seed("Twin", { location: "Austin, TX", remote: false, description: "Salary: $140,000 - $170,000 per year\nWorkplace: Hybrid\n\n" + text, hoursAgo: 2 });
+  await api.db.update(jobs).set({ companyId: ten.companyId }).where(eq(jobs.id, twin.id));
+  const found = await list();
+  expect(found.map((x) => x.job.id)).not.toContain(far.id);
+  expect(found).toMatchObject([{ job: { id: ten.id, location: places, workplace: "hybrid", pay: { min: 150000, max: 180000, currency: "USD", period: "year" } }, locations: 2 }]);
+});
+
+it("offers each place of a job with several as its own filter choice", async () => {
+  const { cookie, seed } = await setup("Choices");
+  await seed("Two", { location: "Boise, ID | Fargo, ND", remote: false });
+  const res = await api.call<{ locations: { name: string; count: number }[] }>("GET", "/api/jobs/locations", { cookie });
+  const names = res.json.locations.map((l) => l.name);
+  expect(names.some((n) => n.includes(" | "))).toBe(false);
+});

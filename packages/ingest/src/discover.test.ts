@@ -35,7 +35,7 @@ describe("discoverCompany: discovery", () => {
     const f = routeFetch({ [`${ASHBY}initech`]: () => json(ashbyBoard) });
     const res = await discoverCompany(t.db, "Initech, Inc.", opts(f));
     expect(res).toMatchObject({ status: "added", company: { atsType: "ashby", token: "initech", name: "Initech, Inc." } });
-    expect(urls(f)).toContain(`${GH}initech/jobs?content=true`); // Greenhouse was tried first and had no board
+    expect(urls(f)).toContain(`${GH}initech/jobs?content=true&pay_transparency=true`); // Greenhouse was tried first and had no board
     expect(urls(f).every((u) => !/linkedin|indeed|glassdoor|google|bing/.test(u))).toBe(true);
   });
 

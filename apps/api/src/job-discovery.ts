@@ -3,7 +3,7 @@ import {
   adjacentTitles, deriveTemporaryLane, directTitleMatch, previewTitleFilter, findSkillsInText, loadMatchProfile, locationFits, meanVector, needsUsCitizenshipOrClearance,
   notDismissedRoleSql, roleFamilyOf, significantTitleWords, SPEC_VERSION, targetFamilyOf, titleMatches, type JobLike, type MatchProfile, type RoleFamily,
 } from "@norinote/match";
-import { isSkippedCompany, normalizeOfficeLocation } from "@norinote/shared";
+import { isSkippedCompany, normalizeOfficeLocation, statedWorkplace, withoutStatedFacts } from "@norinote/shared";
 import type { SQL } from "drizzle-orm";
 
 // Shortlist requires a numeric fit even for a dismissal. Never present that placeholder as a score.
@@ -111,6 +111,8 @@ function officeSchedule(text: string) {
 }
 
 function workplace(job: JobLike, description: string, mode: string | null) {
+  const stated = statedWorkplace(description);
+  if (stated) return stated;
   const label = job.title + " " + (job.location ?? "");
   if (/\b(?:fully|100%) (?:on[- ]?site|in[- ]office)|\b(?:on[- ]?site|in[- ]office) only\b/i.test(description)) return "onsite";
   const schedule = officeSchedule(description);
@@ -200,7 +202,7 @@ export async function discoverJobs(db: Db, userId: string, now: Date, filters: S
       const ids = isDirect ? direct : related;
       if (options.group) {
         // Generic titles can cover distinct openings at the very same employer.
-        const key = job.companyId + "|" + job.title.trim().toLowerCase() + "|" + detail.text.trim();
+        const key = job.companyId + "|" + job.title.trim().toLowerCase() + "|" + withoutStatedFacts(detail.text).trim();
         const representative = groups.get(key);
         if (representative) {
           const places = locationsById?.get(representative);

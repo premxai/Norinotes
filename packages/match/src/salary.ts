@@ -2,12 +2,11 @@
  * Salary benchmarks on jobs: p25 / median / p90, sample size, and % disclosing.
  */
 
-export type PayLike = {
-  min: number | null;
-  max: number | null;
-  currency: string;
-  period: "year" | "month" | "hour";
-};
+import { annualizePay, type PayLike } from "@norinote/shared";
+
+// Lives in @norinote/shared, so the collector (ingest) can use it too.
+export { annualizePay };
+export type { PayLike };
 
 export type SalaryBenchmark = {
   currency: "USD";
@@ -19,20 +18,6 @@ export type SalaryBenchmark = {
   p75: number | null;
   p90: number | null;
 };
-
-/** Converts a USD pay range to annualized USD { min, max, midpoint }, or null if non-USD / missing. */
-export function annualizePay(pay: PayLike | null | undefined): { min: number; max: number; midpoint: number } | null {
-  if (!pay || pay.currency.toUpperCase() !== "USD") return null;
-  const lo = pay.min ?? pay.max;
-  const hi = pay.max ?? pay.min;
-  if (lo == null || hi == null || !Number.isFinite(lo) || !Number.isFinite(hi) || lo <= 0 || hi <= 0) return null;
-  const mult = pay.period === "hour" ? 2080 : pay.period === "month" ? 12 : 1;
-  const min = Math.round(Math.min(lo, hi) * mult);
-  const max = Math.round(Math.max(lo, hi) * mult);
-  // Sanity bounds for annual USD compensation ($15k – $2M)
-  if (min < 15_000 || max > 2_000_000) return null;
-  return { min, max, midpoint: Math.round((min + max) / 2) };
-}
 
 function percentile(sorted: readonly number[], p: number): number | null {
   if (sorted.length === 0) return null;
