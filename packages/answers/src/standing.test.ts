@@ -444,6 +444,8 @@ describe("found wrong on a second set of live forms, 24 Dec 2026", () => {
     expect(ask(f("Visa status - Are you authorized to work in the US?"))).toMatchObject({ value: "Yes" });
     expect(ask(f("If hired, can you provide verification of US citizenship or your legal right to work in the US?"))).toMatchObject({ value: "Yes" });
     expect(ask(f("What is your visa status?", []))).toMatchObject(PENDING);
+    // An acknowledgement is not a question about the person: only they can say they understand it.
+    expect(classifySlot(f("I understand that I will be required to provide current legal authorization to work in the United States."))).toBe("custom");
     expect(ask(f("Do you have a valid visa and are you authorized to work in the US?"))).toMatchObject(PENDING);
     expect(ask(f("Can you provide verification of US citizenship?"))).not.toMatchObject({ status: "ready" });
   });

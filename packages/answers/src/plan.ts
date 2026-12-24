@@ -407,11 +407,11 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
     }
   }
   // "If you answered No above, which countries ...?" after a Yes: the form insists on words, and "N/A" is the true answer.
-  rest = rest.filter((f) => {
+  for (const f of fields.filter((x) => (entries.get(x.key)?.status ?? "pending") === "pending")) {
     const value = notApplicable(f, fields, entries);
     if (value) set(f, "custom", { status: "ready", value, source: "profile" });
-    return !value;
-  });
+  }
+  rest = rest.filter((f) => !entries.has(f.key));
   timings.bankMs = Date.now() - t1;
 
   // Claims about the candidate are grounded in their own facts only; the posting may support what is said about the

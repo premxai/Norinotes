@@ -188,6 +188,20 @@ describe("planForm", () => {
     expect(plan.answers["field:support"]).toBe(needsSponsorship ? "No" : "Yes");
   });
 
+  it("writes N/A in a required follow-up to its own opposite answer, and still asks the ones that matter", async () => {
+    const { userId } = await seedUser(t.db, "plan-follow-up", { workAuth: { US: { authorized: true, needsSponsorship: false } } });
+    const { jobId } = await seedJob(t.db, "plan-follow-up");
+    const yn = (key: string, label: string) => f(key, label, "select", ["Yes", "No"]);
+    const plan = await planForm(t.db, { userId, jobId, noModel: true, fields: [
+      yn("sponsor", "Will you now or in the future require sponsorship to work in the United States?"),
+      f("visa", "If you selected “Yes” to requiring sponsorship now or in the future, please specify your current visa or work authorization status", "textarea"),
+      yn("related", "Are you related to a current employee?"),
+      f("who", "If YES, please provide the name of the employee.", "textarea"),
+    ].map((x) => ({ ...x, required: true })) });
+    expect(plan.answers["field:visa"]).toBe("N/A");
+    expect(plan.pending.map((p) => p.id)).toEqual(["related", "who"].map((k) => expect.stringContaining(k)));
+  });
+
   it.each([
     { authorized: true, needsSponsorship: false, permit: "Yes", support: "No" },
     { authorized: null, needsSponsorship: true, permit: null, support: "Yes" },

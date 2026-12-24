@@ -120,7 +120,7 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   // "Visa status - Are you authorized to work in the US?" is a yes or no about working, whatever its heading says.
   [VISA_HEADING, "work_auth", (f) => isChoiceLike(f) && !/sponsor/.test(lc(f.label))],
   [/\bsponsor|sponorship|\bvisa\b|h-?1b|file an? (petition|application) .{0,40}immigration|employment[\s-]+based immigration/, "sponsorship"],
-  [/authori[sz](ed|ation) to (lawfully |legally )?work|work authori[sz]ation|legally (authori[sz]ed|eligible|able|permitted)|eligible to work|right to work|work permit|employment eligibility|legal(ly)? (right|entitled) to work|work authori[sz]ed/, "work_auth"],
+  [/authori[sz](ed|ation) to (lawfully |legally )?work|work authori[sz]ation|legally (authori[sz]ed|eligible|able|permitted)|eligible to work|right to work|work permit|employment eligibility|legal(ly)? (right|entitled) to work|work authori[sz]ed/, "work_auth", (f) => !/^i (understand|acknowledge) that\b/.test(lc(f.label))],
   [/^(are|is) you (a |an )?[a-z .]{0,30}(citizen|permanent resident|green card holder|u\.? ?s\.? person)\b/, "work_auth", isChoiceLike],
   // Consenting to a background check is an attestation, not an answer about the person's record.
   [/\b(consent|agree|authori[sz]e|acknowledge)\b.{0,60}\bbackground (check|screen)|\bbackground (check|screen).{0,60}\b(consent|authori[sz]ation|disclosure)\b/, "consent", (f) => f.type === "checkbox" || f.type === "boolean" || f.options.length <= 3],
