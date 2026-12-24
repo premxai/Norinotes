@@ -129,9 +129,9 @@ export type Requirements = {
   responsibilities?: string[];
 };
 /** A row of GET /api/jobs: the job, the person's fit (null when it hasn't been scored for them) and their application. */
-export type JobListItem = { job: Job; match: Match | null; applicationStatus: AppStatus | null; saved?: boolean; locations?: number; locationNames?: string[] };
+export type JobListItem = { job: Job; match: Match | null; applicationStatus: AppStatus | null; saved?: boolean; locations?: number; locationNames?: string[]; /** Nothing matched as typed: a near spelling. */ closeMatch?: boolean };
 /** `saved`: the person's saved jobs, newest saved first, whatever their age. `location`: the place contains it. */
-export type JobsQuery = { view: "discover" | "best" | "new" | "saved"; sort?: "best" | "new"; q?: string; minScore?: number; maxAgeHours?: number; clearance?: "hide" | "show"; location?: string; remote?: boolean; onsite?: boolean; ats?: "greenhouse" | "ashby" | "lever"; lanes?: boolean; limit?: number };
+export type JobsQuery = { view: "discover" | "best" | "new" | "saved"; sort?: "best" | "new"; q?: string; minScore?: number; maxAgeHours?: number; clearance?: "hide" | "show"; location?: string; remote?: boolean; onsite?: boolean; ats?: "greenhouse" | "ashby" | "lever" | "workable" | "rippling" | "workday"; lanes?: boolean; limit?: number };
 
 /** One row of today's shortlist (`GET /api/shortlist`). */
 export type ShortlistEntry = {

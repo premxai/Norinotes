@@ -17,6 +17,9 @@ import { enqueueSoft, limitUser, type AppEnv, type Ctx } from "../types.js";
 const flag = (dflt: boolean) => z.enum(["true", "false", "1", "0"]).optional().transform((v) => (v === undefined ? dflt : v === "true" || v === "1"));
 const int = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
 
+/** The job systems a list can be narrowed to. */
+const LISTED_ATS = ["greenhouse", "ashby", "lever", "workable", "rippling", "workday"] as const;
+
 const queryFor = (maxHours: number) => z.object({
   view: z.enum(["discover", "best", "new", "today", "saved", "applied"]).default("best"),
   sort: z.enum(["best", "new"]).optional(),
@@ -31,7 +34,7 @@ const queryFor = (maxHours: number) => z.object({
   location: z.string().trim().max(100).optional(),
   remote: flag(false),
   onsite: flag(false),
-  ats: z.enum(["greenhouse", "ashby", "lever"]).optional(),
+  ats: z.enum(LISTED_ATS).optional(),
 });
 
 const Query = queryFor(MAX_JOB_AGE_HOURS);
