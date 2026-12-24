@@ -677,6 +677,19 @@ describe("applying", () => {
     expect(calls.submit).toHaveLength(1);
   });
 
+  it("keeps an answer the person gave a form in their settings, but never one Nori worked out itself", async () => {
+    const { app } = await seedApp();
+    await t.db.insert(profiles).values({ userId: app.userId }).onConflictDoNothing();
+    const question = { id: "q-notice", text: "How many weeks of notice do you need to give?", type: "text" as const, options: [], required: true };
+    await t.db.update(applications).set({ pendingQuestions: [question] }).where(eq(applications.id, app.id));
+    const notice = async () => (await t.db.select().from(profiles).where(eq(profiles.userId, app.userId)))[0]?.preferences;
+    const before = await notice();
+    await saveAnswers(t.db, app.id, { "q-notice": "3 weeks" }, { learn: false });
+    expect(await notice()).toEqual(before);
+    await saveAnswers(t.db, app.id, { "q-notice": "3 weeks" });
+    expect(await notice()).toMatchObject({ noticePeriodWeeks: 3 });
+  });
+
   it("a restart in applying with a recorded click does not click again", async () => {
     const { driver, calls } = fakeDriver();
     const { app, d } = await prepared(deps({ driver }));

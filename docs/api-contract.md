@@ -407,12 +407,12 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
 
 ## Nori schedule (autopilot)
 - GET/PUT `/api/nori/schedule` returning `{ schedule: { enabled, days: ["mon".."sun"], time: "HH:MM", timezone, paused,
-  lastRunOn, nextRunOn } }`. Off by default (weekdays 09:00 America/Los_Angeles once turned on). PUT takes any of
+  lastRunOn, lastCheckAt, nextRunOn } }`. Off by default (weekdays 09:00 America/Los_Angeles once turned on). PUT takes any of
   enabled, days (1-7), time (24-hour HH:MM), timezone (IANA), paused; anything else is 400. `nextRunOn` is the next local
-  date it runs (null when off or paused). On a chosen day, within the hour after `time`, the worker starts one "Apply
-  for me" batch of the jobs the apply decision sends (as for Apply now: at most what today's limit still allows, within
-  the weekly pace, Greenhouse only for now) and marks the day as run; the batch summary goes out like any batch's. The chat can turn it on (`schedule_on`) and pause it
-  (`schedule_off`), each undoable; the one pause (`paused`) stops it too, and a paused user never has a day marked as run. While it is on and not paused, a new strong fit (0.8+) is also sent as soon as Nori has
+  date it works on, today included (null when off or paused). On a chosen day, from `time` to midnight, the worker looks
+  every 30 minutes and starts an "Apply for me" batch of the jobs the apply decision sends (as for Apply now: at most what
+  today's limit still allows, within the weekly pace, the job systems in `BATCH_ATS`); the batch summary goes out like any batch's. The chat can turn it on (`schedule_on`) and pause it
+  (`schedule_off`), each undoable; the one pause (`paused`) stops it too, and a paused user never has a look marked. While it is on and not paused, a new strong fit (0.8+) is also sent as soon as Nori has
   prepared it, any day and time, when the apply decision says `send` (within the same daily limit and the weekly pace;
   see docs/applying.md); its run log has an `apply_decision` event, and an `autopilot` event when it was sent. One the
   decision leaves to the person (`ask`) stays prepared, and the Telegram strong-fit alert asks "Your call" with Apply

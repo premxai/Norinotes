@@ -177,7 +177,7 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
           <div>{cField("city", "City", { autoComplete: "address-level2" })}</div>
           <div>{cField("state", "State", { autoComplete: "address-level1" })}</div>
           <div className="col-span-2 tablet:col-span-1">{cField("address", <Label optional>Street address</Label>, { autoComplete: "address-line1" })}</div>
-          <div className="col-span-2 tablet:col-span-1">{cField("zip", <Label optional>ZIP or postal code</Label>, { autoComplete: "postal-code" })}</div>
+          <div className="col-span-2 tablet:col-span-1">{cField("zip", <Label optional>ZIP code</Label>, { autoComplete: "postal-code" })}</div>
           <div className="col-span-2 tablet:col-span-1">{cField("linkedin", <Label optional>LinkedIn</Label>, { type: "url" })}</div>
           <div className="col-span-2 tablet:col-span-1">{cField("website", <Label optional>Website or portfolio</Label>, { type: "url" })}</div>
           <div className="col-span-2 tablet:col-span-1">{cField("github", <Label optional>GitHub</Label>, { type: "url" })}</div>

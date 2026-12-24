@@ -23,9 +23,20 @@ paused, the prepare consumer sends it as soon as it is prepared (`autopilotStron
 when the apply decision (`decideApplies`, with what is left of today's limit as `maxSends`) says `send`: a group the
 person's aggressiveness sends on its own, within the weekly pace, not a hard no (skip list and the 60-day company rule
 included), only `BATCH_ATS`; the daily limit is counted under the person's lock by `approveAndSubmit`. The decision is
-logged as an `apply_decision` run event. Otherwise it stays prepared for the person: on `ask` the Telegram alert reads
+logged as an `apply_decision` run event. One held by the limit, the pace or one-per-company goes out from the schedule
+when there is room (docs/state-machines.md). Otherwise it stays prepared for the person: on `ask` the Telegram alert reads
 "Your call" with the decision's reason; a hard no gets no alert. `scripts/measure-fast-path.mts` times first_seen_at to the
 shortlist and to prepared.
+
+**Asked once** (`learnProfileFacts`, packages/answers/src/learning.ts, called by `saveAnswers`): when a person answers a
+form's question about something Settings holds and has empty (work authorisation and sponsorship for that country, pay,
+start date, notice, relocation in general, over 18, address, links, where they hear about jobs), the answer goes there
+too (run event `answers_remembered`). Only an empty field, only the person's own answer, and only when it says that fact
+and nothing narrower. Never learned: consents, criminal history, citizenship, equal opportunity answers, and what is true
+for one job, company or place.
+
+**One person, one job** (`autoApplyPick`, packages/apply/src/strong-fit.ts) is the entry point for a list that wants a job
+sent without a click: it asks every rule, and the caller queues `prepare.application`. Best Picks does not call it yet.
 
 A job Nori never fills is settled before any of that: `applyYourselfReason` checks the URL and whether the managed
 fallback is enabled and the preparer parks the application with the plain reason, so no resume is tailored and no
@@ -53,6 +64,10 @@ copy later.
      (`classifySlot`, packages/answers/src/slots.ts) and valued from the profile (`slotValue`). Stable keys first:
      Greenhouse `first_name`/`question_<id>`, Lever `name, email, phone, org, urls[...], resume, location, pronouns,
      eeo[gender|race|veteran|disability]`, Ashby `_systemfield_*`;
+   - **standing answers** (`STANDING_SLOTS`): office attendance ("Can you work from an office" in Settings, only for a job
+     in their city or when they would relocate, never No), "Have you worked here before" (No only when they said their
+     profile lists every employer and this company is not in it; never for affiliates or agencies) and the notice period.
+     Without one the person's saved answer to the same question may serve; a model never does;
    - the **answer bank**: normalised text, then embedding similarity (one embedding call per form);
    - at most **one batched small-model call** (gpt-4.1-mini, strict JSON) for the remaining short questions: classify the
      label to a slot, choose options by meaning from the offered list, write short answers grounded in the profile. It
@@ -205,9 +220,17 @@ copy later.
   challenge; no visible password field). After a sign-in Nori opens the form again with the person's session; after a
   captcha on submit it waits for the site's own submit and clicks Submit once more only if the form is still there. The
   context, and every sign-in in it, is closed when the session ends.
-- **Submit** (only `dryRun === false && ALLOW_REAL_SUBMIT === "true"`, checked again at the click): race success
-  signals (a 2xx answer to the submit request, confirmation text, the form detached, the URL changed) against failure
-  signals (error text, a captcha challenge, an email-code prompt). Event driven; no fixed sleeps.
+- **Submit** (only `dryRun === false && ALLOW_REAL_SUBMIT === "true"`, checked again at the click): wait up to 25 s for
+  what the site does next. `submitted` needs proof that appeared after the click: the site's own receipt words
+  (`RECEIPTS_SCRIPT`, never text that was on the page before) or its receipt address (Greenhouse
+  `/jobs/<id>/confirmation`, Lever `/<company>/<job>/thanks`). A 2xx answer, a form that went away or a new address alone
+  is not proof. Every other ending is the person's, with the next step in words, and none is clicked again:
+  - field errors that stay, or an answer of 400 or more with errors: `needs_user`, "The site did not accept the form
+    (Email: enter a valid email)" (`submit_refused_by_site`);
+  - no answer, an error page, a sign-in page, an empty page, unknown receipt words: `needs_user`, `UNCONFIRMED_REASON`
+    (`submit_unconfirmed`): the person checks their email and says sent or not sent;
+  - an emailed code (below; a wrong one says so), a bot check (`ready_to_finish`), a browser that dies after the click.
+  `packages/apply/src/submit-endings.e2e.test.ts` plays each ending on local copies of all six systems' forms.
 - **Email codes**: forms get the person's own email. The worker passes the owned inbox's `awaitVerification` as
   `ApplyDeps.verification` (accept "code"); the run waits `CODE_WAIT_MINUTES` (8) in status awaiting_code. A code
   reaches it when the person types it in Norinote (`POST /api/applications/:id/code`, stored as a code linked to the
@@ -245,6 +268,11 @@ copy later.
   (openMs, discoverMs, filesMs, textMs, choicesMs, validateMs, readyMs), `captcha`, `verification`, `submit`.
 
 ## Eval
+
+How far Nori gets with nothing asked, per system, on fresh forms: `scripts/eval/auto-apply-collect.mts` reads public forms
+(one per company, types nothing, robots.txt obeyed) and `scripts/eval/auto-apply-plan.mts` answers them offline with the
+planner for a made-up person; `scripts/eval/auto-apply-throughput.mts` times sending on a local form. Run of 23 Dec 2026:
+docs/eval/auto-apply-run1.md.
 
 `npx tsx scripts/eval/apply-fixtures.mts` saves the fixtures (real public forms: Greenhouse, Lever, Ashby, Workable and
 Rippling; scripts, iframes, tracking and keys stripped; each system's combobox option lists captured live for the replay

@@ -318,11 +318,14 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
       const v = slotValue(slot, f, ctx.facts, career, about);
       if (v.status === "ready") set(f, slot, { status: "ready", value: v.value, source: v.source });
       else if (STANDING_SLOTS.has(slot)) custom.push(f);
+      // A form that insists on a self-identification answer and offers no way to decline: the person's own choice for it.
+      else if (EEO_SLOTS.has(slot) && v.status === "pending" && given !== undefined && fitAnswer(toPending(f), given)) set(f, slot, { status: "ready", value: fitAnswer(toPending(f), given)!, source: "answers" });
       else set(f, slot, { status: v.status, reason: v.reason });
       continue;
     }
     if (f.type === "file") { unresolved(f, slot, "The form asks for a file Nori does not have"); continue; }
-    if (NEVER_DRAFT.test(f.label.toLowerCase())) { unresolved(f, slot, "Only you can answer this"); continue; }
+    // Where the job is, is not where the person lives.
+    if (NEVER_DRAFT.test(f.label.toLowerCase()) || /\b(country|location|office|city|state)\b.{0,30}\bapplying\b/i.test(f.label)) { unresolved(f, slot, "Only you can answer this"); continue; }
     custom.push(f);
   }
   timings.deterministicMs = Date.now() - t0;

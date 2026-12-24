@@ -491,7 +491,7 @@ export function NoriV2() {
             </div>
             <p className="text-[13px] text-ink-2">
               {schedule
-                ? `${schedule.days.map((d) => d.charAt(0).toUpperCase() + d.slice(1)).join(", ")}, from ${schedule.time} to midnight. Nori looks for good jobs all day and sends up to your daily limit.`
+                ? `${schedule.days.map((d) => d.charAt(0).toUpperCase() + d.slice(1)).join(", ")}, from ${schedule.time} to midnight. Nori looks for good jobs all day and sends them within your daily limit and weekly pace.`
                 : "Ask Nori in chat to set a weekly autopilot schedule."}
             </p>
             {schedule?.nextRunOn && (

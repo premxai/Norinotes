@@ -3,11 +3,11 @@
  * scripts/eval/auto-apply-collect.mts and answers them with the product's own planner for a made-up person whose Settings
  * are filled in. Offline apart from the model calls (--model), so the same forms give the before and the after.
  *
- *   npx tsx scripts/eval/auto-apply-plan.mts --forms <forms.json> [--model] [--sparse] [--cap 0.30] [--out <result.json>] [--list]
+ *   npx tsx scripts/eval/auto-apply-plan.mts --forms <forms.json> [--model] [--sparse | --old-settings] [--cap 0.30] [--out <result.json>] [--list]
  *
  * "first" answers every form on its own, as for a person's first application. "in a row" goes through the forms one after
  * another and gives a stand-in answer to whatever Nori asks, saved the way the app saves it, so it shows what is asked
- * again. --sparse is a person who only did the short sign-up (contact details, nothing else). A form counts as ready only when it could be read, sits behind no wall and has no required question left; whether
+ * again. --sparse is a person who only did the short sign-up (contact details, nothing else); --old-settings is the full person without the settings added on 23 Dec 2026 (street address, ZIP, office work, every employer listed). A form counts as ready only when it could be read, sits behind no wall and has no required question left; whether
  * its fields then take the values on the live page is not part of this number, so it is a ceiling for sending.
  */
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -25,6 +25,7 @@ const formsFile = opt("forms");
 if (!formsFile) { console.error("Pass --forms <forms.json>"); process.exit(2); }
 const useModel = args.includes("--model");
 const sparse = args.includes("--sparse");
+const oldSettings = args.includes("--old-settings");
 process.env.AI_DAILY_TOKEN_BUDGET = "0"; // the ledger is the budget
 const ledger = new Ledger(opt("ledger") ?? null, Number(opt("cap", "0.30")));
 if (useModel) {
@@ -49,12 +50,12 @@ async function seedPerson(db: Db, tag: string): Promise<string> {
   const userId = user!.id;
   await db.insert(profiles).values({
     userId, location: "Austin, Texas, United States",
-    contact: { name: "Test Applicant", email: `${tag}@example.com`, phone: "+1 415 555 0134", linkedin: "https://www.linkedin.com/in/example", github: "https://github.com/example", website: "https://example.com", city: "Austin", state: "Texas", country: "United States", address1: "100 Example Street", zip: "78701" },
+    contact: { name: "Test Applicant", email: `${tag}@example.com`, phone: "+1 415 555 0134", linkedin: "https://www.linkedin.com/in/example", github: "https://github.com/example", website: "https://example.com", city: "Austin", state: "Texas", country: "United States", ...(oldSettings ? {} : { address1: "100 Example Street", zip: "78701" }) },
     workAuth: { US: { authorized: true, needsSponsorship: false, status: "citizen", citizen: true } },
     salaryExpectation: { amount: 165000, currency: "USD", period: "year" },
     startDate: "2027-02-01", eeo: {},
     preferences: {
-      willingToRelocate: true, worksOnSite: true, listsAllEmployers: true, heardAbout: "LinkedIn", over18: true, noticePeriodWeeks: 2, yearsExperience: 7, pronouns: "they/them",
+      willingToRelocate: true, ...(oldSettings ? {} : { worksOnSite: true, listsAllEmployers: true }), heardAbout: "LinkedIn", over18: true, noticePeriodWeeks: 2, yearsExperience: 7, pronouns: "they/them",
       attestations: { privacy: true, demographic_data: true, retention: true, accuracy: true, background_check: true, ai_policy: true, recording: true, arbitration: true, contact: true, terms: true },
     },
   });

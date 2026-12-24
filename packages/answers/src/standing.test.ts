@@ -60,6 +60,7 @@ describe("worked here before", () => {
     expect(ask(f(label))).toMatchObject(PENDING);
     expect(ask(f(label), all, { employers: ["Initech Inc"] })).toMatchObject(PENDING);
     expect(ask(f(label), all, { employers: [] })).toMatchObject(PENDING);
+    expect(ask(f(label), all, { company: "Initech Corporation" })).toMatchObject({ value: "No" });
     const long = ["I currently work at Initech in a contractor role", "I have previously worked at Initech", "I have never worked at Initech"];
     expect(ask(f("Have you ever worked for Initech as an employee, intern or contractor?", long), all)).toMatchObject({ value: long[2] });
   });
@@ -84,6 +85,9 @@ describe("notice period and address", () => {
     expect(ask(one, {}, {}, { contact })).toMatchObject({ value: "12 Main St, Austin, TX 78701" });
     expect(ask(f("Please provide your city, state and zip code", []), {}, {}, { contact })).toMatchObject({ value: "Austin, TX 78701" });
     expect(ask(one, {}, {}, { contact: { ...base.contact, address1: "12 Main St" } })).toMatchObject(PENDING);
+    // Never the first line again.
+    expect(classifySlot(f("Home Address - Line 2", []))).toBe("custom");
+    expect(slotValue("address", f("Home Address - Line 2", []), factsFrom({ ...base, contact, preferences: {} }), careerFacts([]), { jobCountry: "US" })).toMatchObject(PENDING);
   });
 });
 
@@ -155,6 +159,28 @@ describe("asked once: an answer on a form fills the empty place in Settings", ()
     const again = await planForm(t.db, { userId, jobId, noModel: true, fields: [f("Do you now or in the future require visa sponsorship?"), f("Desired salary", []), f("When can you start?", []), f("Are you over 18?")].map((x, i) => ({ ...x, key: `k${i}` })) });
     expect(again.pending).toEqual([]);
     expect(Object.values(again.answers)).toEqual(["No", "140,000 USD per year", "2027-02-01", "Yes"]);
+  });
+
+  it("does not agree to a company's own way of settling disputes because the person agreed to privacy", () => {
+    const all = { preferences: { attestations: { privacy: true, accuracy: true, arbitration: true, terms: true } } };
+    const consent = (label: string) => slotValue("consent", f(label, ["AGREE", "DISAGREE"]), factsFrom(all), careerFacts([]), { jobCountry: "US" });
+    expect(consent("I agree that all information obtained in connection with my application remains the property of Initech, and to use its program to resolve all disputes relating to my employment.")).toMatchObject(PENDING);
+    expect(consent("I agree to resolve all disputes by binding arbitration")).toMatchObject({ value: "AGREE" });
+  });
+
+  it("gives one box that asks for a phone number and an email both, or asks", () => {
+    const box = f("Please provide your phone number and active email address", []);
+    const give = (contact: Record<string, string>) => slotValue(classifySlot(box), box, factsFrom({ contact }), careerFacts([]), { jobCountry: "US" });
+    expect(give({ phone: "+1 415 555 0134", email: "a@example.com" })).toMatchObject({ value: "+1 415 555 0134, a@example.com" });
+    expect(give({ email: "a@example.com" })).toMatchObject(PENDING);
+  });
+
+  it("takes the person's own choice when a form insists on self-identification and offers no way to decline", async () => {
+    const { userId, jobId } = await learn("eeo", [], {});
+    const field = { ...f("What is your gender?", ["Female", "Male"]), key: "g" };
+    const plan = (explicit?: Record<string, string>) => planForm(t.db, { userId, jobId, noModel: true, fields: [field], explicit });
+    expect((await plan()).pending).toHaveLength(1);
+    expect((await plan({ "field:g": "Female" })).answers).toEqual({ "field:g": "Female" });
   });
 
   it("never replaces what they already told Nori", async () => {

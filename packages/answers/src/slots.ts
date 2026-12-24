@@ -113,7 +113,7 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   [/salary|compensation|pay (expectation|range|requirement)|desired (pay|rate)|expected (pay|rate)|rate expectation|\bote\b/, "salary"],
   [ONSITE, "onsite", isOnsite],
   [/relocat/, "relocation", (f) => notProse(f) && !/address from which|where (do|will) you|plan on working from|currently based within|commuting distance/.test(lc(f.label))],
-  [/notice period|how much notice|notice (do|are|would) you/, "notice"],
+  [/notice period|how much notice|weeks('|’)? (of )?notice|notice (do|are|would) you/, "notice"],
   [/start date|when (can|could|would) you be (able|available|ready) to (start|begin|join)|when (can|could|would) you (start|begin|join)|earliest (possible )?(start|date|availab)|earliest .{0,30}\bstart|available to (start|begin)|availability to start|when would be your availability|how soon .{0,25}(start|begin|join)|available for full[- ]time/, "start_date"],
   [/(18|eighteen)( years)?( of age| years old| or older)|\bover 18\b|at least 18|legal (working )?age/, "age"],
   [/\b(pronoun)/, "pronouns"],
@@ -143,7 +143,7 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   [/^(school|university|college|institution)( name)?$|school name|university name|(name of|which) (school|university|college)|^school\b|which university/, "school"],
   [/^degree\b|(highest|most recent) (level of )?(formal )?(degree|education)|degree (type|level|obtained)/, "degree"],
   [/^(discipline|major|field of study|area of study)\b/, "discipline"],
-  [/address( line)? ?2|apartment|\bapt\b|\bsuite\b/, "custom"],
+  [/address( line)? ?2|\bline ?2\b|apartment|\bapt\b|\bsuite\b/, "custom"],
   [/\bcity\b.{0,12}\bstate\b.{0,12}\b(zip|postal)\b/, "address", isText],
   [/street address|address( line)? ?1|^address$|^mailing address/, "address"],
   [/\b(zip|postal)( code)?\b/, "zip"],
@@ -215,6 +215,8 @@ export function attestationType(f: Pick<SlotField, "key" | "label">): Attestatio
   const l = lc(f.label);
   // What the person agreed to is a background check. A drug test is more than that, so it is asked.
   if (/\bdrugs?\b/.test(l)) return null;
+  // Giving up the right to go to court some other way than arbitration is not a privacy or accuracy consent.
+  if (/\bdisputes?\b|class action|\bjury\b/.test(l) && !/arbitrat/.test(l)) return null;
   return ATTESTATION_RULES.find(([re]) => re.test(l))?.[1] ?? null;
 }
 
@@ -322,8 +324,14 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
     case "last_name": return ready(fit(f, facts.lastName), "last name");
     case "full_name": return ready(fit(f, facts.fullName), "name");
     case "preferred_name": return f.required ? ready(fit(f, facts.firstName), "first name") : { status: "skip", reason: "optional" };
-    case "email": return ready(fit(f, facts.email), "email");
-    case "phone": return ready(fit(f, facts.phone), "phone number");
+    case "email":
+    case "phone": {
+      // One box asking for both gets both, or is asked.
+      if (isText(f) && /phone/.test(lc(f.label)) && /e-?mail/.test(lc(f.label)) && /\band\b|&/.test(lc(f.label))) {
+        return ready(facts.phone && facts.email ? fit(f, `${facts.phone}, ${facts.email}`) : null, "phone number and email");
+      }
+      return slot === "email" ? ready(fit(f, facts.email), "email") : ready(fit(f, facts.phone), "phone number");
+    }
     case "phone_country": return ready(fit(f, phoneCountry(facts)), "phone country");
     case "linkedin": return ready(fit(f, facts.linkedin), "LinkedIn URL");
     case "github": return ready(fit(f, facts.github), "GitHub URL");
@@ -335,6 +343,7 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
     case "zip": return ready(fit(f, facts.zip), "postal code");
     case "address": {
       const l = lc(f.label);
+      if (/\bline ?2\b|address ?2\b|apartment|\bapt\b|\bsuite\b|\bunit\b/.test(l)) return ready(fit(f, facts.address2), "second address line");
       if (!/\bcity\b/.test(l) || !/\b(zip|postal)\b/.test(l)) return ready(fit(f, facts.address1), "street address");
       // "Street, City, State, Zip" in one box: every part it asks for, or the person.
       const parts = [.../\b(street|address)\b/.test(l) ? [facts.address1] : [], facts.city, `${facts.state} ${facts.zip}`.trim()];
@@ -491,7 +500,7 @@ function onsiteAnswer(f: SlotField, facts: Facts, ctx: SlotContext): string | nu
  * names this job's company and no other, and that company is not among them. Anything else is theirs to answer.
  */
 function priorEmployerAnswer(f: SlotField, facts: Facts, ctx: SlotContext): string | null {
-  const company = normalizeQuestion(ctx.company ?? "");
+  const company = normalizeQuestion(ctx.company ?? "").replace(/( (inc|incorporated|corp|corporation|llc|ltd|limited|co|company|plc|gmbh))+$/, "");
   if (facts.preferences.listsAllEmployers !== true || company.length < 3 || !ctx.employers?.length) return null;
   if (!` ${normalizeQuestion(f.label)} `.includes(` ${company} `) || /(,|\bor|\band) (for |at |by )?(?!I\b)[A-Z][a-z]/.test(f.label)) return null;
   const words = company.split(" ");
