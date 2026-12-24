@@ -571,7 +571,7 @@ export function Overview() {
       <section className="flex flex-col gap-2.5">
         <div className="flex items-center justify-between">
           <h2 className="text-[12px] font-semibold tracking-[0.06em] text-ink-2 uppercase">
-            Nori’s picks
+            Top matches
           </h2>
           <Link href="/jobs" className="inline-flex items-center gap-1 text-[13px] font-medium text-info no-underline hover:underline">
             View all jobs
