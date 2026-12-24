@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type GraphEdge, type GraphNode, type GraphSource, type Ingest } from "@/lib/api";
+import { GRAPH_LINKS_ENABLED } from "@/lib/graph-links";
 import { setNodes } from "@/lib/onboarding";
 import {
   GRAPH_KINDS, ObsidianGraphCanvas, titleOfNode, type ObsidianGraphHandle,
@@ -64,12 +65,13 @@ function SourceLinks({ contact, refresh }: { contact: Contact; refresh: () => vo
     setRevision((n) => n + 1);
   }
 
-  if (!contact.github && !contact.website && !contact.linkedin && !sources.length && !loadError) return null;
+  const links = GRAPH_LINKS_ENABLED ? ([["github", contact.github], ["site", contact.website]] as const).filter(([, value]) => value) : [];
+  if (!links.length && !contact.linkedin && !sources.length && !loadError) return null;
   return (
     <section className="flex flex-col gap-2 text-small text-ink-2">
       <h2 className="font-semibold text-ink">Profile links</h2>
-      {(contact.github || contact.website) && <p>Connect your public GitHub repositories or portfolio to suggest facts for your approval. Review them on your dashboard.</p>}
-      {([["github", contact.github], ["site", contact.website]] as const).map(([kind, value]) => {
+      {links.length > 0 && <p>Connect your public GitHub repositories or portfolio to suggest facts for your approval. Review them on your dashboard.</p>}
+      {links.map(([kind, value]) => {
         if (!value) return null;
         const key = sourceKey(kind, value);
         if (sources.some((s) => s.kind === kind && sourceKey(kind, s.value) === key)) return null;
