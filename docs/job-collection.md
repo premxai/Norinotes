@@ -130,7 +130,8 @@ Early applicants get far more interviews, so the boards where people's jobs appe
   3 h, SmartRecruiters 2 h, the rest 30 minutes), whatever its demand. Per-host limits (`HOST_BOARDS_PER_RUN`,
   `POLLS_PER_HOST`, Workable 2), robots.txt and Crawl-delay (http.ts), Retry-After and the host back-off apply to every
   read. A host that keeps refusing us is backed off: its boards are skipped for the rest of the poll cycle, and a
-  Retry-After it named is honoured as a cooldown across cycles (up to an hour; ten minutes when it names none), so a
+  Retry-After it named is honoured as a cooldown across cycles (up to an hour; when it names none, ten minutes, doubling
+  up to an hour while the host does not answer in between), so a
   long refusal is not probed again the moment a cycle turns. Polls already queued for it are dropped without a request
   and without a retry: the boards stay due, and the scheduler takes them up after the cooldown. A host that goes from one
   cooldown into the next without answering gets 3 boards a run (`PROBE_BOARDS`) until one is read, and a refused board
@@ -145,8 +146,10 @@ Implementation notes (migration 0003, `packages/ingest/src/poll.ts`, `schedule.t
 - Extra columns: `host` (politeness group: Workday by wdN cluster, Oracle by tenant host, others by feed host), `status_reason`,
   `empty_since`, `boost_until` (a user is waiting on the company: it polls at priority 200 until then; the boost lapses by itself);
   `jobs.missing_reads` counts complete reads that missed a job (closed at 2, reset when seen).
-- Priorities: curated registry 100, boards promoted by discovery 50, seeds 0, empty boards -10. `nextBoards` orders by effective priority, then `next_poll_at`
-  (never polled first), at most `HOST_BOARDS_PER_RUN` per host group; the worker queues candidates (validation) on their own budget
+- Priorities: curated registry 100, boards promoted by discovery 50, seeds 0, empty boards -10. `nextBoards` gives every host group its own share, at most
+  `HOST_BOARDS_PER_RUN`: half for the longest overdue boards whatever their priority, the rest by effective priority, then
+  `next_poll_at` (never polled first). A run takes the hosts in turn (boosted boards go first), so no host can fill it;
+  boards still in the queue are not picked again, and a host with a full share waiting gets no more; the worker queues candidates (validation) on their own budget
   (`VALIDATE_PER_RUN`) and runs at most 2 (Workable), the connector's `maxConcurrencyPerHost` or `POLLS_PER_HOST` (4) polls per host group.
 - A 401/403 from the host (`BlockedByHostError`) disables the board with a reason and no retries; it is rechecked weekly.
 - robots.txt (packages/ingest/src/robots.ts, enforced in http.ts for every feed request): read once per origin and kept 6 h,
@@ -155,6 +158,10 @@ Implementation notes (migration 0003, `packages/ingest/src/poll.ts`, `schedule.t
   disallowed. A robots.txt that answers 4xx or HTML allows everything; 5xx or a timeout is a retryable failure and
   nothing is fetched from that origin meanwhile.
   Failed polls back off 30 min, 1 h, 2 h, 4 h, 6 h and count once per window.
+- Workday's clusters differ: wd1, wd3, wd5 and wd103 sit behind Cloudflare, which answers our User-Agent with 429 even on a
+  single first request (checked 2026-12-24 from two networks; the same reads worked in November). Slower reading does not help
+  and we do not disguise ourselves, so those boards stay mostly unread. A read cut short by a refusal keeps the jobs it
+  saw, closes nothing, keeps `last_job_count`, and is tried again within 6 hours. Lists come newest first.
 - Workday list rows carry no text; `understand.job` fetches the posting (`fillJobDescription`) when the job fits a lane.
 - Seeds: `npx tsx scripts/import-seeds.mts [--dry-run] [--only workday,oracle] [--include-empty] [--dir folder]`.
 

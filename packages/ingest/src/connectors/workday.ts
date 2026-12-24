@@ -263,7 +263,7 @@ async function fillDetails(t: Target, byPath: Map<string, NormalizedJob>, wanted
 export const workday: Connector = {
   atsType: "workday",
   ready: true,
-  capabilities: { maxConcurrencyPerHost: 8 },
+  capabilities: { maxConcurrencyPerHost: 4 },
   async listJobs(token: string, http?: HttpOptions, opts?: WorkdayListOptions): Promise<ListResult> {
     const t = target(token);
     if (!t) return { jobs: [], complete: false, notFound: true };

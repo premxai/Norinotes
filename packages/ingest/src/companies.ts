@@ -77,6 +77,8 @@ export type NextBoardsOptions = {
   perHostLimit?: number;
   /** Hosts serving a cooldown must not consume this run's board budget. */
   excludedHosts?: readonly string[];
+  /** Boards already waiting in the queue: picking them again would only waste their places. */
+  excludedIds?: readonly string[];
   /** Hosts that have not answered since their last cooldown: at most `PROBE_BOARDS` boards each, until one is read. */
   probeHosts?: readonly string[];
   /** `only` returns just candidates (validation polls), `exclude` returns none of them. Default both. */
@@ -92,11 +94,13 @@ type Row = {
 const toDate = (v: string | Date | null): Date | null => (v == null ? null : new Date(v));
 
 /**
- * The boards to poll now, best first: highest priority (boosted companies count as priority 200 until their
- * `boost_until`), then the longest overdue (never polled first). A board is due
+ * The boards to poll now. Every host group fills its own share, at most `perHostLimit` boards: half of it goes to the longest
+ * overdue whatever their priority, the rest by priority (boosted companies count as 200 until their `boost_until`), then
+ * the longest overdue (never polled first). The run takes the hosts in turn, so a big or slow host cannot crowd out the
+ * others; boosted boards, which a person is waiting for, go before all of them. A board is due
  * when it is a candidate, active or on probation and `next_poll_at` is empty or past; disabled and dead boards are due
  * only when their weekly recheck time has come. Blocked boards, placeholder job systems and blocklisted names are
- * skipped. At most `perHostLimit` boards per host group are returned.
+ * skipped.
  */
 export async function nextBoards(db: Db, opts: NextBoardsOptions): Promise<DueBoard[]> {
   const limit = opts.limit ?? 50;
@@ -111,16 +115,15 @@ export async function nextBoards(db: Db, opts: NextBoardsOptions): Promise<DueBo
   const hostScope = excluded.length
     ? sql`and coalesce(c.host, c.ats_type) not in (${sql.join(excluded.map((h) => sql`${h}`), sql`, `)})`
     : sql``;
+  const notQueued = opts.excludedIds?.length ? sql`and c.id not in (${sql.join(opts.excludedIds.map((id) => sql`${id}::uuid`), sql`, `)})` : sql``;
   const share = opts.probeHosts?.length
-    ? sql`case when coalesce(q.host, q.ats_type) in (${sql.join(opts.probeHosts.map((h) => sql`${h}`), sql`, `)}) then ${Math.min(PROBE_BOARDS, perHost)}::int else ${perHost}::int end`
-    : sql`${perHost}`;
+    ? sql`case when host_group in (${sql.join(opts.probeHosts.map((h) => sql`${h}`), sql`, `)}) then ${Math.min(PROBE_BOARDS, perHost)}::int else ${perHost}::int end`
+    : sql`${perHost}::int`;
   const scope = mode === "only" ? sql`and c.status = 'candidate'` : mode === "exclude" ? sql`and c.status <> 'candidate'` : sql``;
   const rows = await queryRows<Row>(db, sql`
-    select id, ats_type, ats_token, name, status, eff as priority, host, next_poll_at, last_polled_at from (
-      select c.*, row_number() over (
-        partition by coalesce(c.host, c.ats_type)
-        order by c.eff desc, c.next_poll_at asc nulls first, c.created_at, c.id
-      ) as rn
+    with due as (
+      select c.id, c.ats_type, c.ats_token, c.name, c.status, c.eff, c.host, c.next_poll_at, c.last_polled_at, c.created_at,
+        coalesce(c.host, c.ats_type) as host_group
       from (
         select companies.*, case when boost_until is not null and boost_until > ${now}::timestamptz then greatest(priority, ${PRIORITY.boost}) else priority end as eff
         from companies
@@ -128,12 +131,25 @@ export async function nextBoards(db: Db, opts: NextBoardsOptions): Promise<DueBo
       where c.blocked = false
         and c.ats_type in (${systems})
         ${hostScope}
+        ${notQueued}
         and ((c.status in ('candidate', 'active', 'probation') and (c.next_poll_at is null or c.next_poll_at <= ${now}::timestamptz))
           or (c.status in ('dead', 'disabled') and c.next_poll_at is not null and c.next_poll_at <= ${now}::timestamptz))
         ${scope}
-    ) q
-    where rn <= ${share}
-    order by eff desc, next_poll_at asc nulls first, created_at, id
+    ), ranked as (
+      select due.*, eff >= ${PRIORITY.boost} as boosted,
+        row_number() over (partition by host_group order by eff desc, next_poll_at asc nulls first, created_at, id) as best,
+        row_number() over (partition by host_group order by next_poll_at asc nulls first, created_at, id) as oldest
+      from due
+    ), turns as (
+      -- Best and longest overdue alternate until the overdue half of the share is filled.
+      select ranked.*, row_number() over (partition by host_group
+        order by boosted desc, case when oldest * 2 <= ${share} then least(best * 2 - 1, oldest * 2) else best * 2 - 1 end, best) as turn
+      from ranked
+    )
+    select id, ats_type, ats_token, name, status, eff as priority, host, next_poll_at, last_polled_at
+    from turns
+    where turn <= ${share}
+    order by boosted desc, turn, eff desc, next_poll_at asc nulls first, created_at, id
     limit ${limit}`);
   return rows
     .filter((r) => !isBlockedCompany({ name: r.name, token: r.ats_token }))

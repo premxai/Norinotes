@@ -191,12 +191,26 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   /** How often each board's queued poll was dropped unread. Part of its dedupe key, so a dropped poll does not keep the board out of the next run. */
   const dropped = new Map<string, number>();
 
+  /** Boards in the queue or being read, and since when: the scheduler does not pick them again. */
+  const inQueue = new Map<string, { host: string; at: number }>();
+
+  /** What the next run leaves out. A host with a full share still waiting gets no more until it has worked some off. */
+  function busy() {
+    const perHost = new Map<string, number>();
+    for (const [id, b] of inQueue) {
+      if (Date.now() - b.at > BOARD_DEDUPE_SECONDS * 1000) inQueue.delete(id);
+      else perHost.set(b.host, (perHost.get(b.host) ?? 0) + 1);
+    }
+    const full = [...perHost].filter(([, n]) => n >= config.hostBoardsPerRun).map(([host]) => host);
+    return { excludedIds: [...inQueue.keys()], excludedHosts: [...new Set([...backoff.backedOffHosts, ...full])], probeHosts: backoff.unansweringHosts };
+  }
+
   async function enqueueBoards(due: DueBoard[]): Promise<number> {
     let queued = 0;
     for (const b of due) {
       const drops = dropped.get(b.id);
       const id = await queue.enqueue(JOBS.ingestPollBoard, { companyId: b.id }, { dedupeKey: drops ? `${b.id}:${drops}` : b.id, dedupeSeconds: BOARD_DEDUPE_SECONDS });
-      if (id) queued++;
+      if (id) { queued++; inQueue.set(b.id, { host: b.host, at: Date.now() }); }
     }
     return queued;
   }
@@ -204,7 +218,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   /** Candidates are validated by their first poll; they get their own budget so a long seed list cannot crowd out the refresh of live boards (or the other way round). */
   async function enqueueValidations(): Promise<number> {
     const due = await nextBoards(db, { now: now(), limit: config.validatePerRun, perHostLimit: config.hostBoardsPerRun,
-      candidates: "only", atsTypes: config.engineAts, excludedHosts: backoff.backedOffHosts, probeHosts: backoff.unansweringHosts });
+      candidates: "only", atsTypes: config.engineAts, ...busy() });
     const queued = await enqueueBoards(due);
     if (due.length) log.info("scheduler.validate", { due: due.length, queued });
     return queued;
@@ -215,7 +229,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
     // a host is still serving out stays, so a long refusal is not probed again the moment a cycle turns.
     backoff.newCycle();
     const due = await nextBoards(db, { now: now(), limit: config.boardsPerRun, perHostLimit: config.hostBoardsPerRun,
-      candidates: "exclude", atsTypes: config.engineAts, excludedHosts: backoff.backedOffHosts, probeHosts: backoff.unansweringHosts });
+      candidates: "exclude", atsTypes: config.engineAts, ...busy() });
     const queued = await enqueueBoards(due);
     log.info("scheduler", { due: due.length, queued });
     return queued + await enqueueValidations();
@@ -335,7 +349,8 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
 
   // ingest.poll-board: one board's feed into `jobs`. A new job is understood (one model call) only when it could be shown
   // to somebody: it fits an enabled lane of some user. The rest wait until a lane that fits them exists (match.user below).
-  await queue.work(JOBS.ingestPollBoard, instrument(deps, JOBS.ingestPollBoard, async ({ companyId }, ctx) => {
+  await queue.work(JOBS.ingestPollBoard, instrument(deps, JOBS.ingestPollBoard, (payload, ctx) => pollOne(payload, ctx).finally(() => inQueue.delete(payload.companyId))), { concurrency: config.pollConcurrency });
+  async function pollOne({ companyId }: Payload<typeof JOBS.ingestPollBoard>, ctx: JobContext): Promise<LogFields> {
     const [company] = await db.select().from(companies).where(eq(companies.id, companyId)).limit(1);
     if (!company || company.blocked) return { skipped: company ? "blocked" : "missing" };
     // Outside the engine scope (a poll queued before the scope was set, or its back-off retry): drop it, do not read it.
@@ -369,7 +384,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
       ...(result.notFound ? { notFound: true } : {}),
       ...(result.complete ? {} : { incomplete: true }),
     };
-  }), { concurrency: config.pollConcurrency });
+  }
 
   // understand.job: spec and embedding, once per job; then it joins the next match batch (which is how a user whose lanes
   // just caused a backlog to be read gets those jobs matched as they finish). Rate-limited: at most N at once.

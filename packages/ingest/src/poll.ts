@@ -11,7 +11,7 @@ import { RobotsDisallowedError } from "./robots.js";
 import type { HostBackoff } from "./http.js";
 import { toListResult } from "./list-result.js";
 import {
-  EMPTY_DISABLE_MS, ERROR_STREAK_LIMIT, errorRetryMs, MISSING_READS_TO_CLOSE, pollIntervalMs, PRIORITY, PROBATION_MS,
+  CUT_SHORT_RETRY_MS, EMPTY_DISABLE_MS, ERROR_STREAK_LIMIT, errorRetryMs, MISSING_READS_TO_CLOSE, pollIntervalMs, PRIORITY, PROBATION_MS,
   PROBATION_RECHECK_MS, RECHECK_MS,
 } from "./schedule.js";
 import { ensureCompany, upsertJobs } from "./store.js";
@@ -259,7 +259,10 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
       status = now.getTime() - emptySince.getTime() >= EMPTY_DISABLE_MS ? "disabled" : "active";
     }
     // (an incomplete read with no jobs proves nothing: status stays as it was)
-    const nextPollAt = after(now, status === "disabled" ? RECHECK_MS : pollIntervalMs({ atsType, newJobs7d, demand, matching7d, boosted }));
+    const interval = status === "disabled" ? RECHECK_MS : pollIntervalMs({ atsType, newJobs7d, demand, matching7d, boosted });
+    // A read the host cut short saw only the first pages: the rest is not left for a day or two.
+    const cutShort = listed.rateLimitedAfterMs !== undefined;
+    const nextPollAt = after(now, cutShort ? Math.min(interval, CUT_SHORT_RETRY_MS) : interval);
 
     await tx.update(companies).set({
       status, priority, emptySince, nextPollAt, newJobs7d,
@@ -268,7 +271,8 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
       // An expired boost is dropped on the next successful poll.
       boostUntil: company.boostUntil && company.boostUntil.getTime() > now.getTime() ? company.boostUntil : null,
       notFoundSince: count > 0 || listed.complete ? null : company.notFoundSince,
-      lastJobCount: count,
+      // An incomplete read does not know how many jobs the board has.
+      lastJobCount: listed.complete ? count : Math.max(count, company.lastJobCount),
       // A validator from an incomplete read would hide the jobs that were missed.
       etag: listed.complete ? (listed.etag ?? null) : null,
     }).where(eq(companies.id, company.id));

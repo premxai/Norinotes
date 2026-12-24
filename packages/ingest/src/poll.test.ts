@@ -65,6 +65,32 @@ describe("pollBoard", () => {
     await expect(pollBoard(t.db, { atsType: "workable", token: "b" }, opts)).rejects.toMatchObject({ retryAfterMs: 900_000 });
   });
 
+  it("does not take a read its host cut short for a full one: nothing closes, the size is kept and it is read again soon", async () => {
+    const token = "acme|wd9|Jobs";
+    await t.db.insert(companies).values({ atsType: "workday", atsToken: token, name: "Acme", status: "active" });
+    const page = (from: number, total: number) => json({ total: from ? 0 : total, jobPostings: Array.from({ length: 20 }, (_, i) => ({
+      title: `Job ${from + i}`, externalPath: `/job/X/J_${from + i}`, bulletFields: [`R${from + i}`], locationsText: "Austin, TX", postedOn: "Posted 30+ Days Ago" })) });
+    let refuse = false;
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith("/robots.txt")) return new Response("", { status: 404 });
+      const { offset } = JSON.parse(String(init!.body)) as { offset: number };
+      return refuse && offset > 0 ? new Response("", { status: 429 }) : page(offset, 60);
+    }) as typeof globalThis.fetch;
+    const read = (at: Date) => pollBoard(t.db, { atsType: "workday", token }, { now: at, fetch, http: { ...noSleep, now: () => at.getTime() } });
+    const full = await read(t1);
+    expect(full).toMatchObject({ complete: true, total: 60 });
+    expect(full.nextPollAt!.getTime() - t1.getTime()).toBe(24 * HOUR); // a quiet board
+    refuse = true;
+    for (const at of [t2, t3]) {
+      const cut = await read(at);
+      expect(cut).toMatchObject({ complete: false, total: 20, closed: 0 });
+      expect(cut.nextPollAt!.getTime() - at.getTime()).toBe(6 * HOUR);
+    }
+    const [c] = await t.db.select().from(companies).where(eq(companies.atsToken, token));
+    expect(c).toMatchObject({ lastJobCount: 60, status: "active", errorStreak: 0 });
+    expect((await t.db.select().from(jobs).where(eq(jobs.companyId, c!.id))).every((j) => j.closedAt === null && j.missingReads === 0)).toBe(true);
+  });
+
   it("keeps identical Workday requisitions separate without replacing legacy job IDs", async () => {
     const a = { atsType: "workday", token: "a|wd1|External" } as const;
     const b = { ...a, token: "b|wd2|External" };

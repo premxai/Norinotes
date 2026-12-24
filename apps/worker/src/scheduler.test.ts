@@ -190,6 +190,31 @@ describe("scheduler", () => {
       expect(queued.some((q) => q.delayed)).toBe(false);
     } finally { clock.mockRestore(); }
   });
+
+  it("gives a run's places to other boards while the first ones still wait in the queue", async () => {
+    await reset();
+    await t.db.insert(companies).values(["a", "b", "c", "d"].map((token) => ({ atsType: "greenhouse" as const, atsToken: token, name: token, status: "active" as const })));
+    let release = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    const slow: typeof fetch = (async (input: string | URL | Request) => {
+      if (String(input).endsWith("/robots.txt")) return new Response("", { status: 404 });
+      await gate;
+      return new Response(JSON.stringify({ jobs: [] }), { status: 200 });
+    }) as typeof fetch;
+    const queue = new MemoryQueue();
+    const ids: string[] = [];
+    const enqueue = queue.enqueue.bind(queue);
+    queue.enqueue = async (name, payload, opts) => { const id = await enqueue(name, payload, opts); if (id && name === JOBS.ingestPollBoard) ids.push((payload as { companyId: string }).companyId); return id; };
+    await start(queue, { boardsPerRun: 2, hostBoardsPerRun: 4 }, slow);
+    try {
+      expect(await worker!.consumers.enqueueDueBoards()).toBe(2);
+      expect(await worker!.consumers.enqueueDueBoards()).toBe(2);
+      expect(new Set(ids).size).toBe(4);
+      // The host's whole share is waiting: it gets no more.
+      expect(await worker!.consumers.enqueueDueBoards()).toBe(0);
+    } finally { release(); }
+    await queue.drain();
+  });
 });
 
 describe("board discovery", () => {
