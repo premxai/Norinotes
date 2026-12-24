@@ -11,7 +11,7 @@ import path from "node:path";
 import { applications, companies, eq, inboxAddresses, jobs, profiles, resumes, runEvents, users } from "@norinote/db";
 import { createTestDb } from "@norinote/db/testing";
 import {
-  CompanyGate, createApplication, createBrowserPool, createMemoryInputBus, finishApplications, type ApplyDeps, type Driver, type FinishDeps,
+  CompanyGate, createApplication, createBrowserPool, createMemoryInputBus, driveApplication, finishApplications, type ApplyDeps, type Driver, type FinishDeps,
 } from "@norinote/apply";
 import { createVerificationWaiter } from "@norinote/inbox";
 import type { Page } from "playwright";
@@ -75,6 +75,15 @@ export async function startSendKit(site: Site) {
   const row = async (id: string) => (await t.db.select().from(applications).where(eq(applications.id, id)))[0]!;
   const said = async (id: string) => (await t.db.select().from(runEvents).where(eq(runEvents.applicationId, id))).map((e) => `${e.step}: ${e.message}`).join("\n");
 
+  const pass = async (app: { id: string }, inputs: ReturnType<typeof createMemoryInputBus>, frame: RegExp, selector: string) => {
+    const until = Date.now() + 40_000;
+    while (!(await row(app.id)).receipt?.handoff && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+    const page = pages.get(app.id)!;
+    const b = (await page.frames().find((f) => frame.test(f.url()))!.locator(selector).boundingBox())!;
+    const v = page.viewportSize()!;
+    await inputs.publish(app.id, { kind: "click", x: (b.x + b.width / 2) / v.width, y: (b.y + b.height / 2) / v.height });
+  };
+
   return {
     db: t.db, driver, deps, row, said, pages,
     /** An application the person approved, for an employer that answers with `reply`. */
@@ -98,13 +107,17 @@ export async function startSendKit(site: Site) {
     async finish(app: { id: string; userId: string }, frame: RegExp, selector: string) {
       const inputs = createMemoryInputBus();
       const running = finishApplications(t.db, app.userId, [app.id], { ...deps(), inputs, handoffPollMs: 200, handoffTimeoutMs: 8000 } as FinishDeps);
-      const until = Date.now() + 40_000;
-      while (!(await row(app.id)).receipt?.handoff && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
-      const page = pages.get(app.id)!;
-      const b = (await page.frames().find((f) => frame.test(f.url()))!.locator(selector).boundingBox())!;
-      const v = page.viewportSize()!;
-      await inputs.publish(app.id, { kind: "click", x: (b.x + b.width / 2) / v.width, y: (b.y + b.height / 2) / v.height });
+      await pass(app, inputs, frame, selector);
       return (await running)[0]!;
+    },
+    /** The person sent it a moment ago and passes the bot check when it comes up, on the page it came up on. */
+    async solveNow(app: { id: string }, frame: RegExp, selector: string) {
+      const inputs = createMemoryInputBus();
+      // The tests share the pool and fill it; a page is only held while another browser is free.
+      const free = { ...pool, stats: () => ({ ...pool.stats(), active: 1, size: 2, waiting: 0 }) };
+      const running = driveApplication(t.db, app.id, { ...deps(), pool: free, inputs, handoffPollMs: 200, handoffNowMs: 20_000 } as FinishDeps);
+      await pass(app, inputs, frame, selector);
+      return running;
     },
     async close() {
       if (saved === undefined) delete process.env.ALLOW_REAL_SUBMIT; else process.env.ALLOW_REAL_SUBMIT = saved;

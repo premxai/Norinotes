@@ -66,9 +66,9 @@ export function BrowserBadge({ browser, count }: { browser: Browser; count: numb
 
 function PassiveFrame({ id }: { id: string }) {
   const url = useLiveFrame(id, true, true, 1000);
-  return <div className="grid aspect-[16/10] place-items-center overflow-hidden rounded-xl border border-line bg-surface-2">
+  return <div className="grid aspect-[64/45] max-h-[calc(100svh-15.5rem)] w-full place-items-center overflow-hidden rounded-xl border border-line bg-surface-2">
     {/* eslint-disable-next-line @next/next/no-img-element -- private frame blob */}
-    {url ? <img src={url} draggable={false} alt="Nori filling the employer’s page" className="pointer-events-none size-full object-contain" /> : "Opening the employer’s page…"}
+    {url ? <img src={url} draggable={false} alt="Nori filling the employer’s page" className="pointer-events-none size-full min-h-0 object-contain" /> : "Opening the employer’s page…"}
   </div>;
 }
 
@@ -144,7 +144,9 @@ export function SideBrowser({ browser, rows }: { browser: Browser; rows: Applica
   const rejected = rows.filter(({ application }) => rejectedSubmission(application));
   const ready = rows.filter(({ application: a }) => a.status === "ready_to_finish");
   const live = rows.filter(({ application: a }) => a.status === "applying");
-  return <aside aria-label="Side Browser" className="fixed inset-y-0 right-0 z-50 flex h-svh w-full max-w-[640px] flex-col gap-4 overflow-y-auto border-l border-line bg-surface p-4 text-sm text-ink shadow-e2 min-[1200px]:sticky min-[1200px]:top-0 min-[1200px]:z-20 min-[1200px]:max-w-none min-[1200px]:shadow-none">
+  // The employer's page is 1280 wide: over the app at almost its full width it can be read; as a column beside it, not.
+  return <aside aria-label="Side Browser" data-employer-page={batch ? "" : undefined} className={`fixed inset-y-0 right-0 z-50 flex h-svh w-full flex-col gap-3 overflow-y-auto border-l border-line bg-surface p-4 text-sm text-ink shadow-e2 ${
+    batch ? "max-w-[min(1400px,96vw)] max-tablet:max-w-none" : "max-w-[640px] min-[1200px]:sticky min-[1200px]:top-0 min-[1200px]:z-20 min-[1200px]:max-w-none min-[1200px]:shadow-none"}`}>
     <header className="flex items-center justify-between border-b border-line pb-3">
       <h2 className="flex items-center gap-2 font-semibold"><MonitorIcon size={16} />Side Browser</h2>
       <button type="button" aria-label="Collapse Side Browser" onClick={browser.close} className="rounded-lg p-2 hover:bg-tint"><XIcon size={16} /></button>

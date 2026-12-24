@@ -6,7 +6,7 @@ import { applicationInbox } from "@norinote/answers";
 import { evidenceState, applications, companies, eq, jobs, profiles, resumes, users } from "@norinote/db";
 import { loadRecipe, type WidgetStrategy } from "./recipes.js";
 import type { Db } from "@norinote/db";
-import { parseWorkAuthMap } from "@norinote/shared";
+import { parseWorkAuthMap, splitName } from "@norinote/shared";
 import { artifactsRoot, ensureLocalFile, fileStoreFromEnv } from "@norinote/shared/files";
 import { leftBlank } from "./review.js";
 import type { ApplicantProfile } from "./types.js";
@@ -48,14 +48,9 @@ export function profileFromRows(user: { email: string }, profile: {
 } | null): ApplicantProfile {
   const contact = rec(profile?.contact);
   const full = str(contact.fullName, contact.name, contact.full_name);
-  let first = str(contact.firstName, contact.first_name, contact.first);
-  let last = str(contact.lastName, contact.last_name, contact.last);
-  if (full && (!first || !last)) {
-    const parts = full.split(/\s+/);
-    first ??= parts[0];
-    last ??= parts.length > 1 ? parts.slice(1).join(" ") : undefined;
-  }
-  const fullName = full ?? [first, last].filter(Boolean).join(" ");
+  const set = { first: str(contact.firstName, contact.first_name, contact.first), last: str(contact.lastName, contact.last_name, contact.last) };
+  const fullName = full ?? [set.first, set.last].filter(Boolean).join(" ");
+  const { first, last } = splitName(fullName, set);
   const location = str(profile?.location, contact.location, contact.city);
   const country = str(contact.country) ?? (location && COUNTRY_TAIL.test(location) ? "US" : undefined);
   // The parts of the address some forms ask for one box at a time (Workday's address section).
@@ -68,7 +63,7 @@ export function profileFromRows(user: { email: string }, profile: {
 
   const us = parseWorkAuthMap(profile?.workAuth).US;
   return {
-    fullName, firstName: first ?? "", lastName: last ?? "",
+    fullName, firstName: first, lastName: last,
     email: str(contact.email, user.email) ?? user.email,
     phone: str(contact.phone, contact.mobile),
     linkedin: str(contact.linkedin, contact.linkedIn),

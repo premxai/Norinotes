@@ -2,7 +2,7 @@ import { HttpError } from "./http.js";
 import { z } from "zod";
 import { ATTESTATIONS, type Attestation } from "@norinote/answers";
 import type { profiles } from "@norinote/db";
-import { MatchingPreferences, parseProfileContact, parseProfilePreferences, parseSalaryExpectation, normalizeCountry } from "@norinote/shared";
+import { MatchingPreferences, parseProfileContact, parseProfilePreferences, parseSalaryExpectation, normalizeCountry, splitName } from "@norinote/shared";
 
 /**
  * The profile as the dashboard sees it (`Profile` in apps/landing/lib/api.ts) versus how it is stored (packages/db):
@@ -42,7 +42,7 @@ export function validateStartDate(value: string | null | undefined, offset = 0, 
 
 export const ProfilePatch = z.object({
   timezoneOffset: z.number().int().min(-840).max(720).optional(),
-  fullName: text(200), email: text(320), phone: text(50), location: text(200), city: text(100), state: text(100), country: text(100),
+  fullName: text(200), firstName: text(100), lastName: text(100), email: text(320), phone: text(50), location: text(200), city: text(100), state: text(100), country: text(100),
   address: text(200), zip: text(20), linkedin: text(300), github: text(300), website: text(300), pronouns: text(50),
   workAuth: z.object({
     authorizedUS: z.boolean().nullable(), needsSponsorship: z.boolean().nullable(),
@@ -84,7 +84,7 @@ export type ProfilePatch = z.output<typeof ProfilePatch>;
 /** Which keys each onboarding step may write; anything else in its `data` is ignored. */
 export const STEP_KEYS: Record<OnboardingStepId, (keyof ProfilePatch)[]> = {
   resume: [],
-  contact: ["fullName", "email", "phone", "location", "city", "state", "country", "address", "zip", "linkedin", "github", "website", "pronouns"],
+  contact: ["fullName", "firstName", "lastName", "email", "phone", "location", "city", "state", "country", "address", "zip", "linkedin", "github", "website", "pronouns"],
   authorization: ["workAuth", "willingToRelocate", "worksOnSite", "remotePreference"],
   screening: ["heardAbout", "salaryExpectation", "earliestStartDate", "noticePeriodWeeks", "yearsExperience", "securityClearance", "over18", "listsAllEmployers"],
   attestations: ["attestations"],
@@ -115,6 +115,8 @@ function workAuthOut(raw: unknown) {
 
 export function toProfile(row: ProfileRow, accountEmail: string) {
   const contact = parseProfileContact(row.contact);
+  const own = rec(row.contact);
+  const name = splitName(contact.name ?? "", { first: typeof own.firstName === "string" ? own.firstName : null, last: typeof own.lastName === "string" ? own.lastName : null });
   const prefs = rec(row.preferences);
   const known = parseProfilePreferences(prefs);
   const levels = TargetSeniorities.safeParse(Array.isArray(prefs.seniority) ? prefs.seniority : [prefs.seniority]);
@@ -124,6 +126,8 @@ export function toProfile(row: ProfileRow, accountEmail: string) {
   return {
     userId: row.userId,
     fullName: contact.name,
+    firstName: name.first || null,
+    lastName: name.last || null,
     email: contact.email ?? accountEmail,
     phone: contact.phone,
     linkedin: contact.linkedin,
@@ -164,7 +168,7 @@ export type WebProfile = ReturnType<typeof toProfile>;
 // ---- web -> stored ----------------------------------------------------------------------------------------------------
 
 const CONTACT_KEYS: [keyof ProfilePatch, string][] = [
-  ["fullName", "name"], ["email", "email"], ["phone", "phone"], ["linkedin", "linkedin"], ["github", "github"], ["website", "website"],
+  ["fullName", "name"], ["firstName", "firstName"], ["lastName", "lastName"], ["email", "email"], ["phone", "phone"], ["linkedin", "linkedin"], ["github", "github"], ["website", "website"],
   ["city", "city"], ["state", "state"], ["country", "country"], ["address", "address1"], ["zip", "zip"],
 ];
 
@@ -177,6 +181,11 @@ export function buildUpdate(current: ProfileRow, patch: ProfilePatch): ProfileUp
   // contact: blank or null removes the key
   const contact: Record<string, string> = { ...(rec(current.contact) as Record<string, string>) };
   let contactTouched = false;
+  // A new name: a first or last name set for the old one no longer holds, unless it comes along in this patch.
+  if (typeof patch.fullName === "string" && patch.fullName.trim() !== parseProfileContact(current.contact).name) {
+    delete contact.firstName;
+    delete contact.lastName;
+  }
   for (const [from, to] of CONTACT_KEYS) {
     const v = patch[from];
     if (v === undefined) continue;

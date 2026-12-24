@@ -61,6 +61,11 @@ export type ApplyDeps = {
   runTimeoutMs?: number;
   /** "Watch Nori apply": receives a viewport JPEG about every `liveFrameMs` while the run is on the page. Unset = none. */
   liveFrames?: LiveFrameSink;
+  /**
+   * The person sent this one themselves just now, so they are likely there: a bot check is handed to them on the page it
+   * came up on, for this long, before the application parks for Finish. Unset = parks at once.
+   */
+  handoffNowMs?: number;
   /** Interval between live frames (default 1000 ms). */
   liveFrameMs?: number;
   /**
@@ -404,7 +409,8 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
       const original = activePage.url?.();
       const passed = kind === "manual"
         ? await handOffToPerson(db, activePage, id, kind, { ...deps, inputs: deps.inputs! })
-        : await session!.handoff(id, kind);
+        : session ? await session.handoff(id, kind)
+        : await handOffToPerson(db, activePage, id, kind, { ...deps, inputs: deps.inputs!, handoffTimeoutMs: deps.handoffNowMs });
       if (!passed) return false;
       if (kind === "manual" && new URL(original).origin !== new URL(activePage.url()).origin) return false;
       const touched = new Set<string>();
@@ -420,6 +426,12 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
       controlling = false;
     }
   };
+  // Held only while another browser is free, so one person's bot check never keeps everybody else's applications waiting.
+  const holdForPerson = async (kind: "captcha" | "account") => {
+    const { active, size, waiting } = deps.pool.stats();
+    return kind === "captcha" && active < size && !waiting ? control(kind) : false;
+  };
+  const canHold = !session && !fallback && !managed && !!driver && !!deps.handoffNowMs && !!deps.inputs;
   const ctx: DriverContext = {
     uploadChecks: new Map(),
     preserved,
@@ -435,7 +447,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     onEvent,
     recordSubmitClick,
     ...(inputs.strategyHints ? { strategyHints: inputs.strategyHints } : {}),
-    ...(session ? { handoff: control } : {}),
+    ...(session ? { handoff: control } : canHold ? { handoff: holdForPerson } : {}),
     ...(deps.codes || deps.verification ? {
       waitForCode: async (hint: string) => {
         await flush();
@@ -517,7 +529,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     const run = session
       ? { value: await watched(session.page, session.handle), artifacts: {} }
       : await runBrowser(deps.pool, useStagehand ? "stagehand" : inputs.atsType ?? driverName, id, watched, {
-        timeoutMs: (deps.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS) + (deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS) + (account.tenantAccount ? 180_000 : 0),
+        timeoutMs: (deps.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS) + (deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS) + (account.tenantAccount ? 180_000 : 0) + (canHold ? deps.handoffNowMs! : 0),
         owner: row.userId, personal: !!account.tenantAccount || useStagehand || !!(deps.inputs && deps.liveFrames && driver && !managed),
       });
     outcome = run.value;
@@ -845,7 +857,7 @@ export function createApplyHandler(db: Db, deps: ApplyDeps): (payload: Payload<"
   return async (payload) => {
     const approved = await approveAndSubmit(db, payload.applicationId);
     if (!approved.ok) await logEvent(db, payload.applicationId, "apply_run", `Not started (${payload.trigger}): ${approved.reason}`, { level: "warn" });
-    const last = await driveApplication(db, payload.applicationId, deps);
+    const last = await driveApplication(db, payload.applicationId, payload.trigger === "click" ? deps : { ...deps, handoffNowMs: undefined });
     if (last.retry) throw new Error(last.message ?? "apply step failed; retrying");
   };
 }

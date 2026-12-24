@@ -29,6 +29,9 @@ import { tailorForApplication } from "./preparer.js";
 import { renderLoopDeps } from "./render-score.js";
 import type { LogFields, Logger } from "./log.js";
 
+/** How long a bot check waits for the person who just pressed Apply or Send, before it parks for Finish. */
+const HANDOFF_NOW_MS = 4 * 60_000;
+
 export type ConsumerDeps = {
   db: Db;
   queue: QueueAdapter;
@@ -524,7 +527,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   }), { concurrency: 2 });
 
   // apply.run: the browser step; afterwards, questions the form asked get answered from the person's own data when they can be.
-  const applyHandler = createApplyHandler(db, { ...apply, inputs: deps.liveInputs ?? sharedMemoryInputBus() });
+  const applyHandler = createApplyHandler(db, { ...apply, inputs: deps.liveInputs ?? sharedMemoryInputBus(), handoffNowMs: HANDOFF_NOW_MS });
   await queue.work(JOBS.applyRun, instrument(deps, JOBS.applyRun, async (payload, ctx) => {
     try {
       await applyHandler(payload);

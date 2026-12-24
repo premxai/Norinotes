@@ -76,6 +76,8 @@ export const DEMO_USER: User = {
 
 export const DEMO_PROFILE: Profile = {
   fullName: "Elena Vance",
+  firstName: "Elena",
+  lastName: "Vance",
   email: "elena.vance@gmail.com",
   phone: "(415) 555-0194",
   linkedin: "https://linkedin.com/in/elenavance",

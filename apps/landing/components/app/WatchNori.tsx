@@ -191,19 +191,22 @@ export function HandOff({ id, handoff, onGone }: { id: string; handoff: Handoff;
   }
 
   return (
-    <section aria-label="Your turn on the employer’s page" className="flex flex-col gap-2.5">
+    <section aria-label="Your turn on the employer’s page"
+      className="flex flex-col gap-2.5 laptop:grid laptop:grid-cols-[14rem_minmax(0,1fr)] laptop:grid-rows-[auto_1fr] laptop:items-start laptop:gap-x-4">
+      <div className="flex flex-col gap-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <button disabled={!picture} ref={doneButton} type="button" onClick={() => io.send({ kind: "done" })}
           className="rounded-lg bg-accent px-3 py-2 text-sm font-semibold text-on-accent disabled:opacity-50">Hand Back to Nori</button>
+        <div role="status" className="rounded-lg bg-peach-tint px-3 py-2 text-sm font-semibold text-needs max-tablet:order-last max-tablet:w-full tablet:max-laptop:flex-1 laptop:-order-1 laptop:w-full">
+          {reconnecting ? "Reconnecting…" : handoff.kind === "captcha" ? "Your turn: verify CAPTCHA to continue"
+            : handoff.kind === "account" ? "Your turn — sign in to continue" : "Your turn — edit the form, then hand back to Nori"}
+        </div>
         <button type="button" className="rounded-lg border border-line px-3 py-2 text-sm" onClick={() => {
           if (picture) io.send({ kind: "cancel" });
           else void api.liveInput(id, { kind: "cancel" }).then(onGone);
         }}>Skip</button>
       </div>
       <Address url={picture?.url ?? ""} />
-      <div role="status" className="rounded-lg bg-peach-tint px-3 py-2 text-sm font-semibold text-needs">
-        {reconnecting ? "Reconnecting…" : handoff.kind === "captcha" ? "Your turn: verify CAPTCHA to continue"
-          : handoff.kind === "account" ? "Your turn — sign in to continue" : "Your turn — edit the form, then hand back to Nori"}
       </div>
       <div
         ref={frame}
@@ -216,7 +219,7 @@ export function HandOff({ id, handoff, onGone }: { id: string; handoff: Handoff;
         onPointerUp={(e) => pointer(e, "mouseup")}
         onPointerCancel={(e) => pointer(e, "mouseup")}
         onKeyDown={key}
-        className="relative aspect-[16/10] touch-none cursor-pointer overflow-hidden rounded-[12px] border-[1.5px] border-accent bg-surface-2 focus:outline-2 focus:outline-offset-[3px] focus:outline-ink focus:shadow-[0_0_0_3px_var(--color-surface)]"
+        className="relative aspect-[64/45] max-h-[calc(100svh-15.5rem)] w-full laptop:col-start-2 laptop:row-span-2 laptop:row-start-1 laptop:max-h-[calc(100svh-7.75rem)] touch-none cursor-pointer overflow-hidden rounded-[12px] border-[1.5px] border-accent bg-surface-2 focus:outline-2 focus:outline-offset-[3px] focus:outline-ink focus:shadow-[0_0_0_3px_var(--color-surface)]"
       >
         {url ? (
           // eslint-disable-next-line @next/next/no-img-element -- an object URL of a fetched frame; next/image has nothing to optimise

@@ -85,6 +85,16 @@ describe("resume to career graph", () => {
 });
 
 describe("onboarding steps", () => {
+  it("keeps a last name the person set until their full name changes", async () => {
+    const { cookie } = await api.signup("lastname@example.com");
+    const save = async (body: Record<string, unknown>) => (await api.call("PUT", "/api/profile", { cookie, body })).json;
+    const names = async (body: Record<string, unknown>) => { const r = await save(body); return (r.profile ?? r) as Record<string, unknown>; };
+    expect(await names({ fullName: "Ana Garcia Lopez" })).toMatchObject({ firstName: "Ana", lastName: "Lopez" });
+    expect(await names({ lastName: "Garcia Lopez" })).toMatchObject({ fullName: "Ana Garcia Lopez", firstName: "Ana", lastName: "Garcia Lopez" });
+    expect(await names({ fullName: "Ana Garcia Lopez", phone: "+1 415 555 0101" })).toMatchObject({ lastName: "Garcia Lopez" });
+    expect(await names({ fullName: "Ana Maria King" })).toMatchObject({ firstName: "Ana", lastName: "King" });
+  });
+
   it("walks the six steps, then creates the first lane and the inbox address", async () => {
     const { cookie, user } = await api.signup("wizard@example.com");
     const start = await api.call("GET", "/api/onboarding", { cookie });
