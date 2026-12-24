@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createFakeProvider, setProvider, type ChatRequest } from "@norinote/ai";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { applications, eq, inboxAddresses, profiles } from "@norinote/db";
-import { asksForNoAi, attestationType, classifySlot, draftProblem, draftSimilarity, isAiTrap, loadBank, NEAR_COPY, nearCopyOf, planForm, questionKind, saveAnswer, slotValue, careerFacts, factsFrom, ungroundedTokens, unsupportedSentences, type PlanField, type SlotField } from "./index.js";
+import { asksForNoAi, attestationType, classifySlot, draftProblem, draftSimilarity, isAiTrap, LEAVE_BLANK, loadBank, NEAR_COPY, nearCopyOf, planForm, questionKind, saveAnswer, slotValue, careerFacts, factsFrom, ungroundedTokens, unsupportedSentences, type PlanField, type SlotField } from "./index.js";
 import { addApplication, seedJob, seedUser } from "./test-fixtures.js";
 
 let t: TestDb;
@@ -125,6 +125,19 @@ describe("slotValue: profile only, never a guess", () => {
     expect(slotValue("degree", earned, facts, edu("2019"), ctx)).toMatchObject({ status: "ready", value: "Bachelor's degree earned" });
     expect(slotValue("degree", level, facts, edu("2099"), ctx)).toMatchObject({ status: "pending" });
     expect(slotValue("degree", level, facts, edu(null), ctx)).toMatchObject({ status: "pending" });
+  });
+});
+
+describe("an answer the person emptied", () => {
+  it("stays empty when it is optional, and is asked again when the form needs it", async () => {
+    const { userId } = await seedUser(t.db, "left-blank");
+    const { jobId } = await seedJob(t.db, "left-blank");
+    const plan = await planForm(t.db, {
+      userId, jobId, noModel: true, explicit: { "field:li": LEAVE_BLANK, "field:q": LEAVE_BLANK },
+      fields: [f("li", "LinkedIn Profile", "text", [], false), f("q", "Which team do you want to join?"), f("gh", "Github URL", "text", [], false)],
+    });
+    expect(plan.entries.map((e) => e.status)).toEqual(["skip", "pending", "ready"]);
+    expect(JSON.stringify(plan)).not.toContain(LEAVE_BLANK);
   });
 });
 

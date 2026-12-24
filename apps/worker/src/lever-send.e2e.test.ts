@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applications, eq } from "@norinote/db";
-import { createMemoryInputBus, driveApplication, finishApplications, leverDriver, markSent, retryApplication, runApplication, saveAnswers, type FinishDeps } from "@norinote/apply";
+import { createMemoryInputBus, driveApplication, finishApplications, leverDriver, markSent, retryApplication, runApplication, saveAnswers, storedCorrections, type FinishDeps } from "@norinote/apply";
 import { LEVER_CHECK, LEVER_THANKS, leverPage, PLACES } from "../../../packages/apply/src/lever-page.js";
 import { chromiumInstalled } from "../../../packages/apply/src/test-helpers.js";
 import { breakOff, formOf, html, json, startSendKit, type SendKit } from "./send-kit.js";
@@ -60,6 +60,18 @@ describe.skipIf(!chromiumInstalled()).concurrent("a Lever application, start to 
     await driveApplication(kit.db, app.id, kit.deps());
     expect((await retryApplication(kit.db, app.id)).ok).toBe(false);
     expect(app.e.taken).toBe(1);
+  }, TIMEOUT);
+
+  it("what the person corrected before sending is what the employer gets, and a box they emptied stays empty", async () => {
+    const app = await kit.approved("ok", {}, {}, { linkedin: "https://www.linkedin.com/in/ada-example", phone: "+1 415 555 0134" });
+    const q = (id: string, text: string) => ({ id, text, type: "text", options: [], required: false });
+    const receipt = { prepared: { questions: [q("field:urls[LinkedIn]", "LinkedIn URL"), q("field:org", "Current company"), q("field:gone", "Why do you want to work here?")] } };
+    // The last one has a name the page no longer uses: found by its question.
+    await saveAnswers(kit.db, app.id, storedCorrections(receipt, { "field:urls[LinkedIn]": "", "field:org": "Analytical Engines", "field:gone": "My own words." }));
+    expect(await driveApplication(kit.db, app.id, kit.deps()), await kit.said(app.id)).toMatchObject({ status: "submitted" });
+    expect(app.e.posts).toMatchObject([{ "urls[LinkedIn]": "", org: "Analytical Engines", phone: expect.stringContaining("415") }]);
+    expect(Object.values(app.e.posts[0]!)).toContain("My own words.");
+    expect(JSON.stringify((await kit.row(app.id)).receipt!.sections)).not.toContain("@blank");
   }, TIMEOUT);
 
   it("a required place the site does not list is asked with the site's own list, and the choice is sent", async () => {

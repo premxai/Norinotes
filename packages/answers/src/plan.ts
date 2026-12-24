@@ -81,6 +81,9 @@ export type PlanFormInput = {
 
 export const fieldAnswerKey = (key: string): string => `field:${key}`;
 
+/** The stored answer of a question the person emptied before sending: the form gets nothing there, not even a profile value. */
+export const LEAVE_BLANK = "@blank";
+
 /** Same slug as @norinote/apply's questionId: lower case, dashes, at most 80 characters. */
 export function questionSlug(label: string): string {
   const slug = label.toLowerCase().replace(/\*/g, "").replace(/\s+/g, " ").trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -120,7 +123,7 @@ const isMulti = (f: SlotField) => f.type === "multiselect" || (f.type === "check
 export const isLongText = (f: SlotField): boolean =>
   !isChoice(f) && f.type !== "file" && (f.type === "textarea" || PROSE.test(f.label.toLowerCase()));
 
-const toPending = (f: SlotField): PendingQuestion => ({
+export const toPending = (f: SlotField): PendingQuestion => ({
   id: fieldAnswerKey(f.key), text: f.label, required: f.required, options: f.options,
   type: f.type === "textarea" ? "textarea" : f.type === "file" ? "file" : isMulti(f) ? "multiselect"
     : f.options.length > 0 ? "select" : f.type === "checkbox" || f.type === "boolean" ? "boolean" : "text",
@@ -344,7 +347,9 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
     const personal = (own === "custom" && (isServiceTransition(f.label) || asksAboutAnotherPerson(f) || asksWhereTheyLive(f))) || jobCountry;
     const slot = !personal && own === "custom" && f.slotHint && f.slotHint !== "custom" && filedRight(f.slotHint, f.label) ? f.slotHint : own;
     slotOf.set(f.key, slot);
-    const given = [fieldAnswerKey(f.key), questionSlug(f.label), f.label, f.key].map((k) => explicit[k]).find((v) => v !== undefined && v.trim() !== "");
+    const stored = [fieldAnswerKey(f.key), questionSlug(f.label), f.label, f.key].map((k) => explicit[k]).find((v) => v !== undefined && v.trim() !== "");
+    if (stored === LEAVE_BLANK && !f.required) { set(f, slot, { status: "skip", reason: "You left this one blank" }); continue; }
+    const given = stored === LEAVE_BLANK ? undefined : stored;
     if (given !== undefined && !EEO_SLOTS.has(slot)) {
       const fitted = f.type === "file" ? given : isChoice(f) && f.options.length ? fitAnswer(toPending(f), given) : given.trim();
       if (fitted) { set(f, slot, { status: "ready", value: fitted, source: "answers" }); continue; }

@@ -11,6 +11,7 @@ import { browserTier, prepareManagedView, runBrowser, stagehandEnabled, verifica
 import { tenantAccount } from "./vault.js";
 import { PoolRunError, type BrowserPool, type PoolArtifacts } from "./pool.js";
 import { buildReceipt, type DraftedAnswer } from "./receipt.js";
+import { keptDrafts } from "./review.js";
 import { companyGateFor, type CompanyGate } from "./gate.js";
 import { recordStrategies, type WidgetStrategy } from "./recipes.js";
 import { isTerminal, MAX_ATTEMPTS, submitMayHaveHappened } from "./state.js";
@@ -603,7 +604,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   const clickRecorded = submitMayHaveHappened(latest);
   const prepared = latest.receipt?.prepared;
   const receiptFor = (extra: Partial<Parameters<typeof buildReceipt>[0]> = {}): Record<string, unknown> => ({
-    ...(buildReceipt({ driver: driverName, dryRun, fill, submit, screenshotPath: outcome.screenshotPath, ...artifactPaths(artifacts), drafted: (prepared as { drafted?: DraftedAnswer[] } | undefined)?.drafted, now: now(), ...extra }) as unknown as Record<string, unknown>),
+    ...(buildReceipt({ driver: driverName, dryRun, fill, submit, screenshotPath: outcome.screenshotPath, ...artifactPaths(artifacts), drafted: keptDrafts((prepared as { drafted?: DraftedAnswer[] } | undefined)?.drafted, inputs.answers), now: now(), ...extra }) as unknown as Record<string, unknown>),
     ...(clickRecorded ? { submitClicked: true } : {}),
     ...(prepared ? { prepared } : {}),
     ...(fill.timings ? { timings: { ...fill.timings, ...(submit ? { submitMs: submit.durationMs } : {}) } } : {}),

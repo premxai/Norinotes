@@ -16,6 +16,7 @@ import { usePolling } from "@/lib/use-polling";
 import { usePanel } from "./AppShell";
 import { WatchNori, codeSource } from "./WatchNori";
 import { MakeResume } from "./MakeResume";
+import { ReviewAnswers } from "./ReviewAnswers";
 
 /* The live panel (4a spec section 7): a job, or an application playing its real status and run log. A side panel from
    1024 px, an overlay from 768, a modal sheet below that. */
@@ -374,9 +375,13 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
               <ResumeGaps gaps={detail.resume.gaps} />
             </div>
           )}
-          <button type="button" onClick={() => void act(() => api.approve(a.id))} disabled={busy || unverified} aria-disabled={busy || unverified || undefined} className={`${BTN_PRIMARY} self-start ${unverified ? "opacity-50" : ""}`}>
-            {busy ? "Sending…" : "Send it"}
-          </button>
+          <ReviewAnswers key={a.id} questions={a.review ?? null}>
+            {({ corrections, ready }) => (
+              <button type="button" onClick={() => ready() && void act(() => api.approve(a.id, corrections))} disabled={busy || unverified} aria-disabled={busy || unverified || undefined} className={`${BTN_PRIMARY} self-start ${unverified ? "opacity-50" : ""}`}>
+                {busy ? "Sending…" : "Send it"}
+              </button>
+            )}
+          </ReviewAnswers>
         </>
       )}
 

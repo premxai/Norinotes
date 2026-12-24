@@ -202,6 +202,39 @@ describe("applications", () => {
     expect(api.queuedOf("apply.run").filter((q) => q.payload.applicationId === id)).toHaveLength(1);
   });
 
+  it("shows a prepared application's answers to check, and stores the corrections that go out with it", async () => {
+    const { job } = await seedJob(api.db, { company: "Review Co" });
+    const id = (await api.call("POST", "/api/applications", { cookie, body: { jobId: job.id } })).json.id as string;
+    const q = (key: string, text: string, more = {}) => ({ id: `field:${key}`, text, type: "text", options: [], required: true, ...more });
+    await setStatus(id, {
+      status: "prepared", preparedAt: new Date(),
+      answers: { "field:email": "ada@in.example.test", "field:why": "Because.", "field:site": "https://ada.example.test" },
+      receipt: { prepared: { fingerprint: "fp", drafted: [{ key: "why", label: "Why us?", value: "Because." }], questions: [
+        q("email", "Email", { locked: "email" }), q("sponsor", "Need sponsorship?", { type: "select", options: ["Yes", "No"] }),
+        q("why", "Why us?", { type: "textarea" }), q("site", "Website", { required: false }),
+      ] } },
+    });
+    const { application } = (await api.call("GET", `/api/applications/${id}`, { cookie })).json;
+    expect(application.review.map((x: { value: string }) => x.value)).toEqual(["ada@in.example.test", "", "Because.", "https://ada.example.test"]);
+    expect(application.review[2].noriWrote).toBe(true);
+    expect(application.receipt.prepared).toEqual({ fingerprint: "fp", drafted: [expect.objectContaining({ key: "why" })] });
+    // The list of applications does not carry every form's questions.
+    const row = (await api.call("GET", "/api/applications", { cookie })).json.find((x: { application: { id: string } }) => x.application.id === id);
+    expect(row.application).not.toHaveProperty("review");
+    expect(row.application.receipt.prepared).not.toHaveProperty("questions");
+
+    const answers = { "field:email": "other@example.test", "field:sponsor": "No", "field:site": "" };
+    expect((await api.call("POST", `/api/applications/${id}/approve`, { cookie, body: { answers } })).json).toMatchObject({ status: "applying" });
+    const stored = async () => (await api.db.select().from(applications).where(eq(applications.id, id)))[0]!.answers;
+    expect(await stored()).toMatchObject({ "field:email": "ada@in.example.test", "field:sponsor": "No", "Need sponsorship?": "No", "field:site": "@blank" });
+    // On its way: the stored answers are what the form gets, and a late click leaves them alone. No page shows the mark.
+    await api.call("POST", `/api/applications/${id}/approve`, { cookie, body: { answers: { "field:sponsor": "Yes" } } });
+    expect((await stored())["field:sponsor"]).toBe("No");
+    const sent = (await api.call("GET", `/api/applications/${id}`, { cookie })).json.application;
+    expect(sent.answers["field:site"]).toBe("");
+    expect(sent).not.toHaveProperty("review");
+  });
+
   it("saves answers, remembers them, and resumes once every required question is answered", async () => {
     const { job } = await seedJob(api.db, { company: "Answer Co" });
     const app = await seedApplication(api.db, userId, job.id, {

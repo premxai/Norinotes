@@ -5,7 +5,7 @@ import { applications, careerPoints, companies, eq, formRecipes, jobs, profiles,
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { createFakeProvider, setProvider } from "@norinote/ai";
 import {
-  canonicalJobUrl, CompanyGate, createApplication, formFingerprint, greenhouseSchemaFromJson, loadRecipe, parseJobUrl, prepareForm, recordStrategies, saveRecipe,
+  canonicalJobUrl, CompanyGate, createApplication, formFingerprint, greenhouseSchemaFromJson, loadRecipe, parseJobUrl, prepareForm, recordStrategies, reviewAnswers, saveRecipe,
   type GreenhouseJobJson,
 } from "./index.js";
 import { detectDriver } from "./drivers/index.js";
@@ -129,6 +129,12 @@ describe("recipes and prepareForm (database)", () => {
     expect(pendingIds.every((id) => id.startsWith("field:"))).toBe(true);
     expect((app!.receipt as { prepared: { fingerprint: string; recipeHit: boolean } }).prepared).toMatchObject({ fingerprint: r.fingerprint, recipeHit: false });
     expect((await loadRecipe(t.db, r.fingerprint!))?.fields.find((f) => f.labelKey === "first name")?.slot).toBe("first_name");
+    // Every question with its answer, to check before sending; the log does not repeat them.
+    const review = reviewAnswers(app!)!;
+    expect(review).toHaveLength(r.schema!.fields.length);
+    expect(review.find((q) => q.id === "field:question_38503742002")).toMatchObject({ type: "select", options: ["Yes", "No"], value: "Yes" });
+    expect(review.find((q) => q.id === "field:4033064002")).toMatchObject({ locked: "profile", value: "I don't wish to answer" });
+    expect(JSON.stringify((await t.db.select().from(runEvents).where(eq(runEvents.applicationId, s.appId))).map((e) => e.data))).not.toContain('"questions":[{');
     const steps = (await t.db.select().from(runEvents).where(eq(runEvents.applicationId, s.appId))).map((e) => e.step);
     expect(steps).toContain("prepare_form");
 
