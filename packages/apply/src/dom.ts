@@ -334,7 +334,8 @@ export const DISCOVER_SCRIPT = String.raw`function (preferred) {
     else f.widget = 'text';
     var where = [rawLabel, el.getAttribute('name') || '', el.id || '', (entryOf(el) && entryOf(el).getAttribute('data-field-path')) || ''].join(' ');
     var autocompleting = combo || !!el.getAttribute('aria-autocomplete') || /location/i.test(el.getAttribute('name') || '');
-    if (autocompleting && /location|(^|\W)city\b/i.test(where) && !(combo && el.closest('.select__container'))) f.widget = 'location';
+    // A plain menu of offices has a location in its name but nothing to type into.
+    if (autocompleting && el.tagName !== 'SELECT' && /location|(^|\W)city\b/i.test(where) && !(combo && el.closest('.select__container'))) f.widget = 'location';
     if (/candidate-location/.test(el.id || '')) f.widget = 'location';
     // Greenhouse's deeply nested dial picker shares the residence key, including on handoff rediscovery.
     var greenhouseDial = combo && el.id === 'country' && el.closest('.phone-input__country');

@@ -2,7 +2,7 @@ import type { Page } from "playwright";
 import { runScript } from "../dom.js";
 import type { Driver, FillResult, PendingQuestion } from "../types.js";
 import { fillFlow, submitFlow, type FlowOptions } from "../flow.js";
-import { discoverFields, pendingFromField, type DiscoveredField } from "../form.js";
+import { classifyField, discoverFields, pendingFromField, type DiscoveredField } from "../form.js";
 import { parseHttpUrl } from "./util.js";
 
 const LEVER_HOST = /^jobs(\.eu)?\.lever\.co$/i;
@@ -33,6 +33,8 @@ async function leverFields(page: Page, fields: DiscoveredField[]): Promise<Disco
     if (f.name === "eeo[disability]" && !f.required) return [];
     // The button's own words are part of the label on the page ("Resume/CV ATTACH RESUME/CV").
     if (f.name === "resume") return [{ ...f, label: f.label.replace(/\s*attach resume\/cv\s*$/i, "") || "Resume/CV" }];
+    // A second upload box ("Portfolio", "Work sample"): Nori has no file for it, and never puts the resume there.
+    if (f.kind === "file" && classifyField(f) !== "resume") return [{ ...f, manualUpload: true }];
     if (f.name === "eeo[disabilitySignature]") return [{ ...f, label: "Your signature on the self-identification form (type your full name)" }];
     if (f.name === "eeo[disabilitySignatureDate]") return [{ ...f, label: "The date you signed the self-identification form (MM/DD/YYYY)" }];
     return [f];
