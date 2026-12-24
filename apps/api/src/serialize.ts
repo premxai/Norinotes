@@ -1,3 +1,4 @@
+import { LEAVE_BLANK } from "@norinote/answers";
 import { listingFacts } from "./listing-facts.js";
 import path from "node:path";
 import { companies, sql, type applications, type jobs, type resumes, type runEvents } from "@norinote/db";
@@ -139,13 +140,18 @@ export function toApplication(a: AppRow, artifactsDir: string, opts: { batchRunn
       const v = str(receipt[k]);
       if (v) receipt[k] = publicArtifactPath(v, artifactsDir);
     }
+    // Every question of the form with its choices: one application's own page gets them as `review`, no list needs them.
+    if (receipt.prepared) {
+      const { questions: _questions, ...prepared } = rec(receipt.prepared);
+      receipt.prepared = prepared;
+    }
   }
   return {
     id: a.id,
     jobId: a.jobId,
     status: a.status,
     resumeId: a.resumeId,
-    answers: a.answers,
+    answers: Object.fromEntries(Object.entries(a.answers).map(([k, v]) => [k, v === LEAVE_BLANK ? "" : v])),
     pendingQuestions: pendingQuestions(a.pendingQuestions),
     receipt,
     error: a.error,

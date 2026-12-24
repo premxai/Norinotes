@@ -713,6 +713,39 @@ export const DEMO_JOB_PREVIEW: JobPreview = {
 export const DEMO_APPLICATIONS: ApplicationRow[] = [
   {
     application: {
+      id: "app-linear",
+      jobId: "job-linear",
+      status: "prepared",
+      pendingQuestions: [],
+      receipt: {},
+      review: [
+        { id: "field:name", text: "Full name", type: "text", options: [], required: true, value: "Elena Vance" },
+        { id: "field:email", text: "Email", type: "text", options: [], required: true, value: "elena.vance.qtfxrp@in.norinote.xyz", locked: "email" },
+        { id: "field:phone", text: "Phone", type: "text", options: [], required: false, value: "(415) 555-0194" },
+        { id: "field:resume", text: "Resume/CV", type: "file", options: [], required: true, value: "@resume", locked: "file" },
+        { id: "field:auth", text: "Are you legally authorized to work in the United States?", type: "select", options: ["Yes", "No"], required: true, value: "Yes" },
+        { id: "field:sponsor", text: "Will you now or in the future require visa sponsorship?", type: "boolean", options: [], required: true, value: "No" },
+        { id: "field:tools", text: "Which of these have you used at work?", type: "multiselect", options: ["TypeScript", "Go", "Rust", "Postgres"], required: true, value: "TypeScript; Postgres" },
+        { id: "field:why", text: "Why do you want to work here?", type: "textarea", options: [], required: true, noriWrote: true, value: "The role asks for someone to own the sync layer of the web app. I cut p95 interaction latency from 240ms to 38ms with client-side incremental sync.\n\nLinear builds the tool my last two teams planned their work in, which is where that experience would go." },
+        { id: "field:gender", text: "Gender", type: "select", options: ["Woman", "Man", "Decline to self-identify"], required: false, value: "", locked: "profile" },
+        { id: "field:site", text: "Website", type: "text", options: [], required: false, value: "" },
+        { id: "field:hear", text: "How did you hear about this job?", type: "text", options: [], required: false, value: "" },
+      ],
+      error: null,
+      preparedAt: hoursAgo(0.1),
+      approvedAt: null,
+      submittedAt: null,
+      createdAt: hoursAgo(0.2),
+      updatedAt: hoursAgo(0.1),
+    },
+    job: {
+      id: "job-linear", companyName: "Linear", title: "Senior Frontend Engineer", location: "Remote (US)", remote: true,
+      atsType: "greenhouse", applyUrl: "https://boards.greenhouse.io/linear/jobs/frontend", postedAt: daysAgo(1),
+    },
+    resume: { id: "res-linear", pages: 1, createdAt: hoursAgo(0.1), changes: [] },
+  },
+  {
+    application: {
       id: "app-stripe",
       jobId: "job-stripe-be",
       status: "submitted",

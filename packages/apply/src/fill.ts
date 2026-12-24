@@ -12,7 +12,7 @@
  * condition (a listbox, a chip, a suggestion) with a short cap.
  */
 import { ControlStopped, fieldIdentity } from "./corrections.js";
-import { asksFuturePlace, classifySlot, disabilityOption, EEO_SLOTS, isNoticeToTick, onlyTheirs, STILL_THERE } from "@norinote/answers";
+import { asksFuturePlace, classifySlot, disabilityOption, EEO_SLOTS, isNoticeToTick, LEAVE_BLANK, onlyTheirs, STILL_THERE } from "@norinote/answers";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Locator, Page } from "playwright";
@@ -172,6 +172,14 @@ function resolve(ctx: DriverContext, fields: DiscoveredField[]): { todo: Resolve
     const disclosure = !isNoticeToTick(schema[i]!) && (EEO_CLASSES.has(cls) || EEO_SLOTS.has(classifySlot(schema[i]!)));
     let value = disclosure ? undefined : lookup(field);
     let source = "plan";
+    // Shown to the person as left blank, or emptied by them: nothing goes in, not even what the profile holds. The code in
+    // front of a phone number is not a question of its own: without it the number is refused.
+    if (value === LEAVE_BLANK && (field.group === "phone_country" || field.widget === "phone-country")) value = undefined;
+    if (value === LEAVE_BLANK) {
+      if (field.required) pending.push(pendingFromField(field));
+      else skipped.push(field);
+      continue;
+    }
     if (value === "@resume") value = ctx.resumePdfPath;
     if (value === undefined && (field.group === "phone_country" || field.widget === "phone-country")) { value = phoneCountryValue(ctx.profile); source = "profile"; }
     // A country menu whose options are dialing codes ("+1", "+44") holds the phone's code, not the country's name.

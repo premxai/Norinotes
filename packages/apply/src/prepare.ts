@@ -15,6 +15,7 @@ import { isManagedForm, managedNames, NOT_YET_REASON } from "./drivers/managed.j
 import { discoverFields, manualUploadReason, PREFERRED_FORM_SELECTORS } from "./form.js";
 import type { BrowserPool } from "./pool.js";
 import type { DraftedAnswer } from "./receipt.js";
+import { keptDrafts, preparedQuestions } from "./review.js";
 import { isStaleRecipe, labelKey, loadRecipe, RECIPE_CLASSIFIER_VERSION, saveRecipe, touchRecipe, type RecipeField } from "./recipes.js";
 import { fetchGreenhouseSchema, formFingerprint, greenhouseFormIsOffsite, parseJobUrl, schemaFieldsFromDom, type AtsName, type FormSchema } from "./schema.js";
 import { loadApplication, logEvent, saveAnswers } from "./store.js";
@@ -189,10 +190,11 @@ export async function prepareForm(db: Db, applicationId: string, deps: PrepareFo
     await evidenceState(tx, row.userId, version);
     if (Object.keys(fresh).length) await saveAnswers(tx, applicationId, fresh, { learn: false });
     const latest = await loadApplication(tx, applicationId);
-    const earlier = ((latest?.receipt?.prepared as { drafted?: DraftedAnswer[] } | undefined)?.drafted ?? []).filter((d) => row.answers[fieldAnswerKey(d.key)] === d.value);
+    const earlier = keptDrafts((latest?.receipt?.prepared as { drafted?: DraftedAnswer[] } | undefined)?.drafted, row.answers);
     const drafted: DraftedAnswer[] = [...earlier, ...plan.entries.filter((e) => e.source === "large" && e.value !== undefined && !earlier.some((d) => d.key === e.key)).map((e) => ({ key: e.key, label: e.label, value: e.value! }))];
     const prepared = { fingerprint, ats: schema.ats, schemaSource: schema.source, recipeHit, ...counts, sources, usage: plan.usage, timings, drafted, at: new Date().toISOString() };
-    await tx.update(applications).set({ receipt: { ...(latest?.receipt ?? {}), prepared }, updatedAt: new Date() }).where(eq(applications.id, applicationId));
+    const questions = preparedQuestions(schema.fields, plan);
+    await tx.update(applications).set({ receipt: { ...(latest?.receipt ?? {}), prepared: { ...prepared, questions } }, updatedAt: new Date() }).where(eq(applications.id, applicationId));
     await logEvent(tx, applicationId, "prepare_form", `Form read (${schema.source}${recipeHit ? ", recipe hit" : recipeStale ? ", recipe refreshed" : ""}): ${counts.ready} of ${counts.fields} fields ready, ${counts.pending} pending`, { data: prepared });
   });
 

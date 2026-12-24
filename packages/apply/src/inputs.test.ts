@@ -1,7 +1,10 @@
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applications, companies, eq, inboxAddresses, jobs, profiles, resumes, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
-import { loadApplyInputs, profileFromRows } from "./inputs.js";
+import { loadApplyInputs, profileFromRows, resumeFileName } from "./inputs.js";
 
 let t: TestDb;
 beforeAll(async () => { t = await createTestDb(); });
@@ -36,6 +39,36 @@ describe("profileFromRows", () => {
     expect(p.phone).toBeUndefined();
     const none = profileFromRows({ email: "x@y.test" }, null);
     expect(none).toMatchObject({ email: "x@y.test", fullName: "", workAuth: {} });
+  });
+});
+
+describe("the resume's file name", () => {
+  it.each([
+    ["Ada Lovelace", "Ada_Lovelace_Resume.pdf"], ["José  Núñez-O'Brien", "Jose_Nunez_OBrien_Resume.pdf"],
+    ["../../etc/passwd", "etc_passwd_Resume.pdf"], ["", "Resume.pdf"], ["王伟", "Resume.pdf"],
+  ])("%s", (name, file) => expect(resumeFileName(name)).toBe(file));
+
+  it("gives the form a copy under the person's name, and leaves the stored file alone", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "norinote-name-"));
+    try {
+      const pdfPath = path.join(dir, "234563ae.pdf");
+      await writeFile(pdfPath, "one");
+      const [u] = await t.db.insert(users).values({ email: "named@example.test", passwordHash: "x" }).returning();
+      await t.db.insert(profiles).values({ userId: u!.id, contact: { name: "Ada Lovelace" } });
+      const [c] = await t.db.insert(companies).values({ atsType: "greenhouse", atsToken: "acme-named", name: "Acme" }).returning();
+      const [j] = await t.db.insert(jobs).values({ companyId: c!.id, atsType: "greenhouse", externalId: "4002", title: "SRE", applyUrl: "https://job-boards.greenhouse.io/acme-named/jobs/4002", dedupeKey: "named" }).returning();
+      const [a] = await t.db.insert(applications).values({ userId: u!.id, jobId: j!.id, status: "applying" }).returning();
+      const [r] = await t.db.insert(resumes).values({ applicationId: a!.id, content: {}, pdfPath }).returning();
+      await t.db.update(applications).set({ resumeId: r!.id }).where(eq(applications.id, a!.id));
+      const runs = await Promise.all([loadApplyInputs(t.db, a!.id), loadApplyInputs(t.db, a!.id)]);
+      for (const { resumePdfPath } of runs) {
+        expect(path.basename(resumePdfPath)).toBe("Ada_Lovelace_Resume.pdf");
+        expect(await readFile(resumePdfPath, "utf8")).toBe("one");
+      }
+      expect(await readFile(pdfPath, "utf8")).toBe("one");
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 });
 

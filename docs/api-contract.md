@@ -224,6 +224,11 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   has not started yet (queued, preparing or prepared) and Nori will send it without another click, because it is in a
   running batch (sent when its spacing slot comes) or the person already approved it (Apply with send). False for one
   waiting for the person's OK, and for a dry run that came back to prepared. Show Approve only when it is false.
+- GET `/api/applications/:id` of a `prepared` application carries `application.review`: every question of the form as
+  `{ id, text, type, options, required, value, noriWrote?, locked? }`, or null when the form could not be read ahead of
+  time. Show it above Send it. Send what the person changed as `answers` of `approve`, keyed by `id`; `""` leaves an
+  optional box blank. A `locked` question ("email", "profile", "file") is shown, not changed: a correction to it is ignored.
+  Answers sent once the application is on its way change nothing.
 - POST `/api/applications/:id/approve` (optional `{ answers }`), `/api/applications/:id/answer` (`{ answers }` keyed
   by pending question id), `/api/applications/:id/retry`. Answering every question of a parked application resumes it
   (`resumed: true`) and starts a fresh set of tries; when it still cannot go on the answers are kept and the reply is 409

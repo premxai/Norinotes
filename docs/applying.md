@@ -393,6 +393,15 @@ cannot show its form without calling it itself, as in any browser. Whether that 
   `prepared.drafted` lists the answers Nori drafted (`{ key, label, value }`); a draft stays listed after another
   preparation only while the application still holds the same text. A receipt field whose label matches one has
   `noriWrote: true`.
+- Answers to check before sending (`packages/apply/src/review.ts`): `prepared.questions` holds every question of the form
+  (id, text, type, choices, required) and `reviewAnswers` puts the application's current answer next to each. Three kinds
+  cannot be changed there (`locked`): the email (codes must reach the address Nori reads), self-identification (read from
+  the profile when it is sent) and files. The person's corrections are saved with Send it, by field and by question. An
+  optional answer they empty is stored as `@blank`, so the profile does not fill the box again. A form that could not be
+  read ahead of time has no list, and the page says so. An optional question the list shows as left blank goes out blank,
+  even when the profile could fill it (`leftBlank`, read when the browser step starts).
+- The employer gets the resume as `First_Last_Resume.pdf` (`resumeFileName`): a copy beside the stored PDF, which keeps its
+  id as its name.
 - Run events: `prepare_form`, `discovered`, `field_filled` (strategy, source, ms), `validation`, `timing`
   (openMs, discoverMs, filesMs, textMs, choicesMs, validateMs, readyMs), `captcha`, `verification`, `submit`.
 

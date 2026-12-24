@@ -187,6 +187,12 @@ export type LiveInput =
   | { kind: "scroll"; dy: number }
   | { kind: "done" }
   | { kind: "cancel" };
+/**
+ * One question of the prepared form and the answer it will get (`review` on a prepared application). `locked`: not changed
+ * here, because it is the address Nori reads, a self-identification choice from the profile, or a file.
+ */
+export type ReviewAnswer = Question & { value: string; noriWrote?: true; locked?: "email" | "profile" | "file" };
+
 /** An application (`toApplication`). */
 export type Application = {
   id: string;
@@ -209,6 +215,8 @@ export type Application = {
   batchId?: string | null;
   /** True when the worker sends it by itself once its spacing slot comes up: it doesn't wait for the person's OK. */
   sendsOnItsOwn?: boolean;
+  /** Every question and its answer, to check before sending. Only on one prepared application; null: the form could not be read yet. */
+  review?: ReviewAnswer[] | null;
 };
 
 export type RunEvent = { id: string; ts: string; level: string; step: string; message: string };

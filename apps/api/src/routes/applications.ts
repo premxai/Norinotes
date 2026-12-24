@@ -5,7 +5,7 @@ import path from "node:path";
 import { Hono } from "hono";
 import { z } from "zod";
 import { and, applications, applyBatches, asc, companies, desc, eq, inArray, inboxMessages, jobBookmarks, jobs, or, queryRows, resumes, runEvents, shortlist, sql, type Db } from "@norinote/db";
-import { applicationInFlight, runLastSeen, RUN_FRESH_MS, approveAndSubmit, approveBeforePrepared, clearSubmitClick, createApplication, dailyCapReached, LiveInput, liveFrameKey, logEvent, markSent, MAX_FINISH_BATCH, retryApplication, saveAnswers, submitMayHaveHappened, transitionApplication, unansweredQuestions, type ApplicationRow, type ApproveResult } from "@norinote/apply";
+import { applicationInFlight, runLastSeen, RUN_FRESH_MS, approveAndSubmit, approveBeforePrepared, clearSubmitClick, createApplication, dailyCapReached, LiveInput, liveFrameKey, logEvent, markSent, MAX_FINISH_BATCH, retryApplication, reviewAnswers, saveAnswers, storedCorrections, submitMayHaveHappened, transitionApplication, unansweredQuestions, type ApplicationRow, type ApproveResult } from "@norinote/apply";
 import { classifySlot, EEO_SLOTS, saveAnswer } from "@norinote/answers";
 import { loadCalibration } from "@norinote/match";
 import { JOBS } from "@norinote/queue";
@@ -97,7 +97,10 @@ export async function sendApplication(ctx: Ctx, userId: string, app: Application
 
 /** The user's approval of a prepared (or parked) application: save any answers, move it to applying, queue the browser step. */
 export async function approveApplication(ctx: Ctx, app: ApplicationRow, answers?: Record<string, string>): Promise<ApproveResult> {
-  if (answers && Object.keys(answers).length > 0) await saveAnswers(ctx.db, app.id, answers);
+  // Once it is on its way the stored answers are the record of what the form got, so a late click changes none of them.
+  if (answers && Object.keys(answers).length > 0 && ["prepared", "needs_user"].includes(app.status)) {
+    await saveAnswers(ctx.db, app.id, storedCorrections(app.receipt, answers));
+  }
   const res = await approveAndSubmit(ctx.db, app.id, { now: ctx.now(), by: "user" });
   if (res.ok && res.started) await enqueueRequired(ctx, JOBS.applyRun, { applicationId: app.id, trigger: "click" });
   return res;
@@ -178,6 +181,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     return {
       application: {
         ...toApplication(app, artifacts, { batchRunning: await batchRunning(db, app) }),
+        ...(app.status === "prepared" ? { review: reviewAnswers(app) } : {}),
         ...(app.answersBeforeGraphReview ? { answersBeforeGraphReview: app.answersBeforeGraphReview } : {}),
       },
       job: toJob(row.job, { name: row.companyName, logoUrl: logo(row.logoDomain) }),

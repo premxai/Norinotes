@@ -60,7 +60,7 @@ describe.skipIf(!chromiumInstalled()).concurrent("an Ashby application, start to
     expect(await driveApplication(kit.db, app.id, kit.deps()), await kit.said(app.id)).toMatchObject({ status: "submitted" });
     expect(app.e.posts).toHaveLength(1);
     expect(app.e.posts[0]).toMatchObject({
-      _systemfield_name: "Ada Lovelace", _systemfield_email: app.address, "q-phone": "+1 415 555 0134", _systemfield_resume: "resume.pdf", _systemfield_location: "Portland, Maine, United States",
+      _systemfield_name: "Ada Lovelace", _systemfield_email: app.address, "q-phone": "+1 415 555 0134", _systemfield_resume: "Ada_Lovelace_Resume.pdf", _systemfield_location: "Portland, Maine, United States",
       "q-why": "I like the work.", "q-onsite": "false", "q-team": "Platform", "q-pay": "165000", "q-start": "2027-02-01",
     });
     // Left empty by the plan, so the filler does not put today's city in it.
