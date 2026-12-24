@@ -176,7 +176,7 @@ be dragged, tucked and muted, and reduced motion gets still poses.
 | `?next=/some/path` | Used after sign-in only if it starts with a single `/`, isn't `//` or `/\`, and isn't an auth page. Otherwise ignored |
 | `?plan=pro` | Shows the plan chip and is kept in memory for onboarding. Nothing is charged; there's no billing yet |
 | Switching between sign-in, sign-up and forgot | The typed email carries over in an in-memory store, never in the URL or storage |
-| `/reset-password` or `/verify-email` with no token | The expired-link panel straight away |
+| `/reset-password` or `/verify-email` with no token | The dead-link panel straight away |
 
 Until parts 3 and 4 exist, `/onboarding` and `/dashboard` are Dawn placeholder pages (`ComingNext`), like `/signin` was.
 
@@ -196,11 +196,11 @@ After a failed check, focus moves to the first invalid field. An error clears as
 
 | Endpoint (`/api/auth/…`) | Success | Errors shown (the API's own `error` text) |
 |---|---|---|
-| `POST signup` `{ email, password }` | 201 → `welcome` → `/onboarding` | 409 "An account with this email already exists." + **Sign in instead** · 429 · 400 |
-| `POST login` `{ email, password }` | 200 → `signed-in` → onward (see Routing) | 401 "Incorrect email or password" · 429 |
+| `POST signup` `{ email, password }` | 201, the same for every address → "Check your email", with **Send it again** after the wait; the tab moves on once the link was opened in this browser | 429 with the wait and **Sign in** · 400 |
+| `POST login` `{ email, password }` | 200 → `signed-in` → onward (see Routing) | 401 one message for no account and wrong password, with links to reset, sign up and (when offered) Google · 403 `email_not_confirmed` with **Send a new link** · 429 with the wait |
 | `POST forgot-password` `{ email }` | 200, always the same for every address → the "Check your inbox" panel | 429 |
 | `POST reset-password` `{ token, password }` | 200 → the "Password changed" panel → **Sign in** (every session was signed out) | 400 "This reset link is invalid or has expired. Ask for a new one." with a link to `/forgot-password` · 429 |
-| `POST verify-email` `{ token }` | 200 → "Email confirmed" → **Continue** (`/onboarding` or `/dashboard` if signed in, else `/signin`) | 400 → "This link has expired" panel · 429 |
+| `POST verify-email` `{ token }` | 200 → "Email confirmed": signed in and on to `/onboarding` in the browser that signed up, else **Sign in**. "Choose your password" when the address was signed up with different passwords | 400 → "This link doesn't work any more", with **Sign in** and a form for a new link · 429 |
 | `GET session` | 200 `{ user }` | 401 means signed out (not an error) |
 
 - Any other status: the API's own `error` text when it sends one (its 500 reads "Something went wrong on our side. Try

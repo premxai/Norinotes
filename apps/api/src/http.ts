@@ -9,6 +9,8 @@ export class HttpError extends Error {
     message: string,
     readonly detail?: string,
     readonly headers?: Record<string, string>,
+    /** A fixed word the site can act on, where the wording alone is not enough. */
+    readonly code?: string,
   ) {
     super(message);
     this.name = "HttpError";
@@ -55,11 +57,15 @@ export function intParam(raw: string | undefined, fallback: number, min: number,
 
 export const iso = (d: Date | null | undefined): string | null => (d ? d.toISOString() : null);
 
-/** One handler for every error: `{ error, detail? }`, never a stack trace or a secret. */
+/** One handler for every error: `{ error, detail?, code?, retryAfter? }` (seconds to wait after a 429), never a stack trace or a secret. */
 export function errorHandler(err: Error, c: Context) {
   if (err instanceof HttpError) {
     for (const [k, v] of Object.entries(err.headers ?? {})) c.header(k, v);
-    return c.json({ error: err.message, ...(err.detail ? { detail: err.detail } : {}) }, err.status);
+    const retryAfter = Number(err.headers?.["Retry-After"]);
+    return c.json({
+      error: err.message, ...(err.detail ? { detail: err.detail } : {}),
+      ...(err.code ? { code: err.code } : {}), ...(retryAfter > 0 ? { retryAfter } : {}),
+    }, err.status);
   }
   if (err instanceof HTTPException) return c.json({ error: err.message || "Request failed" }, err.status);
   if (err instanceof z.ZodError) return c.json({ error: "Invalid request", detail: describeIssues(err) }, 400);

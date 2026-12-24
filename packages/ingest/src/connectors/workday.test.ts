@@ -61,7 +61,7 @@ describe("workday parseUrl", () => {
 
   it("is a ready connector with a host concurrency limit", () => {
     expect(workday.ready).toBe(true);
-    expect(workday.capabilities?.maxConcurrencyPerHost).toBe(8);
+    expect(workday.capabilities?.maxConcurrencyPerHost).toBe(4);
   });
 });
 

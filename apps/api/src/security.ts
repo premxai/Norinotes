@@ -34,6 +34,12 @@ export class RateLimiter {
     return b.count > max ? Math.max(1, Math.ceil((b.resetAt - t) / 1000)) : 0;
   }
 
+  /** Takes back one hit, for an attempt that failed before it did anything. */
+  undo(key: string): void {
+    const b = this.buckets.get(key);
+    if (b && b.count > 0) b.count -= 1;
+  }
+
   reset(): void { this.buckets.clear(); }
 }
 

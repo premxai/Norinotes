@@ -19,6 +19,14 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
 - GET `/api/auth/session`
 - POST `/api/auth/signup`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/forgot-password`,
   `/api/auth/reset-password`, `/api/auth/verify-email`, `/api/auth/change-password`, `/api/auth/resend-verification`
+- Errors may add `code` (`email_not_confirmed` on login) and, after a 429, `retryAfter` in seconds.
+- POST `/api/auth/signup` always answers `{ ok: true }`. An address with a confirmed account gets a "You already have a Nori
+  account" email instead (3 an hour). It sets a one-hour HttpOnly cookie that marks the browser that signed up. Sign-up and
+  resend-verification share one wait of 65 seconds per address.
+- POST `/api/auth/verify-email` answers `{ ok, signedIn, choosePassword?, resetToken? }`. `signedIn` is true, with a session
+  cookie, only in the browser that signed up and only when no one is signed in there. `choosePassword` means the address was
+  signed up again with a different password: none of them opens the account until `resetToken` is used on
+  `/api/auth/reset-password` (null: use forgot-password).
 - GET `/api/auth/sessions`, POST `/api/auth/sessions/revoke-others`
 - GET `/api/auth/export` (the account's data as JSON)
 - DELETE `/api/auth/account` with body `{ confirm }`
@@ -409,7 +417,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   `needs: "offsite"` in GET `/api/nori/needs-you` ("apply on their site").
 
 ## Google Sign-In (account only)
-- GET `/api/auth/providers` returning `{ google: boolean }` when `SUPABASE_GOOGLE_ENABLED=true` (docs/accounts.md).
+- GET `/api/auth/providers` returning `{ google: boolean }` when `SUPABASE_GOOGLE_ENABLED=true` and both `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set (docs/accounts.md).
 - GET `/api/auth/google/start` and GET `/api/auth/google/callback`: Sign in with Google. This creates/links a Norinote
   account from a verified Google email; it does **not** read Gmail. Employer codes and replies use the private
   `@in.norinote.xyz` inbox (docs/inbox.md).
