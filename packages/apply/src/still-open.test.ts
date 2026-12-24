@@ -75,6 +75,13 @@ describe("checkStillOpen", () => {
     }
   });
 
+  it("asks Lever's European board about a posting on jobs.eu.lever.co", async () => {
+    const eu = await seedJob("lever", { applyUrl: "https://jobs.eu.lever.co/acme/p1" });
+    const b = board(json({ id: eu.job.externalId, text: "Engineer" }));
+    expect(await checkStillOpen(t.db, eu.job.id, b.opts)).toMatchObject({ state: "open" });
+    expect(b.asked).toEqual([`https://api.eu.lever.co/v0/postings/${eu.token}/${eu.job.externalId}`]);
+  });
+
   it("reads Lever's posting JSON", async () => {
     const open = await seedJob("lever");
     const b = board(json({ id: open.job.externalId, text: "Engineer" }));

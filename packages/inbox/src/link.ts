@@ -141,7 +141,7 @@ function referenceScore(c: AppCandidate, hay: string, links: readonly string[]):
   }
   const token = c.atsToken.trim().toLowerCase();
   if (token.length >= 3) {
-    const tokenRe = new RegExp(`(boards\\.greenhouse\\.io|job-boards\\.greenhouse\\.io|jobs\\.lever\\.co|jobs\\.ashbyhq\\.com|jobs\\.smartrecruiters\\.com|apply\\.workable\\.com)/${escapeRe(token)}(/|\\b)|//${escapeRe(token)}\\.(wd\\d+\\.)?myworkday(jobs|site)?\\.com`, "i");
+    const tokenRe = new RegExp(`(boards\\.greenhouse\\.io|job-boards\\.greenhouse\\.io|jobs(\\.eu)?\\.lever\\.co|jobs\\.ashbyhq\\.com|jobs\\.smartrecruiters\\.com|apply\\.workable\\.com)/${escapeRe(token)}(/|\\b)|//${escapeRe(token)}\\.(wd\\d+\\.)?myworkday(jobs|site)?\\.com`, "i");
     if (links.some((l) => tokenRe.test(l)) || tokenRe.test(hay)) return { score: 3, why: "board link" };
   }
   return { score: 0, why: null };
