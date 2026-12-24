@@ -426,7 +426,8 @@ measures: nothing from the file is stored as a job, and no board is added.
   "excessive automated requests" are not allowed. The paid Stapply API is something else and is not used.
 - **Reading** (`stapply-file.ts`): the file is 5 GB of Parquet, stored by column. The check reads the country, date and
   system columns with range requests, one at a time, then five more columns for the parts that hold a sampled job. Limits:
-  300 MB and 30 minutes. It stops, and says why, when the file is over 3 days old, changes while it is read, is not the size
+  300 MB and 30 minutes. Measured on 24 December 2026: 62 MB, 1,114 requests, 6.4 minutes, 299 MB of memory at the peak for
+  the whole process, 296,000 US jobs counted. It stops, and says why, when the file is over 3 days old, changes while it is read, is not the size
   the manifest gives, or a column is missing or has another type.
 - **Counting**: US jobs posted in the 7 days before the file, not marked stale, per job system. Other job boards in the file
   (Built In, Wellfound, Y Combinator, ...) are left out. Jobs on systems Nori does not read are counted, not sampled.
