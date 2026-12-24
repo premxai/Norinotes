@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { eq, profiles, sessions, users } from "@norinote/db";
 import { RateLimiter } from "./security.js";
 import { makeApi, type Api } from "./testkit.js";
@@ -59,6 +59,7 @@ describe("signup, session, logout, login", () => {
 
   it("hides duplicate accounts and rejects invalid input", async () => {
     await api.signup("dup@example.com");
+    api.limiter.reset();
     expect((await api.call("POST", "/api/auth/signup", { body: { email: "dup@example.com", password: "another-password" } })).status).toBe(201);
     expect((await api.call("POST", "/api/auth/signup", { body: { email: "not-an-email", password: "another-password" } })).status).toBe(400);
     const short = await api.call("POST", "/api/auth/signup", { body: { email: "short@example.com", password: "abc" } });
@@ -189,6 +190,187 @@ describe("email verification and password reset", () => {
   });
 });
 
+describe("sign-up and confirmation edge cases", () => {
+  const jar = (...replies: { headers: Headers }[]) => {
+    const kept = new Map<string, string>();
+    for (const r of replies) for (const c of r.headers.getSetCookie()) {
+      const [pair] = c.split(";");
+      const at = pair!.indexOf("=");
+      if (pair!.slice(at + 1)) kept.set(pair!.slice(0, at), pair!.slice(at + 1));
+      else kept.delete(pair!.slice(0, at));
+    }
+    return [...kept].map(([k, v]) => `${k}=${v}`).join("; ");
+  };
+  const make = async (config: Partial<Api["config"]> = {}) => {
+    const g = await makeApi({ config });
+    const post = (path: string, body: unknown, cookie = "") => g.call("POST", `/api/auth/${path}`, { body, cookie });
+    const lastToken = () => tokenIn(g.mails.at(-1)!.text);
+    const again = async (body: { email: string; password: string }, cookie = "") => { g.limiter.reset(); return post("signup", body, cookie); };
+    return { g, post, lastToken, again };
+  };
+  const first = { email: "person@example.test", password: "first-password-1" };
+
+  it("signs in the browser that signed up, once, and names its device", async () => {
+    const { g, post, lastToken } = await make();
+    const up = await post("signup", first);
+    const set = up.headers.getSetCookie().find((c) => c.startsWith("norinote_signup="))!;
+    expect(set).toMatch(/HttpOnly/i);
+    expect(set).toMatch(/SameSite=Lax/i);
+    expect(set).toMatch(/Max-Age=3600/i);
+    const token = lastToken();
+    const done = await g.call("POST", "/api/auth/verify-email", { body: { token }, cookie: jar(up), headers: { "user-agent": "Mozilla/5.0 (Windows NT 10.0) Chrome/140" } });
+    expect(done.json).toEqual({ ok: true, signedIn: true });
+    const cookie = jar(up, done);
+    expect(cookie).not.toContain("norinote_signup");
+    expect((await g.call("GET", "/api/auth/session", { cookie })).json.user.email).toBe(first.email);
+    expect((await g.call("GET", "/api/auth/sessions", { cookie })).json).toMatchObject([{ device: "Chrome on Windows" }]);
+    expect((await post("verify-email", { token }, jar(up))).status).toBe(400);
+    await g.close();
+  });
+
+  it("confirms without signing in for another browser, another address, or a browser already signed in", async () => {
+    const { g, post, lastToken } = await make();
+    const owner = await g.signup("owner@example.test");
+    const mine = await post("signup", first);
+    const token = lastToken();
+    const other = await post("signup", { email: "other@example.test", password: "other-password-1" });
+    const otherToken = lastToken();
+    const wrong = await post("verify-email", { token }, jar(other));
+    expect(wrong.json).toEqual({ ok: true, signedIn: false });
+    expect(cookieOf(wrong.headers)).toBeNull();
+    const busy = await post("verify-email", { token: otherToken }, `${owner.cookie}; ${jar(other)}`);
+    expect(busy.json).toEqual({ ok: true, signedIn: false });
+    expect(cookieOf(busy.headers)).toBeNull();
+    expect((await g.call("GET", "/api/auth/session", { cookie: owner.cookie })).json.user.id).toBe(owner.user.id);
+    expect((await post("login", first, jar(mine))).status).toBe(200);
+    await g.close();
+  });
+
+  it("still knows the browser after a repeated sign-up or a new link", async () => {
+    const { g, post, lastToken, again } = await make();
+    const up = await post("signup", first);
+    const twice = await again(first, jar(up));
+    g.limiter.reset();
+    const resent = await post("resend-verification", { email: first.email }, jar(twice));
+    expect(resent.headers.getSetCookie().join()).toMatch(/norinote_signup=.*Max-Age=3600/);
+    expect((await post("verify-email", { token: lastToken() }, jar(up, twice, resent))).json.signedIn).toBe(true);
+    await g.close();
+  });
+
+  it("tells the owner of an existing account by email, with the same answer as a new address", async () => {
+    const { g, post, again } = await make({ googleEnabled: true, googleClientId: "id", googleClientSecret: "secret", apiUrl: "https://api.example", landingUrl: "https://site.example" });
+    const owner = await g.signup("owner@example.test");
+    const before = g.mails.length;
+    const known = await again({ email: " Owner@Example.test ", password: "another-password" });
+    const unknown = await post("signup", { email: "fresh@example.test", password: "another-password" });
+    expect([known.status, known.json]).toEqual([unknown.status, unknown.json]);
+    const shape = (r: typeof known) => r.headers.getSetCookie().map((c) => c.replace(/=[\w-]{43}/, "="));
+    expect(shape(known)).toEqual(shape(unknown));
+    const notice = () => g.mails.slice(before).filter((m) => m.to === owner.user.email);
+    await vi.waitFor(() => expect(notice()).toHaveLength(1));
+    expect(notice()[0]!.subject).toBe("You already have a Nori account");
+    for (const part of ["https://site.example/signin", "https://site.example/forgot-password", "Continue with Google"]) expect(notice()[0]!.text).toContain(part);
+    expect((await post("signup", { email: "owner@example.test", password: "another-password" })).status).toBe(429);
+    expect((await post("login", { email: owner.user.email, password: owner.password })).status).toBe(200);
+    await g.close();
+  });
+
+  it("sends at most three of those emails an hour, and a failed one changes nothing", async () => {
+    let clock = Date.now();
+    let tries = 0;
+    const g = await makeApi({ limiter: new RateLimiter(() => clock), mailer: { send: async () => { tries += 1; throw new Error("down"); } } });
+    await g.signup("owner@example.test");
+    for (let i = 0; i < 5; i++) {
+      clock += 66_000;
+      expect((await g.call("POST", "/api/auth/signup", { body: { email: "owner@example.test", password: "another-password" } })).status).toBe(201);
+    }
+    expect(tries).toBe(3);
+    await g.close();
+  });
+
+  it("gives a disputed address to whoever owns the inbox, never to an earlier password", async () => {
+    const { g, post, lastToken, again } = await make();
+    const stranger = await post("signup", first);
+    const mine = { ...first, password: "second-password-2" };
+    const up = await again(mine);
+    await vi.waitFor(async () => expect((await g.conflict(first.email))).toBe(true));
+    const done = await post("verify-email", { token: lastToken() }, jar(up));
+    expect(done.json).toMatchObject({ ok: true, signedIn: false, choosePassword: true, resetToken: expect.any(String) });
+    for (const body of [first, mine]) {
+      const res = await post("login", body, jar(stranger));
+      expect([res.status, res.json.error]).toEqual([401, "Incorrect email or password"]);
+      expect(cookieOf(res.headers)).toBeNull();
+    }
+    expect((await post("reset-password", { token: done.json.resetToken, password: "chosen-password-3" })).status).toBe(200);
+    expect((await post("login", first)).status).toBe(401);
+    expect((await post("login", { ...first, password: "chosen-password-3" })).status).toBe(200);
+    await g.close();
+  });
+
+  it("keeps a disputed account shut when Supabase cannot make or finish the reset", async () => {
+    const { g, post, lastToken, again } = await make();
+    await post("signup", first);
+    await again({ ...first, password: "second-password-2" });
+    await vi.waitFor(async () => expect((await g.conflict(first.email))).toBe(true));
+    g.provider.setAdminStatus(503);
+    expect((await post("verify-email", { token: lastToken() })).json).toEqual({ ok: true, signedIn: false, choosePassword: true, resetToken: null });
+    expect((await post("login", first)).status).toBe(401);
+    await post("forgot-password", { email: first.email });
+    expect((await post("reset-password", { token: lastToken(), password: "chosen-password-3" })).status).toBe(503);
+    g.provider.setAdminStatus(200);
+    g.limiter.reset();
+    await post("forgot-password", { email: first.email });
+    expect((await post("reset-password", { token: lastToken(), password: "chosen-password-4" })).status).toBe(200);
+    expect((await post("login", { ...first, password: "chosen-password-4" })).status).toBe(200);
+    await g.close();
+  });
+
+  it("does not dispute a repeated sign-up with the same password", async () => {
+    const { g, post, lastToken, again } = await make();
+    await post("signup", first);
+    await again(first);
+    await new Promise((r) => setTimeout(r, 50));
+    expect(await g.conflict(first.email)).toBe(false);
+    expect((await post("verify-email", { token: lastToken() })).json).toEqual({ ok: true, signedIn: false });
+    expect((await post("login", first)).status).toBe(200);
+    await g.close();
+  });
+
+  it("says how long to wait, and does not make a refused sign-up wait", async () => {
+    const { g, post } = await make();
+    await post("signup", first);
+    const soon = await post("resend-verification", { email: first.email });
+    expect(soon.status).toBe(429);
+    expect(soon.json.retryAfter).toBeGreaterThan(55);
+    expect((await post("login", first)).json).toMatchObject({ code: "email_not_confirmed" });
+    g.provider.setSignupStatus(422);
+    expect((await post("signup", { email: "weak@example.test", password: "password" })).status).toBe(400);
+    g.provider.setSignupStatus(200);
+    expect((await post("signup", { email: "weak@example.test", password: "a-better-password" })).status).toBe(201);
+    await g.close();
+  });
+
+  it("treats capitals and spaces as one address and a +tag as its own", async () => {
+    const { g, post, lastToken } = await make();
+    await post("signup", { email: "  Ann+Jobs@Example.Test ", password: first.password });
+    expect(g.mails.at(-1)!.to).toBe("ann+jobs@example.test");
+    await post("verify-email", { token: lastToken() });
+    expect((await post("login", { email: "ANN+jobs@example.test", password: first.password })).status).toBe(200);
+    expect((await post("login", { email: "ann@example.test", password: first.password })).status).toBe(401);
+    await g.close();
+  });
+
+  it("holds every email answer to the same least time", async () => {
+    const { g, post } = await make({ mailAnswerMs: 250 });
+    for (const path of ["signup", "forgot-password", "resend-verification"]) {
+      const from = performance.now();
+      await post(path, { email: `${path}@example.test`, password: "long enough pw" });
+      expect(performance.now() - from).toBeGreaterThan(240);
+    }
+    await g.close();
+  });
+});
+
 describe("sessions, password change, account deletion", () => {
   it("lists sessions and revokes all other devices", async () => {
     const a = await api.signup("multi@example.com");
@@ -312,18 +494,95 @@ describe("request guards", () => {
 });
 
 describe("Google OAuth", () => {
-  it("keeps a verified owner's password and only returns to local filtered pages", async () => {
-    const g = await makeApi({ config: { googleEnabled: true, apiUrl: "https://api.example", landingUrl: "https://site.example" } });
+  const google = { googleEnabled: true, googleClientId: "google-client", googleClientSecret: "google-secret", apiUrl: "https://api.example", landingUrl: "https://site.example" };
+  const failed = "https://site.example/signin?oauth_error=google_failed";
+  const expired = "https://site.example/signin?oauth_error=google_state";
+  const start = async (g: Api, next?: string) => {
+    const res = await g.app.request("/api/auth/google/start" + (next ? "?next=" + encodeURIComponent(next) : ""));
+    const location = res.headers.get("location")!;
+    return { res, location, params: new URL(location).searchParams, cookie: res.headers.get("set-cookie")!.split(";")[0]! };
+  };
+  const callback = (g: Api, query: Record<string, string>, cookie = "", agent = "Mozilla/5.0 (Windows NT 10.0) Chrome/140") =>
+    g.app.request("/api/auth/google/callback?" + new URLSearchParams(query), { headers: { cookie, "user-agent": agent } });
+
+  it("offers Google only when the switch and both Google values are set", async () => {
+    for (const missing of [{}, { googleEnabled: false }, { googleClientId: undefined }, { googleClientSecret: undefined }]) {
+      const g = await makeApi({ config: { ...google, ...missing } });
+      const ready = Object.keys(missing).length === 0;
+      expect((await g.call("GET", "/api/auth/providers")).json).toEqual({ google: ready });
+      expect((await g.call("GET", "/api/auth/google/start")).status).toBe(ready ? 302 : 503);
+      await g.close();
+    }
+  });
+
+  it("signs up through Nori's own address and passes the nonce and access token to Supabase", async () => {
+    const g = await makeApi({ config: google });
+    try {
+      const pending = { email: "google.user@example.com", password: "pending-password" };
+      expect((await g.call("POST", "/api/auth/signup", { body: pending })).status).toBe(201);
+
+      const { res, location, params, cookie } = await start(g, "/overview");
+      expect(location.startsWith("https://accounts.google.com/o/oauth2/v2/auth?")).toBe(true);
+      expect(location).not.toContain("test.invalid");
+      expect(Object.fromEntries(params)).toMatchObject({
+        client_id: "google-client", redirect_uri: "https://api.example/api/auth/google/callback", response_type: "code",
+        scope: "openid email profile", code_challenge_method: "S256", nonce: expect.stringMatching(/^[0-9a-f]{64}$/),
+      });
+      const set = res.headers.get("set-cookie")!;
+      expect(set).toMatch(/HttpOnly/i);
+      expect(set).toMatch(/Max-Age=600/i);
+      const saved = JSON.parse(decodeURIComponent(cookie.slice(cookie.indexOf("=") + 1)));
+      expect(params.get("state")).toBe(saved.state);
+      // The raw nonce and verifier stay in the cookie.
+      expect(location).not.toContain(saved.nonce);
+      expect(location).not.toContain(saved.verifier);
+
+      g.provider.authorize(location);
+      const done = await callback(g, { code: "abc", state: saved.state }, cookie);
+      expect(done.headers.get("location")).toBe("https://site.example/onboarding");
+      expect(g.provider.sent.grant).toMatchObject({ provider: "google", access_token: "google-access", nonce: saved.nonce });
+      expect(done.headers.getSetCookie().some((c) => /^norinote_oauth=;/.test(c))).toBe(true);
+      const session = { cookie: cookieOf(done.headers)! };
+      expect((await g.call("GET", "/api/auth/session", session)).json.user).toMatchObject({
+        email: pending.email, name: "Grace Hopper", emailVerifiedAt: expect.any(String),
+      });
+      expect((await g.call("GET", "/api/auth/sessions", session)).json[0].device).toBe("Chrome on Windows");
+      expect((await g.call("POST", "/api/auth/login", { body: pending })).status).toBe(401);
+    } finally {
+      await g.close();
+    }
+  });
+
+  it("opens a disputed address for its Google owner and drops the earlier password", async () => {
+    const g = await makeApi({ config: google });
+    try {
+      const pending = { email: "google.user@example.com", password: "stranger-password" };
+      await g.call("POST", "/api/auth/signup", { body: pending });
+      g.limiter.reset();
+      await g.call("POST", "/api/auth/signup", { body: { ...pending, password: "owner-password-1" } });
+      await vi.waitFor(async () => expect(await g.conflict(pending.email)).toBe(true));
+      const { location, params, cookie } = await start(g);
+      g.provider.authorize(location);
+      const done = await callback(g, { code: "abc", state: params.get("state")! }, cookie);
+      expect((await g.call("GET", "/api/auth/session", { cookie: cookieOf(done.headers)! })).status).toBe(200);
+      expect((await g.call("POST", "/api/auth/login", { body: pending })).status).toBe(401);
+      expect(await g.conflict(pending.email)).toBe(false);
+    } finally {
+      await g.close();
+    }
+  });
+
+  it("keeps an existing owner's account and password, and only returns to Nori's pages", async () => {
+    const g = await makeApi({ config: google });
     try {
       const owner = await g.signup("google.user@example.com");
       await g.db.update(profiles).set({ preferences: { onboarding: { step: "done" } } }).where(eq(profiles.userId, owner.user.id));
-      for (const next of ["/jobs?view=saved&q=eng#results", "//other.test/a", "/\\other.test"]) {
-        const start = await g.app.request("/api/auth/google/start?next=" + encodeURIComponent(next));
-        g.provider.authorize(new URL(start.headers.get("location")!).searchParams.get("code_challenge")!);
-        const cookie = start.headers.get("set-cookie")!.split(";")[0]!;
-        const callback = await g.app.request("/api/auth/google/callback?code=abc", { headers: { cookie } });
-        expect(callback.headers.get("location")).toBe("https://site.example" + (next.startsWith("/jobs") ? next : "/queue"));
-        expect((await g.call("GET", "/api/auth/session", { cookie: cookieOf(callback.headers)! })).json.user.id).toBe(owner.user.id);
+      for (const next of ["/jobs?view=saved&q=eng#results", "//other.test/a", "/\\other.test", "https://other.test"]) {
+        const { location, params, cookie } = await start(g, next);
+        g.provider.authorize(location);
+        const done = await callback(g, { code: "abc", state: params.get("state")! }, cookie);
+        expect(done.headers.get("location")).toBe("https://site.example" + (next.startsWith("/jobs") ? next : "/queue"));
+        expect((await g.call("GET", "/api/auth/session", { cookie: cookieOf(done.headers)! })).json.user.id).toBe(owner.user.id);
       }
       const login = await g.call("POST", "/api/auth/login", { body: { email: owner.user.email, password: owner.password } });
       expect(login.json.user.id).toBe(owner.user.id);
@@ -332,50 +591,57 @@ describe("Google OAuth", () => {
     }
   });
 
-  it("reports provider availability and completes verified Google sign-up with CSRF state checks", async () => {
-    expect((await api.call("GET", "/api/auth/providers")).json).toEqual({ google: false });
-
-    const gApi = await makeApi({ config: {
-      googleEnabled: true, apiUrl: "https://api.example", landingUrl: "https://norinote.example",
-    } });
+  it("refuses a wrong, missing, expired or cancelled answer before contacting Google", async () => {
+    let clock = Date.now();
+    const g = await makeApi({ config: google, now: () => new Date(clock) });
     try {
-      expect((await gApi.call("GET", "/api/auth/providers")).json).toEqual({ google: true });
-
-      const pending = { email: "google.user@example.com", password: "pending-password" };
-      expect((await gApi.call("POST", "/api/auth/signup", { body: pending })).status).toBe(201);
-      expect((await gApi.call("POST", "/api/auth/login", { body: pending })).status).toBe(403);
-
-      const startRes = await gApi.app.request("http://localhost:4000/api/auth/google/start?next=/overview");
-      expect(startRes.status).toBe(302);
-      const loc = startRes.headers.get("location") ?? "";
-      const params = new URL(loc).searchParams;
-      expect(loc).toContain("https://test.invalid/auth/v1/authorize");
-      expect(params.get("redirect_to")).toBe("https://api.example/api/auth/google/callback");
-      expect(params.get("code_challenge_method")).toBe("s256");
-      const stateCookie = startRes.headers.get("set-cookie")!.split(";")[0]!;
-      gApi.provider.authorize("wrong-browser-challenge");
-      const badCb = await gApi.app.request("/api/auth/google/callback?code=abc", { headers: { cookie: stateCookie } });
-      expect(badCb.headers.get("location")).toContain("/signin?oauth_error=");
-      expect(cookieOf(badCb.headers)).toBeNull();
-      gApi.provider.authorize(params.get("code_challenge")!);
-      const okCb = await gApi.app.request("/api/auth/google/callback?code=abc", {
-        headers: { cookie: stateCookie },
-      });
-      expect(okCb.status).toBe(302);
-      expect(okCb.headers.get("location")).toBe("https://norinote.example/onboarding");
-      const setCookies = okCb.headers.getSetCookie();
-      const sessionCookie = setCookies.find((c) => c.startsWith(`${gApi.config.cookieName}=`))?.split(";")[0] ?? "";
-      expect(sessionCookie).toContain(`${gApi.config.cookieName}=`);
-
-      // Session is active and email is already verified
-      const sess = await gApi.call("GET", "/api/auth/session", { cookie: sessionCookie });
-      expect(sess.status).toBe(200);
-      expect(sess.json.user.email).toBe("google.user@example.com");
-      expect(sess.json.user.name).toBe("Grace Hopper");
-      expect(sess.json.user.emailVerifiedAt).toBeTruthy();
-      expect((await gApi.call("POST", "/api/auth/login", { body: pending })).status).toBe(401);
+      const { location, params, cookie } = await start(g);
+      const state = params.get("state")!;
+      g.provider.authorize(location);
+      const other = await start(g);
+      const refused = [
+        await callback(g, { code: "abc", state: "x".repeat(43) }, cookie),
+        await callback(g, { code: "abc" }, cookie),
+        await callback(g, { code: "abc", state }),
+        await callback(g, { code: "abc", state }, other.cookie),
+        await callback(g, { code: "abc", state }, "norinote_oauth=broken"),
+        await callback(g, { error: "access_denied", state }, cookie),
+      ];
+      clock += 601_000;
+      refused.push(await callback(g, { code: "abc", state }, cookie));
+      const cancelled = "https://site.example/signin?oauth_error=google_cancelled";
+      expect(refused.map((r) => r.headers.get("location"))).toEqual([expired, expired, expired, expired, failed, cancelled, expired]);
+      for (const res of refused) {
+        expect(cookieOf(res.headers)).toBeNull();
+      }
+      expect(g.provider.sent.exchange).toBeUndefined();
     } finally {
-      await gApi.close();
+      await g.close();
+    }
+  });
+
+  it("fails without detail or a session when Google or Supabase refuses, or the nonce does not match", async () => {
+    const g = await makeApi({ config: google });
+    try {
+      const attempt = async (tamper: (location: string) => string = (l) => l) => {
+        const { location, params, cookie } = await start(g);
+        g.provider.authorize(tamper(location));
+        const res = await callback(g, { code: "abc", state: params.get("state")! }, cookie);
+        expect(res.headers.get("location")).toBe(failed);
+        expect(cookieOf(res.headers)).toBeNull();
+      };
+      g.provider.setGoogleStatus(400);
+      await attempt();
+      expect(g.provider.sent.grant).toBeUndefined();
+      g.provider.setGoogleStatus(200);
+      g.provider.setIdTokenStatus(400);
+      await attempt();
+      g.provider.setIdTokenStatus(200);
+      await attempt((l) => l.replace(/nonce=\w+/, "nonce=" + "0".repeat(64)));
+      await attempt((l) => l.replace(/code_challenge=[\w-]+/, "code_challenge=another-browser"));
+      expect(await g.db.select().from(users)).toHaveLength(0);
+    } finally {
+      await g.close();
     }
   });
 });

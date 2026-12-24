@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { routePath } from "hono/route";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
-import { addJobByUrl, discoverCompany } from "@norinote/ingest";
+import { addJobByUrl, discoverCompany, fillJobDescription } from "@norinote/ingest";
 import { safeReason } from "@norinote/shared";
 import { fileStoreFromEnv } from "@norinote/shared/files";
 import { sharedMemoryInputBus } from "@norinote/apply";
@@ -52,6 +52,7 @@ export function createApp(deps: ApiDeps): Hono<AppEnv> {
     mailer: deps.mailer ?? createMailer(config, deps.log),
     now: deps.now ?? (() => new Date()),
     addJob: deps.addJob ?? addJobByUrl,
+    fillDescription: deps.fillDescription ?? fillJobDescription,
     discoverCompany: deps.discoverCompany ?? discoverCompany,
     log: deps.log ?? ((line) => console.log(line)),
     limiter: deps.limiter ?? new RateLimiter(),

@@ -184,7 +184,8 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
     if (periods.some((p) => p.endDate && !p.startDate)) return setStatusMsg("Enter a start month for each end month.");
     setSavingNode(true);
     const r = await api.editNode(selectedNode.id, {
-      title: resumeResult ? (statement.length <= 200 ? statement : "Achievement") : editDraft.title.trim(),
+      // The server titles a resume result from its statement.
+      ...(resumeResult ? {} : { title: editDraft.title.trim() }),
       org: editDraft.org.trim() || null,
       statement, periods: periods.filter((p) => p.startDate),
     });
@@ -710,13 +711,14 @@ export function CareerGraphPage({ profile = false }: { profile?: boolean }) {
                         handleSelectNode(cn.id);
                         graphRef.current?.flyTo(cn.id);
                       }}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-line bg-bg px-2.5 py-1 text-[12px] text-ink hover:border-accent"
+                      title={titleOf(cn)}
+                      className="inline-flex max-w-full items-center gap-1.5 rounded-full border border-line bg-bg px-2.5 py-1 text-[12px] text-ink hover:border-accent"
                     >
                       <span
-                        className="size-1.5 rounded-full"
+                        className="size-1.5 shrink-0 rounded-full"
                         style={{ background: (KIND_MAP.get(kindOf(cn)) ?? KINDS[1]!).color }}
                       />
-                      {titleOf(cn)}
+                      <span className="truncate">{titleOf(cn)}</span>
                     </button>
                   ))}
                 </div>

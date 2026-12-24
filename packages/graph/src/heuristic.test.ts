@@ -1,5 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { heuristicPoints } from "./heuristic.js";
+import { heuristicPoints, resultTitle } from "./heuristic.js";
+
+describe("resultTitle", () => {
+  const LONG = "Cut parcel sorting time from 9 minutes to 2 minutes by owning the routing service for three regional depots: 40,000 parcels a day across 12 conveyor lines, with a manual fallback that staff can start in under a minute.";
+
+  it("keeps a result that fits, and ends a long one at a clause in its own words", () => {
+    expect(resultTitle("Cut costs 40%.")).toBe("Cut costs 40%.");
+    expect(resultTitle(LONG)).toBe("Cut parcel sorting time from 9 minutes to 2 minutes by owning the routing service for three regional depots…");
+  });
+
+  it("ends at a whole word when there is no clause, and never inside a number or brackets", () => {
+    const plain = resultTitle("Rebuilt the reporting tool used by " + "many regional warehouse teams and ".repeat(8));
+    expect(plain).toMatch(/^Rebuilt .*(?:many|regional|warehouse|teams|and)…$/);
+    expect(plain.length).toBeLessThanOrEqual(141);
+    expect(resultTitle("Moved the booking service for 14 clinics (rota, billing, " + "reminders, stock, ".repeat(10) + "1,200,000 records) to one database.")).toBe("Moved the booking service for 14 clinics…");
+    expect(resultTitle("x".repeat(300))).toBe("x".repeat(140) + "…");
+  });
+
+  it("titles a long parsed result and keeps its full text", () => {
+    const found = heuristicPoints(`EXPERIENCE\nOperations Engineer | Larkfield Post | Jan 2022 - Present\n• ${LONG}`).find((p) => p.kind === "achievement");
+    expect(found).toMatchObject({ text: LONG, sourceQuote: `• ${LONG}`, title: resultTitle(LONG) });
+  });
+});
 import { SAMPLE_RESUME } from "./testkit.js";
 import { extractMetrics, extractScope, normalizeDate, sectionOf } from "./text.js";
 

@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import type { Db } from "./client.js";
 import { careerPoints, careerPointEmbeddings, users, verifiedFact } from "./schema.js";
 
@@ -34,9 +34,24 @@ function available(p: Point): Point | null {
 export type Support = Pick<Point, "id" | "revision" | "source" | "sourceRef" | "sourceVersion" | "sourceQuote">;
 type Evidence = { p: Point; embedding: number[] | null; supports: Support[] };
 
+/**
+ * The employer a result reads with. A result copies its job's employer when the resume is read, so after the owner
+ * corrects the job, a result that still has the job's earlier name takes the corrected one. It is read, not written: an
+ * update would count as the owner correcting the result. A result given any other employer keeps it.
+ */
+const currentOrg = sql<string | null>`case when ${careerPoints.kind} = 'achievement' and ${careerPoints.org} is not null then (
+  select work.org from career_edges link
+  join career_points work on work.id = link.to_point_id and work.user_id = link.user_id
+  where link.user_id = ${careerPoints.userId} and link.from_point_id = ${careerPoints.id} and link.relation = 'part_of'
+    and work.review_status = 'verified' and 'org' = any(work.corrected)
+    and work.org is not null and work.org <> ${careerPoints.org}
+    and exists (select 1 from evidence_revisions old where old.user_id = work.user_id and old.point_id = work.id
+      and lower(old.snapshot ->> 'org') = lower(${careerPoints.org}))
+  limit 1) end`;
+
 /** One owner, one SQL snapshot. Never union fields across supports or return a stale vector. */
 export async function approvedEvidence(db: Db, userId: string): Promise<Evidence[]> {
-  const rows = await db.select({ p: careerPoints, embedding: careerPointEmbeddings.embedding })
+  const stored = await db.select({ p: careerPoints, org: currentOrg, embedding: careerPointEmbeddings.embedding })
     .from(careerPoints).leftJoin(careerPointEmbeddings, and(
       eq(careerPointEmbeddings.userId, careerPoints.userId),
       eq(careerPointEmbeddings.careerPointId, careerPoints.id),
@@ -44,7 +59,8 @@ export async function approvedEvidence(db: Db, userId: string): Promise<Evidence
     .where(and(verifiedFact, eq(careerPoints.userId, userId)))
     .orderBy(asc(careerPoints.createdAt), asc(careerPoints.id));
   const claims = new Map<string, Evidence>();
-  for (const row of rows) {
+  for (const { p: point, org, embedding } of stored) {
+    const row = { p: org ? { ...point, org } : point, embedding };
     const p = available(row.p);
     if (!p) continue;
     const key = JSON.stringify([claimKey(row.p), claimKey(p)]);

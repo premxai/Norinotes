@@ -239,6 +239,27 @@
       "when": 1798056900000,
       "tag": "0033_supabase_auth",
       "breakpoints": true
+    },
+    {
+      "idx": 34,
+      "version": "7",
+      "when": 1798060000000,
+      "tag": "0034_evidence_trigger_scope",
+      "breakpoints": true
+    },
+    {
+      "idx": 35,
+      "version": "7",
+      "when": 1798063200000,
+      "tag": "0035_resume_originals",
+      "breakpoints": true
+    },
+    {
+      "idx": 36,
+      "version": "7",
+      "when": 1798074700000,
+      "tag": "0036_job_limits",
+      "breakpoints": true
     }
   ]
 }

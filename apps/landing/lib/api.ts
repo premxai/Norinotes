@@ -608,7 +608,7 @@ export type OpsOverview = {
 };
 
 /** A failure carries the API's words (`error`) and, for some, more of them (`detail`: the daily limit's 429 names the limit). */
-export type Result<T> = { ok: true; status: number; data: T } | { ok: false; status: number; error: string; detail?: string };
+export type Result<T> = { ok: true; status: number; data: T } | { ok: false; status: number; error: string; detail?: string; code?: string; retryAfter?: number };
 
 async function call<T>(path: string, { method, json, form, headers }: { method?: string; json?: unknown; form?: FormData; headers?: Record<string, string> } = {}): Promise<Result<T>> {
   if (isDevPreview()) {
@@ -632,7 +632,9 @@ async function call<T>(path: string, { method, json, form, headers }: { method?:
   // The API's errors are `{ error, detail? }` and written for people; anything else (a proxy's HTML page) isn't.
   const error = body && typeof body === "object" && "error" in body && typeof body.error === "string" ? body.error : OFFLINE;
   const detail = body && typeof body === "object" && "detail" in body && typeof body.detail === "string" ? body.detail : undefined;
-  return { ok: false, status: res.status, error, ...(detail ? { detail } : {}) };
+  const code = body && typeof body === "object" && "code" in body && typeof body.code === "string" ? body.code : undefined;
+  const retryAfter = body && typeof body === "object" && "retryAfter" in body && typeof body.retryAfter === "number" ? body.retryAfter : undefined;
+  return { ok: false, status: res.status, error, ...(detail ? { detail } : {}), ...(code ? { code } : {}), ...(retryAfter ? { retryAfter } : {}) };
 }
 
 export const api = {
@@ -647,7 +649,7 @@ export const api = {
   login: (email: string, password: string) => call<{ user: User }>("/auth/login", { json: { email, password } }),
   forgot: (email: string) => call<{ ok: true }>("/auth/forgot-password", { json: { email } }),
   reset: (token: string, password: string) => call<{ ok: true }>("/auth/reset-password", { json: { token, password } }),
-  verify: (token: string) => call<{ ok: true }>("/auth/verify-email", { json: { token } }),
+  verify: (token: string) => call<{ ok: true; signedIn: boolean; choosePassword?: boolean; resetToken?: string | null }>("/auth/verify-email", { json: { token } }),
   /** The onboarding step ("resume" … "done"), or null when signed out or unreachable. */
   onboardingStep: async () => {
     const r = await call<{ step: Progress }>("/onboarding");
@@ -655,6 +657,8 @@ export const api = {
   },
   onboarding: () => call<{ step: Progress; profile: Profile; skipped: StepId[] }>("/onboarding"),
   saveStep: (step: StepId, data: Record<string, unknown>, skip = false) => call<{ step: Progress; profile: Profile; skipped: StepId[] }>("/onboarding", { method: "PUT", json: { step, data, skip } }),
+  originals: () => call<{ id: string; version: number; filename: string; byteSize: number; createdAt: string }[]>("/profile/originals"),
+  deleteOriginal: (id: string) => call<{ ok: true }>(`/profile/originals/${encodeURIComponent(id)}`, { method: "DELETE" }),
   resumeFile: (file: File) => {
     const form = new FormData();
     form.append("file", file);
@@ -694,6 +698,8 @@ export const api = {
     return call<JobListItem[]>(`/jobs?${p}`);
   },
   jobDetail: (id: string) => call<{ job: Job & { requirements?: Requirements | null; saved?: boolean; company?: JobCompany }; match: Match | null }>(`/jobs/${encodeURIComponent(id)}`),
+  /** Reads the text of a job stored without it. `gone`: no longer posted. `unavailable`: could not be read. */
+  jobDescription: (id: string) => call<{ state: "ready" | "gone" | "unavailable"; descriptionText?: string }>(`/jobs/${encodeURIComponent(id)}/description`, { json: {} }),
   jobPreview: (id: string) => call<JobPreview>(`/jobs/${encodeURIComponent(id)}/preview`),
   jobsSummary: () => call<{ open: number; newToday: number; fitsLanes: number; hasLanes: boolean }>("/jobs/summary"),
   /** The 30 most common places of open jobs, for the location filter. */

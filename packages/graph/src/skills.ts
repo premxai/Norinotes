@@ -116,6 +116,21 @@ function listOnlyMatcher() {
 }
 
 /**
+ * The skills named in `text` out of a list the person wrote themselves, for tools the shared table does not know. Names
+ * with a capital inside, a digit, a symbol or several words match in any case; an acronym must be in capitals; and a
+ * plain word must also be mid-line, so "Marketing" in a list does not claim a sentence that merely opens with it.
+ */
+export function mentionedSkills(text: string, listed: readonly string[]): string[] {
+  return listed.filter((name) => {
+    if (name.length < 2 || LIST_ONLY_NAMES.has(name) || AMBIGUOUS.has(name)) return false;
+    const plain = /^[A-Z]?[a-z]+$/.test(name);
+    const exact = plain || /^[A-Z]+s?$/.test(name);
+    const form = escapeRe(name).replace(/ /g, "\\s+");
+    return new RegExp(`${plain ? "(?<=[A-Za-z0-9,)/&] ?)" : ""}${BOUNDARY_BEFORE}${form}${BOUNDARY_AFTER}`, exact ? "" : "i").test(text);
+  });
+}
+
+/**
  * Skills mentioned in a piece of text, canonical, in order of first mention. Set `list: true` for a skills list
  * ("Python, Go, JS"), where short ambiguous tokens are accepted.
  */

@@ -112,8 +112,9 @@ Set once per app with `fly secrets set NAME=value -a <app>`, never in the toml f
 | `DATABASE_URL` (Supabase direct connection) | yes | yes |
 | `SESSION_SECRET` (long random string) | yes | yes |
 | `OPENAI_API_KEY` | yes | yes |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` ([Google sign-in](accounts.md)) | for Google sign-in | |
 | `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` ([cutover checklist](accounts.md)) | yes | |
-| `RESEND_API_KEY` | operator status only | yes (forwarding) |
+| `RESEND_API_KEY` | yes ("You already have an account" email) | yes (forwarding) |
 | `OPS_ADMIN_IDS` (Supabase Auth UUIDs of verified accounts) or `OPS_TOKEN` | for operator access | |
 | `ALERT_TELEGRAM_CHAT_ID` (private operator chat, [alerts](alerts.md)) | for alerts | for alerts |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` | yes | yes |

@@ -1452,6 +1452,7 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
     previewAnswers = previewAnswers.filter((a) => a.id !== id);
     return ok({ ok: true });
   }
+  if (clean === "/profile/originals") return ok([]);
   if (clean === "/profile/resume" || clean === "/profile/resume-file") {
     return ok({ note: null, profilePatch: {}, nodes: previewGraph.nodes });
   }
@@ -1523,6 +1524,7 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
     });
   }
   if (clean.startsWith("/jobs/") && clean.endsWith("/preview")) return ok(DEMO_JOB_PREVIEW);
+  if (clean.startsWith("/jobs/") && clean.endsWith("/description")) return ok({ state: "unavailable" });
   if (clean.startsWith("/jobs/") && clean.endsWith("/save")) {
     const id = decodeURIComponent(clean.split("/")[2] ?? "");
     const on = method !== "DELETE";

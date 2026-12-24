@@ -3,7 +3,13 @@ import { QUEUE_CONFIG, JOBS, isJobName, payloadSchemas, type JobName } from "./j
 import type { EnqueueOptions, Handler, QueueAdapter, StopOptions, WorkOptions } from "./types.js";
 
 /** The slice of PgBoss this adapter uses; lets tests inject a stand-in. */
-export type BossLike = Pick<PgBoss, "start" | "stop" | "createQueue" | "send" | "work" | "schedule" | "on">;
+export type BossLike = Pick<PgBoss, "start" | "stop" | "createQueue" | "updateQueue" | "send" | "work" | "schedule" | "on">;
+
+/**
+ * How long a finished job stays in pg-boss's table (its default is 7 days). Nothing reads older ones: the longest dedupe
+ * window is an hour. Every job carries the setting it was sent with, so jobs from before this go after their 7 days.
+ */
+export const FINISHED_KEEP_SECONDS = 24 * 3600;
 
 /**
  * PgBoss settings. pg-boss keeps its own connection pool next to the app's (packages/db), so both count against the
@@ -38,8 +44,10 @@ export class PgBossQueue implements QueueAdapter {
     for (const name of Object.values(JOBS)) {
       const cfg = QUEUE_CONFIG[name];
       await boss.createQueue(name, {
-        retryLimit: cfg.retryLimit, retryDelay: cfg.retryDelaySeconds, retryBackoff: true, expireInSeconds: cfg.expireSeconds,
+        retryLimit: cfg.retryLimit, retryDelay: cfg.retryDelaySeconds, retryBackoff: true, expireInSeconds: cfg.expireSeconds, deleteAfterSeconds: FINISHED_KEEP_SECONDS,
       });
+      // createQueue leaves a queue that exists as it is.
+      await boss.updateQueue(name, { deleteAfterSeconds: FINISHED_KEEP_SECONDS });
     }
     this.boss = boss;
   }

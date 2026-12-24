@@ -227,7 +227,7 @@ describe("onboarding steps", () => {
 });
 
 describe("career graph", () => {
-  it("returns nodes per point and per skill with point-to-skill edges", async () => {
+  it("returns nodes per point and per skill, joined point to skill and result to job", async () => {
     const { cookie } = await api.signup("graph@example.com");
     await api.call("POST", "/api/profile/resume", { cookie, body: { text: RESUME } });
     const g = await api.call("GET", "/api/graph", { cookie });
@@ -236,12 +236,13 @@ describe("career graph", () => {
     expect(types.has("role")).toBe(true);
     expect(types.has("skill")).toBe(true);
     expect(g.json.edges.length).toBeGreaterThan(0);
-    const ids = new Set(g.json.nodes.map((n: { id: string }) => n.id));
+    const typeOf = new Map<string, string>(g.json.nodes.map((n: { id: string; type: string }) => [n.id, n.type]));
     for (const e of g.json.edges) {
-      expect(ids.has(e.src)).toBe(true);
-      expect(ids.has(e.dst)).toBe(true);
-      expect(e.type).toBe("used");
+      expect(typeOf.has(e.src)).toBe(true);
+      if (e.type === "part_of") expect([typeOf.get(e.src), typeOf.get(e.dst)]).toEqual(["metric", expect.stringMatching(/^(role|project)$/)]);
+      else expect([e.type, typeOf.get(e.dst)]).toEqual(["used", "skill"]);
     }
+    expect(g.json.edges.some((e: { type: string }) => e.type === "part_of")).toBe(true);
     for (const n of g.json.nodes) expect(n).toEqual(expect.objectContaining({ id: expect.any(String), label: expect.any(String), props: expect.any(Object) }));
   });
 

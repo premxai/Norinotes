@@ -198,6 +198,7 @@ describe("pg-boss adapter wiring (stand-in for PgBoss, no database)", () => {
       start: rec("start", undefined),
       stop: rec("stop"),
       createQueue: rec("createQueue"),
+      updateQueue: rec("updateQueue"),
       send: rec("send", "job-1"),
       schedule: rec("schedule"),
       work: async (...args: unknown[]) => { calls.push({ fn: "work", args }); workHandler = args[2] as typeof workHandler; return "w1"; },
@@ -218,7 +219,10 @@ describe("pg-boss adapter wiring (stand-in for PgBoss, no database)", () => {
     await q.start();
     const created = f.calls.filter((c) => c.fn === "createQueue").map((c) => c.args[0]);
     expect(created.sort()).toEqual(Object.values(JOBS).sort());
-    expect(f.calls.find((c) => c.fn === "createQueue" && c.args[0] === JOBS.applyRun)!.args[1]).toMatchObject({ retryLimit: 1, retryBackoff: true, expireInSeconds: 1200 });
+    expect(f.calls.find((c) => c.fn === "createQueue" && c.args[0] === JOBS.applyRun)!.args[1]).toMatchObject({ retryLimit: 1, retryBackoff: true, expireInSeconds: 1200, deleteAfterSeconds: 86_400 });
+    // Queues from before the one-day history keep their old setting unless they are updated.
+    expect(f.calls.filter((c) => c.fn === "updateQueue").map((c) => c.args[0]).sort()).toEqual(Object.values(JOBS).sort());
+    expect(f.calls.find((c) => c.fn === "updateQueue")!.args[1]).toEqual({ deleteAfterSeconds: 86_400 });
 
     const id = await q.enqueue(JOBS.applyRun, { applicationId: "a", trigger: "click" }, { delaySeconds: 5, priority: 2, dedupeKey: "a", dedupeSeconds: 30 });
     expect(id).toBe("job-1");

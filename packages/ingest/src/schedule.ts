@@ -18,6 +18,8 @@ export const ERROR_STREAK_LIMIT = 5;
 export const RECHECK_MS = 7 * DAY;
 /** A board on probation is asked again this often, so three days of "not found" really means three days. */
 export const PROBATION_RECHECK_MS = 12 * HOUR;
+/** A read its host cut short with a refusal is tried again within this time, however quiet the board is. */
+export const CUT_SHORT_RETRY_MS = 6 * HOUR;
 /** Complete reads that must miss a job before it closes. */
 export const MISSING_READS_TO_CLOSE = 2;
 

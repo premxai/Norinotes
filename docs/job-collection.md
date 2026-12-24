@@ -130,8 +130,12 @@ Early applicants get far more interviews, so the boards where people's jobs appe
   3 h, SmartRecruiters 2 h, the rest 30 minutes), whatever its demand. Per-host limits (`HOST_BOARDS_PER_RUN`,
   `POLLS_PER_HOST`, Workable 2), robots.txt and Crawl-delay (http.ts), Retry-After and the host back-off apply to every
   read. A host that keeps refusing us is backed off: its boards are skipped for the rest of the poll cycle, and a
-  Retry-After it named is honoured as a cooldown across cycles (up to an hour; ten minutes when it names none), so a
-  long refusal is not probed again the moment a cycle turns. Greenhouse, Lever, Ashby, Breezy, Pinpoint, Teamtailor and
+  Retry-After it named is honoured as a cooldown across cycles (up to an hour; when it names none, ten minutes, doubling
+  up to an hour while the host does not answer in between), so a
+  long refusal is not probed again the moment a cycle turns. Polls already queued for it are dropped without a request
+  and without a retry: the boards stay due, and the scheduler takes them up after the cooldown. A host that goes from one
+  cooldown into the next without answering gets 3 boards a run (`PROBE_BOARDS`) until one is read, and a refused board
+  waits 30 minutes, behind the host's others. Greenhouse, Lever, Ashby, Breezy, Pinpoint, Teamtailor and
   Personio are read with If-None-Match, so an hourly read of an unchanged board is a 304 with no body.
 - A user waiting on a company (signup, a lane change) still boosts it for 24 hours (`boost_until`), which puts it first
   in the queue.
@@ -142,8 +146,10 @@ Implementation notes (migration 0003, `packages/ingest/src/poll.ts`, `schedule.t
 - Extra columns: `host` (politeness group: Workday by wdN cluster, Oracle by tenant host, others by feed host), `status_reason`,
   `empty_since`, `boost_until` (a user is waiting on the company: it polls at priority 200 until then; the boost lapses by itself);
   `jobs.missing_reads` counts complete reads that missed a job (closed at 2, reset when seen).
-- Priorities: curated registry 100, boards promoted by discovery 50, seeds 0, empty boards -10. `nextBoards` orders by effective priority, then `next_poll_at`
-  (never polled first), at most `HOST_BOARDS_PER_RUN` per host group; the worker queues candidates (validation) on their own budget
+- Priorities: curated registry 100, boards promoted by discovery 50, seeds 0, empty boards -10. `nextBoards` gives every host group its own share, at most
+  `HOST_BOARDS_PER_RUN`: half for the longest overdue boards whatever their priority, the rest by effective priority, then
+  `next_poll_at` (never polled first). A run takes the hosts in turn (boosted boards go first), so no host can fill it;
+  boards still in the queue are not picked again, and a host with a full share waiting gets no more; the worker queues candidates (validation) on their own budget
   (`VALIDATE_PER_RUN`) and runs at most 2 (Workable), the connector's `maxConcurrencyPerHost` or `POLLS_PER_HOST` (4) polls per host group.
 - A 401/403 from the host (`BlockedByHostError`) disables the board with a reason and no retries; it is rechecked weekly.
 - robots.txt (packages/ingest/src/robots.ts, enforced in http.ts for every feed request): read once per origin and kept 6 h,
@@ -152,6 +158,10 @@ Implementation notes (migration 0003, `packages/ingest/src/poll.ts`, `schedule.t
   disallowed. A robots.txt that answers 4xx or HTML allows everything; 5xx or a timeout is a retryable failure and
   nothing is fetched from that origin meanwhile.
   Failed polls back off 30 min, 1 h, 2 h, 4 h, 6 h and count once per window.
+- Workday's clusters differ: wd1, wd3, wd5 and wd103 sit behind Cloudflare, which answers our User-Agent with 429 even on a
+  single first request (checked 2026-12-24 from two networks; the same reads worked in November). Slower reading does not help
+  and we do not disguise ourselves, so those boards stay mostly unread. A read cut short by a refusal keeps the jobs it
+  saw, closes nothing, keeps `last_job_count`, and is tried again within 6 hours. Lists come newest first.
 - Workday list rows carry no text; `understand.job` fetches the posting (`fillJobDescription`) when the job fits a lane.
 - Seeds: `npx tsx scripts/import-seeds.mts [--dry-run] [--only workday,oracle] [--include-empty] [--dir folder]`.
 
@@ -336,13 +346,16 @@ board, of unknown age, so those undated jobs never count. Older jobs stay in the
 The one exception is a job the user added by pasting its link (`saved_jobs`): it always shows for that user, whatever its age
 or lane fit.
 
+All Jobs (`view=discover`) reaches further back: a dated US job up to 21 days old (`DISCOVERY_AGE_HOURS`, `discoveryJobSql`), but
+after day 7 only while a read in the last 24 hours still listed it. Picks, matching and automatic applications stay on 7 days.
+
 ## Lean storage
 
 A full collection is about 1.3M open jobs, and almost all of their size is `description_text`. A job nobody can be shown
-needs only its small row, so the collector still knows it has seen it. Job rows are never deleted (an undated job inserted
-again would count as new).
+needs only its small row, so the collector still knows it has seen it. This section is how it works
+with `JOB_LIMITS=off` (the default), where job rows are never deleted; "Storage limits" below is the other way.
 
-- At write time (`upsertJobs`, packages/ingest/src/store.ts): a job that is not fresh when written (posted more than 7
+- At write time (`upsertJobs`, packages/ingest/src/store.ts): a job that is not fresh when written (posted more than 21
   days ago, or undated and listed on the board's first read; `isFreshJob` in packages/db/src/fresh.ts mirrors
   `freshJobSql`) is stored without its description. A known job that is not fresh keeps whatever text it has, so later
   polls neither refill a trimmed job nor wipe one a user needs. Such jobs are never queued for understanding: the worker
@@ -357,6 +370,49 @@ again would count as new).
   single-posting read) and understands it when it has no spec, so tailoring and answers have the job to work from.
 - Freed space is reused by Postgres, but the table file does not shrink by itself. After the first sweep of a large
   existing database, run `VACUUM FULL jobs` once (it locks the table) to give the space back.
+
+## Storage limits
+
+`JOB_LIMITS` (worker) decides how much is kept. Code: `packages/ingest/src/prune.ts` (age), `seen.ts` (memory),
+`packages/match/src/limits.ts` (limits). Migration 0036.
+
+- `off` (default): as in "Lean storage"; nothing is deleted.
+- `store`: a job that is not fresh gets no row, only a small `job_seen` record. Nothing is deleted.
+- `on`: the sweep also deletes, then keeps three counts under their limits.
+
+**Age.** A row goes when its job is closed for 7 days, older than 21 days, undated and of unknown age, or outside the US (6
+hours of grace). A job somebody refers to is never deleted: `applications`, `saved_jobs`, `job_bookmarks`, `shortlist` (any
+status) and `outcome_events` are checked, the row is locked, and they are checked again in the delete itself, so a job saved
+at that moment stays. All five cascade, so before any delete the code reads the foreign keys of the live database and stops
+if a table it does not know points to `jobs`. **A new table that references `jobs.id` must be added to `prune.ts` and its test.**
+
+**Already seen.** `job_seen` has one record per posting without a row: company, a hash of the posting's id, the earliest date
+known, why, and when it left the board. While it is there:
+
+- an undated posting does not count as new, and a posting that gets a new date keeps its first one (`original_posted_at`, also
+  for stored jobs, when the date moves by more than 2 days);
+- closed postings whose rows are gone still count in the ghost-job and repost counts;
+- the board's size (`last_job_count`, active or empty) counts every posting it lists, stored or not.
+
+A record goes 30 days after its posting left the board, or when it is 60 days old if that is later (repost counts look back
+60 days). When a board was not read for 30 days its records go too and its next read counts as its first.
+
+**Limits** (`JOB_MAX_ROWS` 750,000, `JOB_MAX_DESCRIPTIONS` 150,000, `JOB_MAX_MATCHING` 50,000). `jobs.limit_near` is logged as a
+warning from 80%. Over the row limit, repeats go first (same company, title and place), then the oldest jobs that suit no
+enabled role of anybody; jobs that do suit somebody stay even if the limit is passed. Text and matching data go from the oldest
+jobs that suit nobody, then the oldest that do. `job_storage` keeps the date each of these reached, so a poll does not put the
+text back and the model is not paid to read those jobs again. Postings dropped by the row limit may return below 80%.
+
+**A job without a description** loads it when somebody opens it (POST `/api/jobs/:id/description`).
+
+### First cleanup of a full database
+
+1. Release with `JOB_LIMITS` unset. The migration adds two indexes on existing tables; writes to `jobs` wait while its one builds.
+2. Set `JOB_LIMITS=store`, so polls stop storing old jobs. Without this step they would come back during the cleanup.
+3. `npx tsx scripts/clean-jobs.mts`: a dry run with the counts by reason.
+4. `npx tsx scripts/clean-jobs.mts --apply`: small batches; it can be stopped and started again.
+5. `VACUUM (FULL, ANALYZE) jobs;` gives the space back to the disk. It locks the table while it copies what is left.
+6. Set `JOB_LIMITS=on`.
 
 ## Company logos
 

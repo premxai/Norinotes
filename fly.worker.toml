@@ -17,6 +17,8 @@ kill_timeout = "60s"
   # Read up to 120 boards (at most 60 per ATS host) every 3 minutes (~12.5k boards revisited every ~5–6 hours).
   BOARDS_PER_RUN = "120"
   HOST_BOARDS_PER_RUN = "60"
+  # Store only jobs that may be shown; nothing is deleted (docs/job-collection.md, Storage limits).
+  JOB_LIMITS = "store"
   NODE_ENV = "production"
   # The app is one site now: apps/landing serves the landing page, sign-in, onboarding and the dashboard.
   WEB_URL = "https://norinote.xyz"

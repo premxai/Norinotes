@@ -2,12 +2,14 @@
  * Ghost jobs: a posting the company keeps taking down and putting back up under a new id, often a pipeline ad rather
  * than an opening. Computed from stored jobs, with no request and no model call: other postings on the same company board
  * with the same normalised title (lower case, punctuation and spacing folded), a different external id, first seen in the
- * 60 days before this one, and closed since. Three or more such reposts flag the job.
+ * 60 days before this one, and closed since. A closed posting loses its row after a week when the storage limits are on, so
+ * the ones on file in job_seen count too. Three or more such reposts flag the job.
  *
  * Why three: one repost is routine (a posting edited by closing and re-creating it, or a second hiring round) and two
  * still fit a search that fell through; a third within two months is the pattern of an evergreen or pipeline posting.
  */
 import { queryRows, sql, type Db } from "@norinote/db";
+import { titleKeySql } from "@norinote/ingest";
 
 /** Reposts within `GHOST_WINDOW_DAYS` that flag a job as a ghost. */
 export const GHOST_REPOSTS = 3;
@@ -29,8 +31,10 @@ export function ghostPenaltyOf(reasons: readonly string[] | null | undefined): n
 export async function ghostRepostCounts(db: Db, jobIds: readonly string[]): Promise<Map<string, number>> {
   if (jobIds.length === 0) return new Map();
   const norm = (col: string) => sql.raw(`trim(regexp_replace(lower(${col}), '[^a-z0-9]+', ' ', 'g'))`);
+  const ids = sql.join(jobIds.map((id) => sql`${id}::uuid`), sql`, `);
   const rows = await queryRows<{ job_id: string; reposts: number }>(db, sql`
-    SELECT j.id AS job_id, count(o.id)::int AS reposts
+    SELECT job_id, sum(n)::int AS reposts FROM (
+    SELECT j.id AS job_id, count(o.id) AS n
     FROM jobs j
     JOIN jobs o ON o.company_id = j.company_id
       AND o.external_id <> j.external_id
@@ -38,8 +42,18 @@ export async function ghostRepostCounts(db: Db, jobIds: readonly string[]): Prom
       AND o.closed_at IS NOT NULL
       AND o.first_seen_at < j.first_seen_at
       AND o.first_seen_at >= j.first_seen_at - make_interval(days => ${GHOST_WINDOW_DAYS})
-    WHERE j.id IN (${sql.join(jobIds.map((id) => sql`${id}::uuid`), sql`, `)})
-    GROUP BY j.id`);
+    WHERE j.id IN (${ids})
+    GROUP BY j.id
+    UNION ALL
+    SELECT j.id, count(*)
+    FROM jobs j
+    JOIN job_seen s ON s.company_id = j.company_id
+      AND s.title_key = ${titleKeySql(sql.raw("j.title"))}
+      AND s.gone_at IS NOT NULL
+      AND s.known_at < j.first_seen_at
+      AND s.known_at >= j.first_seen_at - make_interval(days => ${GHOST_WINDOW_DAYS})
+    WHERE j.id IN (${ids})
+    GROUP BY j.id) x GROUP BY job_id`);
   return new Map(rows.map((r) => [r.job_id, Number(r.reposts)]));
 }
 

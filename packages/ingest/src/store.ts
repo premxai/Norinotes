@@ -1,11 +1,16 @@
-import { isUsPlace, type AtsType } from "@norinote/shared";
-import { DISCOVERY_AGE_HOURS, and, companies, eq, inArray, isFreshJob, jobs, sql } from "@norinote/db";
+import { isUsPlace, postingReference, type AtsType } from "@norinote/shared";
+import { DISCOVERY_AGE_HOURS, and, companies, eq, inArray, isFreshJob, jobStorage, jobs, sql } from "@norinote/db";
 import type { Db } from "@norinote/db";
 import { dedupeKey } from "./dedupe.js";
 import { hostKey } from "./hosts.js";
+import { forgetSeen, loadSeen, remember, type Remembered } from "./seen.js";
 import type { NormalizedJob } from "./types.js";
 
 const CHUNK = 100;
+/** A feed that moves a posting's date later by more than this has re-dated it; less is a rounding of "3 days ago". */
+const REDATED_MS = 2 * 24 * 3_600_000;
+
+const earliest = (...dates: (Date | null | undefined)[]): Date => new Date(Math.min(...dates.flatMap((d) => (d ? [d.getTime()] : []))));
 
 /** Postgres text cannot hold NUL characters; some feeds contain them. */
 const clean = (s: string): string => s.replaceAll("\u0000", "");
@@ -34,15 +39,22 @@ export type UpsertResult = {
   updated: number;
   /** Jobs whose feed text was not stored because nobody can be shown them (see `UpsertOptions.keepText`). */
   trimmed: number;
+  /** Jobs that got no row at all, only a record that they were seen (see `UpsertOptions.onlyFresh`). */
+  unstored: number;
 };
 
 export type UpsertOptions = {
   /**
    * Store the description whatever the job's age. Default false: a job that is not fresh when written (posted more than
-   * 14 days ago (`DISCOVERY_AGE_HOURS`), or undated and listed on the board's first read; see `isFreshJob`) is stored without its description,
+   * 21 days ago (`DISCOVERY_AGE_HOURS`), or undated and listed on the board's first read; see `isFreshJob`) is stored without its description,
    * and a known one keeps the text it has. A pasted link sets this, so an older job gets (or gets back) its text.
    */
   keepText?: boolean;
+  /**
+   * The storage limits are on: a job that is not fresh and has no row yet gets none, only a job_seen record. A posting
+   * whose feed moves its date later keeps the first date known for it (`original_posted_at`), so it does not look new.
+   */
+  onlyFresh?: boolean;
   /** A discovery hint must not replace the richer details of an existing import. */
   preserveDetails?: boolean;
 };
@@ -54,7 +66,7 @@ export type UpsertOptions = {
  *
  * Every row records whether it is a US job (`us`, from its location); a job outside the US is never fresh.
  *
- * Only fresh jobs carry their description (unless `opts.keepText`): discovery needs the second week of text, and
+ * Only fresh jobs carry their description (unless `opts.keepText`): discovery needs the second and third week of text, and
  * the text is almost all of a job's size. A job that is not fresh is written with an empty description, and since an
  * empty incoming description never overwrites a stored one, later reads neither refill nor wipe it.
  */
@@ -66,48 +78,76 @@ export async function upsertJobs(db: Db, companyId: string, atsType: AtsType, in
   const newIds: string[] = [];
   let updated = 0;
   let trimmed = 0;
+  let unstored = 0;
   // Null while the board's first read is being written (pollBoard sets it afterwards).
   const [company] = opts.keepText ? [] : await db.select({ firstReadAt: companies.firstReadAt }).from(companies).where(eq(companies.id, companyId)).limit(1);
   const firstReadAt = company?.firstReadAt ?? null;
+  const onlyFresh = Boolean(opts.onlyFresh && !opts.keepText);
+  const [storage] = onlyFresh ? await db.select({ textFloor: jobStorage.textFloor }).from(jobStorage).limit(1) : [];
+  const textFloor = storage?.textFloor?.getTime() ?? -Infinity;
 
   for (let i = 0; i < list.length; i += CHUNK) {
     const batch = list.slice(i, i + CHUNK);
     const scoped = (id: string) => `wd:${companyId}:${id}`;
     const keys = batch.flatMap((j) => atsType === "workday" ? [j.externalId, scoped(j.externalId)] : [j.externalId]);
-    const existing = await db.select({ externalId: jobs.externalId, postedAt: jobs.postedAt, firstSeenAt: jobs.firstSeenAt }).from(jobs)
+    const existing = await db.select({ externalId: jobs.externalId, postedAt: jobs.postedAt, firstSeenAt: jobs.firstSeenAt, originalPostedAt: jobs.originalPostedAt }).from(jobs)
       .where(and(eq(jobs.atsType, atsType), inArray(jobs.externalId, keys),
         atsType === "workday" ? eq(jobs.companyId, companyId) : undefined));
     const have = new Map(existing.map((e) => [e.externalId, e]));
     // Keep this board's legacy rows (and their applications); never claim another employer's requisition.
-    const chunk = atsType === "workday" ? batch.map((j) =>
-      have.has(j.externalId) ? j : { ...j, externalId: scoped(j.externalId) }) : batch;
+    const stored = new Set(existing.map((e) => postingReference(atsType, e.externalId)));
+    const unknown = batch.filter((j) => !stored.has(j.externalId));
+    const seen = await loadSeen(db, companyId, unknown.map((j) => j.externalId), now);
 
-    const changed = sql`excluded.description_text <> '' and excluded.description_text is distinct from ${jobs.descriptionText}`;
-    const rows = await db.insert(jobs).values(chunk.map((j) => {
+    const values: (typeof jobs.$inferInsert)[] = [];
+    const leftOut: Remembered[] = [];
+    for (const j of batch) {
+      const externalId = atsType === "workday" && !have.has(j.externalId) ? scoped(j.externalId) : j.externalId;
+      const row = have.get(externalId);
+      const before = row ? undefined : seen.get(j.externalId);
       const title = clean(j.title).trim();
       const location = j.location ? clean(j.location).trim() || null : null;
-      const stored = have.get(j.externalId);
       const us = isUsPlace(location, j.remote);
-      const fresh = opts.keepText || isFreshJob({ postedAt: j.postedAt ?? stored?.postedAt ?? null, firstSeenAt: stored?.firstSeenAt ?? now, firstReadAt, us }, now, DISCOVERY_AGE_HOURS);
-      if (!fresh && j.descriptionText.trim()) trimmed++;
-      return {
+      const known = row ? earliest(row.originalPostedAt, row.postedAt, row.firstSeenAt) : before?.knownAt ?? null;
+      const redated = onlyFresh && known && j.postedAt && j.postedAt.getTime() - known.getTime() > REDATED_MS ? known : null;
+      const postedAt = j.postedAt ?? row?.postedAt ?? null;
+      const firstSeenAt = row?.firstSeenAt ?? before?.knownAt ?? now;
+      const fresh = isFreshJob({ postedAt: redated ?? postedAt, firstSeenAt, firstReadAt, us }, now, DISCOVERY_AGE_HOURS);
+      if (onlyFresh && !row && (!fresh || before?.reason === "limit" || before?.reason === "repeat")) {
+        const reason = fresh ? before!.reason : !us ? "foreign" : postedAt ? "old" : "undated";
+        leftOut.push({ reference: j.externalId, title, reason, knownAt: before?.knownAt ?? earliest(j.postedAt, now) });
+        continue;
+      }
+      const text = opts.keepText || (fresh && (redated ?? postedAt ?? firstSeenAt).getTime() > textFloor);
+      if (!text && j.descriptionText.trim()) trimmed++;
+      values.push({
         companyId,
         atsType,
-        externalId: j.externalId,
+        externalId,
         title,
         location,
         remote: j.remote,
-        descriptionText: fresh ? clean(j.descriptionText) : "",
+        descriptionText: text ? clean(j.descriptionText) : "",
         applyUrl: clean(j.applyUrl),
         postedAt: j.postedAt,
-        firstSeenAt: now,
+        originalPostedAt: redated,
+        firstSeenAt,
         lastSeenAt: now,
         closedAt: null,
         missingReads: 0,
         dedupeKey: dedupeKey({ companyName: clean(j.companyName), title, location }),
         us,
-      };
-    })).onConflictDoUpdate({
+      });
+    }
+    unstored += leftOut.length;
+    await remember(db, companyId, leftOut, now);
+    // Whatever was on file for a posting that gets a row now, expired or not.
+    const out = new Set(leftOut.map((r) => r.reference));
+    await forgetSeen(db, companyId, unknown.map((j) => j.externalId).filter((id) => !out.has(id)));
+    if (!values.length) continue;
+
+    const changed = sql`excluded.description_text <> '' and excluded.description_text is distinct from ${jobs.descriptionText}`;
+    const rows = await db.insert(jobs).values(values).onConflictDoUpdate({
       target: [jobs.atsType, jobs.externalId],
       set: opts.preserveDetails ? {
         lastSeenAt: sql`excluded.last_seen_at`,
@@ -125,6 +165,7 @@ export async function upsertJobs(db: Db, companyId: string, atsType: AtsType, in
         payDisclosed: sql`case when ${changed} then false else ${jobs.payDisclosed} end`,
         applyUrl: sql`excluded.apply_url`,
         postedAt: sql`coalesce(excluded.posted_at, ${jobs.postedAt})`,
+        originalPostedAt: sql`least(${jobs.originalPostedAt}, excluded.original_posted_at)`,
         lastSeenAt: sql`excluded.last_seen_at`,
         closedAt: sql`null`,
         missingReads: sql`0`,
@@ -138,5 +179,5 @@ export async function upsertJobs(db: Db, companyId: string, atsType: AtsType, in
       if (have.has(r.externalId)) updated++; else newIds.push(r.id);
     }
   }
-  return { ids, newIds, updated, trimmed };
+  return { ids, newIds, updated, trimmed, unstored };
 }

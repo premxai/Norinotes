@@ -19,6 +19,14 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
 - GET `/api/auth/session`
 - POST `/api/auth/signup`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/forgot-password`,
   `/api/auth/reset-password`, `/api/auth/verify-email`, `/api/auth/change-password`, `/api/auth/resend-verification`
+- Errors may add `code` (`email_not_confirmed` on login) and, after a 429, `retryAfter` in seconds.
+- POST `/api/auth/signup` always answers `{ ok: true }`. An address with a confirmed account gets a "You already have a Nori
+  account" email instead (3 an hour). It sets a one-hour HttpOnly cookie that marks the browser that signed up. Sign-up and
+  resend-verification share one wait of 65 seconds per address.
+- POST `/api/auth/verify-email` answers `{ ok, signedIn, choosePassword?, resetToken? }`. `signedIn` is true, with a session
+  cookie, only in the browser that signed up and only when no one is signed in there. `choosePassword` means the address was
+  signed up again with a different password: none of them opens the account until `resetToken` is used on
+  `/api/auth/reset-password` (null: use forgot-password).
 - GET `/api/auth/sessions`, POST `/api/auth/sessions/revoke-others`
 - GET `/api/auth/export` (the account's data as JSON)
 - DELETE `/api/auth/account` with body `{ confirm }`
@@ -95,7 +103,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   their graph, then evidence), not only titles that fit a role.
 - GET `/api/jobs` with `view` (best, new, today, saved, applied; default best), `sort` (best, new), `lanes` (true/false,
   default true for `best`), `group` (true/false: one entry per role, default true), `maxAgeHours` (1 to 168, default 168,
-  the 7-day window; `view=today` is the last 24 hours), `clearance` (hide/show, default show), `minScore` (0 to 1),
+  the 7-day window; with `view=discover` 1 to 504, default 504, and after day 7 only jobs confirmed open in the last 24 hours; `view=today` is the last 24 hours), `clearance` (hide/show, default show), `minScore` (0 to 1),
   `status` (open/all, default open), `q`, `limit` (1 to 200, default 50); only jobs posted in the last 7 days are listed,
   plus jobs the user added by link (always); returns
   `[{ job, match, applicationStatus?, locations?, locationNames? }]`; `job.companyName` is a non-null string.
@@ -107,6 +115,8 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   "contract" | "internship" | "temporary" | null`, `workplace: "remote" | "hybrid" | "onsite" | null`.
 - GET `/api/jobs/:id` also returns `job.company: { name, website, logoUrl, size: null, about: null }` (size and about are
   not collected yet).
+- POST `/api/jobs/:id/description` reads the text of a job stored without one from the employer's posting and keeps it:
+  `{ state: "ready", descriptionText }`, `{ state: "gone" }` (no longer posted) or `{ state: "unavailable" }` (could not be read).
 - GET `/api/jobs/:id/preview` (the Review tab): `{ available: true, ats, questions: [{ key, label, type, required, status:
   "ready" | "ask" | "skip", answer, source }], counts: { total, ready, ask, skip } }` or `{ available: false, ats, reason }`
   (only Greenhouse forms are read ahead of time; others are read at Apply). Read only: no AI, no application, nothing
@@ -409,7 +419,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   `needs: "offsite"` in GET `/api/nori/needs-you` ("apply on their site").
 
 ## Google Sign-In (account only)
-- GET `/api/auth/providers` returning `{ google: boolean }` when `SUPABASE_GOOGLE_ENABLED=true` (docs/accounts.md).
+- GET `/api/auth/providers` returning `{ google: boolean }` when `SUPABASE_GOOGLE_ENABLED=true` and both `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set (docs/accounts.md).
 - GET `/api/auth/google/start` and GET `/api/auth/google/callback`: Sign in with Google. This creates/links a Norinote
   account from a verified Google email; it does **not** read Gmail. Employer codes and replies use the private
   `@in.norinote.xyz` inbox (docs/inbox.md).

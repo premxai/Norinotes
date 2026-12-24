@@ -9,6 +9,7 @@ import { isUsPlace } from "@norinote/shared";
 import { createApp } from "./app.js";
 import { loadConfig, type ApiConfig } from "./config.js";
 import type { Mail } from "./mailer.js";
+import { RateLimiter } from "./security.js";
 import type { ApiDeps } from "./types.js";
 
 export type Called = { name: JobName; payload: Record<string, unknown> };
@@ -16,7 +17,7 @@ export type Reply<T = any> = { status: number; json: T; headers: Headers };
 type Opts = { body?: unknown; cookie?: string; headers?: Record<string, string>; form?: FormData };
 
 /** The API on an in-memory PGlite, a MemoryQueue that records what was enqueued, and a mailer that records mail. */
-export async function makeApi(over: { config?: Partial<ApiConfig>; mailer?: ApiDeps["mailer"]; addJob?: ApiDeps["addJob"]; discoverCompany?: ApiDeps["discoverCompany"]; now?: () => Date; telegram?: ApiDeps["telegram"]; files?: ApiDeps["files"]; previewFetch?: ApiDeps["previewFetch"]; limiter?: ApiDeps["limiter"] } = {}) {
+export async function makeApi(over: { config?: Partial<ApiConfig>; mailer?: ApiDeps["mailer"]; addJob?: ApiDeps["addJob"]; fillDescription?: ApiDeps["fillDescription"]; discoverCompany?: ApiDeps["discoverCompany"]; now?: () => Date; telegram?: ApiDeps["telegram"]; files?: ApiDeps["files"]; previewFetch?: ApiDeps["previewFetch"]; limiter?: ApiDeps["limiter"] } = {}) {
   const t = await authTestDb();
   const queue = new MemoryQueue();
   const queued: Called[] = [];
@@ -24,6 +25,7 @@ export async function makeApi(over: { config?: Partial<ApiConfig>; mailer?: ApiD
   const artifactsDir = mkdtempSync(path.join(os.tmpdir(), "norinote-api-test-"));
   const config: ApiConfig = { ...{ ...loadConfig({ NODE_ENV: "test", ARTIFACTS_DIR: artifactsDir, INBOUND_WEBHOOK_SECRET: "hook-secret" }), trustProxy: true, supabaseUrl: "https://test.invalid", publishableKey: "test-public", secretKey: "test-secret" }, ...over.config };
   const provider = fakeProvider(t.db, mails);
+  const limiter = over.limiter ?? new RateLimiter();
   const app = createApp({
     authFetch: provider.authFetch,
     db: t.db,
@@ -37,8 +39,9 @@ export async function makeApi(over: { config?: Partial<ApiConfig>; mailer?: ApiD
     log: () => undefined,
     files: over.files ?? null,
     ...(over.previewFetch ? { previewFetch: over.previewFetch } : {}),
-    ...(over.limiter ? { limiter: over.limiter } : {}),
+    limiter,
     ...(over.addJob ? { addJob: over.addJob } : {}),
+    ...(over.fillDescription ? { fillDescription: over.fillDescription } : {}),
     ...(over.discoverCompany ? { discoverCompany: over.discoverCompany } : {}),
     ...(over.now ? { now: over.now } : {}),
     ...(over.telegram ? { telegram: over.telegram } : {}),
@@ -74,7 +77,7 @@ export async function makeApi(over: { config?: Partial<ApiConfig>; mailer?: ApiD
   }
 
   return {
-    provider, app, db: t.db as Db, config, queued, mails, artifactsDir, call, signup,
+    provider, limiter, conflict: async (email: string) => provider.conflict(email), app, db: t.db as Db, config, queued, mails, artifactsDir, call, signup,
     queuedOf: (name: JobName) => queued.filter((q) => q.name === name),
     async close() {
       await queue.stop();

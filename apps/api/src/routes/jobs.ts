@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { DISCOVERY_AGE_HOURS, MAX_JOB_AGE_HOURS, and, companies, desc, eq, isNull, jobBookmarks, jobSpecs, jobs, savedJobs, shortlist, sql } from "@norinote/db";
-import { addFirecrawlJob, CreditLimitError, RobotsDisallowedError, BlockedSourceError, JobNotFoundError, UnsafeUrlError, UnsupportedJobUrlError, addJobByUrl, listClosedRolesSince } from "@norinote/ingest";
+import { addFirecrawlJob, CreditLimitError, RobotsDisallowedError, BlockedSourceError, JobNotFoundError, UnsafeUrlError, UnsupportedJobUrlError, addJobByUrl, fillJobDescription, listClosedRolesSince } from "@norinote/ingest";
 import { loadCurrentSpec, summarizeSalaryBenchmarks } from "@norinote/match";
 import { JOBS } from "@norinote/queue";
 import { JobSpec } from "@norinote/shared";
@@ -38,6 +38,8 @@ const Query = queryFor(MAX_JOB_AGE_HOURS);
 const DiscoveryQuery = queryFor(DISCOVERY_AGE_HOURS);
 
 const SUMMARY_TTL_MS = 5 * 60_000;
+/** How long an opened job waits for its text. */
+const DESCRIPTION_WAIT_MS = 12_000;
 
 const AddUrl = z.object({ url: z.string().trim().min(4, "Paste the link of a job posting").max(2000) });
 
@@ -47,6 +49,7 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
   const { db } = ctx;
   const logo = brandfetchLogo(ctx.config.brandfetchClientId);
   const addJob = ctx.addJob ?? addJobByUrl;
+  const fillDescription = ctx.fillDescription ?? fillJobDescription;
 
   r.get("/", auth, async (c) => {
     const raw = c.req.query();
@@ -114,12 +117,50 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
     return c.json(preview);
   });
 
+  /**
+   * The text of a job stored without it: read from the employer's posting now that somebody opened it, and kept. The page
+   * asks for it apart from the job, so the rest shows at once. `gone`: the posting is no longer there. `unavailable`: it
+   * could not be read (the employer's site refuses us or is slow); the original posting still has it.
+   */
+  const reading = new Map<string, ReturnType<typeof fillJobDescription>>();
+  r.post("/:id/description", auth, async (c) => {
+    const id = uuidParam(c);
+    const load = async () => (await db.select({ text: jobs.descriptionText }).from(jobs).where(eq(jobs.id, id)).limit(1))[0];
+    const before = await load();
+    if (!before) throw notFound("Job not found");
+    if (before.text.trim()) return c.json({ state: "ready", descriptionText: before.text });
+    limitUser(ctx, "job-description", c.get("user").id, 120, 3_600_000, "Too many job descriptions. Try again in a few minutes.");
+    let read = reading.get(id);
+    if (!read) {
+      read = fillDescription(db, id, { timeoutMs: DESCRIPTION_WAIT_MS });
+      reading.set(id, read);
+      void read.catch(() => {}).finally(() => reading.delete(id));
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const result = await Promise.race([
+      read.catch((err: unknown) => {
+        ctx.log(`[api] reading a job description failed: ${err instanceof Error ? err.message : String(err)}`);
+        return "failed" as const;
+      }),
+      new Promise<"failed">((resolve) => { timer = setTimeout(() => resolve("failed"), DESCRIPTION_WAIT_MS); }),
+    ]).finally(() => clearTimeout(timer));
+    if (result === "gone") return c.json({ state: "gone" });
+    const text = result === "filled" || result === "has_text" ? (await load())?.text.trim() : "";
+    return c.json(text ? { state: "ready", descriptionText: text } : { state: "unavailable" });
+  });
+
   /** The Save button: bookmarks a job for the Saved tab (it does not add it to the other lists). */
   r.post("/:id/save", auth, async (c) => {
     const id = uuidParam(c);
     const [job] = await db.select({ id: jobs.id }).from(jobs).where(eq(jobs.id, id)).limit(1);
     if (!job) throw notFound("Job not found");
-    await db.insert(jobBookmarks).values({ userId: c.get("user").id, jobId: id, createdAt: ctx.now() }).onConflictDoNothing();
+    try {
+      await db.insert(jobBookmarks).values({ userId: c.get("user").id, jobId: id, createdAt: ctx.now() }).onConflictDoNothing();
+    } catch (err) {
+      // The job was deleted between the two statements (it closed or aged out).
+      if (((err as { cause?: { code?: string } }).cause?.code ?? (err as { code?: string }).code) === "23503") throw notFound("Job not found");
+      throw err;
+    }
     return c.json({ saved: true });
   });
 
@@ -134,7 +175,7 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
     const { url } = await parseBody(c, AddUrl);
     let added;
     try {
-      added = await addJob(db, url, { now: ctx.now() }).catch((err: unknown) => {
+      added = await addJob(db, url, { now: ctx.now(), importer: user.id }).catch((err: unknown) => {
         if (!(err instanceof UnsupportedJobUrlError) || !process.env.FIRECRAWL_API_KEY?.trim()) throw err;
         return addFirecrawlJob(db, user.id, url, { now: ctx.now() });
       });

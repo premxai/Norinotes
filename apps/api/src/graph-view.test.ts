@@ -7,6 +7,12 @@ const point = (o: Partial<CareerPoint> & Pick<CareerPoint, "id" | "kind" | "titl
 });
 
 describe("buildGraphView", () => {
+  it("joins a result to the job it was part of", () => {
+    const at = { org: "Initech", startDate: "2020-01", endDate: null, text: "Cut costs 40%.", skills: [], scope: {}, metrics: {}, sourceQuote: null };
+    const { edges } = buildGraphView([{ ...at, id: "job", kind: "role", title: "Engineer" }, { ...at, id: "win", kind: "achievement", title: "Cut costs 40%." }], [], [{ from: "win", to: "job" }]);
+    expect(edges).toEqual([{ id: "win>job", src: "win", dst: "job", type: "part_of" }]);
+  });
+
   it("labels older metric-only results with their full resume evidence without replacing corrections", () => {
     const result = "Completed the payroll migration in 10 hours";
     const p = point({ id: "a", kind: "achievement", title: "10 hours", text: "10 hours", sourceQuote: "• " + result });

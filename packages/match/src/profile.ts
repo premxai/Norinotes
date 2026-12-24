@@ -181,7 +181,9 @@ export async function loadMatchProfile(db: Db, userId: string, now: Date, skills
     lanes: laneRows.map((l) => ({ id: l.id, name: l.name, titles: l.titles, locations: l.locations, remote: l.remote, minFit: l.minFit, enabled: true })),
     experienceYears: experienceYearsOf(points, now),
     evidenceVersion: state.version,
-    resumeText: state.corrected ? null : profile?.resumeText ?? null,
+    // A replacement restarts refinement, but raw text can still contradict a carried-over correction.
+    resumeText: state.corrected || pointRows.some(({ supports }) => supports.some((p) => p.source === "resume" && p.revision > 1))
+      ? null : profile?.resumeText ?? null,
     skipCompanies,
     points,
   };

@@ -157,6 +157,10 @@ function table(rows: [string, string][]): string {
   return lines.join("\n");
 }
 
+const LINK_LABELS: Record<string, string> = {
+  projects: "project fields", publications: "publications", results: "results found whole", partOf: "result to its job or project", skillUse: "skill to the work that names it",
+};
+
 function report(records: RunRecord[], parser: string, usage: Usage): string {
   const scores = records.map((r) => r.score);
   const a = aggregate(scores);
@@ -185,6 +189,7 @@ function report(records: RunRecord[], parser: string, usage: Usage): string {
     ["dates right-year-wrong-month", String(a.dates.partial)],
     ["contact accuracy", fmt(a.contact.accuracy)],
     ["entity field micro-F1", fmt(a.fieldF1)],
+    ...Object.entries(a.links ?? {}).map(([k, v]): [string, string] => [`links: ${LINK_LABELS[k] ?? k} p/r/f1`, `${fmt(v.p)} / ${fmt(v.r)} / ${fmt(v.f1)}`]),
     ["entity points predicted vs gold", `${a.points.predicted} vs ${a.points.gold}`],
     ...(usage.prompt
       ? ([["model tokens in / out", `${usage.prompt} / ${usage.completion}`], ["model spend USD", (usage.costMicros / 1e6).toFixed(4)]] as [string, string][])
