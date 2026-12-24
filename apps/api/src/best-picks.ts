@@ -1,16 +1,22 @@
-import { and, applications, companies, desc, eq, freshJobSql, inArray, isNull, jobs, profiles, shortlist, sql, type Db } from "@norinote/db";
+import { and, applications, companies, desc, eq, freshJobSql, inArray, isNull, jobs, jobSpecs, profiles, shortlist, sql, type Db } from "@norinote/db";
 import {
-  PICKS_TARGET, closenessOf, engineJobSql, loadMatchProfile, loadTemporaryLane, notDismissedRoleSql, pickKindOf, previewMatches, readMatchingRun, type PickKind, type ShortlistRow,
+  PICKS_LIMIT, PICKS_PER_COMPANY, PICKS_TARGET, SPEC_VERSION, engineJobSql, inlineLanesFitSql, judgePick, loadMatchProfile, loadTemporaryLane,
+  locationFits, matchingLanes, notDismissedRoleSql, pickKindOf, pickLanes, previewTitleFilter, userSkillSet, type MatchProfile, type PickKind, type PickLabel,
 } from "@norinote/match";
-import { companyKey, isSkippedCompany, readSkipCompanies } from "@norinote/shared";
-import type { SQL } from "drizzle-orm";
+import { companyKey, isSkippedCompany, type JobSpec } from "@norinote/shared";
 
 /** A job the person skipped before Nori scored it. Its row needs a number, which is never shown as a score. */
 export const UNSCORED_DISMISSAL = "Skipped before scoring";
 /** Rows waiting for the next matching run after the person's facts changed: their score is out of date. */
-const OUT_OF_DATE = ["Refreshing evidence", "Awaiting a fresh match with verified facts", UNSCORED_DISMISSAL];
-/** The most scored rows one list reads. */
-const MAX_ROWS = 1000;
+const OUT_OF_DATE = new Set(["Refreshing evidence", "Awaiting a fresh match with verified facts", UNSCORED_DISMISSAL]);
+/** A detailed score that makes a job a strong match. */
+const STRONG_FIT = 0.75;
+/** The most jobs found by title, newest first, and the most whose stored facts are read (near home first). */
+const MAX_TITLES = 6000;
+const MAX_READ = 600;
+/** How long one person's list is reused. What they skip, apply to or change shows at once. */
+const REUSE_MS = 5 * 60_000;
+const REUSE_PEOPLE = 500;
 
 /** Where the person's roles come from: their own choice, the latest role on their résumé, or nowhere yet. */
 export type RolesFrom = "chosen" | "resume" | "none";
@@ -24,84 +30,147 @@ export async function searchLanesOf(db: Db, userId: string, now: Date): Promise<
   return temporary ? { from: "resume", lanes: [temporary] } : { from: "none", lanes: [] };
 }
 
-/** One role at one employer: every posting of it that passed, best first. */
-export type Pick = { kind: PickKind; ids: string[]; fit: number };
-export type BestPicks = {
-  picks: Pick[];
-  /** The place each posting names. */
-  places: Map<string, string | null>;
-  /** Scores that are not stored yet (a new person, before the first matching run). */
-  unsaved: Map<string, ShortlistRow>;
-};
+/** One role at one employer, with every posting of it that fits. */
+export type Pick = { kind: PickKind; label: PickLabel; reasons: string[]; ids: string[]; places: string[] };
+/** `employer`: the company by name, since one can have several job boards. */
+type Ranked = Pick & { employer: string; closeness: number };
+type Computed = { key: string; at: Date; checked: number; ranked: Ranked[] };
 
-/**
- * The person's Best Picks: open jobs of the last 7 days that passed the hard rules and reached their minimum fit, best
- * first. Every one has a score; nothing is added to fill the page. While their own roles give fewer than `PICKS_TARGET`,
- * closely related roles that reached the same bar follow, marked `related`. A job in another field is left out even when it
- * scored well.
- */
-export async function bestPicks(db: Db, userId: string, now: Date, engineAts?: readonly string[] | null): Promise<BestPicks> {
-  const empty: BestPicks = { picks: [], places: new Map(), unsaved: new Map() };
-  const { lanes } = await searchLanesOf(db, userId, now);
-  if (!lanes.length) return empty;
-  const titles = lanes.flatMap((l) => l.titles);
-  const [profile] = await db.select({ preferences: profiles.preferences }).from(profiles).where(eq(profiles.userId, userId)).limit(1);
-  const skip = new Set(readSkipCompanies(profile?.preferences).map(companyKey));
-  const open = and(isNull(jobs.closedAt), eq(companies.blocked, false), freshJobSql(now), engineJobSql(engineAts), isNull(applications.id),
-    notDismissedRoleSql(userId, { matchDescription: true }));
-  const read = (where: SQL | undefined) => db.select({
-    id: jobs.id, title: jobs.title, location: jobs.location, companyId: jobs.companyId, company: companies.name, fit: shortlist.fit,
-  }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
-    .leftJoin(shortlist, and(eq(shortlist.jobId, jobs.id), eq(shortlist.userId, userId)))
-    .leftJoin(applications, and(eq(applications.jobId, jobs.id), eq(applications.userId, userId)))
-    .where(and(open, where))
-    .orderBy(desc(shortlist.fit), desc(sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`), jobs.id).limit(MAX_ROWS);
+const reused = new WeakMap<Db, Map<string, Computed>>();
 
-  let rows = await read(and(eq(shortlist.status, "new"), inArray(shortlist.lane, ["auto", "review"]),
-    sql`coalesce(${shortlist.laneReason}, '') NOT IN (${sql.join(OUT_OF_DATE.map((r) => sql`${r}`), sql`, `)})`));
-  let unsaved = empty.unsaved;
-  if (!rows.length) {
-    // Before the first matching run: score a few now, with the same rules, and save nothing.
-    unsaved = new Map((await previewMatches(db, userId, now, engineJobSql(engineAts))).map((m) => [m.jobId, m]));
-    if (!unsaved.size) return empty;
-    rows = (await read(and(isNull(shortlist.id), inArray(jobs.id, [...unsaved.keys()])))).map((r) => ({ ...r, fit: unsaved.get(r.id)!.fit }))
-      .sort((a, b) => b.fit - a.fit);
+/** Everything about the person the list depends on: a change makes a new list. */
+const keyOf = (p: MatchProfile, engineAts?: readonly string[] | null) => JSON.stringify([
+  p.evidenceVersion, p.points.map((x) => x.id), p.lanes.map((l) => [l.titles, l.locations, l.remote]), p.location, p.workAuth, p.remotePreference, p.salaryFloorUsd,
+  [...(p.skipCompanies ?? [])], engineAts,
+]);
+
+/** Finds the person's jobs by title, checks the stored facts of the nearest and newest, and puts the closest first. */
+async function rankPicks(db: Db, profile: MatchProfile, now: Date, engineAts?: readonly string[] | null): Promise<Omit<Computed, "key">> {
+  const titles = profile.lanes.flatMap((l) => l.titles);
+  const person = { profile, skills: userSkillSet(profile.points), now };
+  const posted = sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`;
+  const home = { titles: [], locations: profile.location ? [profile.location] : [], remote: false };
+  const groups = new Map<string, Ranked>();
+  let checked = 0;
+
+  async function add(kind: PickKind) {
+    const lanes = pickLanes(profile.lanes, kind === "related");
+    if (!lanes.length) return;
+    const found = (await db.select({
+      id: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyId: jobs.companyId, company: companies.name,
+      payDisclosed: jobs.payDisclosed, payMaxUsd: jobs.payMaxUsd, at: sql<string>`${posted}::text`,
+    }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
+      .where(and(isNull(jobs.closedAt), eq(companies.blocked, false), freshJobSql(now), engineJobSql(engineAts), previewTitleFilter(lanes) ?? inlineLanesFitSql(lanes)))
+      .orderBy(desc(posted), jobs.id).limit(MAX_TITLES))
+      // The database finds the words; the exact title and place check costs far less here than in SQL.
+      .filter((job) => matchingLanes(lanes, job).length > 0 && (kind === "role" || pickKindOf(titles, job.title) === kind) && !(profile.skipCompanies && isSkippedCompany(profile.skipCompanies, job.company)));
+    checked += found.length;
+    const near = (job: { location: string | null }) => home.locations.length > 0 && locationFits(home, { location: job.location, remote: false });
+    const read = [...found.filter(near), ...found.filter((job) => !near(job))].slice(0, MAX_READ);
+    if (!read.length) return;
+    const ids = read.map((job) => job.id);
+    const [specs, scores] = await Promise.all([
+      db.select({ id: jobSpecs.jobId, spec: sql<JobSpec>`${jobSpecs.spec} - 'responsibilities' - 'requirementWeights'` }).from(jobSpecs)
+        .where(and(inArray(jobSpecs.jobId, ids), eq(jobSpecs.version, SPEC_VERSION))),
+      db.select({ id: shortlist.jobId, fit: shortlist.fit, lane: shortlist.lane, status: shortlist.status, reason: shortlist.laneReason }).from(shortlist)
+        .where(and(eq(shortlist.userId, profile.userId), inArray(shortlist.jobId, ids))),
+    ]);
+    const specOf = new Map(specs.map((s) => [s.id, s.spec]));
+    const scoreOf = new Map(scores.filter((s) => !OUT_OF_DATE.has(s.reason ?? "") && s.status !== "dismissed").map((s) => [s.id, s]));
+    for (const job of read) {
+      // A detailed score Nori already has is better than these checks: it decides the label and the order.
+      const score = scoreOf.get(job.id);
+      if (score && (score.lane === "hidden" || score.status === "maybe")) continue;
+      const verdict = judgePick({ ...job, ageHours: (now.getTime() - Date.parse(job.at)) / 3_600_000, spec: specOf.get(job.id) ?? null }, kind, person);
+      if (!verdict) continue;
+      const closeness = score ? score.fit : verdict.closeness;
+      const label = score && kind === "role" ? (score.fit >= STRONG_FIT ? "strong" : "good") : verdict.label;
+      const employer = companyKey(job.company) || job.companyId;
+      const key = `${employer}|${job.title.trim().toLowerCase()}`;
+      const group = groups.get(key);
+      const places = [...new Set([...(group?.places ?? []), ...(job.location ? [job.location] : [])])];
+      if (!group) groups.set(key, { kind, label, reasons: verdict.reasons, ids: [job.id], places, employer, closeness });
+      // The posting that fits best speaks for the group.
+      else if (closeness > group.closeness) Object.assign(group, { label, reasons: verdict.reasons, ids: [job.id, ...group.ids], places, closeness });
+      else Object.assign(group, { ids: [...group.ids, job.id], places });
+    }
   }
 
-  const groups = new Map<string, Pick & { closeness: number }>();
-  const places: BestPicks["places"] = new Map();
-  for (const row of rows) {
-    if (isSkippedCompany(skip, row.company)) continue;
-    const kind = pickKindOf(titles, row.title);
-    if (!kind) continue;
-    places.set(row.id, row.location);
-    const key = `${row.companyId}|${row.title.trim().toLowerCase()}`;
-    const group = groups.get(key);
-    if (group) group.ids.push(row.id);
-    else groups.set(key, { kind, ids: [row.id], fit: row.fit ?? 0, closeness: kind === "related" ? closenessOf(titles, row.title) : 1 });
-  }
-  const all = [...groups.values()];
-  const own = all.filter((p) => p.kind === "role");
-  // The same kind of work under another name before a neighbouring field; each already best first.
-  const related = all.filter((p) => p.kind === "related").sort((a, b) => Number(b.closeness >= 0.9) - Number(a.closeness >= 0.9) || b.fit - a.fit);
-  return { picks: [...own, ...related.slice(0, Math.max(0, PICKS_TARGET - own.length))], places, unsaved };
+  await add("role");
+  if (groups.size < PICKS_TARGET) await add("related");
+  const order = (p: Ranked) => (p.kind === "role" ? 0 : 2) + (p.label === "strong" ? 0 : 1);
+  return { at: now, checked, ranked: [...groups.values()].sort((a, b) => order(a) - order(b) || b.closeness - a.closeness) };
 }
 
-/** What Best Picks says about itself: how many, how many of them are related roles, and when Nori last looked. */
+async function computed(db: Db, userId: string, now: Date, engineAts?: readonly string[] | null) {
+  const profile = await loadMatchProfile(db, userId, now);
+  let from: RolesFrom = "chosen";
+  if (!profile.lanes.length) {
+    const temporary = await loadTemporaryLane(db, userId, now);
+    from = temporary ? "resume" : "none";
+    if (temporary) profile.lanes = [temporary];
+  }
+  const roles = [...new Set(profile.lanes.flatMap((l) => l.titles))];
+  if (!roles.length) return { from, roles, list: { key: "", at: now, checked: 0, ranked: [] } satisfies Computed };
+  const people = reused.get(db) ?? new Map<string, Computed>();
+  reused.set(db, people);
+  const key = keyOf(profile, engineAts);
+  let list = people.get(userId);
+  const age = list ? now.getTime() - list.at.getTime() : 0;
+  if (!list || list.key !== key || age < 0 || age >= REUSE_MS) {
+    list = { key, ...await rankPicks(db, profile, now, engineAts) };
+    people.delete(userId);
+    people.set(userId, list);
+    if (people.size > REUSE_PEOPLE) people.delete(people.keys().next().value!);
+  }
+  return { from, roles, list };
+}
+
+/**
+ * The person's Best Picks: at most `PICKS_LIMIT` open jobs of the last 7 days in their own roles, closest first. Hard rules
+ * and level narrow them, stored facts order them (`judgePick`). Closely related roles, marked `related`, follow only while
+ * their own roles give fewer than `PICKS_TARGET`. Nothing is added to fill the page, and nothing is written.
+ */
+export async function bestPicks(db: Db, userId: string, now: Date, engineAts?: readonly string[] | null) {
+  const { from, roles, list } = await computed(db, userId, now, engineAts);
+  const ids = list.ranked.flatMap((p) => p.ids);
+  // The list may be a few minutes old: what closed, was skipped or was applied to since then leaves it now.
+  const open = new Set(ids.length ? (await db.select({ id: jobs.id }).from(jobs)
+    .leftJoin(applications, and(eq(applications.jobId, jobs.id), eq(applications.userId, userId)))
+    .leftJoin(shortlist, and(eq(shortlist.jobId, jobs.id), eq(shortlist.userId, userId)))
+    .where(and(inArray(jobs.id, ids), isNull(jobs.closedAt), isNull(applications.id), sql`${shortlist.status} is distinct from 'dismissed'`, notDismissedRoleSql(userId, { matchDescription: true })))).map((r) => r.id) : []);
+  const perCompany = new Map<string, number>();
+  const picks: Pick[] = [];
+  let own = 0;
+  for (const { employer, closeness: _closeness, ...pick } of list.ranked) {
+    if (picks.length >= PICKS_LIMIT) break;
+    if (pick.kind === "related" && (own >= PICKS_TARGET || picks.length >= PICKS_TARGET)) break;
+    const left = pick.ids.filter((id) => open.has(id));
+    const taken = perCompany.get(employer) ?? 0;
+    if (!left.length || taken >= PICKS_PER_COMPANY) continue;
+    perCompany.set(employer, taken + 1);
+    if (pick.kind === "role") own++;
+    picks.push({ ...pick, ids: left });
+  }
+  return { picks, from, roles, checked: list.checked, at: list.at };
+}
+
+/** What Best Picks says about itself: how many, out of how many jobs checked, and when. */
 export async function picksStatus(db: Db, userId: string, now: Date, engineAts?: readonly string[] | null) {
-  const [{ from, lanes }, { picks }, [profile]] = await Promise.all([
-    searchLanesOf(db, userId, now), bestPicks(db, userId, now, engineAts),
-    db.select({ preferences: profiles.preferences }).from(profiles).where(eq(profiles.userId, userId)).limit(1),
-  ]);
-  const run = readMatchingRun(profile?.preferences);
-  const related = picks.filter((p) => p.kind === "related").length;
-  return { total: picks.length, own: picks.length - related, related, lookedAt: run?.at ?? null, checked: run?.checked ?? null, rolesFrom: from, roles: [...new Set(lanes.flatMap((l) => l.titles))] };
+  const { picks, from, roles, checked, at } = await bestPicks(db, userId, now, engineAts);
+  const count = (test: (p: Pick) => boolean) => picks.filter(test).length;
+  return {
+    total: picks.length, strong: count((p) => p.label === "strong"), related: count((p) => p.kind === "related"),
+    checked, lookedAt: roles.length ? at.toISOString() : null, rolesFrom: from, roles,
+  };
 }
 
 // ---- the person's search, as All Jobs opens ------------------------------------------------------------------------------
 
 /** How a list of places says "remote jobs". */
 export const REMOTE_PLACE = "Remote";
+/** "Remote", "Remote (US)", "Remote, USA". */
+export const isRemotePlace = (place: string) => /^(?:fully )?remote\b/i.test(place.trim());
 
 export type SearchPreferences = {
   from: RolesFrom;
@@ -120,6 +189,6 @@ export async function searchPreferences(db: Db, userId: string, now: Date): Prom
   const remote = profile?.preferences.remote;
   const places = remote === "only" ? [REMOTE_PLACE]
     : lanes.some((l) => !l.locations.length) ? []
-    : unique([...lanes.flatMap((l) => l.locations), ...(remote !== "no" && lanes.some((l) => l.remote) ? [REMOTE_PLACE] : [])]);
+    : unique([...lanes.flatMap((l) => l.locations).filter((place) => !isRemotePlace(place)), ...(remote !== "no" && lanes.some((l) => l.remote || l.locations.some(isRemotePlace)) ? [REMOTE_PLACE] : [])]);
   return { from, roles: unique(lanes.flatMap((l) => l.titles)), places };
 }

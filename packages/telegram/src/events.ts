@@ -1,4 +1,4 @@
-import { and, applications, channelMessages, companies, desc, eq, freshJobSql, gte, inArray, inboxMessages, isCoreRowSql, isNull, jobs, lte, runEvents, shortlist, sql, type Db } from "@norinote/db";
+import { and, applications, channelMessages, companies, desc, eq, freshJobSql, gte, inArray, inboxMessages, isNull, jobs, lte, runEvents, shortlist, sql, type Db } from "@norinote/db";
 import { APPLY_DECISION_STEP, STRONG_FIT, STRONG_FIT_STEP, isNoriPaused } from "@norinote/apply";
 import { decideApplies } from "@norinote/match";
 import type { InlineKeyboard } from "./client.js";
@@ -112,7 +112,7 @@ export async function strongFitEvents(db: Db, userId: string, since: Date, o: { 
     .innerJoin(jobs, eq(jobs.id, shortlist.jobId)).innerJoin(companies, eq(companies.id, jobs.companyId))
     .leftJoin(applications, and(eq(applications.userId, shortlist.userId), eq(applications.jobId, shortlist.jobId)))
     .where(and(
-      eq(shortlist.userId, userId), eq(shortlist.status, "new"), isCoreRowSql(), gte(shortlist.fit, STRONG_FIT), gte(shortlist.createdAt, since),
+      eq(shortlist.userId, userId), eq(shortlist.status, "new"), gte(shortlist.fit, STRONG_FIT), gte(shortlist.createdAt, since),
       isNull(applications.id), isNull(jobs.closedAt), eq(companies.blocked, false), freshJobSql(now), lte(shortlist.createdAt, now),
       sql`not exists (select 1 from ${channelMessages} where ${channelMessages.userId} = ${userId}
         and (${channelMessages.dedupeKey} = 'strong_fit:job:' || ${jobs.id}
@@ -200,7 +200,7 @@ export async function summaryEvent(db: Db, userId: string, dayStart: Date, date:
     count(db.select({ n }).from(applications).where(and(eq(applications.userId, userId), eq(applications.status, "submitted"), gte(applications.submittedAt, dayStart)))),
     count(db.select({ n }).from(applications).where(and(eq(applications.userId, userId), inArray(applications.status, ["needs_user", "ready_to_finish"])))),
     count(db.select({ n }).from(inboxMessages).where(and(eq(inboxMessages.userId, userId), inArray(inboxMessages.kind, [...INBOX_KINDS]), gte(inboxMessages.receivedAt, dayStart)))),
-    count(db.select({ n }).from(shortlist).where(and(eq(shortlist.userId, userId), eq(shortlist.status, "new"), isCoreRowSql(), gte(shortlist.createdAt, dayStart)))),
+    count(db.select({ n }).from(shortlist).where(and(eq(shortlist.userId, userId), eq(shortlist.status, "new"), gte(shortlist.createdAt, dayStart)))),
   ]);
   if (submitted + replies + found === 0 && waiting === 0) return null;
   const parts = [

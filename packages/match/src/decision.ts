@@ -16,7 +16,7 @@
  *    are `later`.
  * 5. A ghost job (reposted 3 or more times in 60 days, see ghost.ts) is never sent on its own: at most `ask`.
  */
-import { and, applications, applyBatches, asc, companies, eq, gte, inArray, isCoreRowSql, isNull, outcomes, jobSpecs, jobs, or, profiles, shortlist, sql, type Db } from "@norinote/db";
+import { and, applications, applyBatches, asc, companies, eq, gte, inArray, isNull, outcomes, jobSpecs, jobs, or, profiles, shortlist, sql, type Db } from "@norinote/db";
 import { readCalibration, calibrationReason, isSkippedCompany } from "@norinote/shared";
 import { jobLevelBand, levelFromYears, matchTargetOf, titleAlignment } from "./alignment.js";
 import { coverageOf, relevantYears, type FitMapItem } from "./fit.js";
@@ -247,7 +247,7 @@ export async function decideApplies(db: Db, userId: string, opts: DecideOptions)
     .from(shortlist)
     .innerJoin(jobs, eq(jobs.id, shortlist.jobId))
     .innerJoin(companies, eq(companies.id, jobs.companyId))
-    .where(and(eq(shortlist.userId, userId), opts.jobIds ? and(inArray(shortlist.jobId, [...opts.jobIds]), inArray(shortlist.status, ["new", "applied"])) : and(eq(shortlist.status, "new"), isCoreRowSql())));
+    .where(and(eq(shortlist.userId, userId), opts.jobIds ? and(inArray(shortlist.jobId, [...opts.jobIds]), inArray(shortlist.status, ["new", "applied"])) : eq(shortlist.status, "new")));
   if (rows.length === 0) return { aggressiveness, policy, weekUsed, weekLeft, decisions: [] };
 
   const specRows = await db.select({ jobId: jobSpecs.jobId, spec: jobSpecs.spec, model: jobSpecs.model }).from(jobSpecs)

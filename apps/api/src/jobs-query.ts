@@ -1,11 +1,11 @@
 import { and, applications, companies, desc, eq, discoveryJobSql, freshJobSql, gte, inArray, isNotNull, isNull, jobBookmarks, jobs, jobSpecs, lanes, ne, or, profiles, queryRows, savedJobs, shortlist, sql, type Db } from "@norinote/db";
 import {
   engineJobSql, inlineLanesFitSql, inlinePlacesFitSql, laneFitsSql, loadTemporaryLane, locationFits, previewTitleFilter, titleMatches, titleVariants,
-  needsUsCitizenshipOrClearance, notDismissedRoleSql, previewMatches, type PickKind,
+  needsUsCitizenshipOrClearance, notDismissedRoleSql, previewMatches, type PickKind, type PickLabel,
 } from "@norinote/match";
 import { companyKey, isSkippedCompany, readSkipCompanies } from "@norinote/shared";
 import type { SQL } from "drizzle-orm";
-import { bestPicks, REMOTE_PLACE, searchPreferences, UNSCORED_DISMISSAL, type Pick } from "./best-picks.js";
+import { bestPicks, isRemotePlace, searchPreferences, UNSCORED_DISMISSAL, type Pick } from "./best-picks.js";
 import { PAY_SQL_PATTERN } from "./listing-facts.js";
 import { companyLogoDomain, toJob, toMatch, type JobRow, type LogoUrl } from "./serialize.js";
 
@@ -49,8 +49,8 @@ async function searchFilter(db: Db, userId: string, p: JobListParams, now: Date)
   const mine = p.roles === "mine" || p.places === "mine" ? await searchPreferences(db, userId, now) : null;
   const titles = titleVariants((p.roles === "mine" ? mine?.roles : p.roles) ?? []);
   const named = (p.places === "mine" ? mine?.places : p.places) ?? [];
-  const remote = named.some((place) => place.toLowerCase() === REMOTE_PLACE.toLowerCase());
-  const locations = named.filter((place) => place.toLowerCase() !== REMOTE_PLACE.toLowerCase());
+  const remote = named.some(isRemotePlace);
+  const locations = named.filter((place) => !isRemotePlace(place));
   const lane = { titles, locations, remote };
   const remoteOnly = remote && !locations.length;
   return {
@@ -150,8 +150,8 @@ export type JobListItem = {
   applicationStatus: string | null;
   /** The user saved this job (the Save button). */
   saved: boolean;
-  /** Best Picks: one of the person's own roles, or a closely related one (shown with a label). */
-  pick?: PickKind;
+  /** Best Picks: why it is on the list, in words. `related`: not one of their own roles, but close to one. */
+  pick?: { kind: PickKind; label: PickLabel; reasons: string[] };
   /** Nothing matched the search as typed: this job is a near spelling. */
   closeMatch?: true;
   locations?: number;
@@ -193,25 +193,21 @@ async function findJobs(db: Db, userId: string, p: JobListParams, now: Date, log
   if (p.onsite) conds.push(eq(jobs.remote, false));
   if (p.ats) conds.push(eq(jobs.atsType, p.ats));
   if (search) conds.push(search);
-  // Best Picks: the picks are chosen first, then the page's filters narrow them. A role posted in several cities is found
-  // by any of them, and opens the posting that fits the filters.
-  const picksById = new Map<string, Pick & { rank: number; names: string[] }>();
-  let unsaved: Awaited<ReturnType<typeof bestPicks>>["unsaved"] = new Map();
+  // Best Picks: the short list is chosen first, then the page's filters narrow it. A role posted in several cities is
+  // found by any of them, and opens the posting that fits the filters.
+  const picksById = new Map<string, Pick & { rank: number }>();
   if (discovery) {
-    const best = await bestPicks(db, userId, now, p.engineAts);
-    unsaved = best.unsaved;
-    const chosen = best.picks.filter((pick) => pick.fit >= (p.minScore ?? 0));
+    const { picks: chosen } = await bestPicks(db, userId, now, p.engineAts);
     if (!chosen.length) return [];
     const passing = new Set((await db.select({ id: jobs.id }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId))
       .where(and(...conds, inArray(jobs.id, chosen.flatMap((pick) => pick.ids))))).map((r) => r.id));
     chosen.forEach((pick, rank) => {
-      const names = [...new Set(pick.ids.flatMap((id) => best.places.get(id) ?? []))];
-      for (const id of pick.ids.filter((i) => passing.has(i)).slice(0, p.group ? 1 : undefined)) picksById.set(id, { ...pick, rank, names });
+      for (const id of pick.ids.filter((i) => passing.has(i)).slice(0, p.group ? 1 : undefined)) picksById.set(id, { ...pick, rank });
     });
     if (!picksById.size) return [];
     conds.push(inArray(jobs.id, [...picksById.keys()]));
   }
-  const minScore = discovery ? undefined : p.minScore;
+  const minScore = discovery ? undefined : p.minScore; // Picks carry words, not a score.
   const picks = p.view === "best" && p.lanes;
   const personalized = !ownList && (p.view === "best" || !!minScore);
   const skip = new Set<string>();
@@ -329,13 +325,7 @@ async function findJobs(db: Db, userId: string, p: JobListParams, now: Date, log
   }
 
   const rows = [...picked.entries()];
-  if (discovery) {
-    if (p.sort === "best") rows.sort(([a], [b]) => picksById.get(a)!.rank - picksById.get(b)!.rank);
-    for (const [id, row] of rows) {
-      const m = unsaved.get(id);
-      if (m) Object.assign(row, { fit: m.fit, fitMap: m.fitMap, reasons: m.reasons });
-    }
-  }
+  if (discovery && p.sort === "best") rows.sort(([a], [b]) => picksById.get(a)!.rank - picksById.get(b)!.rank);
   // Pay is found in the full description of the jobs shown only (a regex over every scanned row made lists slow).
   const payTexts = new Map<string, string | null>();
   if (rows.length) {
@@ -354,8 +344,8 @@ async function findJobs(db: Db, userId: string, p: JobListParams, now: Date, log
     };
     const pick = picksById.get(row.id);
     if (pick) {
-      item.pick = pick.kind;
-      if (p.group && pick.names.length) { item.locations = pick.names.length; item.locationNames = pick.names; }
+      item.pick = { kind: pick.kind, label: pick.label, reasons: pick.reasons };
+      if (p.group && pick.places.length) { item.locations = pick.places.length; item.locationNames = pick.places.slice(0, 8); }
     }
     const here = places?.get(key);
     if (here) { item.locations = here.count; item.locationNames = here.names; }

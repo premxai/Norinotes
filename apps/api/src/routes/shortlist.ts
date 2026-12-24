@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, applications, careerPoints, verifiedFact, companies, desc, eq, discoveryJobSql, freshJobSql, inArray, isCoreRowSql, isNull, jobs, profiles, shortlist, sql } from "@norinote/db";
+import { and, applications, careerPoints, verifiedFact, companies, desc, eq, discoveryJobSql, freshJobSql, inArray, isNull, jobs, profiles, shortlist, sql } from "@norinote/db";
 import { z } from "zod";
 import { SkipReason, companyKey, isSkippedCompany, readSkipCompanies } from "@norinote/shared";
 import {
@@ -35,7 +35,7 @@ export function shortlistRoutes(ctx: Ctx): Hono<AppEnv> {
   }).from(shortlist)
     .innerJoin(jobs, eq(jobs.id, shortlist.jobId))
     .innerJoin(companies, eq(companies.id, jobs.companyId))
-    .where(and(eq(shortlist.userId, userId), eq(shortlist.status, status), isCoreRowSql(), inArray(shortlist.lane, ["auto", "review"]), isNull(jobs.closedAt), eq(companies.blocked, false), freshJobSql(ctx.now())))
+    .where(and(eq(shortlist.userId, userId), eq(shortlist.status, status), inArray(shortlist.lane, ["auto", "review"]), isNull(jobs.closedAt), eq(companies.blocked, false), freshJobSql(ctx.now())))
     .orderBy(sql`(EXISTS (SELECT 1 FROM unnest(${shortlist.reasons}) AS r WHERE r LIKE ${WIDENED_LIKE})) asc`, desc(shortlist.fit), desc(shortlist.createdAt)).limit(take);
 
   /** The person's companies to skip, as keys. */

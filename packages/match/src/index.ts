@@ -79,8 +79,8 @@ export {
 } from "./decision.js";
 export type { Aggressiveness, ApplyAction, ApplyDecision, ApplyDecisions, ApplyGroup, ApplyPolicy, DecideOptions, JobAssessment, JobForDecision } from "./decision.js";
 export { engineJobSql, readEngineAts } from "./engine.js";
-export { PICKS_TARGET, WIDE_LIMIT, closenessOf, pickKindOf, pickLanes, readMatchingRun, recordMatchingRun, titleVariants } from "./picks.js";
-export type { MatchingRun, PickKind } from "./picks.js";
+export { PICKS_LIMIT, PICKS_PER_COMPANY, PICKS_TARGET, closenessOf, judgePick, pickKindOf, pickLanes, titleVariants } from "./picks.js";
+export type { PickJob, PickKind, PickLabel, PickPerson, PickVerdict } from "./picks.js";
 export {
   FIT_BANDS, FROM_INBOX, NO_RESPONSE_DAYS, OUTCOME_KINDS, OUTCOME_REASON_PREFIX, SMALL_SAMPLE, addManualOutcome, boardSizeOf, fitBandOf, listOutcomes, loadOutcomeHistory,
   outcomeNudgeOf, removeOutcome, removeOutcomesOfKind, resolveApplication, stampTailoringVersions, statsOf, summarizeOutcomes, syncInboxOutcomes,

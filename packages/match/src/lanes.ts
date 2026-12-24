@@ -100,8 +100,8 @@ export function previewTitleFilter(targets: readonly LaneLike[]): SQL | undefine
   for (const [short, phrase] of Object.entries(TITLE_ABBREVIATIONS)) {
     if (phrase.split(" ").some((w) => terms.has(w))) terms.add(short);
   }
-  // wordsOf only yields alphanumeric tokens.
-  const pattern = [...terms].join("|");
+  // wordsOf only yields alphanumeric tokens. A short one must start a word, as in the full check: "ai" is not in "retail".
+  const pattern = [...terms].map((w) => (w.length <= 3 ? `\\m${w}` : w)).join("|");
   return pattern && pattern.length <= 1000 ? sql`${jobs.title} ~* ${pattern}` : undefined;
 }
 

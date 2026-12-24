@@ -442,7 +442,7 @@ export const shortlist = pgTable("shortlist", {
   reasons: textArray("reasons").notNull().default(sql`'{}'::text[]`),
   lane: text("lane").$type<"auto" | "review" | "hidden">().notNull().default("review"),
   laneReason: text("lane_reason"),
-  flags: jsonb("flags").$type<{ salaryState?: "pass" | "unknown" | "fail"; ghostRepost?: boolean; atsTier?: 1 | 2; wide?: boolean }>().notNull().default({}),
+  flags: jsonb("flags").$type<{ salaryState?: "pass" | "unknown" | "fail"; ghostRepost?: boolean; atsTier?: 1 | 2 }>().notNull().default({}),
   status: text("status").$type<ShortlistStatus>().notNull().default("new"),
   /** Why the person skipped it (SKIP_REASONS), when they said. Only the row they skipped carries it, not its other cities. */
   skipReason: text("skip_reason").$type<SkipReason>(),

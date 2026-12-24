@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { DUPLICATE_WINDOW_DAYS, normalizeCompany, normalizeTitle, submitMayHaveHappened, autopilotOn, capDayStart, readNoriPaused, readNoriSettings, readSchedule } from "@norinote/apply";
-import { and, applications, careerPoints, verifiedFact, companies, eq, freshJobSql, gte, inArray, isCoreRowSql, isNull, jobs, or, profiles, shortlist, sql } from "@norinote/db";
+import { and, applications, careerPoints, verifiedFact, companies, eq, freshJobSql, gte, inArray, isNull, jobs, or, profiles, shortlist, sql } from "@norinote/db";
 import { calibrationReason, companyKey, isSkippedCompany, readCalibration, readSkipCompanies } from "@norinote/shared";
 import { requireUser } from "../auth/session.js";
 import { brandfetchLogo, companyLogoDomain, toMatch } from "../serialize.js";
@@ -55,7 +55,7 @@ export function queueRoutes(ctx: Ctx): Hono<AppEnv> {
       .innerJoin(companies, eq(companies.id, jobs.companyId))
       .leftJoin(applications, and(eq(applications.userId, userId), eq(applications.jobId, shortlist.jobId)))
       .where(and(eq(shortlist.userId, userId), inArray(shortlist.lane, ["auto", "review"]), or(
-        and(inArray(shortlist.status, ["new", "maybe"]), isCoreRowSql(), isNull(jobs.closedAt), eq(companies.blocked, false), freshJobSql(now)),
+        and(inArray(shortlist.status, ["new", "maybe"]), isNull(jobs.closedAt), eq(companies.blocked, false), freshJobSql(now)),
         and(eq(shortlist.status, "applied"), or(
           eq(applications.status, "ready_to_finish"),
           and(inArray(applications.status, ["needs_user", "failed"]), inArray(jobs.atsType, ["workday", "ashby"])),

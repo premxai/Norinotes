@@ -1,5 +1,5 @@
 import {
-  applications, inArray, isCoreRowSql, jobBookmarks, jobSeen, jobs, outcomeEvents, queryRows, retainJobSql, savedJobs, shortlist, sql, type Db, type JobSeenReason,
+  applications, inArray, jobBookmarks, jobSeen, jobs, outcomeEvents, queryRows, retainJobSql, savedJobs, shortlist, sql, type Db, type JobSeenReason,
 } from "@norinote/db";
 import type { SQL } from "drizzle-orm";
 import { BOARD_STALE_MS, seenKeySql, storedReferenceSql, titleKeySql } from "./seen.js";
@@ -16,12 +16,9 @@ const PERSONAL = { applications, saved_jobs: savedJobs, job_bookmarks: jobBookma
 /** Tables that hold only what Nori derived from the job, and the repost link, which is set to null. */
 const DERIVED = ["job_specs", "job_embeddings", "jobs"];
 
-/**
- * No user refers to the job: not applied to, added by link, saved, on a shortlist (any status) or in anyone's outcomes.
- * An extra Best Picks row nobody acted on is not a reference: it goes with the job.
- */
+/** No user refers to the job: not applied to, added by link, saved, on a shortlist (any status) or in anyone's outcomes. */
 export function unreferencedSql(): SQL {
-  return sql.join(Object.values(PERSONAL).map((t) => sql`NOT EXISTS (SELECT 1 FROM ${t} WHERE ${t.jobId} = ${jobs.id}${t === shortlist ? sql` AND (${shortlist.status} <> 'new' OR ${isCoreRowSql()})` : sql``})`), sql` AND `);
+  return sql.join(Object.values(PERSONAL).map((t) => sql`NOT EXISTS (SELECT 1 FROM ${t} WHERE ${t.jobId} = ${jobs.id})`), sql` AND `);
 }
 
 /**

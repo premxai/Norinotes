@@ -1,5 +1,5 @@
 /** Prepare only autopilot sends ahead. Review and Telegram-only matches stay on the shortlist until Apply. */
-import { and, applications, companies, desc, eq, gte, inArray, isCoreRowSql, jobs, runEvents, shortlist, sql, type Db } from "@norinote/db";
+import { and, applications, companies, desc, eq, gte, inArray, jobs, runEvents, shortlist, sql, type Db } from "@norinote/db";
 import { decideApplies, type ApplyAction, type ApplyGroup } from "@norinote/match";
 import { getNoriSettings, recentlyAppliedCompanies } from "./batch.js";
 import { isNoriPaused } from "./pause.js";
@@ -19,7 +19,7 @@ export type StrongFit = { userId: string; jobId: string; fit: number };
 export async function newStrongFits(db: Db, jobIds: readonly string[]): Promise<StrongFit[]> {
   if (jobIds.length === 0) return [];
   const rows = await db.select({ userId: shortlist.userId, jobId: shortlist.jobId, fit: shortlist.fit }).from(shortlist)
-    .where(and(inArray(shortlist.jobId, [...jobIds]), eq(shortlist.status, "new"), isCoreRowSql(), gte(shortlist.fit, STRONG_FIT)));
+    .where(and(inArray(shortlist.jobId, [...jobIds]), eq(shortlist.status, "new"), gte(shortlist.fit, STRONG_FIT)));
   return rows.sort((a, b) => b.fit - a.fit);
 }
 

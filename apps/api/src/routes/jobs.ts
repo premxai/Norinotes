@@ -48,8 +48,6 @@ const queryFor = (maxHours: number, maxLimit = 200) => z.object({
 const Query = queryFor(MAX_JOB_AGE_HOURS);
 /** All Jobs goes back 21 days and can be read further down than the lists Nori chooses. */
 const AllJobsQuery = queryFor(DISCOVERY_AGE_HOURS, 600);
-/** Best Picks: every suitable job, so all of the scored ones (WIDE_LIMIT plus the matching run's own). */
-const PicksQuery = queryFor(MAX_JOB_AGE_HOURS, 400);
 
 const SUMMARY_TTL_MS = 5 * 60_000;
 /** How long an opened job waits for its text. */
@@ -67,7 +65,7 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
 
   r.get("/", auth, async (c) => {
     const raw = c.req.query();
-    const q = parseWith(raw.view === "new" ? AllJobsQuery : raw.view === "discover" ? PicksQuery : Query, raw);
+    const q = parseWith(raw.view === "new" ? AllJobsQuery : Query, raw);
     const params: JobListParams = {
       view: q.view,
       sort: q.sort ?? (q.view === "best" ? "best" : "new"),
@@ -95,7 +93,7 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
   /** The roles and places All Jobs opens on, and where they come from (`chosen`, `resume`, or `none` yet). */
   r.get("/preferences", auth, async (c) => c.json(await searchPreferences(db, c.get("user").id, ctx.now())));
 
-  /** How many Best Picks there are, how many of them are related roles, and when Nori last looked. */
+  /** How many Best Picks there are, out of how many jobs checked, and when. */
   r.get("/picks-status", auth, async (c) => c.json(await picksStatus(db, c.get("user").id, ctx.now(), ctx.config.engineAts)));
 
   r.get("/locations", auth, async (c) => c.json({ locations: await jobLocations(db, ctx.now()) }));

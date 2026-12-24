@@ -1,24 +1,25 @@
-import { eq, profiles, sql, type Db } from "@norinote/db";
-import { familyRelation } from "./alignment.js";
-import { titleMatches, type LaneLike } from "./lanes.js";
+import type { JobSpec } from "@norinote/shared";
+import { familyRelation, familyYears, seniorityFit, statedYearsMin } from "./alignment.js";
+import { checkGates, jobPlace } from "./gates.js";
+import { seniorityFromTitle } from "./heuristic-spec.js";
+import { directTitleMatch, locationFits, titleMatches, type JobLike, type LaneLike } from "./lanes.js";
+import { allowedCountries, normalizeCountry, type MatchProfile } from "./profile.js";
 import { adjacentTitles, roleFamilyOf } from "./roles.js";
+import { bestRelation, canonicalSkill, skillDisplayName } from "./skills.js";
+import { workModeExclusion } from "./work-mode.js";
 
 /**
- * Best Picks: every suitable job Nori scored for a person, best first (docs/matching.md, "Best Picks").
- *
- * The matching run that decides what Nori may send saves at most SHORTLIST_SIZE rows. After it, a wide pass
- * (`saveWidePicks` in shortlist.ts) scores the rest of the last 7 days: jobs whose title is one of the person's roles, and
- * closely related ones when their own roles give few. Same hard rules, same minimum fit. Its rows carry `flags.wide`
- * and are read by the two job lists only (`isCoreRowSql` keeps them out of everything else).
+ * Best Picks: a short list of the person's jobs, narrowed with facts already stored once per job (docs/matching.md,
+ * "Best Picks"). Everything here is a cheap comparison: no model call, no detailed score, nothing written. The detailed
+ * score is for a job someone opens, and for the matching run that decides what Nori may send.
  */
 
-/** Best Picks adds related roles only while the person's own roles give fewer than this. */
+/** The most jobs on the list. */
+export const PICKS_LIMIT = 50;
+/** Closely related roles are added only while the person's own roles give fewer than this. */
 export const PICKS_TARGET = 20;
-/** The most wide rows kept per person. */
-export const WIDE_LIMIT = 300;
-/** The most jobs the wide pass scores per run, newest first, and how many at a time. */
-export const WIDE_SCAN = 1500;
-export const WIDE_CHUNK = 150;
+/** The most jobs of one employer, so one hospital or agency does not fill the list. */
+export const PICKS_PER_COMPANY = 3;
 
 /** Short forms postings use for a whole title. Used to find jobs only: scoring does not read them. */
 const SHORT_FORMS: ReadonlyArray<readonly [string, string]> = [
@@ -89,28 +90,123 @@ export function pickKindOf(titles: readonly string[], jobTitle: string): PickKin
   return closenessOf(titles, jobTitle) >= (roleFamilyOf(jobTitle).family === "healthcare" ? RELATED_HEALTH : RELATED_FAMILY) ? "related" : null;
 }
 
-// ---- when Nori last looked ----------------------------------------------------------------------------------------------
+// ---- one job against one person ------------------------------------------------------------------------------------------
 
-/** `preferences.matching`: the last time Nori compared this person with jobs, and how many it scored in the last full run. */
-export type MatchingRun = { at: string; checked: number };
+export type PickLabel = "strong" | "good";
+/** Why a job is on the list, in words. `closeness` (0 to 1) orders the list and is never shown. */
+export type PickVerdict = { label: PickLabel; closeness: number; reasons: string[] };
 
-/** A run for new jobs updates the time at most this often. */
-const TOUCH_EVERY_MS = 5 * 60_000;
+/** What the checks read about a job. `spec` is null while Nori has not read the posting. */
+export type PickJob = JobLike & { payDisclosed?: boolean; payMaxUsd?: number | null; ageHours: number; spec: JobSpec | null };
+/** What the checks read about a person. `skills`: canonical names from their career points (`userSkillSet`). */
+export type PickPerson = { profile: MatchProfile; skills: ReadonlySet<string>; now: Date };
 
-/** Records a matching run. Without `checked` (a run over new jobs only) the time moves and the count stays. */
-export async function recordMatchingRun(db: Db, userId: string, now: Date, checked?: number): Promise<void> {
-  const at = now.toISOString();
-  const old = sql`${profiles.preferences} -> 'matching'`;
-  const value = checked === undefined
-    ? sql`jsonb_build_object('checked', coalesce(${old} -> 'checked', '0'::jsonb), 'at', ${at}::text)`
-    : sql`jsonb_build_object('checked', ${checked}::int, 'at', ${at}::text)`;
-  await db.update(profiles).set({ preferences: sql`jsonb_set(coalesce(${profiles.preferences}, '{}'::jsonb), '{matching}', ${value}, true)` })
-    .where(checked === undefined
-      ? sql`${profiles.userId} = ${userId} AND coalesce(${old} ->> 'at', '') < ${new Date(now.getTime() - TOUCH_EVERY_MS).toISOString()}`
-      : eq(profiles.userId, userId));
+/** Every posting asks for these; sharing them says nothing about a match, so they are neither counted nor named. */
+const GENERIC_SKILL = /^(?:(?:strong |excellent |effective |verbal |written |oral )*(?:communication|interpersonal|organi[sz]ation(?:al)?|leadership|teamwork|collaboration|problem[- ]solving|analytical|critical thinking|time management|attention to detail|customer service|multitasking|multi-tasking|adaptability|presentation)(?: skills?)?|english|microsoft (?:office|word|outlook)|ms office|word|outlook|driver'?s licen[cs]e|computer skills|nursing|accounting|software engineering|software development|engineering|programming|coding)$/i;
+
+/** The names one listed skill goes by: "Basic Life Support (BLS)" is also "Basic Life Support" and "BLS". */
+function skillNames(name: string): string[] {
+  const inside = name.match(/\(([^)]+)\)/)?.[1];
+  return [...new Set([name, name.replace(/\s*\([^)]*\)\s*/g, " "), inside ?? ""].map((n) => n.trim()).filter(Boolean))];
 }
 
-export function readMatchingRun(preferences: unknown): MatchingRun | null {
-  const m = (preferences as { matching?: Partial<MatchingRun> } | null | undefined)?.matching;
-  return m && typeof m.at === "string" && !Number.isNaN(Date.parse(m.at)) ? { at: m.at, checked: Number(m.checked) || 0 } : null;
+const NOT_READ: JobSpec = {
+  pay: null, mustHaves: [], niceToHaves: [], skills: [], seniority: "unknown", roleFamily: "", yearsMin: null,
+  location: { remote: "unknown", countries: [], cities: [] }, citizenshipRequired: false, citizenshipScope: "citizen",
+  clearanceRequired: false, sponsorship: "unknown", responsibilities: [],
+};
+
+const listed = (names: string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+const wholeYears = (years: number) => `${years} year${years === 1 ? "" : "s"}`;
+
+/** The person's own place this job is in: one they chose, or their home when they chose none. */
+function placeOf(profile: MatchProfile, job: PickJob): string | null {
+  const chosen = profile.lanes.flatMap((l) => l.locations);
+  const places = chosen.length ? chosen : profile.location ? [profile.location] : [];
+  return places.find((place) => inPlace(place, job)) ?? null;
+}
+
+const inPlace = (place: string, job: PickJob) => locationFits({ titles: [], locations: [place], remote: false }, { location: job.location, remote: false });
+
+/** The US state in "Dallas, TX", when the job is in it too. */
+function stateOf(profile: MatchProfile, job: PickJob): string | null {
+  const state = profile.location?.match(/,\s*([A-Z]{2})\b/)?.[1];
+  return state && inPlace(state, job) ? state : null;
+}
+
+/** The title itself names this role, not only a team or a project after it. */
+const namesRole = (titles: readonly string[], jobTitle: string) => titleVariants(titles).some((t) => directTitleMatch(t, jobTitle));
+
+/**
+ * Does this job belong on the person's short list, and why? Null when a hard rule excludes it (work authorization,
+ * citizenship, clearance, pay floor, years, place, work mode), when it is above their level, or when nothing they have done
+ * connects to it. A fact the posting or the profile does not state never excludes a job: it only adds no reason.
+ */
+export function judgePick(job: PickJob, kind: PickKind, person: PickPerson): PickVerdict | null {
+  const { profile, now } = person;
+  const spec = job.spec ?? NOT_READ;
+  if (!checkGates(spec, profile, job, { now }).ok) return null;
+  // "Tirana" alone does not say its country; the stored facts do.
+  const countries = spec.location.countries.map(normalizeCountry);
+  const allowed = allowedCountries(profile);
+  if (countries.length && allowed.size && !jobPlace(spec, job).countries.length && !countries.some((c) => allowed.has(c))) return null;
+  if (workModeExclusion(profile, job, job.spec ? spec.location.remote : undefined)) return null;
+
+  // Level: the posting's stated years, or its title, against the years in this kind of work.
+  const years = familyYears(profile.points, job.title, now) ?? profile.experienceYears ?? null;
+  const level = seniorityFit(job.title, spec, years);
+  const asked = statedYearsMin(spec);
+  const titled = !!seniorityFromTitle(job.title);
+  // Without years or a level in the title, the stored level is only a reading of the text: it moves a job down, never out.
+  if (level.direction === "above" && level.score < 0.7 && (titled || asked)) return null;
+  const levelStated = titled || !!asked || spec.seniority !== "unknown";
+
+  // Skills: a required one counts double. A close relative counts in part and is never named as a reason.
+  const have = [...person.skills];
+  const shared: { key: string; name: string; required: boolean }[] = [];
+  let total = 0;
+  let covered = 0;
+  for (const skill of spec.skills) {
+    if (GENERIC_SKILL.test(skill.name.trim())) continue;
+    const keys = skillNames(skill.name).map((n) => canonicalSkill(n));
+    const weight = skill.required ? 1 : 0.5;
+    const at = keys.findIndex((k) => person.skills.has(k));
+    const exact = keys[at];
+    total += weight;
+    covered += weight * (exact ? 1 : Math.max(0, ...keys.map((k) => bestRelation(k, have))));
+    if (!exact || shared.some((s) => s.key === exact)) continue;
+    // A skill without a name of its own on our list keeps the posting's spelling ("BLS", "GAAP").
+    const known = skillDisplayName(exact);
+    shared.push({ key: exact, name: known === exact ? skillNames(skill.name)[at]! : known, required: skill.required });
+  }
+  const coverage = total ? covered / total : null;
+  shared.sort((a, b) => Number(b.required) - Number(a.required));
+
+  const pastRole = profile.points.find((p) => p.kind === "role" && namesRole([p.title], job.title));
+  const direct = namesRole(profile.lanes.flatMap((l) => l.titles), job.title);
+  const place = placeOf(profile, job);
+  const state = place ? null : stateOf(profile, job);
+  const remote = job.remote && (profile.remotePreference === "only" || profile.lanes.some((l) => l.remote));
+
+  // Something they have done must connect to the job. Someone who has only chosen a role so far has nothing to compare yet.
+  const known = profile.points.length > 0;
+  if (kind === "related" ? shared.length < 2 || coverage! < 0.4 : known && !pastRole && coverage !== null && coverage < 0.15) return null;
+
+  const reasons = [
+    shared.length ? `You have ${listed(shared.slice(0, 3).map((s) => s.name))}` : null,
+    pastRole ? `Like your work as ${pastRole.title}` : null,
+    years == null || !levelStated || level.direction ? null
+      : asked && years >= asked ? `Asks for ${wholeYears(asked)}, you have about ${wholeYears(Math.floor(years))}` : "Your level",
+    place ? `Fits your place: ${place}` : state ? `In your state: ${state}` : remote ? "Remote" : null,
+  ].filter((r) => r !== null);
+
+  const closeness = 0.4 * (coverage ?? 0.35) + 0.15 * level.score + 0.1 * (pastRole ? 1 : 0) + 0.1 * (direct ? 1 : 0)
+    + 0.15 * (place ? 1 : remote || state ? 0.7 : 0) + 0.1 * Math.max(0, 1 - job.ageHours / 168);
+  // Postings list many skills: three shared ones covering a third, or two covering half, is a close match.
+  const strong = kind === "role" && direct && !!job.spec && !level.direction && years != null
+    && ((shared.length >= 3 && coverage! >= 0.3) || (shared.length >= 2 && coverage! >= 0.5));
+  // Two or three reasons are enough to read; a role they only asked for says so.
+  // The past role gives way first: the job's title already says it.
+  if (reasons.length > 3 && pastRole) reasons.splice(1, 1);
+  return { label: strong ? "strong" : "good", closeness, reasons: reasons.length ? reasons.slice(0, 3) : [kind === "role" ? "A role you chose" : "Close to a role you chose"] };
 }

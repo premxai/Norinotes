@@ -14,9 +14,11 @@ import {
   type JobPreview,
   type Match,
   type Requirements,
+  type SearchPreferences,
   type SkipReason,
 } from "@/lib/api";
 import { useJobFeed } from "@/lib/use-job-feed";
+import { usePolling } from "@/lib/use-polling";
 import { JOB_AGES, JOB_FITS, JOB_SOURCES, readJobsView, writeJobsView, type JobsView } from "@/lib/jobs-url";
 import { safeHref } from "@/lib/safe-url";
 import { usePanel } from "./AppShell";
@@ -31,15 +33,18 @@ import {
   SparklesIcon,
   XIcon,
 } from "./Icons";
+import { PickReasons, PicksNote, SearchFilters, WiderSearch, type SearchScope } from "./JobsSearch";
 import { statusLabel } from "./LivePanel";
 import { StatusChip, type ChipTone } from "./v2/StatusChip";
 
 type DTab = "overview" | "insights" | "preview" | "company";
 
 const PAGE_SIZE = 9;
-/** The most jobs one list holds. */
+/** The jobs one list reads at first. All Jobs can go on, up to the most the server gives. */
 const LIST_LIMIT = 180;
-const TABS = [["picks", "Nori's Picks"], ["all", "All Jobs"], ["saved", "Saved"], ["applied", "Applied"]] as const;
+const MAX_LIST = 600;
+const NO_PREFERENCES: SearchPreferences = { from: "none", roles: [], places: [] };
+const TABS = [["picks", "Best Picks"], ["all", "All Jobs"], ["saved", "Saved"], ["applied", "Applied"]] as const;
 const AGE_LABEL = { 24: "Last 24 hours", 72: "Last 3 days", 168: "Last 7 days" } as const;
 const SELECT = "h-8 max-w-full rounded-[7px] border border-line bg-bg px-2 text-[12px] font-medium text-ink";
 const MOVING: AppStatus[] = ["queued", "preparing", "applying", "awaiting_code"];
@@ -92,7 +97,7 @@ function ago(job: Job) {
 }
 
 const EMPTY: Record<JobsView["tab"], [string, string]> = {
-  picks: ["No personal matches yet", "Check your target roles or browse All Jobs while you wait for new matches."],
+  picks: ["No picks right now", "Nothing posted in the last 7 days fits your roles, level and places closely. Nori won't fill the list with jobs that don't."],
   all: ["No open jobs right now", "New jobs are added through the day. Check back soon."],
   saved: ["No saved jobs yet", "Save a job with its bookmark and it stays here, even after it closes."],
   applied: ["No applications yet", "Jobs you apply to appear here."],
@@ -174,6 +179,10 @@ export function Jobs() {
   const [tab, setTab] = useState(first.tab);
   const [search, setSearch] = useState(first.search);
   const [place, setPlace] = useState(first.place);
+  const [roles, setRoles] = useState(first.roles);
+  const [chosenPlaces, setChosenPlaces] = useState(first.places);
+  const [within, setWithin] = useState(first.within);
+  const [limit, setLimit] = useState(LIST_LIMIT);
   const [workMode, setWorkMode] = useState(first.mode);
   const [age, setAge] = useState(first.age);
   const [fitFilter, setMinFit] = useState(first.fit);
@@ -209,7 +218,7 @@ export function Jobs() {
   const pushed = useRef(false);
   const shown = useRef(first.job);
   useEffect(() => {
-    const query = writeJobsView({ tab, search, place, mode: workMode, age, fit: fitFilter, source: atsFilter, sort: sortBy, page: pageNum, job: drawerJobId }, window.location.search);
+    const query = writeJobsView({ tab, search, place, roles, places: chosenPlaces, within, mode: workMode, age, fit: fitFilter, source: atsFilter, sort: sortBy, page: pageNum, job: drawerJobId }, window.location.search);
     const opening = !!drawerJobId && !shown.current;
     shown.current = drawerJobId;
     if (query === window.location.search) return;
@@ -218,7 +227,7 @@ export function Jobs() {
       pushed.current = true;
       window.history.pushState(null, "", url);
     } else window.history.replaceState(null, "", url);
-  }, [tab, search, place, workMode, age, fitFilter, atsFilter, sortBy, pageNum, drawerJobId]);
+  }, [tab, search, place, roles, chosenPlaces, within, workMode, age, fitFilter, atsFilter, sortBy, pageNum, drawerJobId]);
 
   useEffect(() => {
     const onPop = () => {
@@ -276,11 +285,12 @@ export function Jobs() {
   const typing = search.trim() !== debouncedSearch || place.trim() !== debouncedPlace;
 
   // Reset to page 1 when filters or tabs change
-  const filters = JSON.stringify([tab, search, place, age, workMode, minFit, atsFilter, sortBy]);
+  const filters = JSON.stringify([tab, search, place, roles, chosenPlaces, within, age, workMode, minFit, atsFilter, sortBy]);
   const [previousFilters, setPreviousFilters] = useState(filters);
   if (filters !== previousFilters) {
     setPreviousFilters(filters);
     setPageNum(1);
+    setLimit(LIST_LIMIT);
   }
 
   const queryView = tab === "applied" ? null : tab === "all" ? "new" : tab === "picks" ? "discover" : tab;
@@ -289,8 +299,17 @@ export function Jobs() {
   // Saved and Applied list everything of the person's, whatever its age.
   const dated = tab === "picks" || tab === "all";
   const maxAgeHours = dated && age ? age : undefined;
-  const filtered = debouncedSearch || debouncedPlace || maxAgeHours || workMode !== "all" || minFit > 0 || atsFilter !== "all" || sortBy !== "fit";
-  const jobsRes = useJobFeed(queryView, LIST_LIMIT, filtered ? {
+  // All Jobs opens on the person's own roles and places. A typed search covers every job unless they ask otherwise,
+  // and a typed place stands in for theirs.
+  const prefsRes = usePolling(tab === "all" ? "job-preferences" : null, api.jobPreferences, 600_000);
+  const scope: SearchScope = { prefs: prefsRes.data ?? NO_PREFERENCES, roles, places: chosenPlaces, setRoles, setPlaces: setChosenPlaces };
+  const scoped = tab === "all" && (!debouncedSearch || within);
+  const roleParam = scoped ? roles ?? "mine" : undefined;
+  const placeParam = scoped && !debouncedPlace ? chosenPlaces ?? "mine" : undefined;
+  const scopeActive = scoped && ((roles ?? scope.prefs.roles).length > 0 || (!debouncedPlace && (chosenPlaces ?? scope.prefs.places).length > 0));
+  const statusRes = usePolling(tab === "picks" ? "picks-status" : null, api.picksStatus, 120_000);
+  const filtered = tab === "all" || debouncedSearch || debouncedPlace || maxAgeHours || workMode !== "all" || minFit > 0 || atsFilter !== "all" || sortBy !== "fit";
+  const jobsRes = useJobFeed(queryView, tab === "all" ? limit : LIST_LIMIT, filtered ? {
     sort: serverSort,
     q: debouncedSearch || undefined,
     location: debouncedPlace || undefined,
@@ -299,6 +318,8 @@ export function Jobs() {
     remote: workMode === "remote",
     onsite: workMode === "onsite",
     ats: atsFilter === "all" ? undefined : atsFilter,
+    roles: roleParam,
+    places: placeParam,
   } : undefined);
   const feed = tab === "applied" ? appsRes : jobsRes;
   const updating = feed.loading || (tab !== "applied" && typing);
@@ -460,7 +481,9 @@ export function Jobs() {
     topRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }
 
+  const canLoadMore = tab === "all" && rows.length >= limit && limit < MAX_LIST;
   const hasFilters = Boolean(search.trim() || place.trim() || maxAgeHours) || workMode !== "all" || minFit > 0 || atsFilter !== "all";
+  const needsRole = tab === "picks" && statusRes.data?.rolesFrom === "none";
   const drawerJob = detail?.job ?? activeItem?.job ?? null;
   const drawerOpen = !!drawerJobId && !!drawerJob;
   useEffect(() => {
@@ -511,16 +534,16 @@ export function Jobs() {
   );
   return (
     <main id="main" ref={topRef} className="mx-auto flex w-full max-w-[1360px] flex-col gap-5 px-4 pt-5 pb-24 tablet:px-6 laptop:px-8 laptop:pt-6">
-      {/* Header + Primary Mode Switcher (Nori's Picks vs All Jobs) */}
+      {/* Header + Primary Mode Switcher (Best Picks vs All Jobs) */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <Link href="/queue" className="text-[13px] text-info">← Queue</Link>
           <h1 className="text-[22px] leading-[1.2] font-semibold tracking-[-0.02em] text-ink">Explore jobs</h1>
           <p className="mt-1 text-[13px] text-ink-2">
             {tab === "picks"
-              ? "Fresh roles in your search, including related titles and jobs that match your Career Graph skills."
+              ? "A short list of new jobs that fit your roles, skills, level and places."
               : tab === "all"
-                ? "Open US roles posted in the last 3 weeks, from employers' own job boards."
+                ? "Every open US job from the last 3 weeks. It starts with your roles and places; search or clear them to see the rest."
                 : tab === "saved"
                   ? "Roles you bookmarked to review or apply to later."
                   : "Roles you have already started or submitted applications for."}
@@ -597,7 +620,7 @@ export function Jobs() {
           {(
             [
               ["all", "Any mode"],
-              ["remote", tab === "picks" ? "Remote / Hybrid" : "Remote"],
+              ["remote", "Remote"],
               ["onsite", "Hybrid / Onsite"],
             ] as const
           ).map(([m, label]) => (
@@ -648,6 +671,11 @@ export function Jobs() {
           )}
         </div>
       </div>
+
+      {tab === "all" && prefsRes.data && (
+        <SearchFilters scope={scope} searching={!!search.trim()} within={within} setWithin={setWithin} placeTyped={!!place.trim()} />
+      )}
+      {tab === "picks" && statusRes.data && !hasFilters && !(feed.error && !rows.length) && <PicksNote status={statusRes.data} />}
 
       {!drawerOpen && alerts}
 
@@ -704,31 +732,51 @@ export function Jobs() {
           ))}
         </div>
       ) : pageRows.length === 0 ? (
-        <div className="rounded-[10px] border border-line bg-surface p-10 text-center">
-          <p className="text-[15px] font-semibold text-ink">
-            {hasFilters ? "No jobs match these filters" : EMPTY[tab][0]}
-          </p>
-          <p className="mt-1 text-[13px] text-ink-2">{hasFilters ? "Try fewer words, another place or a wider date." : EMPTY[tab][1]}</p>
-          <div className="mt-4 flex items-center justify-center gap-2">
-            {hasFilters && (
-              <button
-                type="button"
-                onClick={clearFilters}
-                className="h-8 rounded-[7px] border border-line bg-bg px-3 text-[13px] font-medium text-ink hover:bg-tint"
-              >
-                Reset filters
-              </button>
-            )}
-            {tab !== "all" && (
-              <button
-                type="button"
-                onClick={() => setTab("all")}
-                className="h-8 rounded-[7px] bg-accent px-3 text-[13px] font-medium text-on-accent hover:bg-accent-hover"
-              >
-                Browse All Jobs
-              </button>
-            )}
-          </div>
+        <div className="rounded-[10px] border border-line bg-surface p-6 text-center tablet:p-10">
+          {tab === "all" && scopeActive && !hasFilters ? <WiderSearch scope={scope} /> : (
+            <>
+              <p className="text-[15px] font-semibold text-ink">
+                {hasFilters ? "No jobs match these filters" : needsRole ? "Choose a role to get picks" : EMPTY[tab][0]}
+              </p>
+              <p className="mt-1 text-[13px] text-ink-2">
+                {hasFilters ? "Try fewer words, another place or a wider date." : needsRole ? "Nori compares new jobs with the roles you want and what you have done." : EMPTY[tab][1]}
+              </p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                {hasFilters && (
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    className="h-8 rounded-[7px] border border-line bg-bg px-3 text-[13px] font-medium text-ink hover:bg-tint"
+                  >
+                    Reset filters
+                  </button>
+                )}
+                {hasFilters && scopeActive && (
+                  <button
+                    type="button"
+                    onClick={() => { setRoles([]); setChosenPlaces([]); }}
+                    className="h-8 rounded-[7px] border border-line bg-bg px-3 text-[13px] font-medium text-ink hover:bg-tint"
+                  >
+                    Look in every role and place
+                  </button>
+                )}
+                {needsRole && !hasFilters && (
+                  <Link href="/settings/search" className="inline-flex h-8 items-center rounded-[7px] border border-line bg-bg px-3 text-[13px] font-medium text-ink no-underline hover:bg-tint">
+                    Choose your roles
+                  </Link>
+                )}
+                {tab !== "all" && (
+                  <button
+                    type="button"
+                    onClick={() => setTab("all")}
+                    className="h-8 rounded-[7px] bg-accent px-3 text-[13px] font-medium text-on-accent hover:bg-accent-hover"
+                  >
+                    Browse All Jobs
+                  </button>
+                )}
+              </div>
+            </>
+          )}
         </div>
       ) : (
         <>
@@ -738,7 +786,8 @@ export function Jobs() {
         <section aria-label="Job cards" className="grid grid-cols-1 gap-3.5 tablet:grid-cols-2 desktop:grid-cols-3">
           {pageRows.map((item) => {
             const isSelected = drawerJobId === item.job.id;
-            const fitPct = item.match ? Math.round(item.match.score * 100) : null;
+            // Best Picks says why in words; the detailed score waits until a job is opened.
+            const fitPct = item.match && !item.pick ? Math.round(item.match.score * 100) : null;
             const app = appByJob.get(item.job.id);
             const saved = savedOverrides[item.job.id] ?? item.saved ?? false;
             const groupedPlaces = tab === "picks" ? item.locationNames?.join(" · ") : undefined;
@@ -821,7 +870,8 @@ export function Jobs() {
                     {pay && <span className="font-mono text-[12px] font-medium text-ink">{pay}</span>}
                   </div>
 
-                  {triage.verdict !== "unscored" && (
+                  {item.pick && <PickReasons pick={item.pick} />}
+                  {!item.pick && triage.verdict !== "unscored" && (
                   <div className="mt-2.5 flex items-center gap-2 rounded-[6px] bg-bg px-2.5 py-1.5 text-[12px]">
                     <span
                       className={`flex-none rounded-full px-1.5 py-0.5 text-[10px] font-semibold tracking-wide uppercase ${
@@ -886,8 +936,10 @@ export function Jobs() {
           className="flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-line bg-surface px-4 py-2.5 laptop:pr-32"
         >
           <p className="font-mono text-[12px] text-ink-2 tabular-nums">
-            Showing {startIdx + 1}–{Math.min(startIdx + PAGE_SIZE, rows.length)} of {rows.length >= LIST_LIMIT ? `the first ${rows.length}` : rows.length} {rows.length === 1 ? "job" : "jobs"}
-            {rows.length >= LIST_LIMIT && <span className="block font-sans">Search or filter to see others.</span>}
+            Showing {startIdx + 1}–{Math.min(startIdx + PAGE_SIZE, rows.length)} of {rows.length >= (tab === "all" ? limit : LIST_LIMIT) ? `the first ${rows.length}` : rows.length} {rows.length === 1 ? "job" : "jobs"}
+            {canLoadMore
+              ? <button type="button" onClick={() => setLimit(Math.min(MAX_LIST, limit + LIST_LIMIT))} className="ml-2 font-sans font-medium text-info hover:underline">Load more</button>
+              : rows.length >= (tab === "all" ? limit : LIST_LIMIT) && <span className="block font-sans">Search or filter to see others.</span>}
           </p>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -1148,9 +1200,15 @@ export function Jobs() {
             <div className="flex-1 overflow-y-auto p-5">
               {detailTab === "overview" && (
                 <div className="flex flex-col gap-4">
+                  {activeItem?.pick && (
+                    <div>
+                      <p className="text-[12px] font-semibold tracking-[0.06em] text-ink-2 uppercase">Why it is in your picks</p>
+                      <PickReasons pick={activeItem.pick} />
+                    </div>
+                  )}
                   {drawerMatch && drawerMatch.explanation.reasons.length > 0 && (
                     <div className="rounded-[8px] border border-line bg-bg p-3.5">
-                      <p className="text-[12px] font-semibold tracking-[0.06em] text-ink-2 uppercase">Why Nori picked this</p>
+                      <p className="text-[12px] font-semibold tracking-[0.06em] text-ink-2 uppercase">{activeItem?.pick ? "What the detailed score found" : "Why Nori picked this"}</p>
                       <ul className="mt-2 flex flex-col gap-1.5 text-[13px] text-ink">
                         {drawerMatch.explanation.reasons.map((r) => (
                           <li key={r} className="flex items-start gap-2">
