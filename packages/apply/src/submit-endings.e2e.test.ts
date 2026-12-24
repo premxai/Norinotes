@@ -43,11 +43,11 @@ describe.skipIf(!chromiumInstalled()).concurrent("after the submit click (local 
     let clicks = 0;
     const steps: string[] = [];
     const submit = (await pool.run(`ending-${system.name}`, async (page: Page) => {
-      // Lever checks its own location box before the click; these copies are not filled in, so it goes.
+      // Lever's form is checked for empty required answers before the click; these copies are not filled in, so nothing is required.
       const load = async () => {
         if (system.form) await page.goto(`${server.origin}/forms/${system.form}.html`);
         else { await page.goto(`${server.origin}/missing`); await page.evaluate(`document.body.innerHTML = ${JSON.stringify(WORKDAY_REVIEW)}`); }
-        await page.evaluate(`document.querySelectorAll('[data-qa="structured-contact-location-question"]').forEach(e => e.remove())`);
+        await page.evaluate(`document.querySelectorAll('[data-qa="structured-contact-location-question"]').forEach(e => e.remove()); document.querySelectorAll("[required]").forEach(e => { e.required = false; }); document.querySelectorAll(".required-field").forEach(e => e.classList.remove("required-field"))`);
       };
       await load();
       await discoverFields(page, [".ashby-application-form-container", "#application-form", "form"]);

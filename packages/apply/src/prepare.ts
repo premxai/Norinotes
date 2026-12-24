@@ -8,6 +8,7 @@ import { fieldAnswerKey, planForm, type FormPlan, type Slot } from "@norinote/an
 import { evidenceState, applications, companies, eq, jobs, type Db } from "@norinote/db";
 import type { PendingQuestion } from "@norinote/shared";
 import { detectDriver, driverForPosting } from "./drivers/index.js";
+import type { Driver } from "./types.js";
 import { stagehandEnabled } from "./browser-router.js";
 import { robotsAllowsUrl } from "./careers.js";
 import { isManagedForm, managedNames, NOT_YET_REASON } from "./drivers/managed.js";
@@ -39,14 +40,15 @@ export type PrepareFormResult = {
 
 
 /** Read a form from the page without filling anything. */
-export async function readFormFromPage(pool: BrowserPool, url: string, label: string): Promise<ReturnType<typeof schemaFieldsFromDom>> {
+export async function readFormFromPage(pool: BrowserPool, url: string, label: string, enrich?: Driver["enrich"]): Promise<ReturnType<typeof schemaFieldsFromDom>> {
   const run = await pool.run(`read-${label}`, async (page) => {
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await page.locator("input:not([type=hidden]), textarea").first().waitFor({ state: "attached", timeout: 15_000 }).catch(() => {});
     const deny = page.getByRole("button", { name: /^(deny|decline|reject( all)?)$/i }).first();
     if (await deny.isVisible().catch(() => false)) await deny.click({ timeout: 2000 }).catch(() => {});
     const preferred = [".ashby-application-form-container", ...PREFERRED_FORM_SELECTORS, "form.application--form"];
-    return discoverFields(page, preferred, { comboOptions: true });
+    const fields = await discoverFields(page, preferred, { comboOptions: true });
+    return enrich ? enrich(page, fields) : fields;
   }, { timeoutMs: 60_000 });
   return schemaFieldsFromDom(run.value);
 }
@@ -77,7 +79,7 @@ export async function loadFormSchema(applyUrl: string, deps: PrepareFormDeps, at
   // A driver that reads its own form (Rippling's form sits behind its Apply button) replaces the shared reader.
   const fields = driver.readForm
     ? schemaFieldsFromDom(await (await deps.pool.run(`read-${parsed?.ats ?? "form"}`, (page) => driver.readForm!(page, formUrl), { timeoutMs: 60_000 })).value)
-    : await readFormFromPage(deps.pool, formUrl, parsed?.ats ?? "form");
+    : await readFormFromPage(deps.pool, formUrl, parsed?.ats ?? "form", driver.enrich);
   if (!fields.length) return null;
   // A careers-site form is its own system: the recipe is keyed by the company's host, like every page-read form.
   const ats: AtsName = driver.name === "careers-site" ? "careers-site" : parsed?.ats ?? "unknown";
