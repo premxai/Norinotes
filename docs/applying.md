@@ -341,6 +341,43 @@ form, so Nori does not click again.
 never seen still had a wrong answer (since fixed). Median 7.6 s to prepare and 11.7 s in the browser. Details, with what still
 stops a form: docs/eval/lever-live-run1.md.
 
+## Ashby
+
+The plain-words version, with every ending, is [ashby.md](ashby.md).
+
+**How the page works** (read from Ashby's own public page code, 24 Dec 2026). Every answer is stored on Ashby's side as it is
+given (`/api/non-user-graphql?op=ApiSetFormValue`, files `ApiCreateFileUploadHandle` then `ApiSetFormValueToFile`): a text half a
+second after typing or on leaving the box. Submit (`ApiSubmit...`) sends no answers, only "send what you hold". So a value on
+the screen proves nothing. A failed save says nothing, and Submit during a save does nothing but show a message.
+
+**What the driver does about it** (drivers/ashby.ts). `Saves` follows the page's own save requests. `ctx.saved` makes the filler
+put in one answer at a time and wait. After filling, every answer Ashby did not keep is taken off the receipt, or asked when
+required. A save that failed throws before the click, so the queue starts again on a fresh page.
+
+**How the questions are read.** Choices are named `<id of this page load>_<question id>`, so the shared reader uses the question
+id (`data-field-path`) as the key; the old key changed on every load, and such a question was asked for ever. The text under a
+question is read as `description`, and joins the label where the options sign something. Questions come in the page's order.
+`ashbyFields` marks list boxes `mustPick`, other uploads `manualUpload`, and drops the "Autofill from resume" box. A pressed
+yes/no button is never pressed again (that takes the answer back). Number boxes (`numeric`) get the bare number
+(`bareNumber`: "165,000 USD per year" is 165000), and an answer with no number in it is asked again as "(numbers only)".
+
+**What counts as proof that it was sent.** Ashby's own box, `.ashby-application-form-success-container`. Its words can be the
+company's own, so the box counts, not the words.
+
+**Every way it can stop**, beyond the shared ones in the Greenhouse table:
+
+| Stop | State | Words |
+|---|---|---|
+| A save failed | thrown before the click, tried again | "Ashby did not save every answer. Nothing was sent." |
+| `...-failure-container` with a reason (spam flag, reCAPTCHA score), `...-blocked-application-container` (company's limit) | `needs_user`, never sent again by itself | "The site rejected this submission (“...”)" |
+| The same box with "network connection" or "Something went wrong", or "Your form needs corrections" | `needs_user`, never sent again by itself | "The site did not accept the form (...)" |
+
+`apps/worker/src/ashby-send.e2e.test.ts` runs each ending on a stand-in page written for these tests
+(`packages/apply/src/ashby-page.ts`); `ashby-fields.e2e.test.ts` checks how the questions are read.
+
+**robots.txt.** `jobs.ashbyhq.com` allows posting pages and disallows `/api/`. Nori's own code never calls `/api/`, but the page
+cannot show its form without calling it itself, as in any browser. Whether that is fine is a decision for the company.
+
 ## Safety
 
 - One application per user and job, and per user and canonical job URL (`applications.canonical_url`, unique with the
@@ -389,7 +426,8 @@ docs/eval/workable-run1.md and docs/eval/rippling-run1.md), and `packages/apply/
 Lever and Ashby from start to end on fresh live postings, without sending: `scripts/eval/page-form-live.mts --ats
 lever|ashby` (as for Greenhouse: the product's own preparer and runner, a page that may only read, and a submit that throws).
 Lever's resume reader is answered on this computer with wrong details on purpose, to see that none of them stays on the form.
-Results: docs/eval/lever-live-run1.md.
+Ashby's saves are answered on this computer too, so no answer of a dry run reaches Ashby.
+Results: docs/eval/lever-live-run1.md and docs/eval/ashby-live-run2.md.
 
 Older, per-system readiness on live postings, dry run only: `npx tsx scripts/eval/lever-targets.mts` then
 `scripts/eval/lever-live.mts` for Lever, and `npx tsx scripts/eval/ashby-targets.mts 36 out.json [--shuffle]` then
@@ -400,7 +438,9 @@ they count required fields found and filled, the required fields asked of the pe
 consent and custom questions are never drafted), wrong fills, and question entries on the page that no discovered field
 covers. Results: docs/eval/ashby-run1.md.
 
-## Known limits (Ashby, measured 1 Dec 2026)
+## Known limits (Ashby, first measured 1 Dec 2026)
+
+Newer numbers, with the real model: [eval/ashby-live-run2.md](eval/ashby-live-run2.md).
 
 36 fresh public Ashby postings, dry run, no model key. What the driver does not do, and why (measured where the run shows
 it, and otherwise by what the driver is built to do):

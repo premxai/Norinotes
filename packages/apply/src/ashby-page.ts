@@ -18,6 +18,8 @@ export type AshbyPage = {
   loses?: { path: string; times: number };
   /** The form wants a second file. */
   portfolio?: boolean;
+  /** The form asks for schools. */
+  education?: "optional" | "required";
   /** What the site says after Submit instead of a receipt: its own error, or a message from the company. */
   says?: { error?: string; blocked?: string; corrections?: string[] };
   /** The company's own thank-you words. */
@@ -26,7 +28,7 @@ export type AshbyPage = {
   gate?: boolean;
 };
 
-type Kind = "String" | "Email" | "Phone" | "LongText" | "Boolean" | "ValueSelect" | "Location" | "Date" | "Number" | "File";
+type Kind = "String" | "Email" | "Phone" | "LongText" | "Boolean" | "ValueSelect" | "Location" | "Date" | "Number" | "Education" | "File";
 type Question = { path: string; title: string; kind: Kind; required?: boolean; options?: string[]; under?: string; hidden?: boolean; survey?: boolean; value: unknown };
 export type AshbyRender = { id: string; questions: Question[] };
 
@@ -41,6 +43,7 @@ const questions = (o: AshbyPage): Question[] => ([
   { path: "q-onsite", title: "Do you like whiteboards?", kind: "Boolean", required: true },
   { path: "q-team", title: "Which team interests you most?", kind: "ValueSelect", required: true, options: ["Platform", "Product", "Not sure"] },
   { path: "q-other", title: "What would help you decide?", kind: "LongText", required: true, hidden: true },
+  ...(o.education ? [{ path: "_systemfield_education_history", title: "Education History", kind: "Education", required: o.education === "required" }] : []),
   { path: "q-pay", title: "What is your desired pay?", kind: "Number", required: true },
   { path: "q-start", title: "When can you start?", kind: "Date" },
   { path: "_systemfield_data_consent_ack", title: "Data Consent", kind: "ValueSelect", options: ["I agree", "No, I do not agree"], under: "You consent to Acme keeping your data for two years." },
@@ -87,6 +90,7 @@ function control(q: Question, render: string): string {
   if (q.kind === "Boolean") return `<div class="ashby-application-form-input-yesno"><button type="button" aria-pressed="false" data-option="yes">Yes</button><button type="button" aria-pressed="false" data-option="no">No</button><input type="checkbox" tabindex="-1" hidden name="${q.path}"></div>`;
   if (q.kind === "ValueSelect") return q.options!.map((o, i) => `<div><input type="radio" id="${render}_${q.path}-labeled-radio-${i}" name="${render}_${q.path}" data-value="${o}"><label for="${render}_${q.path}-labeled-radio-${i}">${o}</label></div>`).join("");
   if (q.kind === "Location") return `<div><input class="ashby-application-form-input-autocomplete" role="combobox" aria-autocomplete="list" placeholder="Start typing..."><div class="popup"></div></div>`;
+  if (q.kind === "Education") return `<div class="ashby-application-form-input-education-entry"><label class="ashby-application-form-question-title" for="${q.path}-school">School</label><input class="ashby-application-form-input-autocomplete" role="combobox" aria-autocomplete="list"><label class="ashby-application-form-question-title" for="${q.path}-degree">Degree</label><input id="${q.path}-degree"></div>`;
   if (q.kind === "Date") return `<input type="text" class="ashby-application-form-input-date" placeholder="Pick date...">`;
   if (q.kind === "File") return `<div class="ashby-application-form-input-file"><input type="file" id="${q.path}" ${q.required ? "required" : ""} style="display:none"><div class="items"></div><button type="button">Upload File</button></div>`;
   return `<input type="${q.kind === "Email" ? "email" : q.kind === "Phone" ? "tel" : q.kind === "Number" ? "number" : "text"}" id="${q.path}" name="${q.path}" data-text ${q.required ? "required" : ""}>`;

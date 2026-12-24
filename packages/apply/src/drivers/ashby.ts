@@ -24,14 +24,25 @@ const FORM = [".ashby-application-form-container", "form[class*='application' i]
 /**
  * How Ashby's boxes differ from what the shared reader sees. A box with a list (places, schools, menus of more than eight)
  * is emptied when it is left without a choice, so typed text never counts. The "Autofill from resume" box above the form is
- * not a question: using it lets Ashby write its own guesses. Any other upload is a file only the person has.
+ * not a question: using it lets Ashby write its own guesses. Any other upload is a file only the person has. An education
+ * block takes nothing without a school from Ashby's list: an optional one stays empty (the resume says it), and of a
+ * required one only the school must be there.
  */
 async function ashbyFields(page: Page, fields: DiscoveredField[]): Promise<DiscoveredField[]> {
-  const about = await runScript<{ autofill: boolean; list: boolean }[]>(page, `(selectors) => selectors.map((s) => {
+  const about = await runScript<{ autofill: boolean; list: boolean; education: string | null }[]>(page, `(selectors) => selectors.map((s) => {
     let el = null; try { el = document.querySelector(s); } catch { /* not a selector of this page */ }
-    return { autofill: !!el && !!el.closest('.ashby-application-form-autofill-pane, .ashby-application-form-autofill-uploader'), list: !!el && el.matches('input') && (el.matches('.ashby-application-form-input-autocomplete') || el.getAttribute('aria-autocomplete') === 'list') };
+    const block = el && el.closest('.ashby-application-form-input-education-entry');
+    let named = null;
+    if (block) for (const l of block.querySelectorAll('label[for]')) if (l.compareDocumentPosition(el) & 4) named = l;
+    return { education: block ? (named ? named.getAttribute('for') + '|' + named.textContent.trim() : '') : null, autofill: !!el && !!el.closest('.ashby-application-form-autofill-pane, .ashby-application-form-autofill-uploader'), list: !!el && el.matches('input') && (el.matches('.ashby-application-form-input-autocomplete') || el.getAttribute('aria-autocomplete') === 'list') };
   })`, fields.map((f) => f.selector));
   return fields.flatMap((f, i) => {
+    const part = about[i]!.education;
+    if (part !== null) {
+      if (!f.required) return [];
+      const [key, label] = part.split("|");
+      return key?.endsWith("-school") ? [{ ...f, key, label: label || f.label, mustPick: true }] : [];
+    }
     if (f.kind === "file") return about[i]!.autofill ? [] : [f.key !== "_systemfield_resume" && classifyField(f) !== "resume" ? { ...f, manualUpload: true } : f];
     return [about[i]!.list ? { ...f, mustPick: true } : f];
   });

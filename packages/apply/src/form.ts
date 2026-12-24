@@ -100,7 +100,7 @@ export function classifyField(field: Pick<FormField, "label" | "kind">): FieldCl
   // A follow-up ("If yes, what type of sponsorship?"), an agreement or acknowledgement ("By providing your phone number
   // you agree…", "I understand that next steps will be sent via email") and a question asked the other way round ("authorized
   // to work without sponsorship?") are not the profile field their words mention: the plan answers them or the person does.
-  if (has(/^(if (yes|no|so|not|other|applicable|you (answered|selected|chose|checked))|please (explain|elaborate|specify|list|provide))\b/)) return "custom";
+  if (has(/^(if ["“”']*(yes|no|so|not|other|applicable|you (answered|selected|chose|checked))|please (explain|elaborate|specify|list|provide))\b/)) return "custom";
   if (has(/\b(i (understand|agree|acknowledge|consent|certify|confirm|attest)|by (providing|submitting|checking|clicking|applying)|you (agree|consent)|consent to)\b/)) return "custom";
   if (has(/\b(without|not|don't|won't|cannot|unable)\b.{0,80}\bsponsor/)) return "custom";
   // A referrer's name, a manager's email: never the person's own.
