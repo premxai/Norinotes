@@ -63,6 +63,8 @@ describe.skipIf(!chromiumInstalled()).concurrent("an Ashby application, start to
       _systemfield_name: "Ada Lovelace", _systemfield_email: app.address, "q-phone": "+1 415 555 0134", _systemfield_resume: "resume.pdf", _systemfield_location: "Portland, Maine, United States",
       "q-why": "I like the work.", "q-onsite": "false", "q-team": "Platform", "q-pay": "165000", "q-start": "2027-02-01",
     });
+    // Left empty by the plan, so the filler does not put today's city in it.
+    expect(app.e.posts[0]).not.toHaveProperty("q-where");
     expect(autofilled).not.toContain(app.e.name);
     expect((await kit.row(app.id)).receipt).toMatchObject({ submitClicked: true, confirmationText: `Success ${THANKS}` });
     // A second queue message, or a second tap, finds it done.

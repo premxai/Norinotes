@@ -19,7 +19,7 @@ describe.skipIf(!chromiumInstalled())("the questions of an Ashby form", () => {
   it("are the same on every opening, in the page's order, without Ashby's own autofill box", async () => {
     const [first, again] = [await read(), await read()];
     expect(first.map((f) => f.key)).toEqual(["_systemfield_name", "_systemfield_email", "q-phone", "_systemfield_resume", "q-portfolio", "_systemfield_location",
-      "q-why", "q-onsite", "q-team", "q-pay", "q-start", "_systemfield_data_consent_ack", "_systemfield_eeoc_gender"]);
+      "q-why", "q-onsite", "q-team", "q-pay", "q-where", "q-start", "_systemfield_data_consent_ack", "_systemfield_eeoc_gender"]);
     expect(again.map((f) => f.key)).toEqual(first.map((f) => f.key));
   });
 

@@ -45,6 +45,7 @@ const questions = (o: AshbyPage): Question[] => ([
   { path: "q-other", title: "What would help you decide?", kind: "LongText", required: true, hidden: true },
   ...(o.education ? [{ path: "_systemfield_education_history", title: "Education History", kind: "Education", required: o.education === "required" }] : []),
   { path: "q-pay", title: "What is your desired pay?", kind: "Number", required: true },
+  { path: "q-where", title: "What will your working location be?", kind: "String" },
   { path: "q-start", title: "When can you start?", kind: "Date" },
   { path: "_systemfield_data_consent_ack", title: "Data Consent", kind: "ValueSelect", options: ["I agree", "No, I do not agree"], under: "You consent to Acme keeping your data for two years." },
   { path: "_systemfield_eeoc_gender", title: "Gender", kind: "ValueSelect", options: ["Male", "Female", "Decline to self-identify"], survey: true },

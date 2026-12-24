@@ -12,7 +12,7 @@
  * condition (a listbox, a chip, a suggestion) with a short cap.
  */
 import { ControlStopped, fieldIdentity } from "./corrections.js";
-import { classifySlot, disabilityOption, EEO_SLOTS, isNoticeToTick, STILL_THERE } from "@norinote/answers";
+import { asksFuturePlace, classifySlot, disabilityOption, EEO_SLOTS, isNoticeToTick, onlyTheirs, STILL_THERE } from "@norinote/answers";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Locator, Page } from "playwright";
@@ -185,7 +185,9 @@ function resolve(ctx: DriverContext, fields: DiscoveredField[]): { todo: Resolve
       // menu of other answers. An address part can be any picker: forms ask the state or the country in a menu.
       const fits = !TEXT_VALUED.has(cls) || TEXT_KINDS.has(field.kind) || field.widget === "location"
         || (ADDRESS_CLASSES.has(cls) && field.kind !== "file" && field.widget !== "checkbox" && field.widget !== "radio-label");
-      value = foreign || !fits ? undefined : profileValue(cls, ctx.profile, ctx.resumePdfPath);
+      // What the plan left empty on purpose stays empty: it knows the job's country, and whether the person would move.
+      const left = ((cls === "work_auth" || cls === "sponsorship") && !field.required) || asksFuturePlace(schema[i]!) || onlyTheirs(schema[i]!);
+      value = foreign || !fits || left ? undefined : profileValue(cls, ctx.profile, ctx.resumePdfPath);
       source = "profile";
     }
     if (value === undefined) { value = eeoValue(cls, ctx.profile, field.options); source = "eeo"; }
