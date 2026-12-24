@@ -1,7 +1,7 @@
 import { parquetWriteBuffer } from "hyparquet-writer";
 
 type Entry = Record<string, unknown>;
-export type StapplyManifest = { updated_at?: unknown; all: Entry; by_ats: Record<string, Entry> };
+export type StapplyManifest = { updated_at?: unknown; all?: Entry; by_ats: Record<string, Entry> };
 export type StapplyRow = Record<string, string | boolean | null>;
 type Changes = {
   /** Changes the manifest before it is served. */
