@@ -600,14 +600,14 @@ describe("pollBoard: only fresh jobs keep their description", () => {
   const texts = async () => Object.fromEntries((await allJobs()).map((r) => [r.externalId, r.descriptionText]));
   const read = (list: NormalizedJob[], now: Date) => withConnector("greenhouse", serving(() => ({ jobs: list, complete: true })), () => pollBoard(t.db, board, { now }));
 
-  it("stores a job posted more than 14 days ago, or undated on the board's first read, without its description", async () => {
+  it("stores a job posted more than 21 days ago, or undated on the board's first read, without its description", async () => {
     const res = await read([feedJob("old", { postedAt: old }), feedJob("new", { postedAt: fresh }), feedJob("undated")], t1);
     expect(res).toMatchObject({ added: 3, trimmed: 2 });
     expect(await texts()).toEqual({ new: "text", old: "", undated: "" });
   });
 
-  it("keeps descriptions of confirmed second-week jobs for discovery", async () => {
-    await read([feedJob("confirmed", { postedAt: new Date(t1.getTime() - 10 * 24 * HOUR) })], t1);
+  it("keeps descriptions of confirmed older jobs for discovery", async () => {
+    await read([feedJob("confirmed", { postedAt: new Date(t1.getTime() - 20 * 24 * HOUR) })], t1);
     expect(await texts()).toEqual({ confirmed: "text" });
   });
 

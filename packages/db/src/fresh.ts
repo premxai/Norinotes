@@ -3,7 +3,7 @@ import { companies, jobs } from "./schema.js";
 
 /** Matching, ranking and automatic applications stay on the standard window. */
 export const MAX_JOB_AGE_HOURS = 7 * 24;
-export const DISCOVERY_AGE_HOURS = 14 * 24;
+export const DISCOVERY_AGE_HOURS = 21 * 24;
 const HOUR_MS = 3_600_000;
 
 /**
@@ -18,7 +18,7 @@ export function freshJobSql(now: Date, hours: number = MAX_JOB_AGE_HOURS): SQL {
   return sql`(${jobs.us} AND (${jobs.originalPostedAt} IS NULL OR ${jobs.originalPostedAt} >= ${since}::timestamptz) AND coalesce(${jobs.postedAt}, ${jobs.firstSeenAt}) >= ${since}::timestamptz AND (${jobs.postedAt} >= ${since}::timestamptz OR (${jobs.postedAt} IS NULL AND ${jobs.firstSeenAt} >= ${since}::timestamptz AND ${jobs.firstSeenAt} > ${companies.firstReadAt})))`;
 }
 
-/** Only dated listings still present on a recent read get a second week in discovery. */
+/** Only dated listings still present on a recent read get a second and third week in discovery. */
 export function discoveryJobSql(now: Date, hours = DISCOVERY_AGE_HOURS): SQL {
   if (hours <= MAX_JOB_AGE_HOURS) return freshJobSql(now, hours);
   const confirmed = new Date(now.getTime() - 24 * HOUR_MS).toISOString();

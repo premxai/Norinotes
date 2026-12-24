@@ -1,5 +1,5 @@
 /**
- * The first cleanup of a full `jobs` table: deletes the rows of jobs that are closed for a week, older than 14 days, undated
+ * The first cleanup of a full `jobs` table: deletes the rows of jobs that are closed for a week, older than 21 days, undated
  * of unknown age or outside the US, unless a user refers to them. Dry run unless --apply is given.
  *
  *   npx tsx scripts/clean-jobs.mts                     count by reason, change nothing

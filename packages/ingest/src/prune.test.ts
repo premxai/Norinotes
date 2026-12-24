@@ -96,13 +96,13 @@ describe("deleting jobs", () => {
     const co = await company();
     const stay = [
       await job(co.id),
-      await job(co.id, { postedAt: day(-13) }),
-      await job(co.id, { postedAt: day(-14.1) }), // 6 hours of grace
+      await job(co.id, { postedAt: day(-20) }),
+      await job(co.id, { postedAt: day(-21.1) }), // 6 hours of grace
       await job(co.id, { postedAt: day(-5), closedAt: day(-3) }),
       await job(co.id, { postedAt: null, firstSeenAt: day(-3) }),
     ];
     await job(co.id, { postedAt: day(-5), closedAt: day(-8) });
-    await job(co.id, { postedAt: day(-20) });
+    await job(co.id, { postedAt: day(-22) });
     await job(co.id, { postedAt: day(-2), originalPostedAt: day(-50) });
     await job(co.id, { us: false });
     await job(co.id, { postedAt: null, firstSeenAt: day(-60) });
@@ -190,13 +190,13 @@ describe("boards read with the limits on", () => {
     expect(await read(day(1), [post("a", { postedAt: day(1) }), post("b", { postedAt: day(1) })])).toMatchObject({ added: 0 });
     expect(await stored()).toEqual(["b"]);
     expect((await t.db.select().from(jobs))[0]).toMatchObject({ originalPostedAt: day(-3) });
-    // Day 12: posted "today" by the board, 15 days old in truth.
-    await read(day(12), [post("a", { postedAt: day(12) }), post("b", { postedAt: day(12) })]);
-    await pruneJobs(t.db, { now: day(12) });
+    // Day 19: posted "today" by the board, 22 days old in truth.
+    await read(day(19), [post("a", { postedAt: day(19) }), post("b", { postedAt: day(19) })]);
+    await pruneJobs(t.db, { now: day(19) });
     expect(await stored()).toEqual([]);
     // Rounding ("3 days ago") is not a new date.
-    await read(day(13), [post("c", { postedAt: day(10) })]);
-    await read(day(14), [post("c", { postedAt: day(11.5) })]);
+    await read(day(20), [post("c", { postedAt: day(17) })]);
+    await read(day(21), [post("c", { postedAt: day(18.5) })]);
     expect((await t.db.select().from(jobs))[0]).toMatchObject({ externalId: "c", originalPostedAt: null });
   });
 
