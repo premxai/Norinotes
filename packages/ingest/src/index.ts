@@ -13,6 +13,7 @@
  */
 
 export type { Connector, ConnectorCapabilities, HttpOptions, ListOptions, ListResult, NormalizedJob } from "./types.js";
+export { collectionStalled, COLLECTION_STALLED_MINUTES } from "./collection-health.js";
 export { toListResult } from "./list-result.js";
 export {
   AUTO_CLOSE_STATUSES, CLOSED_GHOST_REPOSTS, CLOSED_GHOST_WINDOW_DAYS, CLOSED_ROLE_ERROR,

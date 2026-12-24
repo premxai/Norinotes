@@ -105,8 +105,9 @@ it("keeps eligible cities when an older scored copy wins the group", async () =>
   expect(await list("&sort=new&limit=1")).toMatchObject([{ job: { id: newer.id } }]);
 });
 
-it("adds only dated, recently confirmed older jobs, including for dismissal", async () => {
-  const { cookie, list, seed } = await setup("WeekTwo");
+it("All Jobs adds only dated, recently confirmed older jobs, and Picks none", async () => {
+  const { cookie, list: picks, seed } = await setup("WeekTwo");
+  const list = async (extra = "") => (await api.call("GET", "/api/jobs?view=new&q=WeekTwo" + extra, { cookie })).json;
   const older = (company: string) => seed(company, { hoursAgo: 10 * 24 });
   const open = await older("Current");
   const ago = (hours: number) => new Date(Date.now() - hours * 3_600_000);
@@ -121,10 +122,12 @@ it("adds only dated, recently confirmed older jobs, including for dismissal", as
   await api.db.update(jobs).set({ postedAt: ago(20 * 24) }).where(eq(jobs.id, open.id));
   expect(await list("&maxAgeHours=336")).toEqual([]);
   expect(await list("&maxAgeHours=504")).toHaveLength(1);
-  expect((await api.call("GET", "/api/jobs?view=discover&maxAgeHours=505", { cookie })).status).toBe(400);
-  expect((await api.call("GET", "/api/jobs?view=new&q=WeekTwo", { cookie })).json).toEqual([]);
+  expect((await api.call("GET", "/api/jobs?view=new&maxAgeHours=505", { cookie })).status).toBe(400);
+  expect((await api.call("GET", "/api/jobs?view=discover&maxAgeHours=169", { cookie })).status).toBe(400);
+  expect(await picks()).toEqual([]);
   expect((await api.call("POST", "/api/shortlist/" + open.id + "/dismiss", { cookie, body: {} })).status).toBe(200);
-  expect(await list()).toEqual([]);
+  // Like a newer one, a skipped job stays in All Jobs.
+  expect(await list()).toHaveLength(1);
 });
 
 it("requires distinct approved skills and role meaning for unfamiliar titles, even beyond the preview", async () => {

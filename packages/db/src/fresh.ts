@@ -9,13 +9,13 @@ const HOUR_MS = 3_600_000;
 /**
  * What a person may be shown: a US job (`jobs.us`, see `isUsPlace`) posted within `hours`. A job whose feed gives no posted date counts only when it appeared on a later read than the
  * board's first (`companies.first_read_at`), within `hours` of now: everything on a first read was already there, of
- * unknown age. Needs `companies` joined. The leading `coalesce(posted, first seen) >= since` follows from the rest (a dated
- * job is judged by its posted date, an undated one by first seen) and lets an open-job query use jobs_open_recency_idx
- * instead of reading every job.
+ * unknown age. Needs `companies` joined. The one range, `coalesce(posted, first seen) >= since` (a dated job is judged by
+ * its posted date, an undated one by first seen), lets an open-job query use jobs_open_recency_idx. Don't repeat it per
+ * date column: Postgres then prefers jobs_closed_posted_idx and reads every undated open job too, nearly 3 times the rows.
  */
 export function freshJobSql(now: Date, hours: number = MAX_JOB_AGE_HOURS): SQL {
   const since = new Date(now.getTime() - Math.min(hours, MAX_JOB_AGE_HOURS) * HOUR_MS).toISOString();
-  return sql`(${jobs.us} AND (${jobs.originalPostedAt} IS NULL OR ${jobs.originalPostedAt} >= ${since}::timestamptz) AND coalesce(${jobs.postedAt}, ${jobs.firstSeenAt}) >= ${since}::timestamptz AND (${jobs.postedAt} >= ${since}::timestamptz OR (${jobs.postedAt} IS NULL AND ${jobs.firstSeenAt} >= ${since}::timestamptz AND ${jobs.firstSeenAt} > ${companies.firstReadAt})))`;
+  return sql`(${jobs.us} AND (${jobs.originalPostedAt} IS NULL OR ${jobs.originalPostedAt} >= ${since}::timestamptz) AND coalesce(${jobs.postedAt}, ${jobs.firstSeenAt}) >= ${since}::timestamptz AND (${jobs.postedAt} IS NOT NULL OR ${jobs.firstSeenAt} > ${companies.firstReadAt}))`;
 }
 
 /** Only dated listings still present on a recent read get a second and third week in discovery. */
