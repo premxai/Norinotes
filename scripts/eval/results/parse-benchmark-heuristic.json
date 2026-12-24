@@ -1,6 +1,6 @@
 {
   "parser": "heuristic",
-  "generatedAt": "2026-12-02T23:49:47.956Z",
+  "generatedAt": "2026-12-23T22:26:03.895Z",
   "usage": {
     "prompt": 0,
     "completion": 0,
@@ -123,7 +123,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -230,7 +231,7 @@
           "gold": 4,
           "byKind": {
             "role": 3,
-            "achievement": 4,
+            "achievement": 5,
             "project": 1,
             "education": 1,
             "skill": 2
@@ -241,7 +242,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -360,7 +362,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -478,7 +481,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -597,7 +601,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -716,7 +721,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -834,7 +840,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -952,7 +959,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -1069,7 +1077,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -1187,7 +1196,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -1304,7 +1314,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -1422,7 +1433,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -1540,7 +1552,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -1648,6 +1661,7 @@
           "byKind": {
             "role": 3,
             "achievement": 3,
+            "project": 2,
             "education": 3,
             "skill": 1
           }
@@ -1657,7 +1671,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -1774,7 +1789,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -1892,7 +1908,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -2010,7 +2027,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -2129,7 +2147,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -2246,7 +2265,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -2363,7 +2383,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -2481,7 +2502,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -2597,7 +2619,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -2714,7 +2737,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -2833,7 +2857,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -2951,7 +2976,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -3064,7 +3090,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -3184,7 +3211,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -3301,7 +3329,8 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
-        }
+        },
+        "links": null
       }
     },
     {
@@ -3419,6 +3448,887 @@
           "fp": 0,
           "fn": 0,
           "partial": 0
+        },
+        "links": null
+      }
+    },
+    {
+      "id": "30-hanging-bullets",
+      "score": {
+        "id": "30-hanging-bullets",
+        "tags": [
+          "layout",
+          "links"
+        ],
+        "roles": {
+          "gold": 3,
+          "predicted": 3,
+          "matched": 3,
+          "fields": {
+            "title": {
+              "tp": 3,
+              "fp": 0,
+              "fn": 0
+            },
+            "employer": {
+              "tp": 3,
+              "fp": 0,
+              "fn": 0
+            },
+            "start": {
+              "tp": 3,
+              "fp": 0,
+              "fn": 0
+            },
+            "end": {
+              "tp": 3,
+              "fp": 0,
+              "fn": 0
+            }
+          }
+        },
+        "education": {
+          "gold": 2,
+          "predicted": 2,
+          "matched": 2,
+          "fields": {
+            "degree": {
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            "school": {
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            "start": {
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            "end": {
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            }
+          }
+        },
+        "certifications": {
+          "gold": 0,
+          "predicted": 0,
+          "matched": 0,
+          "fields": {
+            "title": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "org": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "start": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "end": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            }
+          }
+        },
+        "skills": {
+          "gold": 17,
+          "predicted": 19,
+          "tp": 17
+        },
+        "contact": {
+          "correct": 10,
+          "total": 10,
+          "missed": [],
+          "extra": []
+        },
+        "points": {
+          "predicted": 5,
+          "gold": 5,
+          "byKind": {
+            "role": 3,
+            "achievement": 6,
+            "project": 3,
+            "education": 2,
+            "skill": 4
+          }
+        },
+        "dates": {
+          "tp": 10,
+          "fp": 0,
+          "fn": 0,
+          "partial": 0
+        },
+        "links": {
+          "projects": {
+            "tp": 8,
+            "fp": 0,
+            "fn": 0
+          },
+          "publications": {
+            "tp": 1,
+            "fp": 0,
+            "fn": 0
+          },
+          "results": {
+            "tp": 6,
+            "fp": 0,
+            "fn": 0
+          },
+          "partOf": {
+            "tp": 6,
+            "fp": 0,
+            "fn": 0
+          },
+          "skillUse": {
+            "tp": 14,
+            "fp": 2,
+            "fn": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "31-messy-projects",
+      "score": {
+        "id": "31-messy-projects",
+        "tags": [
+          "structure",
+          "links"
+        ],
+        "roles": {
+          "gold": 1,
+          "predicted": 1,
+          "matched": 1,
+          "fields": {
+            "title": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            "employer": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            "start": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            "end": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            }
+          }
+        },
+        "education": {
+          "gold": 1,
+          "predicted": 1,
+          "matched": 1,
+          "fields": {
+            "degree": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            "school": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            "start": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            "end": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            }
+          }
+        },
+        "certifications": {
+          "gold": 0,
+          "predicted": 0,
+          "matched": 0,
+          "fields": {
+            "title": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "org": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "start": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "end": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            }
+          }
+        },
+        "skills": {
+          "gold": 10,
+          "predicted": 10,
+          "tp": 10
+        },
+        "contact": {
+          "correct": 9,
+          "total": 10,
+          "missed": [],
+          "extra": [
+            "github"
+          ]
+        },
+        "points": {
+          "predicted": 2,
+          "gold": 2,
+          "byKind": {
+            "role": 1,
+            "achievement": 4,
+            "project": 4,
+            "education": 1,
+            "skill": 1
+          }
+        },
+        "dates": {
+          "tp": 4,
+          "fp": 0,
+          "fn": 0,
+          "partial": 0
+        },
+        "links": {
+          "projects": {
+            "tp": 16,
+            "fp": 0,
+            "fn": 0
+          },
+          "publications": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 0
+          },
+          "results": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0
+          },
+          "partOf": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0
+          },
+          "skillUse": {
+            "tp": 10,
+            "fp": 0,
+            "fn": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "32-publication-list",
+      "score": {
+        "id": "32-publication-list",
+        "tags": [
+          "structure",
+          "links"
+        ],
+        "roles": {
+          "gold": 2,
+          "predicted": 2,
+          "matched": 2,
+          "fields": {
+            "title": {
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            "employer": {
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            "start": {
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            "end": {
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            }
+          }
+        },
+        "education": {
+          "gold": 1,
+          "predicted": 1,
+          "matched": 1,
+          "fields": {
+            "degree": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            "school": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            "start": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            "end": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            }
+          }
+        },
+        "certifications": {
+          "gold": 0,
+          "predicted": 0,
+          "matched": 0,
+          "fields": {
+            "title": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "org": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "start": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "end": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            }
+          }
+        },
+        "skills": {
+          "gold": 3,
+          "predicted": 3,
+          "tp": 3
+        },
+        "contact": {
+          "correct": 9,
+          "total": 10,
+          "missed": [
+            "fullName"
+          ],
+          "extra": []
+        },
+        "points": {
+          "predicted": 3,
+          "gold": 3,
+          "byKind": {
+            "role": 2,
+            "achievement": 1,
+            "project": 3,
+            "education": 1,
+            "skill": 1
+          }
+        },
+        "dates": {
+          "tp": 6,
+          "fp": 0,
+          "fn": 0,
+          "partial": 0
+        },
+        "links": {
+          "projects": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 0
+          },
+          "publications": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0
+          },
+          "results": {
+            "tp": 1,
+            "fp": 0,
+            "fn": 0
+          },
+          "partOf": {
+            "tp": 1,
+            "fp": 0,
+            "fn": 0
+          },
+          "skillUse": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "33-tangled-links",
+      "score": {
+        "id": "33-tangled-links",
+        "tags": [
+          "concurrent",
+          "links"
+        ],
+        "roles": {
+          "gold": 3,
+          "predicted": 3,
+          "matched": 3,
+          "fields": {
+            "title": {
+              "tp": 3,
+              "fp": 0,
+              "fn": 0
+            },
+            "employer": {
+              "tp": 3,
+              "fp": 0,
+              "fn": 0
+            },
+            "start": {
+              "tp": 3,
+              "fp": 0,
+              "fn": 0
+            },
+            "end": {
+              "tp": 3,
+              "fp": 0,
+              "fn": 0
+            }
+          }
+        },
+        "education": {
+          "gold": 0,
+          "predicted": 0,
+          "matched": 0,
+          "fields": {
+            "degree": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "school": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "start": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "end": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            }
+          }
+        },
+        "certifications": {
+          "gold": 0,
+          "predicted": 0,
+          "matched": 0,
+          "fields": {
+            "title": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "org": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "start": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "end": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            }
+          }
+        },
+        "skills": {
+          "gold": 6,
+          "predicted": 6,
+          "tp": 6
+        },
+        "contact": {
+          "correct": 10,
+          "total": 10,
+          "missed": [],
+          "extra": []
+        },
+        "points": {
+          "predicted": 3,
+          "gold": 3,
+          "byKind": {
+            "role": 3,
+            "achievement": 4,
+            "skill": 1
+          }
+        },
+        "dates": {
+          "tp": 6,
+          "fp": 0,
+          "fn": 0,
+          "partial": 0
+        },
+        "links": {
+          "projects": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 0
+          },
+          "publications": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 0
+          },
+          "results": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0
+          },
+          "partOf": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0
+          },
+          "skillUse": {
+            "tp": 3,
+            "fp": 0,
+            "fn": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "34-stack-lines",
+      "score": {
+        "id": "34-stack-lines",
+        "tags": [
+          "structure",
+          "links"
+        ],
+        "roles": {
+          "gold": 2,
+          "predicted": 2,
+          "matched": 2,
+          "fields": {
+            "title": {
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            "employer": {
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            "start": {
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            "end": {
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            }
+          }
+        },
+        "education": {
+          "gold": 1,
+          "predicted": 1,
+          "matched": 1,
+          "fields": {
+            "degree": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            "school": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            "start": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            "end": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            }
+          }
+        },
+        "certifications": {
+          "gold": 0,
+          "predicted": 0,
+          "matched": 0,
+          "fields": {
+            "title": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "org": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "start": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "end": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            }
+          }
+        },
+        "skills": {
+          "gold": 8,
+          "predicted": 8,
+          "tp": 8
+        },
+        "contact": {
+          "correct": 9,
+          "total": 10,
+          "missed": [],
+          "extra": [
+            "github"
+          ]
+        },
+        "points": {
+          "predicted": 3,
+          "gold": 3,
+          "byKind": {
+            "role": 2,
+            "achievement": 5,
+            "project": 4,
+            "education": 1,
+            "skill": 2
+          }
+        },
+        "dates": {
+          "tp": 6,
+          "fp": 0,
+          "fn": 0,
+          "partial": 0
+        },
+        "links": {
+          "projects": {
+            "tp": 8,
+            "fp": 0,
+            "fn": 0
+          },
+          "publications": {
+            "tp": 2,
+            "fp": 0,
+            "fn": 0
+          },
+          "results": {
+            "tp": 5,
+            "fp": 0,
+            "fn": 0
+          },
+          "partOf": {
+            "tp": 5,
+            "fp": 0,
+            "fn": 0
+          },
+          "skillUse": {
+            "tp": 7,
+            "fp": 0,
+            "fn": 0
+          }
+        }
+      }
+    },
+    {
+      "id": "35-dash-bullets",
+      "score": {
+        "id": "35-dash-bullets",
+        "tags": [
+          "layout",
+          "links"
+        ],
+        "roles": {
+          "gold": 2,
+          "predicted": 2,
+          "matched": 2,
+          "fields": {
+            "title": {
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            "employer": {
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            "start": {
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            },
+            "end": {
+              "tp": 2,
+              "fp": 0,
+              "fn": 0
+            }
+          }
+        },
+        "education": {
+          "gold": 1,
+          "predicted": 1,
+          "matched": 1,
+          "fields": {
+            "degree": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            "school": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            "start": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            },
+            "end": {
+              "tp": 1,
+              "fp": 0,
+              "fn": 0
+            }
+          }
+        },
+        "certifications": {
+          "gold": 0,
+          "predicted": 0,
+          "matched": 0,
+          "fields": {
+            "title": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "org": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "start": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            },
+            "end": {
+              "tp": 0,
+              "fp": 0,
+              "fn": 0
+            }
+          }
+        },
+        "skills": {
+          "gold": 6,
+          "predicted": 6,
+          "tp": 6
+        },
+        "contact": {
+          "correct": 10,
+          "total": 10,
+          "missed": [],
+          "extra": []
+        },
+        "points": {
+          "predicted": 3,
+          "gold": 3,
+          "byKind": {
+            "role": 2,
+            "achievement": 4,
+            "project": 1,
+            "education": 1,
+            "skill": 1
+          }
+        },
+        "dates": {
+          "tp": 6,
+          "fp": 0,
+          "fn": 0,
+          "partial": 0
+        },
+        "links": {
+          "projects": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0
+          },
+          "publications": {
+            "tp": 0,
+            "fp": 0,
+            "fn": 0
+          },
+          "results": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0
+          },
+          "partOf": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0
+          },
+          "skillUse": {
+            "tp": 4,
+            "fp": 0,
+            "fn": 0
+          }
         }
       }
     }

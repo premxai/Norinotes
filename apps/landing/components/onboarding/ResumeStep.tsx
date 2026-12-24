@@ -104,7 +104,7 @@ export function ResumeStep() {
         </div>
       ) : phase === "graph" ? (
         <>
-          {s.ingest?.note && <p className="text-small text-ink-2">Read with basic parsing for now; the detailed read follows when the AI service is back. Nothing you need to do.</p>}
+          {s.ingest?.note && <p className="text-small text-ink-2">{s.ingest.note}</p>}
           <ResumeGraph contact={{ ...s.profile, ...s.ingest?.profilePatch }} reduced={reduced}
             busy={busy} onContinue={next} onReplace={replaceResume} />
         </>
@@ -156,6 +156,7 @@ export function ResumeStep() {
               <span className="tablet:hidden">Choose your resume</span>
             </span>
             <span className="text-small text-ink-2">PDF, DOCX or TXT, up to 10 MB</span>
+            <span className="text-small text-ink-2">Each upload is saved privately. Download or delete it anytime from Resume.</span>
             <span className={buttonClass("primary", "min-h-12 max-tablet:w-full")}>Choose a file</span>
             <input
               ref={input}

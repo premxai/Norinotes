@@ -1,0 +1,33 @@
+NADIA OKORO
+Portland, OR | nadia.okoro@example.com
+
+TECHNICAL SKILLS
+Languages: Kotlin, Python, SQL
+Tools: Ktor, Pulumi, ClickHouse, Grafana, LangGraph
+
+EXPERIENCE
+
+Backend Engineer, Fernhill Energy — Portland, OR
+June 2023 – Present
+• Migrated the metering store to ClickHouse, cutting query time from 9s to 800ms
+• Wrote Pulumi modules used by 6 teams
+
+Junior Engineer, Dovetail Maps — Remote
+July 2021 – May 2023
+• Reduced map tile errors by 70% by adding Grafana alerts
+
+PROJECTS
+
+Heron (Kotlin, Ktor)
+github.com/example/heron
+• Relays 5,000 webhooks per minute on one small server
+Lantern | Personal project | 2025
+Tech: Python, LangGraph
+• Answers 80% of building permit questions without a person
+
+SELECTED PUBLICATIONS
+[1] N. Okoro and P. Lind, "Tile Caching for Offline Maps," in Proc. Mapping Systems Workshop, 2022.
+[2] P. Lind, N. Okoro, "Measuring Map Drift," arXiv:2201.00000, 2021.
+
+EDUCATION
+B.S. in Computer Science, Cascade State University, 2017 – 2021

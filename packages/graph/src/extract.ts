@@ -5,6 +5,7 @@
  * gutter no text crosses, lines rebuilt by baseline, bullets kept on their own lines. DOCX: mammoth HTML with links and
  * tables flattened row by row. Plain text and Markdown pass through. Parsers load lazily.
  */
+import { DATE_RANGE, DATE_SOURCE } from "./text.js";
 
 export type ResumeFile = { name: string; mime: string; bytes: Uint8Array | ArrayBuffer };
 export type ExtractedLink = { url: string; anchor?: string };
@@ -57,7 +58,8 @@ export async function extractResumeText(file: ResumeFile): Promise<ExtractedResu
   const fmt = formatOf(file.mime) ?? formatOf(file.name) ?? sniff(bytes);
   if (fmt === "pdf") return extractPdf(bytes);
   if (fmt === "docx") return extractDocx(bytes);
-  const raw = new TextDecoder("utf-8").decode(bytes);
+  if (bytes.includes(0)) throw new Error("Expected a plain text file");
+  const raw = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
   const links: ExtractedLink[] = [];
   const isMd = /\.(?:md|markdown)$/i.test(file.name) || /\[[^\]\n]+\]\(https?:[^)\s]+\)|^#{1,6}\s/m.test(raw);
   return { text: normalizeText(isMd ? markdownToText(raw, links) : raw), links, pages: 1 };
@@ -160,6 +162,8 @@ function groupLines(items: Item[]): Line[] {
 
 const right = (l: Line) => Math.max(...l.items.map((i) => i.x + i.w));
 
+const MARGIN_NOTE = new RegExp(`^(?:${DATE_RANGE.source}|${DATE_SOURCE}|[A-Z][\\w.' ]+, [A-Z]{2}|(?:https?://)?(?:[a-z0-9-]+\\.)+[a-z]{2,12}(?:/\\S*)?)$`, "i");
+
 /**
  * A vertical gutter: an x in the middle of the page that almost no text crosses, with real text on both sides, and whose
  * right-hand lines share a left edge (a column), unlike right-aligned dates.
@@ -203,6 +207,9 @@ function findGutter(items: Item[], pageWidth: number): { x: number; rightEdge: n
   const starts = lines.map((l) => l.items.find((i) => i.x >= g - 1)?.x).filter((x): x is number => x !== undefined);
   const edge = modeOf(starts, 3);
   if (edge.share < 0.5 || starts.length < 6) return null;
+  // Dates, places and links set at one tab stop belong to the lines they sit on; they are not a column.
+  const beside = lines.map((l) => l.items.filter((i) => i.x >= g - 1).map((i) => i.str).join(" ").trim()).filter(Boolean);
+  if (beside.filter((t) => t.length <= 40 && MARGIN_NOTE.test(t)).length >= beside.length * 0.6) return null;
   return { x: g, rightEdge: edge.value };
 }
 
@@ -245,11 +252,19 @@ function linesToText(lines: Line[]): string {
   const out: string[] = [];
   let prev: Line | null = null;
   let prevListed = false;
+  let glyphX: number | null = null;
   for (const l of lines) {
     let gapBreak = false;
     if (prev && prev.y - l.y > Math.max(prev.h, l.h) * 1.9) { out.push(""); gapBreak = true; }
     let text = lineText(l);
     let listed = false;
+    // Under a bullet with a glyph, a line hanging at the bullet's text is the rest of that bullet, not a new one.
+    if (HAS_BULLET.test(text)) glyphX = l.x;
+    else if (glyphX !== null && !gapBreak && !centered(l) && l.x - glyphX > 2 && l.x - glyphX < 30) {
+      out[out.length - 1] += ` ${text.trim()}`;
+      prev = l;
+      continue;
+    } else glyphX = null;
     if (isIndented(l) && !centered(l) && !HAS_BULLET.test(text)) {
       let wrapped = false;
       if (prev && prevListed && !gapBreak && Math.abs(prev.x - l.x) <= 1.5 && !/[.!?]$/.test(lineText(prev).trim())) {

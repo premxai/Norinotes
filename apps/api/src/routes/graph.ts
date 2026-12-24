@@ -93,7 +93,7 @@ export function graphRoutes(ctx: Ctx): Hono<AppEnv> {
 
   r.get("/", auth, async (c) => {
     const g = await getGraph(db, c.get("user").id, ctx.now());
-    return c.json(buildGraphView(g.points, g.skills));
+    return c.json(buildGraphView(g.points, g.skills, g.partOf));
   });
 
   const pending = (userId: string) => and(eq(careerPoints.userId, userId), eq(careerPoints.reviewStatus, "pending_review"));

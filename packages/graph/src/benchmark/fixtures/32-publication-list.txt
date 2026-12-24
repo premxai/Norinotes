@@ -1,0 +1,20 @@
+Dr. Ines Falk
+ines.falk@example.com | Madison, WI
+
+Research
+Research Associate | Lindenwood University | Sep 2021 - Present
+• Reduced sensor power draw 45% on 60 river gauges.
+Research Assistant | Harbor Sensing Lab | Jan 2019 - Aug 2021
+• Wrote the PyTorch training code for the flow model.
+
+Publications
+I. Falk, R. Osei. "Low-Power Sensing for River Gauges." Journal of Field Sensing, 2023.
+Osei, R., & Falk, I. (2022). Calibrating cheap flow meters with learned residuals. Proceedings of SensorConf.
+I. Falk. A field study of battery-free loggers in cold and
+very remote mountain streams. Workshop on Small Devices, 2020.
+
+Skills
+MATLAB, Python, PyTorch
+
+Education
+Ph.D. Electrical Engineering, Lindenwood University, 2016 - 2021

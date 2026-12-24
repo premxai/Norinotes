@@ -1452,6 +1452,7 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
     previewAnswers = previewAnswers.filter((a) => a.id !== id);
     return ok({ ok: true });
   }
+  if (clean === "/profile/originals") return ok([]);
   if (clean === "/profile/resume" || clean === "/profile/resume-file") {
     return ok({ note: null, profilePatch: {}, nodes: previewGraph.nodes });
   }

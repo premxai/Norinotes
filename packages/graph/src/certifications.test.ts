@@ -6,6 +6,7 @@ import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { createFakeProvider, setAiLogger, setProvider } from "@norinote/ai";
 import { CAREER_POINT_KINDS } from "@norinote/shared";
 import { buildCareerPoints, draftsFromModel, heuristicPoints, summarizeSkills, type DraftPoint } from "./index.js";
+import { stateOf } from "./certifications.js";
 import type { CareerPoint } from "@norinote/shared";
 
 const certs = (text: string) => heuristicPoints(text).filter((p) => p.kind === "certification");
@@ -334,4 +335,44 @@ describe("certifications found outside a licences section (benchmark fixes)", ()
     const list = certs("Pat\nEXPERIENCE\nLicensed Practical Nurse | Greenfield Skilled Nursing | Jul 2016 - May 2018\n- Medication pass.\n");
     expect(list).toEqual([]);
   });
+});
+
+it("distinguishes licence identifiers from trailing state codes", () => {
+  expect(stateOf("CA RN ID: #12345")).toBe("California");
+  expect(stateOf("CA RN, ID Number: #12345")).toBe("California");
+  expect(stateOf("CA RN ID #12345")).toBe("California");
+  expect(stateOf("RN ID: 12345")).toBeNull();
+  expect(stateOf("RN ID Number 12345")).toBeNull();
+  expect(stateOf("RN ID No. 12345")).toBeNull();
+  expect(stateOf("RN ID: active through 2027")).toBe("Idaho");
+  expect(stateOf("RN ID")).toBe("Idaho");
+  expect(stateOf("RN TX")).toBe("Texas");
+});
+
+it("keeps dates on an ambiguous licence separate from a known state in either order", () => {
+  const entries = ["CA RN", "RN-ID #12345 expires 08/2027"];
+  for (const lines of [entries, [...entries].reverse()]) {
+    const list = certs(["LICENSES", ...lines].join("\n"));
+    expect(list).toHaveLength(2);
+    expect(list.find((p) => p.title.includes("California"))?.endDate).toBeNull();
+    expect(list.find((p) => p.title === "Registered Nurse (RN)")?.endDate).toBe("2027-08");
+  }
+});
+
+it("only joins a dated licence to a unique matching state and number", () => {
+  const lines = ["CA RN #12345", "RN ID #12345 expires 08/2022"];
+  for (const entries of [lines, [...lines].reverse()]) {
+    expect(certs(["LICENSES", ...entries].join("\n"))).toMatchObject([
+      { title: "Registered Nurse (RN), California", endDate: "2022-08" },
+    ]);
+  }
+  expect(certs(["LICENSES", ...lines, "TX RN #12345"].join("\n"))).toHaveLength(3);
+});
+
+it("never uses a shared issue year or partial number to transfer expiry", () => {
+  for (const prefix of ["license 2020 #", "#"]) {
+    const list = certs("LICENSES\nCA RN " + prefix + "12345/A\nRN " + prefix + "12345/B expires 08/2022");
+    expect(list).toHaveLength(2);
+    expect(list.find((p) => p.title.includes("California"))?.endDate).toBeNull();
+  }
 });

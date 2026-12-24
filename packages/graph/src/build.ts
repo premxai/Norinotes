@@ -1,13 +1,13 @@
 import { z } from "zod";
 import type { Db } from "@norinote/db";
-import { AiUnavailableError, BudgetExceededError, complete } from "@norinote/ai";
+import { AiUnavailableError, BudgetExceededError, checkBudget, complete } from "@norinote/ai";
 import type { CareerPoint } from "@norinote/shared";
 import { catalogCertifications, certificationIds, issuersIn } from "./certifications.js";
 import { parseContact, type Contact } from "./contact.js";
 import { embedCareerPoints } from "./embeddings.js";
-import { achievementLines, achievementText, certificationSections, heuristicPoints, type DraftPoint, type PointKind } from "./heuristic.js";
-import { findSkills, normalizeSkills } from "./skills.js";
-import { insertUserPoints, replaceResumePoints } from "./store.js";
+import { achievementLines, achievementText, certificationSections, heuristicPoints, inlineProjectDescription, resultTitle, type DraftPoint, type PointKind } from "./heuristic.js";
+import { canonicalSkill, findSkills, normalizeSkills } from "./skills.js";
+import { MAX_POINTS, insertUserPoints, replaceResumePoints } from "./store.js";
 import { extractMetrics, extractScope, normalizeDate, type Metric } from "./text.js";
 
 // ---- model contract -------------------------------------------------------------------------------------------------
@@ -78,7 +78,6 @@ export const FACT_SYSTEM = `You turn one free-text fact a person tells about the
 - metrics: every stated number with value, unit and measures.`;
 
 const MAX_RESUME_CHARS = 30_000;
-const MAX_POINTS = 80;
 const MAX_FACT_CHARS = 2_000;
 
 // ---- normalising model output ---------------------------------------------------------------------------------------
@@ -237,7 +236,7 @@ export function draftsFromModel(out: z.infer<typeof ResumeGraphSchema>, resumeTe
         const text = achievementText(quote);
         if (!text) continue;
         d.text = text;
-        d.title = text.length <= 200 ? text : "Achievement";
+        d.title = resultTitle(text);
         const extracted = extractMetrics(text);
         const values = new Set([...extracted.map((m) => m.value), ...(text.replace(/,/g, "").match(/\d+(?:\.\d+)?/g) ?? []).map(Number)]);
         const supported = d.metrics.filter((m) => values.has(m.value));
@@ -302,22 +301,27 @@ async function embedQuietly(db: Db, userId: string, ids: string[]): Promise<{ em
   }
 }
 
-/**
- * `profiles.preferences` key, true while the resume's points come from the basic parser because the AI service was
- * unavailable. The worker's AI catch-up reads such a resume again once the service is back, then removes the key.
- */
+/** Pending detailed reading, including uploads served immediately by the local parser. */
 export const RESUME_READ_BASIC = "resumeReadBasic";
 
-/**
- * Turns resume text into career points: one small-model call, then the user's previous resume-sourced points are replaced
- * in one transaction (facts the user added stay) and the new points are embedded. If the model's output is invalid or
- * empty, or the AI service is unavailable (`AiUnavailableError`), the deterministic parser is used instead and the points
- * are saved without embeddings when embedding fails too. A spent daily budget is not hidden by the fallback: it throws.
- */
-export async function buildCareerPoints(db: Db, userId: string, text: string): Promise<BuildResult> {
+// A list is useful raw input, not proof that a tool was used in a role.
+function contextual(d: DraftPoint) {
+  if (d.kind === "skill") return false;
+  if (d.kind !== "role" && d.kind !== "project") return true;
+  // A pipe-separated tool list can look like "title | employer" to the header parser.
+  if (d.sourceQuote && d.text === d.sourceQuote && !d.startDate && d.sourceQuote.split(/[|,;:]/).every((part) => canonicalSkill(part))) return false;
+  return !!(d.org || d.startDate || d.text !== d.sourceQuote || inlineProjectDescription(d));
+}
+
+/** Parse without writing so the worker can recheck the upload and owner edits before committing. */
+export async function readResume(db: Db, userId: string, text: string, options: { localFirst?: boolean; refine?: boolean } = {}) {
   const resume = text.replace(/\r\n?/g, "\n").trim();
   if (!resume) throw new Error("Resume text is empty");
-  const contact = parseContact(resume);
+  if (options.localFirst) {
+    const drafts = heuristicPoints(resume).filter(contextual).slice(0, MAX_POINTS);
+    if (drafts.length) await checkBudget(db, userId);
+    return { drafts, source: "heuristic" as const, aiUnavailable: false, pending: true };
+  }
 
   let drafts: DraftPoint[] = [];
   let source: BuildResult["source"] = "model";
@@ -343,6 +347,14 @@ export async function buildCareerPoints(db: Db, userId: string, text: string): P
     drafts = heuristicPoints(resume).slice(0, MAX_POINTS);
     source = "heuristic";
   }
+  if (options.refine) drafts = drafts.filter(contextual);
+  return { drafts, source, aiUnavailable, pending: aiUnavailable && source === "heuristic" };
+}
+
+/** Full model-first read and embedding for callers that need the completed graph. */
+export async function buildCareerPoints(db: Db, userId: string, text: string): Promise<BuildResult> {
+  const { drafts, source, aiUnavailable } = await readResume(db, userId, text);
+  const contact = parseContact(text);
   if (!drafts.length) return { points: [], source: "none", contact, embedded: false, aiUnavailable };
 
   const points = await replaceResumePoints(db, userId, drafts);
