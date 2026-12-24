@@ -460,7 +460,7 @@ export async function raceAfterSubmit(page: Page, after: AfterSubmit): Promise<O
       form.getByText(CONFIRM_RE).first().waitFor({ state: "visible", timeout }).catch(() => {}),
     ]);
   };
-  while (Date.now() < deadline) {
+  const look = async (): Promise<Outcome | null> => {
     await signal(await formOf(page, after.frame)).catch(() => {});
     try {
       const form = await formOf(page, after.frame);
@@ -486,8 +486,26 @@ export async function raceAfterSubmit(page: Page, after: AfterSubmit): Promise<O
       // Navigation in progress; the next signal will tell.
     }
     await tick();
+    return null;
+  };
+  // A form that goes out as a page load holds every read of the page until the site answers, so the time limit is kept out here.
+  while (Date.now() < deadline) {
+    let timer: NodeJS.Timeout | undefined;
+    const outcome = await Promise.race([look(), new Promise<null>((resolve) => { timer = setTimeout(resolve, deadline - Date.now(), null); })]);
+    clearTimeout(timer);
+    if (outcome) return outcome;
   }
+  await stopLoading(page);
   return "timeout";
+}
+
+/** Give up on a page load that never got an answer, so the page can be read (and photographed) again. */
+async function stopLoading(page: Page): Promise<void> {
+  try {
+    const cdp = await page.context().newCDPSession(page);
+    await cdp.send("Page.stopLoading");
+    await cdp.detach();
+  } catch { /* the page is gone, or not Chromium */ }
 }
 
 async function enterCode(page: Page, code: string): Promise<void> {
@@ -506,7 +524,8 @@ async function clickSubmit(form: Page, ctx: DriverContext): Promise<string> {
   if (!btn) throw new Error("Submit button not found");
   await ctx.recordSubmitClick();
   ctx.onEvent("submit", `Clicking "${btn.label}"`, { label: btn.label });
-  await btn.locator.click();
+  // A plain form post is a page load: waiting for it here would hide a site that never answers behind a click that "failed".
+  await btn.locator.click({ noWaitAfter: true });
   return btn.label;
 }
 
