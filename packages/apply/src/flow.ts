@@ -12,14 +12,16 @@ import type { DriverContext, FillResult, PendingQuestion, SubmitResult } from ".
 import { confirmUpload, appendReceipts, fillFields, uploadBlocked, uploadsConfirmed, type FillOutcome } from "./fill.js";
 import { detectCaptcha, discoverFields, findSubmitButton, manualUploadReason, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "./form.js";
 import {
-  runScript, CONFIRM_RE, CONFIRMATION_SCRIPT, CODE_INPUTS_SCRIPT, ERRORS_SCRIPT, PASSWORD_SCRIPT, FORM_VISIBLE_SCRIPT, EMAIL_CODE_SCRIPT,
+  runScript, CONFIRM_RE, RECEIPTS_SCRIPT, REFUSED_FIELDS_SCRIPT, CODE_INPUTS_SCRIPT, ERRORS_SCRIPT, PASSWORD_SCRIPT, FORM_VISIBLE_SCRIPT, EMAIL_CODE_SCRIPT,
 } from "./dom.js";
 
 export type FlowOptions = {
   name: string;
   submitRejection?: RegExp;
-  /** A click must yield a fresh receipt; never replay it on an ambiguous timeout. */
-  requireConfirmation?: boolean;
+  /** The address of the system's own receipt page ("/confirmation"): proof on its own, whatever text a company put there. */
+  receiptUrl?: RegExp;
+  /** Never click submit again after a solved captcha, even when the form is still there. */
+  singleClick?: boolean;
   preferredForms?: string[];
   /** Replace generic Apply matching when only a specific entry point opens the form safely. */
   revealForm?: (page: Page) => Promise<void>;
@@ -55,6 +57,9 @@ export const ACCOUNT_REASON = "The site asks you to sign in or create an account
 /** The same two walls when the application parks as ready_to_finish: everything else is done, the person does this one step. */
 export const FINISH_CAPTCHA_REASON = "One step left: the site shows a captcha. Press Finish, solve it in Nori's live view, and Nori sends the application.";
 export const FINISH_ACCOUNT_REASON = "One step left: the site asks you to sign in. Press Finish and sign in yourself in Nori's live view; Nori fills the form and sends it. Nori never stores your password.";
+/** Clicked, and neither a receipt nor a refusal: only the employer or the person's inbox can tell. */
+export const UNCONFIRMED_REASON = "Nori clicked submit, but the site never confirmed it. Check your email or the employer’s site, then tell Nori whether it went through.";
+export const WRONG_CODE_REASON = "The site did not accept the emailed code. Try again and type the newest code when Nori asks, or finish on the employer's page.";
 export const EMAIL_CODE_REASON = "The employer emailed you a verification code and none reached Nori in time. Retry and type the code in Nori when asked, or finish on the employer's page.";
 
 /** The one and only place the submit gate is decided: not a dry run, and ALLOW_REAL_SUBMIT is exactly "true". */
@@ -380,35 +385,82 @@ function dedupePending(list: PendingQuestion[]): PendingQuestion[] {
 
 type Outcome = "blocked" | "confirmed" | "verify" | "errors" | "captcha" | "timeout";
 
+/** Proof the employer's site took the application: its own words, or the address of its receipt page. */
+type Receipt = { text?: string; url?: string };
+
+export type AfterSubmit = {
+  startUrl: string;
+  ms: number;
+  /** The answer to the submit request, null when none came. */
+  response: Promise<Response | null>;
+  /** Receipt-like messages that were on the page before the click ("Thank you for your interest"): never proof. */
+  seen: readonly string[];
+  receiptUrl?: RegExp;
+  rejection?: RegExp;
+  /** A code was just typed: the same prompt still showing means "wrong code" only once the site refused the request. */
+  codeEntered?: boolean;
+};
+
+const ERRORS_LAST_MS = 3000;
+const pathOf = (url: string) => { try { return new URL(url).pathname; } catch { return url; } };
+
+/** Receipt-like messages on a page or in an embedded form's frame. */
+export const receiptsOn = (root: Page): Promise<string[]> => runScript<string[]>(root, RECEIPTS_SCRIPT);
+
+/** A receipt that was not there before the click, or null. */
+async function freshReceipt(page: Page, after: Pick<AfterSubmit, "startUrl" | "seen" | "receiptUrl">): Promise<Receipt | null> {
+  const text = (await receiptsOn(page)).find((t) => !after.seen.includes(t));
+  const url = page.url();
+  const onReceiptPage = !!after.receiptUrl && after.receiptUrl.test(pathOf(url)) && !after.receiptUrl.test(pathOf(after.startUrl));
+  return text || onReceiptPage ? { ...(text ? { text } : {}), ...(onReceiptPage ? { url } : {}) } : null;
+}
+
 /**
- * Race what can happen after the click: success (a 2xx answer to the submit request, confirmation text, the form
- * detached, the URL changed) against failure (error text, a captcha challenge, an email-code prompt). Event-driven waits;
- * a short poll only reads the page state when something happened.
+ * Race what can happen after the click: a fresh receipt against a rejection, a captcha challenge, an email-code prompt or
+ * error text. A 2xx answer or a form that went away is not success by itself (a login page or an error page does the
+ * same), so the race then keeps looking for the receipt until time runs out. Event-driven waits; a short poll only reads
+ * the page state when something happened.
  */
-export async function raceAfterSubmit(page: Page, startUrl: string, ms: number, confirmedBefore: boolean, submitResponse: Promise<Response | null>, rejection?: RegExp): Promise<Outcome> {
-  const deadline = Date.now() + ms;
-  let ok2xx = false;
-  void submitResponse.then((r) => { if (r && r.status() >= 200 && r.status() < 300) ok2xx = true; });
-  const signal = () => Promise.race([
-    submitResponse.then(() => "response"),
-    page.waitForURL((u) => u.toString() !== startUrl, { timeout: 2000 }).then(() => "url", () => "tick"),
-    page.locator("[data-norinote-form]").waitFor({ state: "detached", timeout: 2000 }).then(() => "detached", () => "tick"),
-    page.getByText(CONFIRM_RE).first().waitFor({ state: "visible", timeout: 2000 }).then(() => "text", () => "tick"),
-  ]);
+export async function raceAfterSubmit(page: Page, after: AfterSubmit): Promise<Outcome> {
+  const deadline = Date.now() + after.ms;
+  let answered: Response | null = null;
+  let settled = false;
+  let errorsSince: number | null = null;
+  void after.response.then((r) => { answered = r; settled = true; });
+  const refused = () => answered !== null && answered.status() >= 400;
+  const tick = () => new Promise((r) => setTimeout(r, 250));
+  // Once the site has answered, the page changes within moments: look more often.
+  const signal = () => {
+    const timeout = settled ? 500 : 2000;
+    return Promise.race([
+      settled ? new Promise(() => {}) : after.response,
+      page.waitForURL((u) => u.toString() !== after.startUrl, { timeout }).catch(() => {}),
+      page.locator("[data-norinote-form]").waitFor({ state: "detached", timeout }).catch(() => {}),
+      page.getByText(CONFIRM_RE).first().waitFor({ state: "visible", timeout }).catch(() => {}),
+    ]);
+  };
   while (Date.now() < deadline) {
-    await signal().catch(() => "tick");
+    await signal().catch(() => {});
     try {
       const text = await bodyText(page);
-      if (rejection?.test(text)) return "blocked";
+      if (after.rejection?.test(text)) return "blocked";
       if (await detectCaptcha(page)) return "captcha";
-      const formGone = (await page.locator("[data-norinote-form]").count()) === 0 || page.url() !== startUrl;
-      if (CONFIRM_RE.test(text) && (!confirmedBefore || formGone)) return "confirmed";
-      if (await runScript<string | null>(page, EMAIL_CODE_SCRIPT)) return "verify";
-      if ((await runScript<number>(page, ERRORS_SCRIPT)) > 0 || (FAIL_TEXT_RE.test(text) && !formGone)) return "errors";
-      if (ok2xx && formGone) return "confirmed";
+      const receipt = await freshReceipt(page, after);
+      if (receipt?.url) return "confirmed";
+      if (await runScript<string | null>(page, EMAIL_CODE_SCRIPT)) {
+        if (!after.codeEntered || refused()) return "verify";
+      } else {
+        if (receipt) return "confirmed";
+        const formGone = (await page.locator("[data-norinote-form]").count()) === 0 || page.url() !== after.startUrl;
+        // An error left over from before the click may still show while a slow site answers: it has to last.
+        const wrong = (await runScript<number>(page, ERRORS_SCRIPT)) > 0 || (FAIL_TEXT_RE.test(text) && !formGone);
+        errorsSince = wrong ? errorsSince ?? Date.now() : null;
+        if (errorsSince !== null && (refused() || Date.now() - errorsSince >= ERRORS_LAST_MS)) return "errors";
+      }
     } catch {
       // Navigation in progress; the next signal will tell.
     }
+    await tick();
   }
   return "timeout";
 }
@@ -444,8 +496,12 @@ function waitForSubmitResponse(page: Page, ms: number): Promise<Response | null>
   }, { timeout: ms }).catch(() => null);
 }
 
-/** Send the filled form that `fillFlow` left on this page. */
-export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<FlowOptions, "name" | "submitRejection" | "requireConfirmation">): Promise<SubmitResult> {
+/**
+ * Send the filled form that `fillFlow` left on this page. `submitted` is returned only with proof: a receipt message that
+ * was not there before the click, or the system's own receipt page. Every other ending after the click keeps the click
+ * mark and goes to the person, with what the site said when it said anything.
+ */
+export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<FlowOptions, "name" | "submitRejection" | "receiptUrl" | "singleClick">): Promise<SubmitResult> {
   const started = Date.now();
   if (!submitAllowed(ctx)) {
     ctx.onEvent("submit_refused", "Not submitting: dry run, or ALLOW_REAL_SUBMIT is not \"true\"", undefined, "warn");
@@ -454,81 +510,73 @@ export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<Flow
   let clicked = false;
   let usedCode = false;
   const rejected = async () => opts.submitRejection?.test(await bodyText(page));
+  const forPerson = (kind: "captcha" | "blocked" | "verification_code" | "other", reason: string): SubmitResult =>
+    ({ status: "needs_user", submitClicked: true, usedCode, finalUrl: page.url(), needsUser: { kind, reason }, ...base(started) });
   const blocked = (): SubmitResult => {
     const reason = "The site rejected this submission. Finish on the employer’s site in your own browser.";
     ctx.onEvent("blocked", reason, undefined, "warn");
-    return { status: "needs_user", submitClicked: true, usedCode, ...base(started), needsUser: { kind: "blocked", reason } };
+    return forPerson("blocked", reason);
   };
   try {
     const startUrl = page.url();
-    const confirmedBefore = CONFIRM_RE.test(await bodyText(page));
-    const priorReceipt = opts.requireConfirmation && confirmedBefore
-      ? await runScript<string | null>(page, CONFIRMATION_SCRIPT).catch(() => null) : null;
+    const seen = await receiptsOn(page).catch(() => []);
+    const race = (over: Partial<AfterSubmit> & Pick<AfterSubmit, "response">) =>
+      raceAfterSubmit(page, { startUrl, ms: ctx.answerWaitMs ?? 25_000, seen, receiptUrl: opts.receiptUrl, rejection: opts.submitRejection, ...over });
     const response = waitForSubmitResponse(page, 25_000);
     await clickSubmit(page, ctx);
     clicked = true;
-    let state = await raceAfterSubmit(page, startUrl, 25_000, confirmedBefore, response, opts.submitRejection);
+    let state = await race({ response });
 
     if (state === "verify") {
       usedCode = true;
       ctx.onEvent("verification", "Site asked for an emailed verification code");
       const code = ctx.waitForCode ? await ctx.waitForCode(opts.name) : null;
-      if (!code) {
-        return { status: "needs_user", submitClicked: true, usedCode, ...base(started), needsUser: { kind: "verification_code", reason: EMAIL_CODE_REASON } };
-      }
+      if (!code) return forPerson("verification_code", EMAIL_CODE_REASON);
       await enterCode(page, code);
       ctx.onEvent("verification", "Entered verification code");
-      const verifyUrl = page.url();
       const again = waitForSubmitResponse(page, 25_000);
       await clickSubmit(page, ctx);
-      state = await raceAfterSubmit(page, verifyUrl, 25_000, confirmedBefore, again, opts.submitRejection);
+      state = await race({ response: again, codeEntered: true });
+      if (state === "verify") {
+        ctx.onEvent("verification", WRONG_CODE_REASON, undefined, "warn");
+        return forPerson("verification_code", WRONG_CODE_REASON);
+      }
     }
 
     if (state === "blocked") return blocked();
     if (state === "captcha" || (await detectCaptcha(page))) {
       ctx.onEvent("captcha", "Captcha challenge after submit; leaving it for the user", undefined, "warn");
-      const held = { status: "needs_user", submitClicked: true, usedCode, needsUser: { kind: "captcha", reason: CAPTCHA_REASON }, ...base(started) } satisfies SubmitResult;
-      if (!(await handOff(ctx, "captcha"))) return await rejected() ? blocked() : held;
+      if (!(await handOff(ctx, "captcha"))) return await rejected() ? blocked() : forPerson("captcha", CAPTCHA_REASON);
       // Solved: most sites send the form from the captcha's own callback. When the form is still there, send it once more.
-      state = await raceAfterSubmit(page, startUrl, 10_000, confirmedBefore, waitForSubmitResponse(page, 10_000), opts.submitRejection);
-      if (!opts.requireConfirmation && state === "timeout" && (await page.locator("[data-norinote-form]").count().catch(() => 0)) > 0) {
+      state = await race({ ms: 10_000, response: waitForSubmitResponse(page, 10_000) });
+      if (!opts.singleClick && state === "timeout" && (await page.locator("[data-norinote-form]").count().catch(() => 0)) > 0) {
         if (await rejected()) return blocked();
         const again = waitForSubmitResponse(page, 25_000);
         await clickSubmit(page, ctx);
-        state = await raceAfterSubmit(page, startUrl, 25_000, confirmedBefore, again, opts.submitRejection);
+        state = await race({ response: again });
       }
       if (state === "blocked") return blocked();
-      if (state === "captcha" || (await detectCaptcha(page))) return { ...held, ...base(started) };
+      if (state === "captcha" || (await detectCaptcha(page))) return forPerson("captcha", CAPTCHA_REASON);
     }
 
     if (await rejected()) return blocked();
-    const confirmationText = (await runScript<string | null>(page, CONFIRMATION_SCRIPT).catch(() => null)) ?? undefined;
-    if (opts.requireConfirmation && (state !== "confirmed" || !confirmationText || confirmationText === priorReceipt)) {
-      const reason = "Submit was clicked but not confirmed. Check your email or the employer’s site before trying again.";
-      ctx.onEvent("submit_unconfirmed", reason, undefined, "warn");
-      return { status: "needs_user", submitClicked: true, usedCode, finalUrl: page.url(), ...base(started), needsUser: { kind: "other", reason } };
+    const receipt = state === "confirmed" ? await freshReceipt(page, { startUrl, seen, receiptUrl: opts.receiptUrl }) : null;
+    if (receipt) {
+      const confirmationText = receipt.text ?? "The site opened its confirmation page";
+      ctx.onEvent("submitted", confirmationText, { submitMs: Date.now() - started, ...(receipt.url ? { receiptUrl: receipt.url } : {}) });
+      return { status: "submitted", submitClicked: true, usedCode, confirmationText, finalUrl: page.url(), ...base(started) };
     }
-    if (!confirmationText && state === "errors") {
-      return { status: "failed", submitClicked: true, usedCode, error: "Form reported validation errors after submit", finalUrl: page.url(), ...base(started) };
+    if (state === "errors") {
+      const said = await runScript<string[]>(page, REFUSED_FIELDS_SCRIPT).catch(() => []);
+      const reason = `The site did not accept the form${said.length ? ` (${said.join("; ")})` : ""}. Nothing shows that it was sent: check the employer’s site, then tell Nori whether it went through.`;
+      ctx.onEvent("submit_refused_by_site", reason, { said }, "warn");
+      return forPerson("other", reason);
     }
-    if (!confirmationText && state === "timeout") {
-      // No thank-you text and the same form still on the same page: the click most likely did not send it.
-      const formStill = (await page.locator("[data-norinote-form]").count().catch(() => 0)) > 0 && page.url() === startUrl;
-      if (formStill) {
-        return {
-          status: "failed", submitClicked: true, usedCode, finalUrl: page.url(), ...base(started),
-          error: "Clicked submit, but the form is still on the page and no confirmation appeared. It may not have gone through: check the employer's site or your email before trying again.",
-        };
-      }
-    }
-    if (!confirmationText) ctx.onEvent("submit_unconfirmed", "Submitted but no confirmation text was found", undefined, "warn");
-    ctx.onEvent("submitted", confirmationText ?? "Submitted", { submitMs: Date.now() - started });
-    return { status: "submitted", submitClicked: true, usedCode, confirmationText, finalUrl: page.url(), ...base(started) };
+    ctx.onEvent("submit_unconfirmed", UNCONFIRMED_REASON, { state }, "warn");
+    return forPerson("other", UNCONFIRMED_REASON);
   } catch (err) {
     const error = err instanceof Error ? err.message : String(err);
     ctx.onEvent("error", error, undefined, "error");
     return { status: "failed", submitClicked: clicked, usedCode, error, ...base(started) };
   }
 }
-
-

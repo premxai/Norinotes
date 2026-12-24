@@ -24,7 +24,7 @@ import type { CareerPoint, PendingQuestion } from "@norinote/shared";
 import { fitAnswer, loadContext, pickBankAnswer } from "./answers.js";
 import { DEFAULT_MATCH_THRESHOLD, findSimilar, loadBank, markUsed, saveAnswer, type BankRow } from "./bank.js";
 import { candidatePrefix, isAiTrap, NEVER_DRAFT, PROSE } from "./draft.js";
-import { careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, SLOTS, slotValue, type Slot, type SlotField } from "./slots.js";
+import { careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, SLOTS, slotValue, STANDING_SLOTS, type Slot, type SlotContext, type SlotField } from "./slots.js";
 import { findTerms, mentionsSkill } from "@norinote/tailor/terms";
 import { contentTokens, distinctiveTokens, matchOption, MULTI_SEPARATOR, normalizeQuestion } from "./text.js";
 
@@ -110,6 +110,9 @@ export function pickProblem(f: SlotField, evidence: string | null | undefined, f
   return null;
 }
 
+/** Words a question about the right to work, or help with it, uses. */
+const AUTH_WORDS = /authori[sz]|eligib|legal|permit|right to work|sponsor|visa|citizen|immigration|green card|permanent resident/;
+
 const isChoice = (f: SlotField) => f.options.length > 0 || CHOICE_TYPES.has(f.type);
 const isMulti = (f: SlotField) => f.type === "multiselect" || (f.type === "checkbox" && f.options.length > 1);
 /** Free text that asks for prose, not a short fact. */
@@ -153,7 +156,7 @@ export const isCandidateClaim = (sentence: string): boolean => CANDIDATE_CLAIM.t
 
 // ---- the batched small-model call -------------------------------------------------------------------------------------
 
-const SMALL_SLOTS = SLOTS.filter((s) => !["resume", "resume_text", "eeo_signature"].includes(s)) as [Slot, ...Slot[]];
+const SMALL_SLOTS = SLOTS.filter((s) => !["resume", "resume_text", "eeo_signature"].includes(s) && !STANDING_SLOTS.has(s)) as [Slot, ...Slot[]];
 
 const SmallReply = z.object({
   fields: z.array(z.object({
@@ -282,6 +285,7 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
   const points = await ctx.points();
   const career = careerFacts(points);
   const explicit = input.explicit ?? {};
+  const about: SlotContext = { jobCountry: ctx.job.country, company: ctx.job.company, jobLocation: ctx.job.location, employers: points.filter((p) => p.kind === "role").map((p) => p.org ?? "").filter(Boolean) };
   const threshold = input.threshold ?? DEFAULT_MATCH_THRESHOLD;
   const noModel = input.noModel || input.ownDataOnly;
   const entries = new Map<string, PlanEntry>();
@@ -311,8 +315,9 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
     // Before any rule, bank or model: a question with instructions aimed at AI tools is the person's alone.
     if (isAiTrap(f.label, f.description, f.placeholder)) { unresolved(f, slot, "This question has instructions aimed at AI tools, so only you should answer it"); continue; }
     if (slot !== "custom") {
-      const v = slotValue(slot, f, ctx.facts, career, { jobCountry: ctx.job.country });
+      const v = slotValue(slot, f, ctx.facts, career, about);
       if (v.status === "ready") set(f, slot, { status: "ready", value: v.value, source: v.source });
+      else if (STANDING_SLOTS.has(slot)) custom.push(f);
       else set(f, slot, { status: v.status, reason: v.reason });
       continue;
     }
@@ -363,7 +368,8 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
   // Optional prose is left blank: a wrong essay costs more than an empty optional box.
   for (const f of long.filter((x) => !x.required)) set(f, "custom", { status: "skip", reason: "optional free text" });
   const longRequired = long.filter((f) => f.required);
-  const short = rest.filter((f) => !isLongText(f));
+  const short = rest.filter((f) => !isLongText(f) && !STANDING_SLOTS.has(slotOf.get(f.key)!));
+  for (const f of rest.filter((x) => !isLongText(x) && STANDING_SLOTS.has(slotOf.get(x.key)!))) unresolved(f, slotOf.get(f.key)!, "Only you can answer this");
   const saves: Promise<unknown>[] = [];
   const remember = (f: PlanField, value: string) => {
     if (isChoice(f)) return;
@@ -399,7 +405,10 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
         if (slot !== "custom") {
           learned[normalizeQuestion(f.label)] = slot;
           // Classified as a profile, legal or EEO slot: the value still comes from the profile, never from the model.
-          const v = slotValue(slot, f, ctx.facts, career, { jobCountry: ctx.job.country });
+          // Work authorisation is a yes or no only for a question that asks about it, not for one a model filed there
+          // ("Do you live in the US and can you work remotely?").
+          if ((slot === "work_auth" || slot === "sponsorship") && !AUTH_WORDS.test(f.label.toLowerCase())) { unresolved(f, slot, "Only you can answer this"); continue; }
+          const v = slotValue(slot, f, ctx.facts, career, about);
           if (v.status === "ready") { set(f, slot, { status: "ready", value: v.value, source: v.source }); continue; }
           if (LEGAL_SLOTS.has(slot) || EEO_SLOTS.has(slot)) { set(f, slot, { status: v.status, reason: v.reason }); continue; }
         } else {
@@ -417,6 +426,9 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
           continue;
         }
         const text = (r.text ?? "").trim();
+        // The same rule as for a choice: a fact it can quote, or the person answers (a favourite food is not in a résumé).
+        const why = text ? pickProblem(f, r.evidence, `${facts}\n${candidateFacts(points, ctx.facts)}`) : null;
+        if (why) { unresolved(f, slot, why); continue; }
         const bad = text ? ungroundedTokens(text, `${facts}\n${ctx.job.title}\n${ctx.job.company}`) : ["(empty)"];
         if (!text || bad.length || text.split(/\s+/).length > 40) { unresolved(f, slot, bad.length ? `A drafted answer mentioned facts not in your profile (${bad.slice(0, 3).join(", ")})` : "The drafted answer was too long"); continue; }
         set(f, slot, { status: "ready", value: text, source: "model" });

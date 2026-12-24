@@ -41,7 +41,7 @@ describe("classifySlot: deterministic, from name, id, autocomplete and label", (
   it("separates legal, EEO and look-alike questions", () => {
     expect(classifySlot(f("q", "Will you now or in the future require sponorship to work here?", "select", ["Yes", "No"]))).toBe("sponsorship");
     expect(classifySlot(f("q", "If yes, what type of sponsorship?"))).toBe("custom");
-    expect(classifySlot(f("q", "Have you previously worked at or consulted for GitLab?", "select", ["Yes", "No"]))).toBe("custom");
+    expect(classifySlot(f("q", "Have you previously worked at or consulted for GitLab?", "select", ["Yes", "No"]))).toBe("prior_employer");
     expect(classifySlot(f("q", "How are you using AI today in your current role?", "textarea"))).toBe("custom");
     expect(classifySlot(f("q", "Are you currently based in or willing to relocate to the Bay Area?", "select", ["Yes", "No"]))).toBe("relocation");
     expect(classifySlot(f("q", "If not, tell us a bit more about your location or relocation plans", "textarea"))).toBe("custom");

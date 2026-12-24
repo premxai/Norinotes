@@ -49,7 +49,7 @@ export function fitAnswer(q: PendingQuestion, raw: string): string | null {
 export type Ctx = {
   version: number;
   facts: ReturnType<typeof factsFrom>;
-  job: DraftJob & { country: string | null };
+  job: DraftJob & { country: string | null; location: string | null };
   points: () => Promise<CareerPoint[]>;
 };
 
@@ -67,7 +67,7 @@ export async function loadContext(db: Db, userId: string, jobId: string): Promis
   return {
     version: (await evidenceState(db, userId)).version,
     facts: factsFrom(profile, user?.email ?? ""),
-    job: { title: job.title, company: job.company, description: job.description, spec, country: jobCountry(spec, job.location) },
+    job: { title: job.title, company: job.company, description: job.description, spec, country: jobCountry(spec, job.location), location: job.location },
     points: async () => (cached ??= (await approvedEvidence(db, userId)).map(({ p }) => CareerPoint.parse(p))),
   };
 }

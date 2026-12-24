@@ -30,7 +30,8 @@ const HELPERS = String.raw`
     if (s.visibility === 'hidden' || s.display === 'none') return false;
     if (!el.getClientRects().length) return false;
     var r = el.getBoundingClientRect();
-    if (r.right < 0 || r.bottom < -2000) return false;
+    // Measured on the page, not the window: after scrolling down to Submit, the top of a long form is still visible.
+    if (r.right + window.scrollX < 0 || r.bottom + window.scrollY < -2000) return false;
     return true;
   }
   function cssStr(v) { return '"' + String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'; }
@@ -439,21 +440,47 @@ export const CAPTCHA_SCRIPT = String.raw`function () {
   return null;
 }`;
 
-export const CONFIRM_RE = /thank you|thanks for applying|application (has been |was )?(submitted|received)|(?:^|[.!?]\s+|\n\s*)we([’']ve| have) received your application\b/i;
+/**
+ * Wording of a receipt. Seen on the live receipt pages (2026-12-23): Greenhouse "Thank you for applying", Lever "Application
+ * submitted!". Each company can write its own text, so a system whose receipt has its own address is also known by that.
+ */
+export const CONFIRM_RE = /thank you|thanks for (applying|your application)|application (has been |was )?(successfully )?(submitted|received)|successfully (applied|submitted your application)|(?:^|[.!?]\s+|\n\s*)we([’']ve| have) received your application\b/i;
 
-/** Smallest visible block that reads like a confirmation message, or null. */
-export const CONFIRMATION_SCRIPT = String.raw`function () {
+/** A message that thanks the person but says it did not work, or that a step is left: never a receipt. */
+export const NOT_A_RECEIPT_RE = /patience|maintenance|unavailable|try again|could(n[’']t| not)|cannot|unable to|not (been )?(submitted|received|sent|complete)|incomplete|went wrong|\berrors?\b|enter (the|your) [^.]{0,30}code|verify your (email|identity)|to (finish|complete) your application/i;
+
+/**
+ * Every visible message that reads like a receipt, shortest first (at most 500 characters each). Only the innermost
+ * element counts, and never one that holds form fields: a page section around the form changes its text whenever a field
+ * shows an error, which would look like a new message.
+ */
+export const RECEIPTS_SCRIPT = String.raw`function () {
   ${HELPERS}
-  var re = ${CONFIRM_RE};
-  var best = null;
-  Array.prototype.slice.call(document.querySelectorAll('h1,h2,h3,h4,p,div,section,span,main')).forEach(function (el) {
-    if (!visible(el)) return;
-    var raw = el.innerText;
-    var t = clean(raw);
-    if (!t || t.length > 1500 || !(re.test(t) || re.test(raw))) return;
-    if (!best || t.length < best.length) best = t;
+  var re = ${CONFIRM_RE}, not = ${NOT_A_RECEIPT_RE};
+  var hits = Array.prototype.slice.call(document.querySelectorAll('h1,h2,h3,h4,p,div,section,span,main')).filter(function (el) {
+    if (!visible(el)) return false;
+    var raw = el.innerText, t = clean(raw);
+    if (!t || t.length > 1500 || !(re.test(t) || re.test(raw)) || not.test(t)) return false;
+    return !Array.prototype.slice.call(el.querySelectorAll('input:not([type=hidden]),textarea,select')).some(visible);
   });
-  return best ? best.slice(0, 500) : null;
+  var inner = hits.filter(function (el) { return !hits.some(function (o) { return o !== el && el.contains(o); }); });
+  return inner.map(function (el) { return clean(el.innerText).slice(0, 500); }).sort(function (x, y) { return x.length - y.length; });
+}`;
+
+/** What the form says is wrong with it after a click ("Phone: Enter a valid number"), at most five. */
+export const REFUSED_FIELDS_SCRIPT = String.raw`function () {
+  ${HELPERS}
+  var root = formRoot(), out = [];
+  function add(s) { s = clean(s).slice(0, 160); if (s && out.indexOf(s) < 0) out.push(s); }
+  Array.prototype.slice.call(root.querySelectorAll('[aria-invalid=true]')).filter(visible).forEach(function (el) {
+    var ids = clean(el.getAttribute('aria-errormessage') || el.getAttribute('aria-describedby') || '').split(' ');
+    var said = ids.map(function (id) { var e = id && document.getElementById(id); return e && visible(e) ? clean(e.textContent) : ''; }).filter(Boolean)[0];
+    var label = (el.labels && el.labels[0] && textOf(el.labels[0])) || el.getAttribute('aria-label') || '';
+    label = clean((said ? label.replace(said, '') : label).replace(/[*✱]/g, ''));
+    if (label || said) add(label && said ? label + ': ' + said : label || said);
+  });
+  if (!out.length) Array.prototype.slice.call(root.querySelectorAll('.error, .field-error, [role=alert], .invalid-feedback')).filter(visible).forEach(function (e) { add(e.textContent); });
+  return out.slice(0, 5);
 }`;
 
 /** Page context for answer generation: title plus text outside the form. */

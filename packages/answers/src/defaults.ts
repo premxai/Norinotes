@@ -192,7 +192,7 @@ function salaryAnswer(q: PendingQuestion, label: string, facts: Facts): string |
 
 const HEAR = /(hear|heard|learn(ed)?|find|found) (out )?about (us|this|the|our)|how did you (find|hear|learn|discover|come across)|where did you (first )?(hear|find|see|learn)|referral source|source of (this )?application/;
 const SALARY = /salary|compensation|pay (expectation|range|requirement)|desired (pay|rate)|expected (pay|rate)|rate expectation/;
-const START = /start date|when (can|could|would) you (start|begin|join)|earliest (possible )?(start|date|availab)|available to start|availability (to start|date)|when would be your availability|how soon .{0,25}(start|begin|join)/;
+const START = /start date|when (can|could|would) you (start|begin|join)|when (can|could|would) you be (able|available|ready) to (start|begin|join)|earliest (possible )?(start|date|availab)|available to start|availability (to start|date)|when would be your availability|how soon .{0,25}(start|begin|join)/;
 const AUTH = /(authori[sz]ed|authori[sz]ation|eligible|legally|right|permitted|legal right) to work|work authori[sz]ation|work permit|employment eligibility/;
 const EMPLOYER_HELP = /\b((employer|company)('s)? (support|assistance|help)|(support|assistance|help) from ((your|the|an|our) (employer|company)|us))\b/;
 

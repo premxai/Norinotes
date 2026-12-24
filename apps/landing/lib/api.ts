@@ -38,9 +38,13 @@ export type Profile = {
   city: string | null;
   state: string | null;
   country: string | null;
+  address?: string | null;
+  zip?: string | null;
   pronouns: string | null;
   workAuth: { authorizedUS?: boolean; needsSponsorship?: boolean; status?: string; visaType?: string };
   willingToRelocate: boolean | null;
+  worksOnSite?: boolean | null;
+  listsAllEmployers?: boolean | null;
   remotePreference: string | null;
   heardAbout: string | null;
   salaryExpectation: { amount: number; currency?: string; period?: string } | null;

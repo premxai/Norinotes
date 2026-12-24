@@ -174,7 +174,7 @@ export async function prepareForm(db: Db, applicationId: string, deps: PrepareFo
   // preparation comes back as an answer on the application; it stays marked while the form still gets the same text.
   await db.transaction(async (tx) => {
     await evidenceState(tx, row.userId, version);
-    if (Object.keys(fresh).length) await saveAnswers(tx, applicationId, fresh);
+    if (Object.keys(fresh).length) await saveAnswers(tx, applicationId, fresh, { learn: false });
     const latest = await loadApplication(tx, applicationId);
     const earlier = ((latest?.receipt?.prepared as { drafted?: DraftedAnswer[] } | undefined)?.drafted ?? []).filter((d) => row.answers[fieldAnswerKey(d.key)] === d.value);
     const drafted: DraftedAnswer[] = [...earlier, ...plan.entries.filter((e) => e.source === "large" && e.value !== undefined && !earlier.some((d) => d.key === e.key)).map((e) => ({ key: e.key, label: e.label, value: e.value! }))];

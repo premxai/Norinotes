@@ -1,4 +1,4 @@
-export { rememberCorrection, polish, suggestAchievements } from "./learning.js";
+export { learnProfileFacts, rememberAnswers, rememberCorrection, polish, suggestAchievements } from "./learning.js";
 export { answerQuestions, fitAnswer, pickBankAnswer } from "./answers.js";
 export type { AnswerQuestionsInput, AnswerQuestionsResult, AnswerSourceKind } from "./answers.js";
 export { saveAnswer, loadBank, findSimilar, listAnswers, updateAnswer, deleteAnswer, DEFAULT_MATCH_THRESHOLD } from "./bank.js";
@@ -9,8 +9,8 @@ export { defaultAnswer, disabilityOption, employerSupport, needsPersonalAuthAnsw
 export type { Facts, ProfileRowLike } from "./defaults.js";
 export { isOpenEnded, draftAnswer, isAiTrap, AI_TRAP } from "./draft.js";
 export { matchOption, normalizeQuestion, sameSpecifics, distinctiveTokens, cosine } from "./text.js";
-export { SLOTS, LEGAL_SLOTS, EEO_SLOTS, ATTESTATIONS, attestationType, classifySlot, isServiceTransition, slotValue, careerFacts, phoneCountry, labelKey } from "./slots.js";
-export type { Attestation, Slot, SlotField, SlotValue, FieldType, CareerFacts } from "./slots.js";
+export { SLOTS, LEGAL_SLOTS, EEO_SLOTS, STANDING_SLOTS, ATTESTATIONS, attestationType, classifySlot, isServiceTransition, slotValue, careerFacts, phoneCountry, labelKey } from "./slots.js";
+export type { SlotContext, Attestation, Slot, SlotField, SlotValue, FieldType, CareerFacts } from "./slots.js";
 export { planForm, fieldAnswerKey, questionSlug, ungroundedTokens, unsupportedSentences, isLongText, isCandidateClaim, questionKind, draftProblem, MAX_DRAFTS_PER_FORM, draftSimilarity, nearCopyOf, NEAR_COPY, RECENT_DRAFT_DAYS } from "./plan.js";
 export type { QuestionKind, EarlierDraft } from "./plan.js";
 export type { FormPlan, PlanEntry, PlanField, PlanFormInput, PlanSource, PlanUsage } from "./plan.js";

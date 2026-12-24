@@ -4,7 +4,7 @@ import { applications, companies, eq, jobs, profiles, resumes, runEvents, users 
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import {
   approveAndSubmit, approveBeforePrepared, createApplication, driveApplication, retryApplication, runApplication, saveAnswers, normalizeTitle,
-  MAX_ATTEMPTS, PoolRunError, STALE_RUN_MS, staleRuns, failAbandonedRun, runLastSeen, submitMayHaveHappened, type ApplyDeps, type BrowserPool, type Driver, type DriverContext, type FillResult, type SubmitResult,
+  MAX_ATTEMPTS, PoolRunError, STALE_RUN_MS, staleRuns, failAbandonedRun, runLastSeen, setNoriPaused, submitMayHaveHappened, type ApplyDeps, type BrowserPool, type Driver, type DriverContext, type FillResult, type SubmitResult,
 } from "./index.js";
 import { checkStillOpen, JOB_CLOSED_REASON, STILL_OPEN_STEP } from "./index.js";
 import type { ApplyInputs } from "./inputs.js";
@@ -756,6 +756,33 @@ describe("attempts, retries and lost runs", () => {
     const found = (await staleRuns(t.db, { now })).filter((r) => Object.values(ids).includes(r.applicationId));
     expect(found.map((r) => r.applicationId).sort()).toEqual([ids.applying, ids.preparing, ids.code].sort());
     expect(found.find((r) => r.applicationId === ids.preparing)?.status).toBe("preparing");
+  });
+
+  it("finds work whose queue job was lost before a run began, but not while Nori is paused", async () => {
+    const now = new Date();
+    const old = new Date(now.getTime() - (STALE_RUN_MS + 60_000));
+    const ids: Record<string, string> = {};
+    for (const [name, set, paused] of [
+      ["queued", { status: "queued" }, false], ["approved", { status: "prepared", approvedAt: old }, false],
+      ["waits for a click", { status: "prepared" }, false], ["retried", { status: "prepared", approvedAt: old, attempts: 1 }, false], ["paused", { status: "prepared", approvedAt: old }, true],
+    ] as const) {
+      const { app } = await seedApp();
+      await t.db.update(applications).set({ ...set, updatedAt: old }).where(eq(applications.id, app.id));
+      if (paused) await setNoriPaused(t.db, app.userId, true);
+      ids[name] = app.id;
+    }
+    const found = (await staleRuns(t.db, { now })).filter((r) => Object.values(ids).includes(r.applicationId));
+    // `prepare.application` carries both on: the worker sends an approved one as soon as it is prepared.
+    expect(found.map((r) => [r.applicationId, r.status]).sort()).toEqual([[ids.queued, "preparing"], [ids.approved, "preparing"]].sort());
+  });
+
+  it("waits for its turn at a busy company instead of failing", async () => {
+    const { app, d } = await prepared(deps({ companyGate: { acquire: async () => null } as unknown as ApplyDeps["companyGate"] }));
+    await approveAndSubmit(t.db, app.id);
+    const busy = await runApplication(t.db, app.id, d);
+    expect(busy).toMatchObject({ status: "applying", retry: true });
+    expect(await failAbandonedRun(t.db, app.id, new Error(busy.message))).toBe(false);
+    expect((await staleRuns(t.db, { now: new Date(Date.now() + STALE_RUN_MS + 60_000) })).map((r) => r.applicationId)).toContain(app.id);
   });
 
   it("fails a row the queue gave up on, so it is not stranded in applying, and leaves a clicked one alone", async () => {

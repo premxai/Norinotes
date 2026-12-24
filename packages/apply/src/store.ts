@@ -1,4 +1,5 @@
-import type { ApplicationStatus } from "@norinote/shared";
+import { learnProfileFacts } from "@norinote/answers";
+import { PendingQuestion, type ApplicationStatus } from "@norinote/shared";
 import { and, resumes, applications, companies, eq, gte, inboxAddresses, inArray, isNull, jobs, ne, or, profiles, runEvents, shortlist, sql, users } from "@norinote/db";
 import type { Db } from "@norinote/db";
 import { pipelineEventsForTransition, recordOutcomeEvent, shortlistStatuses } from "@norinote/match";
@@ -325,13 +326,22 @@ async function approveLocked(db: Db, applicationId: string, opts: { now?: Date; 
   return { ok: false, status: res.application?.status ?? row.status, reason: res.reason };
 }
 
-/** Merge answers the user gave (question id or text -> answer) into the application. */
-export async function saveAnswers(db: Db, applicationId: string, answers: Record<string, string>): Promise<ApplicationRow | null> {
+/**
+ * Merge answers the user gave (question id or text -> answer) into the application. What they say about something Settings
+ * has empty is kept there too, so it is asked once; pass `learn: false` for answers Nori worked out itself.
+ */
+export async function saveAnswers(db: Db, applicationId: string, answers: Record<string, string>, opts: { learn?: boolean } = {}): Promise<ApplicationRow | null> {
   const [updated] = await db.update(applications).set({
     answers: sql`${applications.answers} || ${JSON.stringify(answers)}::jsonb`, updatedAt: new Date(),
   }).where(eq(applications.id, applicationId)).returning();
   if (!updated) return null;
   await logEvent(db, applicationId, "answers", `Saved ${Object.keys(answers).length} answer(s)`, { data: { questions: Object.keys(answers) } });
+  const asked = updated.pendingQuestions.flatMap((q) => { const p = PendingQuestion.safeParse(q); return p.success ? [p.data] : []; });
+  if (opts.learn !== false && asked.length) {
+    // Never in the way of the answer itself: if this fails, the next form asks again.
+    const learned = await learnProfileFacts(db, updated.userId, updated.jobId, asked, answers).catch(() => []);
+    if (learned.length) await logEvent(db, applicationId, "answers_remembered", "Kept in your settings, so Nori does not ask again", { data: { kinds: learned } });
+  }
   return updated ?? null;
 }
 

@@ -165,7 +165,7 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
       }
       if (Object.keys(keyed).length > 0) await db.transaction(async (tx) => {
         await evidenceState(tx, app.userId, version);
-        await saveAnswers(tx, applicationId, keyed);
+        await saveAnswers(tx, applicationId, keyed, { learn: false });
       });
 
       // The real form: its schema, the recipe cache, the answer plan. Questions only the person can answer park it now,

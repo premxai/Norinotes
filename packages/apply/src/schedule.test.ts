@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { applications, applyBatches, companies, eq, jobs, shortlist, users } from "@norinote/db";
+import { applications, applyBatches, companies, eq, jobs, runEvents, shortlist, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { placeInGroup, type DECISION_FIT_MAPS } from "@norinote/match/testing";
 import { DEFAULT_SCHEDULE, isDue, localClock, nextRunOn, readSchedule, runSchedules, saveSchedule } from "./schedule.js";
 import { saveNoriSettings } from "./batch.js";
+import { STRONG_FIT_STEP } from "./strong-fit.js";
 
 let t: TestDb;
 beforeAll(async () => { t = await createTestDb(); });
@@ -18,19 +19,23 @@ describe("when the schedule runs", () => {
     expect(localClock(MON_0910, "America/Los_Angeles")).toEqual({ date: "2026-11-09", day: "mon", minutes: 9 * 60 + 10 });
   });
 
-  it("is due on a chosen day within the hour after the time, once", () => {
+  it("is due on a chosen day from the time to midnight, every half hour", () => {
     expect(isDue(on, MON_0910)).toBe(true);
-    expect(isDue({ ...on, lastRunOn: "2026-11-09" }, MON_0910)).toBe(false);
+    // Having sent this morning does not end the day; the last look decides.
+    expect(isDue({ ...on, lastRunOn: "2026-11-09" }, MON_0910)).toBe(true);
+    expect(isDue({ ...on, lastCheckAt: "2026-11-09T16:41:00.000Z" }, MON_0910)).toBe(false);
+    expect(isDue({ ...on, lastCheckAt: "2026-11-09T16:40:00.000Z" }, MON_0910)).toBe(true);
     expect(isDue({ ...on, time: "10:00" }, MON_0910)).toBe(false);
     expect(isDue({ ...on, days: ["tue"] }, MON_0910)).toBe(false);
     expect(isDue({ ...on, paused: true }, MON_0910)).toBe(false);
     expect(isDue(DEFAULT_SCHEDULE, MON_0910)).toBe(false);
-    expect(isDue(on, new Date("2026-11-09T19:30:00Z"))).toBe(false); // 11:30, more than an hour late
+    expect(isDue(on, new Date("2026-11-10T07:59:00Z"))).toBe(true); // Monday 23:59
+    expect(isDue(on, new Date("2026-11-10T08:01:00Z"))).toBe(false); // Tuesday 00:01, before the time
   });
 
-  it("says the next day it runs", () => {
+  it("says the next day it works on, today included", () => {
     expect(nextRunOn(on, MON_0910)).toBe("2026-11-09");
-    expect(nextRunOn({ ...on, lastRunOn: "2026-11-09" }, MON_0910)).toBe("2026-11-10");
+    expect(nextRunOn({ ...on, lastRunOn: "2026-11-09" }, MON_0910)).toBe("2026-11-09");
     expect(nextRunOn({ ...on, days: ["sat"] }, MON_0910)).toBe("2026-11-14");
     expect(nextRunOn({ ...on, paused: true }, MON_0910)).toBeNull();
   });
@@ -41,7 +46,7 @@ describe("when the schedule runs", () => {
 });
 
 describe("running the schedules", () => {
-  it("starts one batch of Recommended jobs within today's limit, and only once a day", async () => {
+  it("starts one batch of Recommended jobs within today's limit, and looks again only after a while", async () => {
     const [u] = await t.db.insert(users).values({ email: "schedule@example.test", passwordHash: "x" }).returning();
     await saveNoriSettings(t.db, u!.id, { dailyLimit: 2, minFit: 0.7 });
     for (const [i, fit] of [0.9, 0.85, 0.8, 0.5].entries()) {
@@ -59,7 +64,8 @@ describe("running the schedules", () => {
     expect(runs[0]!.created).toHaveLength(2);
     const batches = await t.db.select().from(applyBatches).where(eq(applyBatches.userId, u!.id));
     expect(batches).toHaveLength(1);
-    // Once a day.
+    // Not again a minute later, nor half an hour later while that batch is still going.
+    expect((await runSchedules(t.db, { now: new Date(MON_0910.getTime() + 31 * 60_000) })).filter((r) => r.userId === u!.id)).toEqual([]);
     expect((await runSchedules(t.db, { now: new Date(MON_0910.getTime() + 60_000) })).filter((r) => r.userId === u!.id)).toEqual([]);
   });
 
@@ -94,6 +100,52 @@ describe("running the schedules", () => {
   it("on balanced also sends worth-a-shot jobs posted in the last 2 days, never a stretch or a hard no", async () => {
     const p = await scheduled("balanced", [...mix]);
     expect(await sentJobs(p.userId)).toEqual([p.ids[0], p.ids[1]].sort());
+  });
+
+  /** Everything Nori started for the person so far was sent, at `at`. */
+  const allSent = async (userId: string, at: Date) => {
+    await t.db.update(applications).set({ status: "submitted", approvedAt: at, submittedAt: at }).where(eq(applications.userId, userId));
+    await t.db.update(applyBatches).set({ status: "done" }).where(eq(applyBatches.userId, userId));
+  };
+  const later = (minutes: number) => new Date(MON_0910.getTime() + minutes * 60_000);
+  const run = async (userId: string, now: Date) => (await runSchedules(t.db, { now })).find((r) => r.userId === userId);
+
+  it("sends a good job that appears later the same day, and stops at the daily limit", async () => {
+    const p = await scheduled("allday", [{ group: "strong", hoursOld: 3 }, { group: "strong", hoursOld: 3 }, { group: "strong", hoursOld: 3 }]);
+    await saveNoriSettings(t.db, p.userId, { dailyLimit: 2 });
+    await t.db.update(shortlist).set({ status: "dismissed" }).where(eq(shortlist.userId, p.userId));
+    const appear = (i: number) => t.db.update(shortlist).set({ status: "new" }).where(eq(shortlist.jobId, p.ids[i]!));
+    await appear(0);
+    expect((await run(p.userId, MON_0910))?.created).toHaveLength(1);
+    await allSent(p.userId, later(5));
+    expect(await run(p.userId, later(31))).toBeUndefined(); // nothing new: nothing is sent to fill the limit
+    await appear(1);
+    expect((await run(p.userId, later(8 * 60)))?.created).toHaveLength(1);
+    await allSent(p.userId, later(8 * 60 + 5));
+    await appear(2);
+    expect(await run(p.userId, later(9 * 60))).toMatchObject({ created: [], reason: "daily limit used" });
+  });
+
+  it("lets only one of two workers looking at the same moment start a batch", async () => {
+    const p = await scheduled("two", [{ group: "strong", hoursOld: 3 }]);
+    const both = (await Promise.all([runSchedules(t.db, { now: MON_0910 }), runSchedules(t.db, { now: MON_0910 })])).flat().filter((r) => r.userId === p.userId);
+    expect(both.flatMap((r) => r.created)).toHaveLength(1);
+  });
+
+  it("sends a strong fit it prepared ahead and had to hold, but not one the person must decide on", async () => {
+    const p = await scheduled("held", [{ group: "strong", hoursOld: 3 }, { group: "strong", hoursOld: 3 }, { group: "strong", hoursOld: 3 }]);
+    const add = async (i: number, steps: string[]) => {
+      const [a] = await t.db.insert(applications).values({ userId: p.userId, jobId: p.ids[i]!, status: "prepared" }).returning();
+      await t.db.update(shortlist).set({ status: "applied" }).where(eq(shortlist.jobId, p.ids[i]!));
+      for (const step of steps) await t.db.insert(runEvents).values({ applicationId: a!.id, step, message: step });
+      return a!.id;
+    };
+    const held = await add(0, [STRONG_FIT_STEP]);
+    await add(1, [STRONG_FIT_STEP, "safety_veto"]);
+    await add(2, []); // the person opened it themselves
+    const r = await run(p.userId, MON_0910);
+    expect(r?.batchId).toBeTruthy();
+    expect((await t.db.select({ id: applications.id }).from(applications).where(eq(applications.batchId, r!.batchId!))).map((a) => a.id)).toEqual([held]);
   });
 
   it("stops when the weekly pace is used up", async () => {

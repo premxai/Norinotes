@@ -9,8 +9,8 @@
 import type { Page } from "playwright";
 import { followToForm, greenhouseIframe, revealIframe } from "../careers.js";
 import { fillFields, uploadBlocked } from "../fill.js";
-import { CONFIRMATION_SCRIPT, EMAIL_CODE_SCRIPT, runScript } from "../dom.js";
-import { BLOCKED_REASON, CAPTCHA_REASON, declineCookies, EMAIL_CODE_REASON, submitAllowed } from "../flow.js";
+import { EMAIL_CODE_SCRIPT, runScript } from "../dom.js";
+import { BLOCKED_REASON, CAPTCHA_REASON, declineCookies, EMAIL_CODE_REASON, receiptsOn, submitAllowed, UNCONFIRMED_REASON } from "../flow.js";
 import { detectCaptcha, discoverFields, findSubmitButton } from "../form.js";
 import { greenhouseFormIsOffsite, OFFSITE_FORM_REASON } from "../schema.js";
 import type { Driver, DriverContext, FillResult, NeedsUserKind, SubmitResult } from "../types.js";
@@ -148,6 +148,8 @@ async function submitEmbedded(page: Page, ctx: DriverContext): Promise<SubmitRes
   const frame = await greenhouseIframe(page);
   const btn = frame ? await findSubmitButton(frame as unknown as Page) : null;
   if (!btn) return { status: "failed", submitClicked: false, error: "Submit button not found in the embedded form", ...base() };
+  // A company page often thanks people for their interest before anything is sent: only a new message is a receipt.
+  const seen = [...await receiptsOn(page).catch(() => []), ...await receiptsOn(frame as unknown as Page).catch(() => [])];
   await ctx.recordSubmitClick();
   ctx.onEvent("submit", `Clicking "${btn.label}"`, { label: btn.label });
   try {
@@ -159,13 +161,14 @@ async function submitEmbedded(page: Page, ctx: DriverContext): Promise<SubmitRes
     const inFrame = await greenhouseIframe(page);
     const roots = [page, ...(inFrame ? [inFrame as unknown as Page] : [])];
     for (const root of roots) {
-      const confirmationText = await runScript<string | null>(root, CONFIRMATION_SCRIPT).catch(() => null);
+      // The code prompt first: a page that thanks the person and asks for a code has not taken the application yet.
+      if (await runScript<boolean | null>(root, EMAIL_CODE_SCRIPT).catch(() => null)) {
+        return { status: "needs_user", submitClicked: true, usedCode: true, needsUser: { kind: "verification_code", reason: EMAIL_CODE_REASON }, ...base() };
+      }
+      const confirmationText = (await receiptsOn(root).catch(() => [])).find((t) => !seen.includes(t));
       if (confirmationText) {
         ctx.onEvent("submitted", confirmationText, { submitMs: Date.now() - started });
         return { status: "submitted", submitClicked: true, confirmationText, finalUrl: page.url(), ...base() };
-      }
-      if (await runScript<boolean | null>(root, EMAIL_CODE_SCRIPT).catch(() => null)) {
-        return { status: "needs_user", submitClicked: true, usedCode: true, needsUser: { kind: "verification_code", reason: EMAIL_CODE_REASON }, ...base() };
       }
     }
     if (await detectCaptcha(page)) {
@@ -173,8 +176,6 @@ async function submitEmbedded(page: Page, ctx: DriverContext): Promise<SubmitRes
       return { status: "needs_user", submitClicked: true, needsUser: { kind: "captcha", reason: CAPTCHA_REASON }, ...base() };
     }
   }
-  return {
-    status: "failed", submitClicked: true, finalUrl: page.url(), ...base(),
-    error: "Clicked submit, but no confirmation appeared. It may not have gone through: check the employer's site or your email before trying again.",
-  };
+  ctx.onEvent("submit_unconfirmed", UNCONFIRMED_REASON, undefined, "warn");
+  return { status: "needs_user", submitClicked: true, finalUrl: page.url(), needsUser: { kind: "other", reason: UNCONFIRMED_REASON }, ...base() };
 }
