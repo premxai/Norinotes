@@ -19,7 +19,7 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { Page } from "playwright";
+import type { Page, Route } from "playwright";
 import { getProvider, setProvider } from "@norinote/ai";
 import { BOARD_REGISTRY, htmlToText, parseOpenAtsFeed } from "@norinote/ingest";
 import { isUsPlace } from "@norinote/shared";
@@ -129,7 +129,9 @@ class AshbyStandIn {
 /** Lets the page read and nothing else. Returns what was stopped. */
 async function readOnly(page: Page, ashby: AshbyStandIn): Promise<string[]> {
   const stopped: string[] = [];
-  await page.route("**/*", async (route) => {
+  // A page that closes while a request is being answered is not a fault of the run.
+  const quietly = (fn: (route: Route) => Promise<void>) => (route: Route) => fn(route).catch(() => {});
+  await page.route("**/*", quietly(async (route) => {
     const req = route.request();
     if (["GET", "HEAD", "OPTIONS"].includes(req.method())) return route.fallback();
     const u = new URL(req.url());
@@ -150,7 +152,7 @@ async function readOnly(page: Page, ashby: AshbyStandIn): Promise<string[]> {
     }
     stopped.push(`${req.method()} ${u.hostname}${u.pathname.slice(0, 60)}`);
     return route.abort();
-  });
+  }));
   return stopped;
 }
 

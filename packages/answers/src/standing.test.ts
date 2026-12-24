@@ -141,6 +141,9 @@ describe("legal answers stay exact", () => {
     const agreed = { attestations: { background_check: true, accuracy: true, recording: true, privacy: true } };
     expect(ask(f("Are you willing to submit to a drug test and a background check upon an offer?"), agreed).status).not.toBe("ready");
     expect(attestationType({ key: "q", label: "I consent to a drug screen" })).toBeNull();
+    // Reference checks and a look at what they post are more than a background check too.
+    expect(attestationType({ key: "q", label: "You consent to a background screening, which may include online screening, criminal background checks, and reference or recommendation checks." })).toBeNull();
+    expect(attestationType({ key: "q", label: "I consent to a background check with employment verification" })).toBe("background_check");
     expect(ask(f("Are you willing to undergo a background check?"), agreed)).toMatchObject({ value: "Yes" });
     expect(ask(f("I confirm that the information I provide is true, complete, and reflects my own experience", ["Yes"], "checkbox"), agreed)).toMatchObject({ value: "Yes" });
     expect(ask(f("An AI notetaker records interviews with your approval. Can it transcribe all your interviews?"), agreed)).toMatchObject({ value: "Yes" });

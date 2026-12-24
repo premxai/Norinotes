@@ -25,6 +25,8 @@ export type DiscoveredField = FormField & {
   placeholder?: string;
   /** The text the form shows under the question. */
   description?: string;
+  /** The box takes only digits. */
+  numeric?: boolean;
   /** How the filler should set it (see WidgetStrategy in recipes.ts). */
   widget?: "text" | "native-select" | "combobox" | "radio-label" | "checkbox-label" | "checkbox" | "yesno" | "file" | "location" | "phone-country" | "date"
     | "button-select" | "prompt";
@@ -287,14 +289,14 @@ export async function comboboxOptionTexts(page: Page, selector: string): Promise
 }
 
 /** The shared PendingQuestion for a field the form needs and nobody could answer. Id: field:<key> when the field has one. */
-export function pendingFromField(field: FormField & { key?: string | null }): PendingQuestion {
+export function pendingFromField(field: FormField & { key?: string | null; numeric?: boolean }): PendingQuestion {
   const type: PendingQuestion["type"] =
     field.kind === "textarea" ? "textarea"
     : field.kind === "select" || field.kind === "radio" ? "select"
     : field.kind === "checkbox" ? ((field.options?.length ?? 0) > 1 ? "multiselect" : "boolean")
     : field.kind === "file" ? "file"
     : "text";
-  return { id: field.key ? `field:${field.key}` : questionId(field.label), text: field.label, type, options: field.options ?? [], required: field.required };
+  return { id: field.key ? `field:${field.key}` : questionId(field.label), text: field.numeric ? `${field.label} (numbers only)` : field.label, type, options: field.options ?? [], required: field.required };
 }
 
 /** Locate the submit control (button text first, then type=submit in the form). Never clicks it. */

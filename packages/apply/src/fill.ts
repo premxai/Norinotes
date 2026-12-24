@@ -497,6 +497,18 @@ async function typePhone(page: Page, f: DiscoveredField, value: string): Promise
   return now && now.replace(/\D/g, "").length >= 7 ? now : null;
 }
 
+/**
+ * What a box that takes only digits holds for an answer: "165,000 USD per year" is 165000, a phone number is its digits
+ * without the country code. Null when the answer holds no number, or more than one ("5 to 7").
+ */
+export function bareNumber(value: string, phone: boolean): string | null {
+  if (phone) return value.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "") || null;
+  const found = [...value.replace(/(\d),(?=\d{3}\b)/g, "$1").matchAll(/(\d+(?:\.\d+)?)\s*([km]\b)?/gi)];
+  if (found.length !== 1) return null;
+  const [, n, scale] = found[0]!;
+  return String(Number(n) * (/k/i.test(scale ?? "") ? 1000 : scale ? 1_000_000 : 1));
+}
+
 const US_STATES: Record<string, string> = {
   AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware",
   DC: "District of Columbia", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa",
@@ -753,6 +765,12 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
   if (texts.length) {
     const next = await resume();
     if (next) return next;
+    for (const r of texts.filter((x) => x.field.numeric)) {
+      const digits = bareNumber(r.value, classifyField(r.field) === "phone");
+      if (digits !== null) { r.value = digits; continue; }
+      texts.splice(texts.indexOf(r), 1);
+      fail(r, new Error("this box takes only a number"));
+    }
     const after: (string | null)[] = [];
     for (const group of ctx.saved ? texts.map((r) => [r]) : [texts]) {
       after.push(...await runScript<(string | null)[]>(page, BATCH_SET_SCRIPT, group.map((r) => [r.field.selector, r.value])).catch(() => group.map(() => null)));

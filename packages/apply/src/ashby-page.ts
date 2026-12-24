@@ -26,7 +26,7 @@ export type AshbyPage = {
   gate?: boolean;
 };
 
-type Kind = "String" | "Email" | "Phone" | "LongText" | "Boolean" | "ValueSelect" | "Location" | "Date" | "File";
+type Kind = "String" | "Email" | "Phone" | "LongText" | "Boolean" | "ValueSelect" | "Location" | "Date" | "Number" | "File";
 type Question = { path: string; title: string; kind: Kind; required?: boolean; options?: string[]; under?: string; hidden?: boolean; survey?: boolean; value: unknown };
 export type AshbyRender = { id: string; questions: Question[] };
 
@@ -41,6 +41,7 @@ const questions = (o: AshbyPage): Question[] => ([
   { path: "q-onsite", title: "Do you like whiteboards?", kind: "Boolean", required: true },
   { path: "q-team", title: "Which team interests you most?", kind: "ValueSelect", required: true, options: ["Platform", "Product", "Not sure"] },
   { path: "q-other", title: "What would help you decide?", kind: "LongText", required: true, hidden: true },
+  { path: "q-pay", title: "What is your desired pay?", kind: "Number", required: true },
   { path: "q-start", title: "When can you start?", kind: "Date" },
   { path: "_systemfield_data_consent_ack", title: "Data Consent", kind: "ValueSelect", options: ["I agree", "No, I do not agree"], under: "You consent to Acme keeping your data for two years." },
   { path: "_systemfield_eeoc_gender", title: "Gender", kind: "ValueSelect", options: ["Male", "Female", "Decline to self-identify"], survey: true },
@@ -88,7 +89,7 @@ function control(q: Question, render: string): string {
   if (q.kind === "Location") return `<div><input class="ashby-application-form-input-autocomplete" role="combobox" aria-autocomplete="list" placeholder="Start typing..."><div class="popup"></div></div>`;
   if (q.kind === "Date") return `<input type="text" class="ashby-application-form-input-date" placeholder="Pick date...">`;
   if (q.kind === "File") return `<div class="ashby-application-form-input-file"><input type="file" id="${q.path}" ${q.required ? "required" : ""} style="display:none"><div class="items"></div><button type="button">Upload File</button></div>`;
-  return `<input type="${q.kind === "Email" ? "email" : q.kind === "Phone" ? "tel" : "text"}" id="${q.path}" name="${q.path}" data-text ${q.required ? "required" : ""}>`;
+  return `<input type="${q.kind === "Email" ? "email" : q.kind === "Phone" ? "tel" : q.kind === "Number" ? "number" : "text"}" id="${q.path}" name="${q.path}" data-text ${q.required ? "required" : ""}>`;
 }
 const entry = (render: string) => (q: Question) => `<div data-field-path="${q.path}" class="ashby-application-form-field-entry" ${q.hidden ? "hidden" : ""}><fieldset style="border:0">${label(q)}${control(q, render)}</fieldset></div>`;
 

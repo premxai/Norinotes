@@ -254,6 +254,7 @@ export const DISCOVER_SCRIPT = String.raw`function (preferred) {
       if (el.getAttribute('name')) out.name = el.getAttribute('name');
       if (el.id && !generatedId(el.id)) out.id = el.id;
       var ac = el.getAttribute('autocomplete'); if (ac && ac !== 'off' && ac !== 'on') out.autocomplete = ac;
+      if (el.type === 'number') out.numeric = true;
       var ph = el.getAttribute('placeholder'); if (ph) out.placeholder = clean(ph).slice(0, 120);
     }
     return out;

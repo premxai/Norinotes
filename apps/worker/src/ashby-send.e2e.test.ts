@@ -10,7 +10,7 @@ import { chromiumInstalled } from "../../../packages/apply/src/test-helpers.js";
 import { breakOff, html, json, startSendKit, type SendKit } from "./send-kit.js";
 
 const TIMEOUT = 90_000;
-const ANSWERS = { "field:q-why": "I like the work.", "field:q-onsite": "No", "field:q-team": "Platform" };
+const ANSWERS = { "field:q-why": "I like the work.", "field:q-onsite": "No", "field:q-team": "Platform", "field:q-pay": "165,000 USD per year" };
 const THANKS = "Your application was successfully submitted. We'll contact you if there are next steps.";
 const text = async (req: AsyncIterable<unknown>) => { let s = ""; for await (const c of req) s += String(c); return s; };
 
@@ -61,7 +61,7 @@ describe.skipIf(!chromiumInstalled()).concurrent("an Ashby application, start to
     expect(app.e.posts).toHaveLength(1);
     expect(app.e.posts[0]).toMatchObject({
       _systemfield_name: "Ada Lovelace", _systemfield_email: app.address, "q-phone": "+1 415 555 0134", _systemfield_resume: "resume.pdf", _systemfield_location: "Portland, Maine, United States",
-      "q-why": "I like the work.", "q-onsite": "false", "q-team": "Platform", "q-start": "2027-02-01",
+      "q-why": "I like the work.", "q-onsite": "false", "q-team": "Platform", "q-pay": "165000", "q-start": "2027-02-01",
     });
     expect(autofilled).not.toContain(app.e.name);
     expect((await kit.row(app.id)).receipt).toMatchObject({ submitClicked: true, confirmationText: `Success ${THANKS}` });
@@ -100,6 +100,13 @@ describe.skipIf(!chromiumInstalled()).concurrent("an Ashby application, start to
     await retryApplication(kit.db, app.id);
     expect(await driveApplication(kit.db, app.id, kit.deps()), await kit.said(app.id)).toMatchObject({ status: "submitted" });
     expect(app.e.posts).toMatchObject([{ "q-team": "Not sure", "q-other": "Meeting the team." }]);
+  }, TIMEOUT);
+
+  it("an answer with no number in it for a number box is asked again, saying so", async () => {
+    const app = await start({}, { ...ANSWERS, "field:q-pay": "Negotiable" });
+    expect(await driveApplication(kit.db, app.id, kit.deps()), await kit.said(app.id)).toMatchObject({ status: "needs_user" });
+    expect((await kit.row(app.id)).pendingQuestions).toMatchObject([{ id: "field:q-pay", text: "What is your desired pay? (numbers only)" }]);
+    expect(app.e.posts).toHaveLength(0);
   }, TIMEOUT);
 
   it("an answer Ashby failed to store: nothing is sent, and the next try sends it whole", async () => {

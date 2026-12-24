@@ -9,7 +9,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createBrowserPool, type BrowserPool, type DriverContext } from "./index.js";
 import { discoverFields } from "./form.js";
-import { fillFields, parseDateValue } from "./fill.js";
+import { bareNumber, fillFields, parseDateValue } from "./fill.js";
 import { chromiumInstalled, startFixtureServer, type FixtureServer } from "./test-helpers.js";
 
 const run = chromiumInstalled();
@@ -29,6 +29,17 @@ const page = (extra = "") => `<!doctype html><html><body>
   <button type="submit">Submit application</button>
 </form>
 </body></html>`;
+
+describe("reading an answer for a box that takes only digits", () => {
+  it.each([
+    ["165,000 USD per year", "165000"], ["$1,250,000", "1250000"], ["$140k", "140000"], ["1.5", "1.5"], ["10+ years", "10"],
+    ["5 to 7", null], ["2027-03-01", null], ["Negotiable", null],
+  ])("%s is %s", (answer, digits) => expect(bareNumber(answer, false)).toBe(digits));
+  it("types a US phone number without its country code", () => {
+    expect(bareNumber("+1 (415) 555-0134", true)).toBe("4155550134");
+    expect(bareNumber("+44 20 7946 0958", true)).toBe("442079460958");
+  });
+});
 
 describe("reading a date answer", () => {
   it("takes a date and refuses a sentence", () => {

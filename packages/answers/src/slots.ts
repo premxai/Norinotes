@@ -278,7 +278,7 @@ const PAY_PERIODS: [string, RegExp][] = [
   ["monthly", /^month|\bmonthly\b|\bper month\b/], ["yearly", /^year|\b(annual(ly)?|yearly)\b|\b(per|a) year\b/],
 ];
 
-const GOES_FURTHER = /\b(employment|personnel) records?\b|(previous|former|past|prior) employers?|\breferences\b|\bdrugs?\b|\bjury\b|class action|\brelease\b.{0,200}\bliab|\bat[- ]will\b|no (fixed|definite) (period|term)/;
+const GOES_FURTHER = /\b(employment|personnel) records?\b|(previous|former|past|prior) employers?|\breferences\b|\b(reference|recommendation) (or \w+ )?checks?\b|\bsocial media\b|\bonline screening\b|\bdrugs?\b|\bjury\b|class action|\brelease\b.{0,200}\bliab|\bat[- ]will\b|no (fixed|definite) (period|term)/;
 
 /** The kind of attestation a consent field asks for, or null when it cannot tell. */
 export function attestationType(f: Pick<SlotField, "key" | "label" | "description">): Attestation | null {
