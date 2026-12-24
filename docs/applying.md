@@ -377,7 +377,12 @@ docs/eval/workable-run1.md and docs/eval/rippling-run1.md), and `packages/apply/
 `packages/apply/src/rippling.e2e.test.ts` replay saved boards of each system locally. Spend for all of it is capped at $0.30 by
 `scripts/eval/results/apply-spend-ledger.json`.
 
-Per-system readiness on live postings, dry run only: `npx tsx scripts/eval/lever-targets.mts` then
+Lever and Ashby from start to end on fresh live postings, without sending: `scripts/eval/page-form-live.mts --ats
+lever|ashby` (as for Greenhouse: the product's own preparer and runner, a page that may only read, and a submit that throws).
+Lever's resume reader is answered on this computer with wrong details on purpose, to see that none of them stays on the form.
+Results: docs/eval/lever-live-run1.md.
+
+Older, per-system readiness on live postings, dry run only: `npx tsx scripts/eval/lever-targets.mts` then
 `scripts/eval/lever-live.mts` for Lever, and `npx tsx scripts/eval/ashby-targets.mts 36 out.json [--shuffle]` then
 `scripts/eval/ashby-live.mts --targets out.json [--json results.json] [--html dir]` for Ashby. Both prepare and fill for
 real against fresh postings and stop before submit; Ashby's targets come from the public posting API

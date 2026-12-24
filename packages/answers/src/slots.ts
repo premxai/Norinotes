@@ -172,8 +172,10 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   // A state/province field, but not a compound "City, State/Province & Country" question, which is the person's whole
   // location and belongs to the location slot below.
   [/^(state|province)\b|state ?\/ ?province/, "state", (f) => /^(state|province)\b/.test(lc(f.label)) || !/\bcity\b|location|where are you/i.test(lc(f.label))],
-  [/^current address \(state\)|^(in )?(which|what) (u\.?s\.? )?state( or province| ?\/ ?province)? (do|are) you (currently |presently )?(live|reside|located|based|living|residing)( in)?\??$/, "state"],
+  [/^current address \(state\)|^(in )?(which|what) (u\.?s\.? )?state( or (canadian )?(province|territory)(\/territory)?| ?\/ ?province)? (do|are) you (currently |presently )?(live|reside|located|based|living|residing)( in)?\??$/, "state"],
   [LIVES_IN, "country", (f) => livesInAsked(f.label) !== null],
+  // "Are you located in Canada or the US?" over a menu of countries asks which one.
+  [/^are you (currently |presently )?(located|based|living|residing) in\b.*\bor\b/, "country", (f) => f.options.length > 1 && !f.options.some((o) => isYes(o) || isNo(o)) && f.options.every((o) => /^other\b/i.test(o) || countryCode(o) !== null)],
   [/^country\b|country of residence|which country|^what is your country\b|country (do you|where you) (live|reside)|country (in which|where) you are (located|based)|what country are you (based|located)|country are you applying from/, "country", (f) => !asksJobCountry(f.label) && !/work|citizen|authori/.test(lc(f.label))],
   [/^(current )?location\b|location \(city\)|where are you (currently )?(based|located)|where (do you|will you) (currently )?(live|plan on working|plan to work)|from where do you (intend|plan) to work|address from which you plan|what is your (current )?location|current (city|address)|city and state/, "location", notProse],
 ];
@@ -271,6 +273,8 @@ const ATTESTATION_RULES: [RegExp, Attestation][] = [
   [/terms|conditions|\bpolicy\b|i have read/, "terms"],
 ];
 
+const GOES_FURTHER = /\b(employment|personnel) records?\b|(previous|former|past|prior) employers?|\breferences\b|\bdrugs?\b|\bjury\b|class action|\brelease\b.{0,200}\bliab|\bat[- ]will\b|no (fixed|definite) (period|term)/;
+
 /** The kind of attestation a consent field asks for, or null when it cannot tell. */
 export function attestationType(f: Pick<SlotField, "key" | "label" | "description">): Attestation | null {
   const byKey = ATTESTATION_KEYS[f.key.toLowerCase()];
@@ -283,9 +287,11 @@ export function attestationType(f: Pick<SlotField, "key" | "label" | "descriptio
   if (/\bmarketing\b|newsletter|promotion(s|al)\b/.test(l)) return null;
   // A signature is the person's own, whatever it stands under.
   if (/\bsignature\b|\bsigning\b/.test(l)) return null;
-  // "I agree to the statement below", and the statement lets them ask former employers: more than its label says.
+  // "I certify this is true", and further down it lets them ask former employers, or gives up a claim: more than one yes covers.
+  if (GOES_FURTHER.test(l)) return null;
+  // "I agree to the statement below", and the statement does so.
   const below = lc(f.description);
-  if (/\b(employment|personnel) records?\b|(previous|former|past|prior) employers?|\breferences\b|\bdrugs?\b|\bjury\b|class action/.test(below)
+  if (GOES_FURTHER.test(below)
     || (/arbitrat/.test(below) && !/arbitrat/.test(l)) || (/background (check|screen|invest)/.test(below) && !/background/.test(l))) return null;
   // Giving up the right to go to court some other way than arbitration is not a privacy or accuracy consent.
   if (/\bdisputes?\b|class action|\bjury\b/.test(l) && !/arbitrat/.test(l)) return null;

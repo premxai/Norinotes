@@ -38,6 +38,11 @@ Lever shows no step that asks for an emailed code on its public form. If one eve
 
 - **The disability form.** Answering it opens a box for your signature and the date. A signature is yours, so Nori leaves
   this voluntary question blank. Where an employer requires it, Nori asks you for the signature and the date.
+- **A second file**, such as a portfolio or a transcript. Nori only holds your resume and never puts it in another box. When
+  the file is required, Nori says so and you finish on the employer's site.
+- **"I agree not to use AI in this application."** Nori is AI, so it never agrees to this for you, and it writes no answers
+  on such a form. You decide.
+- **Other "I understand" and "I authorize" statements** that go further than what you agreed to in Settings.
 - **Checks for humans**, always.
 
 The first real application follows the same steps as for Greenhouse:

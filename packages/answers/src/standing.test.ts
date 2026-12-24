@@ -449,6 +449,21 @@ describe("found wrong on a second set of live forms, 24 Dec 2026", () => {
     expect(ask(f("Do you have a valid visa and are you authorized to work in the US?"))).toMatchObject(PENDING);
     expect(ask(f("Can you provide verification of US citizenship?"))).not.toMatchObject({ status: "ready" });
   });
+  it("does not sign a statement that goes further than being accurate", () => {
+    const agreed = { attestations: { accuracy: true, terms: true, privacy: true } };
+    const certify = "I hereby certify that the information contained in this application is true and accurate, and I understand that any misrepresentation may result in dismissal. ";
+    const notice = (label: string) => ({ ...f(label.padEnd(220, " ."), ["Yes I Acknowledge"]) });
+    expect(ask(notice(certify), agreed)).toMatchObject({ value: "Yes I Acknowledge" });
+    expect(ask(notice(`${certify}I authorize any former employer(s) to furnish employment information.`), agreed)).toMatchObject(PENDING);
+    expect(ask(notice(`${certify}I release the company and its agents from all liability arising out of it.`), agreed)).toMatchObject(PENDING);
+    expect(ask(notice(`${certify}My employment would be at-will.`), agreed)).toMatchObject(PENDING);
+  });
+  it("finds a state or a country asked for two countries at once", () => {
+    const at = { contact: { name: "A B", city: "Austin", state: "Texas", country: "United States" } };
+    expect(ask(f("What U.S state or Canadian province/territory do you currently live in?", ["Alberta", "Texas", "Utah"]), {}, {}, at)).toMatchObject({ value: "Texas" });
+    expect(ask(f("Are you currently located in Canada or the U.S?", ["Canada", "US", "Other"]), {}, {}, at)).toMatchObject({ value: "US" });
+    expect(classifySlot(f("Are you currently located in Canada or the U.S?"))).toBe("custom");
+  });
   it("writes the start date the way the form asks", () => {
     const start = { startDate: "2027-02-01" };
     expect(ask(f("When are you able to start? (MM.YYYY)", []), {}, {}, start)).toMatchObject({ value: "02.2027" });
