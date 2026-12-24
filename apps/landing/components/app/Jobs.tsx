@@ -40,7 +40,7 @@ const PAGE_SIZE = 9;
 /** The most jobs one list holds. */
 const LIST_LIMIT = 180;
 const TABS = [["picks", "Nori's Picks"], ["all", "All Jobs"], ["saved", "Saved"], ["applied", "Applied"]] as const;
-const AGE_LABEL = { 24: "Last 24 hours", 72: "Last 3 days" } as const;
+const AGE_LABEL = { 24: "Last 24 hours", 72: "Last 3 days", 168: "Last 7 days" } as const;
 const SELECT = "h-8 max-w-full rounded-[7px] border border-line bg-bg px-2 text-[12px] font-medium text-ink";
 const MOVING: AppStatus[] = ["queued", "preparing", "applying", "awaiting_code"];
 const TONE: Record<AppStatus, ChipTone> = {
@@ -520,7 +520,7 @@ export function Jobs() {
             {tab === "picks"
               ? "Fresh roles in your search, including related titles and jobs that match your Career Graph skills."
               : tab === "all"
-                ? "Open US roles posted in the last 7 days, from employers' own job boards."
+                ? "Open US roles posted in the last 3 weeks, from employers' own job boards."
                 : tab === "saved"
                   ? "Roles you bookmarked to review or apply to later."
                   : "Roles you have already started or submitted applications for."}
@@ -619,7 +619,7 @@ export function Jobs() {
           {dated && (
             <select aria-label="Date posted" value={age} onChange={(e) => setAge(Number(e.target.value) as JobsView["age"])} className={SELECT}>
               <option value={0}>Any date</option>
-              {JOB_AGES.map((hours) => <option key={hours} value={hours}>{AGE_LABEL[hours]}</option>)}
+              {JOB_AGES.filter((hours) => tab === "all" || hours < 168 || hours === age).map((hours) => <option key={hours} value={hours}>{AGE_LABEL[hours]}</option>)}
             </select>
           )}
           {tab !== "picks" && (

@@ -38,7 +38,7 @@ const queryFor = (maxHours: number) => z.object({
 });
 
 const Query = queryFor(MAX_JOB_AGE_HOURS);
-const DiscoveryQuery = queryFor(DISCOVERY_AGE_HOURS);
+const AllJobsQuery = queryFor(DISCOVERY_AGE_HOURS);
 
 const SUMMARY_TTL_MS = 5 * 60_000;
 /** How long an opened job waits for its text. */
@@ -56,7 +56,7 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
 
   r.get("/", auth, async (c) => {
     const raw = c.req.query();
-    const q = parseWith(raw.view === "discover" ? DiscoveryQuery : Query, raw);
+    const q = parseWith(raw.view === "new" ? AllJobsQuery : Query, raw);
     const params: JobListParams = {
       view: q.view,
       sort: q.sort ?? (q.view === "best" ? "best" : "new"),

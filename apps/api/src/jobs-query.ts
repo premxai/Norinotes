@@ -155,7 +155,7 @@ async function findJobs(db: Db, userId: string, p: JobListParams, now: Date, log
   // Saved: every bookmarked job, open or closed, whatever its age (job.closedAt says when one closed).
   if (bookmarks) conds.push(isNotNull(jobBookmarks.createdAt));
   else if (applied) conds.push(isNotNull(applications.id));
-  else if (discovery) conds.push(discoveryJobSql(now, p.maxAgeHours), isNull(jobs.closedAt));
+  else if (discovery) conds.push(freshJobSql(now, p.maxAgeHours), isNull(jobs.closedAt));
   if (p.status === "open" && !ownList && !discovery) conds.push(isNull(jobs.closedAt));
   const scope = engineJobSql(p.engineAts);
   if (scope && (p.view === "best" || discovery)) conds.push(scope);
@@ -187,7 +187,8 @@ async function findJobs(db: Db, userId: string, p: JobListParams, now: Date, log
   /** What a job must be to be listed without the user having added it by link. */
   const freshOnly: (SQL | undefined)[] = [];
   if (!ownList && !discovery) {
-    freshOnly.push(freshJobSql(now, today ? Math.min(24, p.maxAgeHours) : p.maxAgeHours));
+    // Only All Jobs goes past the 7 days of Picks, matching and automatic applications.
+    freshOnly.push(p.view === "new" ? discoveryJobSql(now, p.maxAgeHours) : freshJobSql(now, today ? Math.min(24, p.maxAgeHours) : p.maxAgeHours));
     if (p.view !== "best") freshOnly.push(scope);
   }
   if (p.view === "best" || (!ownList && minScore)) stored.push(or(isNull(shortlist.status), and(ne(shortlist.status, "dismissed"), ne(shortlist.lane, "hidden"))));

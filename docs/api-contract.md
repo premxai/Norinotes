@@ -103,8 +103,8 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   their graph, then evidence), not only titles that fit a role.
 - GET `/api/jobs` with `view` (best, new, today, saved, applied; default best), `sort` (best, new), `lanes` (true/false,
   default true for `best`), `group` (true/false: one entry per role, default true), `maxAgeHours` (1 to 168, default 168,
-  the 7-day window; with `view=discover` 1 to 504, default 504, and after day 7 only jobs confirmed open in the last 24 hours; `view=today` is the last 24 hours), `clearance` (hide/show, default show), `minScore` (0 to 1),
-  `status` (open/all, default open), `q`, `limit` (1 to 200, default 50); only jobs posted in the last 7 days are listed,
+  the 7-day window; with `view=new` 1 to 504, default 504, and after day 7 only jobs confirmed open in the last 24 hours; `view=today` is the last 24 hours), `clearance` (hide/show, default show), `minScore` (0 to 1),
+  `status` (open/all, default open), `q`, `limit` (1 to 200, default 50); only jobs posted in that window are listed,
   plus jobs the user added by link (always); returns
   `[{ job, match, applicationStatus?, locations?, locationNames? }]`; `job.companyName` is a non-null string.
   `job.companyLogoUrl` is the company's logo on Brandfetch's CDN, or null (no known domain, or `BRANDFETCH_CLIENT_ID`

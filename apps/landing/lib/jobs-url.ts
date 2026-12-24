@@ -1,6 +1,6 @@
 /** The Jobs page in its address: what is typed, chosen and open survives a refresh, Back, and a shared link. */
 export const JOB_SOURCES = ["greenhouse", "ashby", "lever", "workable", "rippling", "workday"] as const;
-export const JOB_AGES = [24, 72] as const;
+export const JOB_AGES = [24, 72, 168] as const;
 export const JOB_FITS = [60, 80, 85, 90] as const;
 
 export type JobsView = {

@@ -96,12 +96,14 @@ describe("jobs list", () => {
     expect(rolesList.find((r) => r.job.companyName === "Plain Co")!.match).toBeNull();
   });
 
-  it("honours view, sort, lanes, maxAgeHours, status and limit, and never lists a job older than 7 days", async () => {
+  it("honours view, sort, lanes, maxAgeHours, status and limit, and lists a job older than 7 days only in All Jobs", async () => {
     const all = await api.call("GET", "/api/jobs?lanes=false&view=new", { cookie });
     expect(all.json.some((r: { job: { title: string } }) => r.job.title === "Chef de Cuisine")).toBe(true);
     const dates = all.json.map((r: { job: { postedAt: string } }) => r.job.postedAt);
     expect([...dates].sort().reverse()).toEqual(dates);
-    expect(all.json.some((r: { job: { companyName: string } }) => r.job.companyName === "Old Co")).toBe(false);
+    expect(all.json.some((r: { job: { companyName: string } }) => r.job.companyName === "Old Co")).toBe(true);
+    const week = await api.call("GET", `/api/jobs?lanes=false&view=new&maxAgeHours=${MAX_JOB_AGE_HOURS}`, { cookie });
+    expect(week.json.some((r: { job: { companyName: string } }) => r.job.companyName === "Old Co")).toBe(false);
 
     const names = (rows: Array<{ job: { companyName: string } }>) => rows.map((r) => r.job.companyName);
     const lastDay = await api.call("GET", "/api/jobs?lanes=false&view=new&maxAgeHours=36", { cookie });
@@ -110,8 +112,7 @@ describe("jobs list", () => {
     expect(names(lastDay.json)).not.toContain("Strong Co");
     const withClosed = await api.call("GET", "/api/jobs?lanes=false&view=new&status=all", { cookie });
     expect(names(withClosed.json)).toContain("Closed Co");
-    expect(names(withClosed.json)).not.toContain("Old Co");
-    // Nothing older than 7 days can be asked for.
+    // Outside All Jobs nothing older than 7 days can be asked for.
     expect((await api.call("GET", `/api/jobs?lanes=false&maxAgeHours=${MAX_JOB_AGE_HOURS + 1}`, { cookie })).status).toBe(400);
     expect((await api.call("GET", "/api/jobs?lanes=false&maxAgeHours=0", { cookie })).status).toBe(400);
     expect((await api.call("GET", "/api/jobs?lanes=false&maxAgeDays=0", { cookie })).json.some((r: { job: { companyName: string } }) => r.job.companyName === "Old Co")).toBe(false);

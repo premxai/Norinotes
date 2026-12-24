@@ -139,8 +139,8 @@ What Nori would do with a new match, recomputed from stored rows on every call a
 
 ## Jobs
 
-- **Freshness window:** only a job posted in the last 7 days is shown or matched to anyone (`MAX_JOB_AGE_HOURS`, the one
-  place the window is set, in `packages/db/src/fresh.ts`), and US jobs only for now. A newer job may rank higher; an older
+- **Freshness window:** only a job posted in the last 7 days is matched to anyone or shown in Picks (`MAX_JOB_AGE_HOURS`
+  in `packages/db/src/fresh.ts`); All Jobs lists 21 days (`DISCOVERY_AGE_HOURS`), and US jobs only for now. A newer job may rank higher; an older
   one is never listed. A job whose feed gives no posted date counts only when it appeared on a later read than the board's
   first. The 72-hour window of the first design is gone (Prem, 2026-11-25).
 - **Lifecycle:** `open` (`closed_at` null) → `closed` after two complete reads without it, when the board is gone, or
