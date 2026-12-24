@@ -304,6 +304,16 @@ export function AppShell({ children }: { children: ReactNode }) {
   const count = (showList ? applications.data?.map((r) => r.application) : activity.data)?.filter(
     (a) => a.status === "ready_to_finish" || (a.status === "applying" && a.receipt?.handoff),
   ).length ?? 0;
+  // A bot check that just came up, with the page still open: show it now, wherever in the app the person is. Once each.
+  const turn = (applications.data?.map((r) => r.application) ?? activity.data ?? [])
+    .find((a) => a.status === "applying" && a.receipt?.handoff?.kind === "captcha");
+  const turnKey = turn ? `${turn.id} ${turn.receipt?.handoff?.since}` : null;
+  const shownTurn = useRef<string | null>(null);
+  useEffect(() => {
+    if (!turn || !turnKey || shownTurn.current === turnKey) return;
+    shownTurn.current = turnKey;
+    if (!browser.batch) browser.watch(turn.id);
+  }, [turn, turnKey, browser]);
   const badge = <BrowserBadge browser={browser} count={count} />;
   const ctx: PanelApi = {
     browser,

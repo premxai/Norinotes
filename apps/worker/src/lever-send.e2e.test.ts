@@ -117,6 +117,32 @@ describe.skipIf(!chromiumInstalled()).concurrent("a Lever application, start to 
     expect(app.e.posts).toMatchObject([{ "h-captcha-response": "ok", email: app.address }]);
   }, TIMEOUT);
 
+  it("bot check while the person is there: handed over on the same page, without Finish, and sent once", async () => {
+    const app = await kit.approved("captcha", WHY);
+    const done = await kit.solveNow(app, CHECK, "#ok");
+    expect(done, await kit.said(app.id)).toMatchObject({ status: "submitted" });
+    expect(app.e.taken).toBe(1);
+    expect(await kit.said(app.id)).not.toMatch(/ready_to_finish/);
+  }, TIMEOUT);
+
+  it("bot check while the person is there, but nobody comes: it parks for Finish, and nothing was sent", async () => {
+    const app = await kit.approved("captcha", WHY);
+    const { pool } = kit.deps();
+    const free = { ...pool, stats: () => ({ ...pool.stats(), active: 1, size: 2, waiting: 0 }) };
+    const deps = { ...kit.deps(), pool: free, inputs: createMemoryInputBus(), handoffNowMs: 1500 };
+    expect(await driveApplication(kit.db, app.id, deps)).toMatchObject({ status: "ready_to_finish" });
+    expect(await kit.said(app.id)).toMatch(/handoff_done: Nobody/);
+    expect(app.e.taken).toBe(0);
+  }, TIMEOUT);
+
+  it("bot check with every browser busy: it is not held, and parks for Finish at once", async () => {
+    const app = await kit.approved("captcha", WHY);
+    const { pool } = kit.deps();
+    const full = { ...pool, stats: () => ({ ...pool.stats(), active: 2, size: 2, waiting: 0 }) };
+    expect(await driveApplication(kit.db, app.id, { ...kit.deps(), pool: full, inputs: createMemoryInputBus(), handoffNowMs: 20_000 })).toMatchObject({ status: "ready_to_finish" });
+    expect(await kit.said(app.id)).not.toMatch(/handoff/);
+  }, TIMEOUT);
+
   it("bot check closed without passing it: nothing is sent, and it still waits for the person", async () => {
     const app = await kit.approved("captcha", WHY);
     await driveApplication(kit.db, app.id, kit.deps());

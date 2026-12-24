@@ -24,6 +24,15 @@ describe("profileFromRows", () => {
     });
   });
 
+  it("takes the last word as the last name, unless the person set their own", () => {
+    const names = (contact: Record<string, string>) => {
+      const p = profileFromRows({ email: "a@example.test" }, { contact, location: null, workAuth: {}, eeo: {} });
+      return [p.fullName, p.firstName, p.lastName];
+    };
+    expect(names({ name: "Ada Byron Lovelace" })).toEqual(["Ada Byron Lovelace", "Ada", "Lovelace"]);
+    expect(names({ name: "Ana Garcia Lopez", lastName: "Garcia Lopez" })).toEqual(["Ana Garcia Lopez", "Ana", "Garcia Lopez"]);
+  });
+
   it("withholds legacy demographic answers without consent", () => {
     const row = { contact: {}, location: null, workAuth: {}, eeo: { race: "Asian" } };
     expect(profileFromRows({ email: "qa@example.test" }, row).eeo).toEqual({});

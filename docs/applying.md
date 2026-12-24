@@ -210,6 +210,11 @@ copy later.
   with `ownDataOnly`: their answers, profile slots, and bank answers they typed or saved; no model call and no model draft
   from the bank). Nobody reviews these before they are sent, so when every required one is answered the run starts again;
   otherwise the application stays `needs_user` until the person answers.
+- **A bot check while the person is there** (`handoffNowMs`, 4 minutes): when the person pressed Apply or Send themselves
+  and another browser is free, a captcha is handed to them on the page it came up on, and the app opens the side browser by
+  itself. Nobody comes, or autopilot sent it: it parks as above, for Finish.
+- **The live view's pictures** (`openScreencast`): one every 0.12 s while the person acts, 0.4 s while they look. Chromium's
+  own screencast sent every repaint: a spinner on a waiting page took a whole core and slowed every other application.
 - **Finish** (`finishApplications`, queue `apply.finish`): the person presses Finish on applications with one step left.
   For Workday that is the wizard's sign-in page: once they are past it the driver opens the application again in their
   session (the tenant's draft resumes at My Information) and fills the rest.
@@ -400,6 +405,8 @@ cannot show its form without calling it itself, as in any browser. Whether that 
   optional answer they empty is stored as `@blank`, so the profile does not fill the box again. A form that could not be
   read ahead of time has no list, and the page says so. An optional question the list shows as left blank goes out blank,
   even when the profile could fill it (`leftBlank`, read when the browser step starts).
+- First and last name come from the full name (`splitName`: first word, and last word with its "van", "de la" or "Jr."),
+  unless the person set them under Settings, Profile. A new full name drops what was set for the old one.
 - The employer gets the resume as `First_Last_Resume.pdf` (`resumeFileName`): a copy beside the stored PDF, which keeps its
   id as its name.
 - Run events: `prepare_form`, `discovered`, `field_filled` (strategy, source, ms), `validation`, `timing`

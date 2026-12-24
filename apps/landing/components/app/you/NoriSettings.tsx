@@ -90,7 +90,7 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
   const [busy, setBusy] = useState<string | null>(null);
   const [said, setSaid] = useState<Record<string, { text: string; tone: "ok" | "error" } | null>>({});
   const [c, setC] = useState({
-    fullName: profile.fullName ?? "", email: profile.email ?? "", phone: profile.phone ?? "", city: profile.city ?? "", state: profile.state ?? "",
+    fullName: profile.fullName ?? "", firstName: profile.firstName ?? "", lastName: profile.lastName ?? "", email: profile.email ?? "", phone: profile.phone ?? "", city: profile.city ?? "", state: profile.state ?? "",
     country: profile.country ?? "", address: profile.address ?? "", zip: profile.zip ?? "", linkedin: profile.linkedin ?? "", website: profile.website ?? "", github: profile.github ?? "",
   });
   const [cErr, setCErr] = useState<{ fullName?: string | null; email?: string | null }>({});
@@ -124,6 +124,7 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
     setBusy(null);
     if (!r.ok) return setSaid((x) => ({ ...x, [group]: { text: r.error, tone: "error" } }));
     onSaved(r.data);
+    if (group === "contact") setC((x) => ({ ...x, firstName: r.data.firstName ?? "", lastName: r.data.lastName ?? "" }));
     setSaid((x) => ({ ...x, [group]: { text: "Saved.", tone: "ok" } }));
   }
   const edited = (group: string) => setSaid((x) => ({ ...x, [group]: null }));
@@ -166,11 +167,16 @@ function FormGroups({ profile, onSaved }: { profile: Profile; onSaved: (p: Profi
           const e = { fullName: c.fullName.trim() ? null : "Enter your full name", email: checkEmail(c.email) };
           setCErr(e);
           if (e.fullName || e.email) return document.getElementById(e.fullName ? "form-fullName" : "form-email")?.focus();
-          void save("contact", Object.fromEntries(Object.entries(c).map(([k, v]) => [k, clean(v)])));
+          // First and last name go along only when changed here: otherwise they follow the full name.
+          const { firstName, lastName, ...rest } = c;
+          const names = { ...(firstName.trim() !== (profile.firstName ?? "") && { firstName }), ...(lastName.trim() !== (profile.lastName ?? "") && { lastName }) };
+          void save("contact", Object.fromEntries(Object.entries({ ...rest, ...names }).map(([k, v]) => [k, clean(v)])));
         }}
       >
         <div className="grid grid-cols-2 gap-x-3 gap-y-4 tablet:gap-x-4">
-          <div className="col-span-2 tablet:col-span-1">{cField("fullName", "Full name", { autoComplete: "name" })}</div>
+          <div className="col-span-2">{cField("fullName", "Full name", { autoComplete: "name" })}</div>
+          <div>{cField("firstName", "First name on forms", { autoComplete: "given-name" })}</div>
+          <div>{cField("lastName", "Last name on forms", { autoComplete: "family-name" })}</div>
           <div className="col-span-2 tablet:col-span-1">{cField("email", "Email on applications", { type: "email", autoComplete: "email" })}</div>
           <div className="col-span-2 tablet:col-span-1">{cField("phone", <Label optional>Phone</Label>, { type: "tel", autoComplete: "tel" })}</div>
           <div className="col-span-2 tablet:col-span-1">{cField("country", "Country", { autoComplete: "country-name" })}</div>

@@ -30,7 +30,7 @@ describe("application activity", () => {
     await seedApplication(api.db, u.user.id, (await seedJob(api.db)).job.id, { status: "failed" });
     await seedApplication(api.db, userId, job.id, { status: "awaiting_code" });
     const res = await api.call("GET", "/api/applications?view=activity", { cookie: u.cookie });
-    expect(res.json).toEqual([{ status: "needs_user", sendsOnItsOwn: false, receipt: { handoff: null } }]);
+    expect(res.json).toEqual([{ id: expect.any(String), status: "needs_user", sendsOnItsOwn: false, receipt: { handoff: null } }]);
   });
 });
 

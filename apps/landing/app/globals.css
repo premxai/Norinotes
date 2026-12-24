@@ -524,3 +524,8 @@ dialog.sheet[open] > * {
     break-inside: avoid;
   }
 }
+
+/* Nori sits in the corner above everything: over the employer's page it could cover the button to press. */
+body:has([data-employer-page]) .nori {
+  visibility: hidden;
+}

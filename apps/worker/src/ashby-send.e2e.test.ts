@@ -138,6 +138,14 @@ describe.skipIf(!chromiumInstalled()).concurrent("an Ashby application, start to
     expect(app.e.taken).toBe(1);
   }, TIMEOUT);
 
+  it("a check for humans in front of the form while the person is there: handed over at once, and sent once", async () => {
+    const app = await start({ gate: true });
+    const done = await kit.solveNow(app, /turnstile-box/, "#ok");
+    expect(done, await kit.said(app.id)).toMatchObject({ status: "submitted" });
+    expect(app.e.taken).toBe(1);
+    expect(await kit.said(app.id)).not.toMatch(/ready_to_finish/);
+  }, TIMEOUT);
+
   it.each([
     ["flagged by the hidden check", { error: "Your application submission was flagged as possible spam." }, /rejected this submission \(“.*flagged as possible spam/],
     ["over the company's limit", { blocked: "You can apply to two jobs every 90 days." }, /rejected this submission \(“.*two jobs every 90 days/],

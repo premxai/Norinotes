@@ -1,4 +1,4 @@
-import { parseLocation, parseWorkAuthMap, type PendingQuestion } from "@norinote/shared";
+import { parseLocation, parseWorkAuthMap, splitName, type PendingQuestion } from "@norinote/shared";
 import { isNo, isYes, matchOption, normalizeQuestion } from "./text.js";
 
 /** What the profile row says, read tolerantly (the profile is jsonb, so keys may be spelled a few ways). */
@@ -23,11 +23,9 @@ const str = (v: unknown): string => (typeof v === "string" ? v.trim() : typeof v
 export function factsFrom(profile: ProfileRowLike | undefined, userEmail = ""): Facts {
   const c = profile?.contact ?? {};
   const pick = (...keys: string[]) => keys.map((k) => str(c[k])).find(Boolean) ?? "";
-  let first = pick("firstName", "first_name", "first");
-  let last = pick("lastName", "last_name", "last");
-  const full = pick("name", "fullName", "full_name") || [first, last].filter(Boolean).join(" ");
-  if (!first && full) first = full.split(/\s+/)[0] ?? "";
-  if (!last && full.includes(" ")) last = full.split(/\s+/).slice(1).join(" ");
+  const set = { first: pick("firstName", "first_name", "first"), last: pick("lastName", "last_name", "last") };
+  const full = pick("name", "fullName", "full_name") || [set.first, set.last].filter(Boolean).join(" ");
+  const { first, last } = splitName(full, set);
   const location = str(profile?.location) || pick("location");
   const segs = location.split(",").map((s) => s.trim()).filter(Boolean);
   const tail = segs.at(-1) ?? "";

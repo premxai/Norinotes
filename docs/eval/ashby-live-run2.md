@@ -29,7 +29,7 @@ Three sets, one posting per company, US jobs from the last 21 days: 94 postings 
   employer would accept it: that was never tried.
 - The person's answers were stand-ins ("Yes", "Example answer"). The 3 open forms that were not filled at the end got such words where
   only a number, a web address or a listed place fits. A real person's answer would fit.
-- What Ashby would have stored was compared with what Nori shows the person, on every form. After the fixes they match.
+- That Ashby holds exactly what Nori shows the person is proven on the local copy (a test), not compared form by form here.
 - More than half of the forms ask nothing or one thing. A made-up person starts with an empty answer bank; a real one is asked less
   with each form.
 
@@ -77,13 +77,13 @@ Forms kept on a company's own site: none here, and none among 2,348 US jobs on 1
 
 ## What still stops a form, most common first
 
-Last run of each form, counted by hand: 28 needed nothing, 64 needed answers. A form can be in several rows.
+Last run of each form, sorted by hand, so a row can be off by one or two: 28 needed nothing, 64 needed answers. A form can be in several rows.
 
 | Blocker | Forms | Fix |
 |---|---|---|
 | Office, schedule, travel, commute, which office, "do you live in ..." | 26 | Ask once in Settings: evenings and weekends, travel, how far you commute. The office itself stays a question |
-| "Why us?" and stories about your work | 24 | Nori drafts these only when the resume truly supports it. Otherwise the person's |
-| Experience and skills: "how many years of...", licences, languages | 21 | Years per skill could be worked out from the resume and confirmed once. Licences and languages: ask once |
+| "Why us?" and stories about your work | 22 | Nori drafts these only when the resume truly supports it. Otherwise the person's |
+| Experience and skills: "how many years of...", licences, languages | 20 | Years per skill could be worked out from the resume and confirmed once. Licences and languages: ask once |
 | Right to work in unusual words, another country, citizenship, export rules, clearance | 17 | Match more wordings of the plain US question (about 7 of the 17). The rest stays with the person |
 | Worked or interviewed here before, referred, conflict of interest | 11 | "No" on its own only when the company is named and the person said their profile lists every employer (exists). The rest stays a question |
 | Legal statements: non-compete, AI promises, policies, drug test | 10 | Stays with the person, on purpose |
