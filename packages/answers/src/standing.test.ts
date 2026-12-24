@@ -407,6 +407,23 @@ describe("found wrong on a second set of live forms, 24 Dec 2026", () => {
     expect(ask(f("What is your desired OTE?", []))).toMatchObject(PENDING);
     expect(ask(f("What are your base salary expectations?", []))).toMatchObject({ status: "ready" });
   });
+  it("does not sign a statement that goes further than being accurate", () => {
+    const agreed = { attestations: { accuracy: true, terms: true, privacy: true } };
+    const certify = "I hereby certify that the information contained in this application is true and accurate, and I understand that any misrepresentation may result in dismissal. ";
+    const notice = (label: string) => ({ ...f(label.padEnd(220, " ."), ["Yes I Acknowledge"]) });
+    expect(ask(notice(certify), agreed)).toMatchObject({ value: "Yes I Acknowledge" });
+    expect(ask(notice(`${certify}I authorize any former employer(s) to furnish employment information.`), agreed)).toMatchObject(PENDING);
+    expect(ask(notice(`${certify}I release the company and its agents from all liability arising out of it.`), agreed)).toMatchObject(PENDING);
+    expect(ask(notice(`${certify}My employment would be at-will.`), agreed)).toMatchObject(PENDING);
+  });
+  it("does not promise for the person that no AI was used", () => {
+    const agreed = { attestations: { ai_policy: true, terms: true, accuracy: true } };
+    // Airbnb, 24 Dec 2026: the label only names the pledge, the text under it makes it.
+    const airbnb = { ...f("Candidate AI Usage Attestation:", ["I agree"]), description: "I further attest that all materials I submit represent my own original work and were completed without the use of AI Tools." };
+    expect(attestationType(airbnb)).toBeNull();
+    expect(attestationType(f("I agree not to use any forms of AI in the application.", ["I agree"]))).toBeNull();
+    expect(ask(f("I acknowledge the company's AI policy", ["I acknowledge"]), agreed)).toMatchObject({ status: "ready" });
+  });
   it("finds the person's state in a menu of codes or of names", () => {
     const at = (state: string) => ({ contact: { name: "A B", city: "Austin", state, country: "United States" } });
     expect(ask(f("State", ["CA", "TN", "TX"]), {}, {}, at("Texas"))).toMatchObject({ value: "TX" });

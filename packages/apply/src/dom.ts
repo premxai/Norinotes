@@ -105,7 +105,8 @@ export const DISCOVER_SCRIPT = String.raw`function (preferred) {
         if (!sib.matches('input,select,textarea,button,script,style')) {
           if (sib.querySelector(FIELD_SEL)) return '';
           var t = textOf(sib);
-          if (t) return t.slice(0, 300);
+          // Whole statements: what an "I certify ..." goes on to allow must not be cut off.
+          if (t) return t.slice(0, 3000);
         }
         sib = sib.previousElementSibling;
       }

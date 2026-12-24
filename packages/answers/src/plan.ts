@@ -25,7 +25,7 @@ import { fitAnswer, loadContext, pickBankAnswer } from "./answers.js";
 import { DEFAULT_MATCH_THRESHOLD, findSimilar, loadBank, markUsed, saveAnswer, type BankRow } from "./bank.js";
 import { candidatePrefix, isAiTrap, NEVER_DRAFT, PROSE } from "./draft.js";
 import { countryCode, countryDisplay } from "./defaults.js";
-import { asksAboutAnotherPerson, asksJobCountry, careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, SLOTS, slotValue, STANDING_SLOTS, type Slot, type SlotContext, type SlotField } from "./slots.js";
+import { asksAboutAnotherPerson, asksForNoAi, asksJobCountry, careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, SLOTS, slotValue, STANDING_SLOTS, type Slot, type SlotContext, type SlotField } from "./slots.js";
 import { findTerms, mentionsSkill } from "@norinote/tailor/terms";
 import { contentTokens, distinctiveTokens, matchOption, MULTI_SEPARATOR, normalizeQuestion } from "./text.js";
 
@@ -306,7 +306,8 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
   const explicit = input.explicit ?? {};
   const about: SlotContext = { jobCountry: ctx.job.country, company: ctx.job.company, jobLocation: ctx.job.location, employers: points.filter((p) => p.kind === "role").map((p) => p.org ?? "").filter(Boolean) };
   const threshold = input.threshold ?? DEFAULT_MATCH_THRESHOLD;
-  const noModel = input.noModel || input.ownDataOnly;
+  // An employer that asks for no AI gets no words from one.
+  const noModel = input.noModel || input.ownDataOnly || input.fields.some((f) => asksForNoAi(f.label, f.description));
   const entries = new Map<string, PlanEntry>();
   const learned: Record<string, Slot> = {};
   const fields = input.fields;
@@ -340,6 +341,9 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
       if (value) { set(f, slot, { status: "ready", value, source: "job" }); continue; }
     }
     if (personal) { unresolved(f, slot, "Only you can answer this"); continue; }
+    if (asksForNoAi(f.label, f.description)) { unresolved(f, slot, "The employer asks you not to use AI, and Nori is one, so only you should answer this"); continue; }
+    // "I understand that my employment is at will", "I authorize you to contact my references": theirs to agree to, and no model's.
+    if (own === "custom" && isChoice(f) && /^i (understand|acknowledge|agree|authori[sz]e|consent|accept|certify|confirm)\b/i.test(f.label.trim())) { unresolved(f, own, "Only you can agree to this"); continue; }
     // Before any rule, bank or model: a question with instructions aimed at AI tools is the person's alone.
     if (isAiTrap(f.label, f.description, f.placeholder)) { unresolved(f, slot, "This question has instructions aimed at AI tools, so only you should answer it"); continue; }
     if (slot !== "custom") {

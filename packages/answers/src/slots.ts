@@ -242,6 +242,10 @@ const ATTESTATION_KEYS: Record<string, Attestation> = {
   gdpr_processing_consent_given: "privacy", gdpr_demographic_data_consent_given: "demographic_data", gdpr_retention_consent_given: "retention",
 };
 
+/** "I agree not to use any forms of AI in the application": Nori is one, so only the person can say what they did. */
+export const asksForNoAi = (...texts: (string | null | undefined)[]) =>
+  texts.some((t) => /\b(not|don't|never|without|refrain(ing)? from|prohibit\w*|forbid\w*)\b[^.?!]{0,60}\b(ai|a\.i\.|artificial intelligence|chatgpt|llms?|language models?)(?!\w)/.test(lc(t)) && /\b(us(e|es|ed|ing)|generat\w+|assist\w*|written|help)\b/.test(lc(t)));
+
 /** First match wins: the specific kinds before the general privacy and terms ones. */
 const ATTESTATION_RULES: [RegExp, Attestation][] = [
   [/background (check|screen)|consumer report|credit check/, "background_check"],
@@ -256,20 +260,25 @@ const ATTESTATION_RULES: [RegExp, Attestation][] = [
   [/terms|conditions|\bpolicy\b|i have read/, "terms"],
 ];
 
+const GOES_FURTHER = /\b(employment|personnel) records?\b|(previous|former|past|prior) employers?|\breferences\b|\bdrugs?\b|\bjury\b|class action|\brelease\b.{0,200}\bliab|\bat[- ]will\b|no (fixed|definite) (period|term)/;
+
 /** The kind of attestation a consent field asks for, or null when it cannot tell. */
 export function attestationType(f: Pick<SlotField, "key" | "label" | "description">): Attestation | null {
   const byKey = ATTESTATION_KEYS[f.key.toLowerCase()];
   if (byKey) return byKey;
   const l = lc(f.label);
+  if (asksForNoAi(f.label, f.description)) return null;
   // What the person agreed to is a background check. A drug test is more than that, so it is asked.
   if (/\bdrugs?\b/.test(l)) return null;
   // Marketing mail is more than being contacted about jobs.
   if (/\bmarketing\b|newsletter|promotion(s|al)\b/.test(l)) return null;
   // A signature is the person's own, whatever it stands under.
   if (/\bsignature\b|\bsigning\b/.test(l)) return null;
-  // "I agree to the statement below", and the statement lets them ask former employers: more than its label says.
+  // "I certify this is true", and further down it lets them ask former employers, or gives up a claim: more than one yes covers.
+  if (GOES_FURTHER.test(l)) return null;
+  // "I agree to the statement below", and the statement does so.
   const below = lc(f.description);
-  if (/\b(employment|personnel) records?\b|(previous|former|past|prior) employers?|\breferences\b|\bdrugs?\b|\bjury\b|class action/.test(below)
+  if (GOES_FURTHER.test(below)
     || (/arbitrat/.test(below) && !/arbitrat/.test(l)) || (/background (check|screen|invest)/.test(below) && !/background/.test(l))) return null;
   // Giving up the right to go to court some other way than arbitration is not a privacy or accuracy consent.
   if (/\bdisputes?\b|class action|\bjury\b/.test(l) && !/arbitrat/.test(l)) return null;
