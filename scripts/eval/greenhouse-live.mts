@@ -5,12 +5,14 @@
  *
  *   npx tsx scripts/eval/greenhouse-live.mts --out <result.json> [--hosted 20] [--sites 20] [--seed 1] [--postings <file>]
  *     [--model] [--tailor 6] [--ledger <file>] [--cap 0.60]
+ *     [--exclude <postings.json>] [--only token,token] [--skip n] [--limit n] [--pace seconds]
  *
  * One posting per company, US, from the last 7 days, half on Greenhouse's own pages and half on the company's site.
  *
  * Nothing reaches an employer. ALLOW_REAL_SUBMIT is refused and a submit throws. The page may only read: every other
  * request it makes is stopped in the browser, and a file upload goes to a stand-in on this computer, so no resume, draft or
- * answer leaves. robots.txt is obeyed (the runner checks it on company sites), pages open at least 3 s apart, and
+ * answer leaves. robots.txt is obeyed (the runner checks it on company sites), pages open at least 6 s apart, the run
+ * stops after three refusals in a row, and
  * requests from Node carry the generic client name `job-form-check/1.0`.
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -112,8 +114,11 @@ const standIn = (q: { options?: string[]; type: string }) => q.options?.length ?
 
 const driver: Driver = { ...greenhouseDriver, submit: async () => { throw new Error("a dry run on a real site never submits"); } };
 let nextPage = 0;
-/** Page openings start at least 3 s apart, whichever worker opens them. */
-async function pace() { const at = Math.max(Date.now(), nextPage); nextPage = at + 3000; await sleep(at - Date.now()); }
+/** Page openings start at least this far apart, whichever worker opens them. */
+const PACE_MS = Number(opt("pace", "6")) * 1000;
+/** Postings refused in a row. At three the run stops: going on would only press a site that said no. */
+let refused = 0;
+async function pace() { const at = Math.max(Date.now(), nextPage); nextPage = at + PACE_MS; await sleep(at - Date.now()); }
 
 async function check(db: Db, inner: BrowserPool, stub: string, p: Posting, i: number): Promise<Result> {
   const userId = await seedMadeUpPerson(db, `person${i}`);
@@ -177,7 +182,7 @@ async function check(db: Db, inner: BrowserPool, stub: string, p: Posting, i: nu
   return {
     group: p.group, company: p.company, url: p.url, title: p.title, location: p.location, ending: endingOf(first), reason: first.error, asked, filled: endingOf(row), filledReason: row.error,
     ms, costUsd, tailored, fields: (receipt.sections ?? []).flatMap((s) => s.fields.map((f) => ({ label: f.label, value: f.value }))),
-    events: events.map((e) => `${e.step}: ${e.message}`), stopped: [...new Set(stopped)],
+    events: events.map((e) => { const status = (e.data as { status?: number } | null)?.status; return `${e.step}: ${e.message}${status ? ` [HTTP ${status}]` : ""}`; }), stopped: [...new Set(stopped)],
   };
 }
 
@@ -194,6 +199,9 @@ const handle = await connect({ pgliteDir: path.join(dir, "db") });
 const sink = await startUploadSink();
 const pool = createBrowserPool({ size: 3, artifactsDir: path.join(dir, "artifacts"), spareContexts: 0, launch: () => chromium.launch({ args: sink.args }) });
 const results: Result[] = [];
+mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
+/** After every posting, so a run that is stopped keeps what it learned. */
+const save = () => writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), picked: { boards: picked.boards, found: picked.found }, model: useModel, results }, null, 1));
 try {
   await migrate(handle);
   await pool.run("check-sink", (page) => sink.check(page));
@@ -204,6 +212,9 @@ try {
       const [p, i] = x;
       const r = await check(handle.db, pool, resumePath, p, i).catch((err): Result => ({ group: p.group, company: p.company, url: p.url, title: p.title, location: p.location, ending: "crashed", reason: String(err).slice(0, 300), asked: [], filled: "crashed", filledReason: null, ms: {}, costUsd: 0, tailored: false, fields: [], events: [], stopped: [] }));
       results.push(r);
+      save();
+      refused = /blocks automated|too busy/.test(r.filledReason ?? "") ? refused + 1 : 0;
+      if (refused >= 3 && todo.length) { console.error(`Three postings in a row were refused: stopping with ${todo.length} left.`); todo.length = 0; }
       console.error(`${p.group} ${p.token}: ${r.ending}${r.reason ? ` (${r.reason.slice(0, 140)})` : ""}, with answers: ${r.filled}${r.filledReason ? ` (${r.filledReason.slice(0, 140)})` : ""}${r.asked.length ? ` | ${r.asked.map((q) => q.slice(0, 60)).join(" | ")}` : ""}`);
     }
   };
@@ -228,5 +239,4 @@ for (const g of ["hosted", "site"]) {
   console.log(`${g}: ${rs.length} forms, ${Object.entries(n).map(([k, v]) => `${k} ${v}`).join(", ")} | median ms: prepare ${m("prepare")}, browser ${m("browser")}, open ${m("openMs")}, filled ${m("readyMs")}`);
 }
 console.log(`spend: $${results.reduce((a, r) => a + r.costUsd, 0).toFixed(4)} here, $${ledger.totalUsd().toFixed(4)} in the ledger`);
-mkdirSync(path.dirname(path.resolve(out)), { recursive: true });
-writeFileSync(out, JSON.stringify({ at: new Date().toISOString(), picked: { boards: picked.boards, found: picked.found }, model: useModel, results }, null, 1));
+save();

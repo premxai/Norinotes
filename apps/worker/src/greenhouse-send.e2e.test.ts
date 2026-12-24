@@ -19,6 +19,7 @@ import {
   type ApplyDeps, type BrowserPool, type Driver, type FinishDeps,
 } from "@norinote/apply";
 import { createStubForwarder, createVerificationWaiter, handleInboxReceive, receiveInbound } from "@norinote/inbox";
+import type { Page } from "playwright";
 import { chromiumInstalled } from "../../../packages/apply/src/test-helpers.js";
 
 const TIMEOUT = 90_000;
@@ -272,7 +273,7 @@ describe.skipIf(!chromiumInstalled()).concurrent("a Greenhouse application, star
     const v = page.viewportSize()!;
     return { x: (b.x + b.width / 2) / v.width, y: (b.y + b.height / 2) / v.height };
   }
-  const pages = new Map<string, import("playwright").Page>();
+  const pages = new Map<string, Page>();
   const fill = driver.fill;
   driver.fill = (page, ctx) => { pages.set(ctx.applicationId, page); return fill(page, ctx); };
 

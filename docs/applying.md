@@ -249,6 +249,54 @@ copy later.
   after required-field checks, a resume upload and a recognized final control, through the same recorded click
   as other drivers. Injected unknown-form handlers cannot submit through the runner.
 
+## Greenhouse
+
+The plain-words version, with every ending and the first real send, is [greenhouse.md](greenhouse.md).
+
+**How the questions are read before the click.** `prepareForm` reads the public feed
+(`boards-api.greenhouse.io/v1/boards/{token}/jobs/{id}?questions=true`), for hosted postings and, since 24 Dec 2026, for
+postings on a company's own site too (a `?gh_jid=` address, or a hosted page that redirects there): the posting is named by
+the company's stored board token, and the company's page is not opened. So everything the person must answer is asked once,
+before the click. If the feed does not answer, the application is prepared without questions and the form is read at the
+click. Work and school history blocks (`company-name-0`, `school--0`) are filled from the career graph: "current role" is
+ticked for a job that has not ended, and a school is picked from a menu only when the name is exactly the same.
+
+**How the form opens.** A hosted posting opens at `job-boards.greenhouse.io/{token}/jobs/{id}`, never `/embed/`. A posting on
+a company's site opens there, with robots.txt checked for each page opened, and the form is filled inside its iframe
+(`APPLY_EMBEDDED_GREENHOUSE=false` turns that off). HTTP 429 (`SITE_BUSY_REASON`) throws, so the queue tries again two
+minutes later; a 401, 403 or "Access Denied" goes to the person at once.
+
+**What is special when filling.** The file box (`.file-upload[data-allow-s3]`) breaks for good when a file is chosen before its
+`presigned_fields` request was answered, so the upload waits for it, up to 8 s (`UPLOAD_READY_SCRIPT`). A follow-up field can
+appear after an answer (Race after Hispanic/Latino) and is discovered again. Every field is read back before Submit.
+
+**What counts as proof that it was sent.** A thank-you message that was not on the page before the click, or Greenhouse's own
+`/jobs/{id}/confirmation` page. A click alone, a closed form or a silent page is never proof.
+
+**Emailed codes.** The run waits 8 minutes on the open page (`awaiting_code`). The code comes from the person's Nori inbox and
+only counts when the mail belongs to this application (packages/inbox/src/link.ts), or the person types it. The Telegram
+alert waits two minutes when the application carries a Nori address, because Nori normally reads the code itself.
+
+**Every way it can stop.**
+
+| Stop | State | Reason constant |
+|---|---|---|
+| A question for the person | `needs_user` with `pendingQuestions` | |
+| Bot check, before or after the click | `ready_to_finish` | `FINISH_CAPTCHA_REASON` |
+| No code in time, wrong code | `needs_user`, safe to retry | `EMAIL_CODE_REASON`, `WRONG_CODE_REASON` |
+| The page refused fields after the click | `needs_user`, never sent again by itself | "The site did not accept the form ..." |
+| No answer after the click | `needs_user`, never sent again by itself | `UNCONFIRMED_REASON` |
+| The run broke at or after the click | `failed`, never sent again by itself | "The run broke after submit was clicked ..." |
+| The site refuses automation, robots.txt, another system's form | `needs_user` | `BLOCKED_REASON`, `ROBOTS_REASON`, `OFFSITE_FORM_REASON` |
+| Too busy, or the page did not load, after the retries | `failed`, safe to retry | `SITE_BUSY_REASON` |
+| The posting closed | `failed` | `JOB_CLOSED_REASON` |
+
+`apps/worker/src/greenhouse-send.e2e.test.ts` runs each ending from "applying" on, on a local copy of a hosted form and of an
+embedded one. Set `TIMINGS=<file>` to write the live-view times: 24 Dec 2026, Finish to the check on screen 2.0 s hosted and
+7.0 s embedded, ticking it to sent 0.5 s. That is this computer and a local page: a real site is slower.
+
+**Measured on live forms.** @@MEASURED@@
+
 ## Safety
 
 - One application per user and job, and per user and canonical job URL (`applications.canonical_url`, unique with the
@@ -268,6 +316,10 @@ copy later.
   (openMs, discoverMs, filesMs, textMs, choicesMs, validateMs, readyMs), `captcha`, `verification`, `submit`.
 
 ## Eval
+
+Greenhouse from start to end on fresh live postings, without sending: `scripts/eval/greenhouse-live.mts` (the product's own
+preparer and runner; the page may only read, and an upload goes to a stand-in on this computer). Results:
+docs/eval/greenhouse-live-run1.md.
 
 How far Nori gets with nothing asked, per system, on fresh forms: `scripts/eval/auto-apply-collect.mts` reads public forms
 (one per company, types nothing, robots.txt obeyed) and `scripts/eval/auto-apply-plan.mts` answers them offline with the

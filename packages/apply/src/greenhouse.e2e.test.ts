@@ -47,6 +47,7 @@ const EARLY_UPLOAD_PAGE = `<html><body><form id="application-form"><div class="f
 /** Cloudflare's interstitial in place of the careers page, and Akamai's refusal. */
 const BOT_CHECK_PAGE = `<html><head><title>Just a moment...</title></head><body><h1>www.example.com</h1>
   <p>Performing security verification</p><p>This website uses a security service to protect against malicious bots.</p></body></html>`;
+const TOO_MANY_PAGE = "<html><head><title>Too many requests</title></head><body>Slow down.</body></html>";
 const ACCESS_DENIED_PAGE = `<html><head><title>Access Denied</title></head><body><h1>Access Denied</h1>
   <p>You don't have permission to access "http://www.example.com/careers" on this server.</p><p>Reference #18.1234</p></body></html>`;
 
@@ -268,6 +269,15 @@ describe.skipIf(!run)("Greenhouse driver on the local fixture form", () => {
     const denied = ctxFor({ applyUrl: `${server.origin}/denied`, answers: {} });
     const refused = await withPage((page) => greenhouseDriver.fill(page, denied.ctx));
     expect(refused).toMatchObject({ status: "needs_user", needsUser: { kind: "blocked" } });
+  }, TIMEOUT);
+
+  it("takes 'too many requests' as busy, to be tried again later, not as a refusal", async () => {
+    let opened = 0;
+    await expect(withPage(async (page) => {
+      await page.route("**/*", (route) => { opened++; return route.fulfill({ status: 429, contentType: "text/html", body: TOO_MANY_PAGE }); });
+      return greenhouseDriver.fill(page, ctxFor({ answers: {} }).ctx);
+    })).rejects.toThrow(/too busy right now/);
+    expect(opened).toBe(1);
   }, TIMEOUT);
 
   it("in a Finish session, hands the bot check to the person and fills the page that loads once they pass it", async () => {

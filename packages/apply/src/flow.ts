@@ -64,6 +64,12 @@ export const UNCONFIRMED_REASON = "Nori clicked submit, but the site never confi
 export const WRONG_CODE_REASON = "The site did not accept the emailed code. Try again and type the newest code when Nori asks, or finish on the employer's page.";
 export const EMAIL_CODE_REASON = "The employer emailed you a verification code and none reached Nori in time. Retry and type the code in Nori when asked, or finish on the employer's page.";
 
+/** HTTP 429: too many requests for now, not a refusal. Nothing was typed, so the queue tries again a little later. */
+export const SITE_BUSY_REASON = "The employer's site is too busy right now and did not open the form. Nothing was sent. Try again in a few minutes.";
+export function throwIfBusy(status: number | undefined): void {
+  if (status === 429) throw new Error(SITE_BUSY_REASON);
+}
+
 /** The one and only place the submit gate is decided: not a dry run, and ALLOW_REAL_SUBMIT is exactly "true". */
 export function submitAllowed(ctx: Pick<DriverContext, "dryRun">): boolean {
   return ctx.dryRun === false && process.env.ALLOW_REAL_SUBMIT === "true";
@@ -232,6 +238,7 @@ export async function fillFlow(page: Page, ctx: DriverContext, opts: FlowOptions
       await waitForHydration(page);
     }
     if (wall === "blocked") {
+      throwIfBusy(status);
       ctx.onEvent("needs_user", "The site turned automated access away; Nori does not try to get around that", { status }, "warn");
       return needsUser("blocked", BLOCKED_REASON);
     }
