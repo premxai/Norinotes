@@ -131,7 +131,10 @@ Early applicants get far more interviews, so the boards where people's jobs appe
   `POLLS_PER_HOST`, Workable 2), robots.txt and Crawl-delay (http.ts), Retry-After and the host back-off apply to every
   read. A host that keeps refusing us is backed off: its boards are skipped for the rest of the poll cycle, and a
   Retry-After it named is honoured as a cooldown across cycles (up to an hour; ten minutes when it names none), so a
-  long refusal is not probed again the moment a cycle turns. Greenhouse, Lever, Ashby, Breezy, Pinpoint, Teamtailor and
+  long refusal is not probed again the moment a cycle turns. Polls already queued for it are dropped without a request
+  and without a retry: the boards stay due, and the scheduler takes them up after the cooldown. A host that goes from one
+  cooldown into the next without answering gets 3 boards a run (`PROBE_BOARDS`) until one is read, and a refused board
+  waits 30 minutes, behind the host's others. Greenhouse, Lever, Ashby, Breezy, Pinpoint, Teamtailor and
   Personio are read with If-None-Match, so an hourly read of an unchanged board is a 304 with no body.
 - A user waiting on a company (signup, a lane change) still boosts it for 24 hours (`boost_until`), which puts it first
   in the queue.

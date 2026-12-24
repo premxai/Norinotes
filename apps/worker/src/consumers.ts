@@ -150,8 +150,6 @@ const UNDERSTAND_DEDUPE_SECONDS = 3600;
 
 /** Dedupe window for one board in the queue: longer than the scheduler period, so a slow poll is not queued twice. */
 const BOARD_DEDUPE_SECONDS = 15 * 60;
-/** How long a board waits when its feed host is refusing requests. */
-const BACKED_OFF_RETRY_SECONDS = 5 * 60;
 
 /**
  * If an application stopped on questions the form asked, answer what the person's own data answers: the profile and the
@@ -190,11 +188,14 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   const demandFor = createDemandCounter(db, now);
   const batcher = new MatchBatcher(queue, config.matchBatchMs, now);
   const backoff = new HostBackoff();
+  /** How often each board's queued poll was dropped unread. Part of its dedupe key, so a dropped poll does not keep the board out of the next run. */
+  const dropped = new Map<string, number>();
 
   async function enqueueBoards(due: DueBoard[]): Promise<number> {
     let queued = 0;
     for (const b of due) {
-      const id = await queue.enqueue(JOBS.ingestPollBoard, { companyId: b.id }, { dedupeKey: b.id, dedupeSeconds: BOARD_DEDUPE_SECONDS });
+      const drops = dropped.get(b.id);
+      const id = await queue.enqueue(JOBS.ingestPollBoard, { companyId: b.id }, { dedupeKey: drops ? `${b.id}:${drops}` : b.id, dedupeSeconds: BOARD_DEDUPE_SECONDS });
       if (id) queued++;
     }
     return queued;
@@ -203,7 +204,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   /** Candidates are validated by their first poll; they get their own budget so a long seed list cannot crowd out the refresh of live boards (or the other way round). */
   async function enqueueValidations(): Promise<number> {
     const due = await nextBoards(db, { now: now(), limit: config.validatePerRun, perHostLimit: config.hostBoardsPerRun,
-      candidates: "only", atsTypes: config.engineAts, excludedHosts: backoff.backedOffHosts });
+      candidates: "only", atsTypes: config.engineAts, excludedHosts: backoff.backedOffHosts, probeHosts: backoff.unansweringHosts });
     const queued = await enqueueBoards(due);
     if (due.length) log.info("scheduler.validate", { due: due.length, queued });
     return queued;
@@ -214,7 +215,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
     // a host is still serving out stays, so a long refusal is not probed again the moment a cycle turns.
     backoff.newCycle();
     const due = await nextBoards(db, { now: now(), limit: config.boardsPerRun, perHostLimit: config.hostBoardsPerRun,
-      candidates: "exclude", atsTypes: config.engineAts, excludedHosts: backoff.backedOffHosts });
+      candidates: "exclude", atsTypes: config.engineAts, excludedHosts: backoff.backedOffHosts, probeHosts: backoff.unansweringHosts });
     const queued = await enqueueBoards(due);
     log.info("scheduler", { due: due.length, queued });
     return queued + await enqueueValidations();
@@ -346,11 +347,10 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
         pollBoard(db, { atsType: company.atsType, token: company.atsToken }, { now: now(), fetch: deps.fetch, backoff, demand: demand.lanes, matching7d: demand.matching7d }));
     } catch (err) {
       if (err instanceof HostBackedOffError) {
-        // The host is refusing us: try this board again when it may be asked (a Retry-After cooldown it is still
-        // serving out, else the usual short retry), without using up a retry. One retry per board per window:
-        // without the key, every waiting poll of a busy host queued its own retry, and they multiplied forever.
-        const delay = Math.max(BACKED_OFF_RETRY_SECONDS, Math.ceil((err.retryAfterMs ?? 0) / 1000));
-        await queue.enqueue(JOBS.ingestPollBoard, { companyId }, { delaySeconds: delay, dedupeKey: `backoff:${companyId}`, dedupeSeconds: delay });
+        // The host is refusing us: drop this poll without a request. The board stays due, so the scheduler takes it up
+        // again once the host may be asked. No retry of its own: retries were queued with a different delay each time,
+        // which defeats the queue's dedupe window, and they multiplied into thousands of empty polls an hour.
+        dropped.set(companyId, (dropped.get(companyId) ?? 0) + 1);
         return { backedOff: err.host };
       }
       throw err;

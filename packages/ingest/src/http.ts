@@ -236,6 +236,8 @@ export class HostBackoff {
   private streak = new Map<string, number>();
   private off = new Set<string>();
   private until = new Map<string, number>();
+  /** Cooldowns begun since the host last answered. */
+  private barren = new Map<string, number>();
   private clock: () => number;
 
   constructor(private readonly limit = 2, opts: { now?: () => number } = {}) {
@@ -269,6 +271,7 @@ export class HostBackoff {
     // strike limit trips, so a lone refused board does not quiet a whole host on its own.
     if (retryAfterMs !== null || n >= this.limit) {
       const at = this.clock() + (retryAfterMs === null ? HOST_BACKOFF_MS : Math.min(Math.max(retryAfterMs, 0), HOST_BACKOFF_MAX_MS));
+      if (!((this.until.get(host) ?? 0) > this.clock())) this.barren.set(host, (this.barren.get(host) ?? 0) + 1);
       if (at > (this.until.get(host) ?? 0)) this.until.set(host, at);
     }
     if (n >= this.limit && !this.off.has(host)) { this.off.add(host); return true; }
@@ -278,6 +281,7 @@ export class HostBackoff {
   /** An in-flight success resets the streak but cannot cancel a parallel request's cooldown. */
   ok(host: string): void {
     this.streak.set(host, 0);
+    this.barren.delete(host);
   }
 
   /** A new poll cycle: strike streaks and cycle-long offs reset; a Retry-After cooldown still ahead is kept. */
@@ -286,6 +290,11 @@ export class HostBackoff {
     this.off.clear();
     const now = this.clock();
     for (const [host, at] of this.until) if (at <= now) this.until.delete(host);
+  }
+
+  /** Hosts that went from one cooldown into the next without answering once: worth a few boards, not a full share of a run. */
+  get unansweringHosts(): string[] {
+    return [...this.barren].filter(([, n]) => n >= 2).map(([host]) => host);
   }
 
   get backedOffHosts(): string[] {

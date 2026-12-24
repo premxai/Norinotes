@@ -153,7 +153,12 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
   try {
     listed = toListResult(await getConnector(atsType).listJobs(token, { ...opts.http, fetch: opts.fetch }, { etag }));
   } catch (err) {
-    if (err instanceof RateLimitedError) opts.backoff?.rateLimited(host, err.retryAfterMs);
+    if (err instanceof RateLimitedError) {
+      opts.backoff?.rateLimited(host, err.retryAfterMs);
+      // Not a failure of the board, but it goes behind the host's other due boards: with the same boards first every
+      // time, one company that always refuses us would keep its whole host unread.
+      if (row) await db.update(companies).set({ nextPollAt: after(now, errorRetryMs(1)) }).where(eq(companies.id, row.id));
+    }
     else if (err instanceof BlockedByHostError || err instanceof RobotsDisallowedError) {
       if (row) await recordBlocked(db, row, now, err instanceof BlockedByHostError ? `blocked by host (${err.status})` : err.reason);
       // The host answered (with a refusal): this is the board's problem, not a reason to back the whole host off.

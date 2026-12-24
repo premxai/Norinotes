@@ -455,11 +455,11 @@ describe("pollBoard", () => {
       expect((await company()).boostUntil?.getTime()).toBe(t2.getTime() + HOUR);
     });
 
-    it("does not hold rate limiting against the board", async () => {
+    it("does not hold rate limiting against the board, but lets the host's other boards go first", async () => {
       await candidate("acme", { status: "active" });
       const limited = routeFetch({ [GH]: () => new Response("", { status: 429 }) });
       await expect(pollBoard(t.db, board, { now: t1, fetch: limited, http: noSleep })).rejects.toBeInstanceOf(RateLimitedError);
-      expect(await company()).toMatchObject({ errorStreak: 0, nextPollAt: null });
+      expect(await company()).toMatchObject({ errorStreak: 0, status: "active", lastPolledAt: null, nextPollAt: new Date(t1.getTime() + 30 * 60_000) });
     });
 
     it("sets next_poll_at from new jobs in the last 7 days, and lane demand shortens fast JSON ATS boards to 45m / 15m", async () => {

@@ -192,6 +192,23 @@ describe("HostBackoff", () => {
     expect(c.cooldownMs("a")).toBe(HOST_BACKOFF_MS);
   });
 
+  it("names a host that goes from one cooldown into the next without answering, until it answers", () => {
+    let clock = 0;
+    const b = new HostBackoff(2, { now: () => clock });
+    b.rateLimited("a", 60_000);
+    b.rateLimited("a", 60_000); // the same cooldown: a parallel request refused
+    expect(b.unansweringHosts).toEqual([]);
+    clock += 60_000;
+    b.newCycle();
+    b.rateLimited("a", 60_000);
+    expect(b.unansweringHosts).toEqual(["a"]);
+    clock += 60_000;
+    b.newCycle();
+    expect(b.unansweringHosts).toEqual(["a"]);
+    b.ok("a");
+    expect(b.unansweringHosts).toEqual([]);
+  });
+
   it("a new cycle clears the strikes but keeps a cooldown that is still running", () => {
     let clock = 0;
     const b = new HostBackoff(2, { now: () => clock });

@@ -2,7 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { companies, eq, jobs } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { BOARD_REGISTRY } from "./board-registry.js";
-import { maxPollsPerHost, nextBoards, seedCompanies } from "./companies.js";
+import { maxPollsPerHost, nextBoards, PROBE_BOARDS, seedCompanies } from "./companies.js";
 
 let t: TestDb;
 beforeAll(async () => { t = await createTestDb(); });
@@ -100,6 +100,14 @@ describe("nextBoards", () => {
     const due = await nextBoards(t.db, { now, limit: 1, excludedHosts: ["boards-api.greenhouse.io", "wd1.myworkdayjobs.com"] });
     expect(due.map((b) => b.name)).toEqual(["C"]);
     expect(await nextBoards(t.db, { now })).toHaveLength(3);
+  });
+
+  it("asks a host that has stopped answering through a few boards only, so the run goes to the others", async () => {
+    const row = (n: number, wd: string) => ({ atsType: "workday" as const, atsToken: `t${n}|${wd}|Jobs`, host: `${wd}.myworkdayjobs.com`, name: `${wd} ${n}` });
+    await t.db.insert(companies).values([...Array.from({ length: 8 }, (_, i) => row(i, "wd1")), ...Array.from({ length: 8 }, (_, i) => row(i, "wd2"))]);
+    const hosts = (await nextBoards(t.db, { now, limit: 11, perHostLimit: 8, probeHosts: ["wd1.myworkdayjobs.com"] })).map((b) => b.host);
+    expect(hosts.filter((h) => h.startsWith("wd1."))).toHaveLength(PROBE_BOARDS);
+    expect(hosts.filter((h) => h.startsWith("wd2."))).toHaveLength(8);
   });
 
   const add = (token: string, over: Partial<typeof companies.$inferInsert> = {}) =>
