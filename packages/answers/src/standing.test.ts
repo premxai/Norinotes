@@ -410,6 +410,21 @@ describe("found wrong on a second set of live forms, 24 Dec 2026", () => {
     expect(ask(box("I accept the terms and conditions below", "Any dispute goes to binding arbitration."), agreed)).toMatchObject(PENDING);
     expect(ask(box("I agree to the terms and conditions below", "We keep your application for one year."), agreed)).toMatchObject({ value: "Agree" });
   });
+  it("does not answer a near question: a second citizenship, a graduation date, a non-compete, total pay", () => {
+    const citizen = { workAuth: { US: { authorized: true, needsSponsorship: false, citizen: true } } };
+    expect(ask(f("Are you a U.S. Citizen?"), {}, {}, citizen)).toMatchObject({ value: "Yes" });
+    expect(ask(f("Are you a Dual citizen?"), {}, {}, citizen)).toMatchObject(PENDING);
+    expect(ask(f("Do you hold any other citizenship?"), {}, {}, citizen).status).not.toBe("ready");
+    expect(classifySlot(f("What is your actual or expected graduation date for your highest level of education?", []))).not.toBe("degree");
+    expect(classifySlot(f("What is the highest level of education you have completed?"))).toBe("degree");
+    expect(classifySlot(f("Non-compete/Notice period comments", []))).toBe("custom");
+    expect(classifySlot(f("What is your notice period?", []))).toBe("notice");
+    expect(classifySlot(f("Please list legal first and last name", []))).toBe("full_name");
+    expect(classifySlot(f("Please list your manager's first and last name", []))).not.toBe("full_name");
+    expect(ask(f("What are your total compensation expectations?", []))).toMatchObject(PENDING);
+    expect(ask(f("What is your desired OTE?", []))).toMatchObject(PENDING);
+    expect(ask(f("What are your base salary expectations?", []))).toMatchObject({ status: "ready" });
+  });
   it("finds the person's state in a menu of codes or of names", () => {
     const at = (state: string) => ({ contact: { name: "A B", city: "Austin", state, country: "United States" } });
     expect(ask(f("State", ["CA", "TN", "TX"]), {}, {}, at("Texas"))).toMatchObject({ value: "TX" });

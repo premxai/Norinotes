@@ -56,7 +56,7 @@ const BOT_CHECK_WAIT_MS = 8000;
 const FAIL_TEXT_RE = /(there (was|were) (an )?(error|problem)s?|please (correct|fix|complete) the (errors?|required|highlighted)|something went wrong|could not (be )?submit)/i;
 
 export const CAPTCHA_REASON = "The site showed a captcha. Nori never solves or bypasses captchas: open the posting and finish the application yourself.";
-export const BLOCKED_REASON = "This site blocks automated applications: open the posting and apply yourself.";
+export const BLOCKED_REASON = "The employer's site refused to open its form for Nori just now. Nothing was sent. Try again later, or open the posting and apply yourself.";
 export const ACCOUNT_REASON = "The site asks you to sign in or create an account. Nori never does that: open the posting and apply yourself.";
 /** The same two walls when the application parks as ready_to_finish: everything else is done, the person does this one step. */
 export const FINISH_CAPTCHA_REASON = "One step left: the site shows a captcha. Press Finish, solve it in Nori's live view, and Nori sends the application.";
@@ -207,7 +207,7 @@ async function attachResumeFallback(page: Page, ctx: DriverContext): Promise<boo
 /** A Next/Continue button of a multi-page form, when there is no submit button on this page. */
 async function nextButton(page: Page) {
   if (await findSubmitButton(page)) return null;
-  const next = page.locator("[data-norinote-form]").getByRole("button", { name: /^\s*(next|continue|save and continue|next step)\b/i }).first();
+  const next = page.locator("[data-norinote-form]").getByRole("button", { name: /^\s*(next|continue|save and continue|next step)\b(?! (slide|image|photo|item|post|article|job|testimonial))/i }).first();
   return (await next.isVisible().catch(() => false)) ? next : null;
 }
 
@@ -529,19 +529,20 @@ async function clickSubmit(form: Page, ctx: DriverContext): Promise<string> {
   return btn.label;
 }
 
-const NOT_SUBMIT = /recaptcha|hcaptcha|google|analytics|segment|sentry|datadog|\/cdn-cgi\//i;
+const NOT_SUBMIT = /recaptcha|hcaptcha|cdn-cgi|google|analytics|segment|sentry|datadog/i;
 
 /**
- * The submit request: a POST, PUT or GraphQL mutation to the form's own site (not analytics, a captcha or a bot check).
- * The form's own address does not count against it: a company can be called "Segment" or "Acme Analytics".
+ * The submit request: a POST, PUT or GraphQL mutation to the form's own site (not analytics, a captcha or a bot check). A
+ * part of the form's own address says nothing: companies are called Datadog, Segment and Acme Analytics.
  */
 export function isSubmitRequest(req: Pick<Request, "method" | "url">, formUrl: string): boolean {
   if (!["POST", "PUT"].includes(req.method())) return false;
   try {
-    const form = new URL(formUrl);
     const to = new URL(req.url());
-    const site = form.hostname.split(".").slice(-2).join(".");
-    return to.hostname.endsWith(site) && !NOT_SUBMIT.test(to.hostname + to.pathname.replace(form.pathname, "") + to.search);
+    const site = new URL(formUrl).hostname.split(".").slice(-2).join(".");
+    const own = new Set(formUrl.split(/[/?&=#]/));
+    const rest = [to.hostname, ...to.pathname.split("/")].filter((part) => !own.has(part)).join("/");
+    return to.hostname.endsWith(site) && !NOT_SUBMIT.test(rest);
   } catch {
     return false;
   }

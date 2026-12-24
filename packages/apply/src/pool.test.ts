@@ -3,11 +3,26 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { createBrowserPool, PoolRunError } from "./pool.js";
+import { isSubmitRequest } from "./flow.js";
+import { createBrowserPool, isTracker, PoolRunError } from "./pool.js";
 import { chromiumInstalled, startFixtureServer, type FixtureServer } from "./test-helpers.js";
 
 const run = chromiumInstalled();
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+it("never takes a company's name in an address for a tracker", () => {
+  // Mixpanel's own job board could never open (found live, 24 Dec 2026).
+  expect(isTracker("https://job-boards.greenhouse.io/mixpanel/jobs/1", "document")).toBe(false);
+  expect(isTracker("https://job-boards.greenhouse.io/amplitude/jobs/1/data.json", "fetch", "https://job-boards.greenhouse.io/amplitude/jobs/1")).toBe(false);
+  expect(isTracker("https://www.intercom.com/app.js", "script", "https://www.intercom.com/careers")).toBe(false);
+  for (const url of ["https://cdn.mixpanel.com/lib.js", "https://widget.intercom.io/widget/x", "https://www.facebook.com/tr/?id=1", "https://o1.ingest.sentry.io/api/1"]) {
+    expect(isTracker(url, "script", "https://job-boards.greenhouse.io/acme/jobs/1"), url).toBe(true);
+  }
+  const post = (url: string) => isSubmitRequest({ url: () => url, method: () => "POST" }, "https://job-boards.greenhouse.io/datadog/jobs/1");
+  expect(post("https://job-boards.greenhouse.io/datadog/jobs/1")).toBe(true);
+  expect(post("https://sentry.greenhouse.io/api")).toBe(false);
+  expect(post("https://www.google.com/recaptcha/enterprise/reload")).toBe(false);
+});
 
 describe.skipIf(!run)("browser pool (real Chromium)", () => {
   let dir: string;

@@ -129,7 +129,7 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   [/salary|compensation|pay (expectation|range|requirement)|(desired|expected) (hourly )?(pay|rate)|rate expectation|\bote\b/, "salary"],
   [ONSITE, "onsite", isOnsite],
   [/relocat/, "relocation", (f) => notProse(f) && !/address from which|where (do|will) you|plan on working from|currently based within|commuting distance/.test(lc(f.label))],
-  [/notice period|how much notice|weeks('|’)? (of )?notice|notice (do|are|would) you/, "notice"],
+  [/notice period|how much notice|weeks('|’)? (of )?notice|notice (do|are|would) you/, "notice", (f) => !/non-?compete|non-?solicit|garden(ing)? leave/.test(lc(f.label))],
   [/start date|when are you (able|available|ready) to (start|begin|join)|when (can|could|would) you be (able|available|ready) to (start|begin|join)|when (can|could|would) you (start|begin|join)|earliest (possible )?(start|date|availab)|earliest .{0,30}\bstart|available to (start|begin)|availability to start|when would be your availability|how soon .{0,25}(start|begin|join)|available for full[- ]time/, "start_date"],
   [/(18|eighteen)( years)?( of age| years old| or older)|\bover 18\b|at least 18|legal (working )?age/, "age"],
   [/\b(pronoun)/, "pronouns"],
@@ -154,13 +154,13 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   [/^(\[?\(?optional\)?\]? )?preferred full name/, "full_name"],
   [/^(what is your |your )?(legal )?(first|given) name|^forename/, "first_name"],
   [/^(what is your |your )?(legal )?(last|family) name|^surname/, "last_name"],
-  [/^(your )?(full |legal |complete )?name$|^full name|^legal name|^what is your legal name\??$|^name \(|what is your full legal name|\bfull legal (birth )?name\b/, "full_name"],
+  [/^(your )?(full |legal |complete )?name$|^full name|^legal name|^what is your legal name\??$|^name \(|what is your full legal name|^(please (list|enter|provide|state|give) )?(your )?(full )?(legal )?first and last( legal)? name\b|\bfull legal (birth )?name\b/, "full_name"],
   [/^(phone|mobile|telephone|cell)( number)?$|^(your |best )?(phone|mobile)|phone number/, "phone", isText],
   [/website|portfolio|personal (site|url|page)|^url$|\bblog\b|^where can we (learn more about you|see your work)/, "website", isText],
   [/(current|most recent|present)\)? (company|employer|organi[sz]ation)|(current|most recent).{0,20}\b(company|employer)\b|^company( name)?$|^employer$/, "current_company", (f) => isText(f) && notProse(f) && !/^(do|does|are|is|have|has|may|can|will|would)\b|non-?compete|non-?solicit/.test(lc(f.label))],
   [/(current|most recent|present) (job )?(title|role|position)|^(job )?title$|^current job$/, "current_title", (f) => isText(f) && shortLabel(f) && notProse(f)],
   [/^(school|university|college|institution)( name)?$|school name|university name|(name of|which) (school|university|college)|^school\b|which university/, "school"],
-  [/^degree\b|(highest|most recent) (level of )?(formal )?(degree|education)|degree (type|level|obtained)/, "degree"],
+  [/^degree\b|(highest|most recent) (level of )?(formal )?(degree|education)|degree (type|level|obtained)/, "degree", (f) => !/\b(date|year|month|when|gpa)\b/.test(lc(f.label))],
   [/^(discipline|major|field of study|area of study)\b/, "discipline"],
   [/address( line)? ?2|\bline ?2\b|apartment|\bapt\b|\bsuite\b/, "custom", (f) => !WHOLE_ADDRESS.test(lc(f.label))],
   [WHOLE_ADDRESS, "address", isText],
@@ -539,6 +539,8 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
       const hint = { work_auth: "authorized to work", sponsorship: "sponsorship", salary: "salary", relocation: "relocate", start_date: "start date" }[slot];
       // A citizenship question never falls back to the work authorisation answer: being authorised is not being a citizen.
       if (slot === "salary" && /\b(bonus|equity|stock|rsus?|commission)\b/.test(lower) && !/\bbase\b/.test(lower)) return missing(f, "answer about bonus or equity");
+      // The pay in Settings is a salary. Base, bonus and equity together is another number.
+      if (slot === "salary" && /\btotal (annual |cash |target )?(comp|compensation|rewards?)\b|\bote\b|\bon[- ]target earnings\b/.test(lower) && !/\bbase\b/.test(lower)) return missing(f, "total pay you expect");
       // "Details", "basis" or "type" in a text box wants more than yes or no.
       if (slot === "work_auth" && isText(f) && /\b(details?|explain|describe|basis|type|status)\b/.test(lower)) return missing(f, "work authorisation details");
       // "In what countries may you work?" is a list, not a yes.

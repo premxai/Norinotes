@@ -214,7 +214,8 @@ try {
       const r = await check(handle.db, pool, resumePath, p, i).catch((err): Result => ({ group: p.group, company: p.company, url: p.url, title: p.title, location: p.location, ending: "crashed", reason: String(err).slice(0, 300), asked: [], filled: "crashed", filledReason: null, ms: {}, costUsd: 0, tailored: false, fields: [], events: [], stopped: [] }));
       results.push(r);
       save();
-      refused = /blocks automated|too busy/.test(r.filledReason ?? "") ? refused + 1 : 0;
+      refused = /refused to open|too busy/.test(r.filledReason ?? "") ? refused + 1 : 0;
+      if (refused) nextPage = Math.max(nextPage, Date.now()) + 60_000; // the site said no: leave it alone for a minute
       if (refused >= 3 && todo.length) { console.error(`Three postings in a row were refused: stopping with ${todo.length} left.`); todo.length = 0; }
       console.error(`${p.group} ${p.token}: ${r.ending}${r.reason ? ` (${r.reason.slice(0, 140)})` : ""}, with answers: ${r.filled}${r.filledReason ? ` (${r.filledReason.slice(0, 140)})` : ""}${r.asked.length ? ` | ${r.asked.map((q) => q.slice(0, 60)).join(" | ")}` : ""}`);
     }

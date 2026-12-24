@@ -41,6 +41,7 @@ const NOTICE = `We are an equal opportunity employer. ${"Applicants are consider
 const INSISTS_PAGE = `<html><body><form id="application-form"><div class="field"><label for="first_name">First Name*</label><input type="text" id="first_name" required></div>
   <div class="field"><label for="m">What is your military status?*</label><select id="m" required><option value=""></option><option>I have served</option><option>I have not served</option></select></div>
   <div class="field"><label for="n">${NOTICE}*</label><select id="n" required><option value=""></option><option>I understand</option></select></div>
+  <div class="field"><input type="checkbox" id="c" required><label for="c">If selected, I understand that an identity check comes first.</label></div>
   <button type="submit">Submit application</button></form></body></html>`;
 /** Greenhouse's upload box, as it behaves on job-boards.greenhouse.io before its server has allowed uploads. */
 const EARLY_UPLOAD_PAGE = `<html><body><form id="application-form"><div class="file-upload" data-allow-s3="false"><div>Resume/CV</div>
@@ -157,10 +158,12 @@ describe.skipIf(!run)("Greenhouse driver on the local fixture form", () => {
 
   it("asks once for a self-identification answer the form insists on, then uses what the person said for this form", async () => {
     const run = (answers: Record<string, string>) => withPage((page) => greenhouseDriver.fill(page, ctxFor({ applyUrl: `${server.origin}/insists`, answers }).ctx));
-    const [first, second] = await Promise.all([run({}), run({ "field:m": "I have not served", "field:n": "I understand" })]);
-    expect(first.pending.map((p) => p.id)).toEqual(["field:m", "field:n"]);
+    const [first, second] = await Promise.all([run({}), run({ "field:m": "I have not served", "field:n": "I understand", "field:c": "If selected, I understand that an identity check comes first." })]);
+    expect(first.pending.map((p) => p.id)).toEqual(["field:m", "field:n", "field:c"]);
     expect(second).toMatchObject({ status: "filled", pending: [] });
     expect(second.fields.find((x) => /military/.test(x.label))?.value).toBe("I have not served");
+    // Agreeing in the box's own words ticks it (found on Woolpert's form: it was left empty).
+    expect(second.fields.find((x) => /identity check/.test(x.label))?.value).toBe("Yes");
   }, TIMEOUT);
 
   it("dry run: fills every field in one pass, uploads the resume, and does not click submit", async () => {

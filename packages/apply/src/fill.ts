@@ -344,7 +344,9 @@ async function choiceGroup(page: Page, f: DiscoveredField, value: string): Promi
   const labels = await runScript<{ label: string; value: string }[]>(page, CHOICE_LABELS_SCRIPT, f.selector);
   const all = page.locator(f.selector);
   if (f.kind === "checkbox" && labels.length <= 1) {
-    const on = CHECK_ON.test(value.trim());
+    // Ticked by a yes, or by the person choosing the box's own words ("If selected, I understand that ...").
+    const own = labels.map((l) => norm(l.label)).filter(Boolean);
+    const on = CHECK_ON.test(value.trim()) || own.includes(norm(value)) || norm(f.label) === norm(value);
     const box = all.first();
     if ((await box.isChecked().catch(() => false)) !== on) {
       const id = await box.getAttribute("id").catch(() => null);

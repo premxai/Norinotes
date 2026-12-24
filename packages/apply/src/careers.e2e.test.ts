@@ -24,6 +24,16 @@ const PAGES: Record<string, string> = {
   // Its own script builds the iframe again, twice, after the page is up (seen on a live careers site).
   "/jobs/rebuilt": page(`<h1>Engineer</h1><div id="grnhse_app"><iframe id="grnhse_iframe" src="/greenhouse-form.html" width="800" height="1600"></iframe></div>
     <script>var n = 0, t = setInterval(function () { var box = document.getElementById("grnhse_app"); box.innerHTML = box.innerHTML; if (++n === 2) clearInterval(t); }, 600);</script>`),
+  // Akuna: the form sits in a section folded to nothing until ">_ Apply Now" opens it. Folded, its menus cannot be clicked.
+  "/jobs/folded": page(`<h1>Engineer</h1><button type="button" onclick="document.getElementById('wrap').style.maxHeight='none'">&gt;_ Apply Now</button><div style="height:900px">About us</div>
+    <div id="wrap" style="max-height:0;overflow:hidden"><iframe id="grnhse_iframe" width="800" height="900"></iframe></div><p>Footer</p>
+    <script>document.getElementById("grnhse_iframe").src = "http://localhost:" + location.port + "/menu-form.html";</script>`),
+  "/menu-form.html": `<html><body><form id="application-form"><label for="first_name">First Name*</label><input id="first_name" type="text" required>
+    <label for="menu">Office*</label><div class="select-shell"><div class="select__control"><input id="menu" class="select__input" role="combobox" aria-controls="list" required><div class="select__single-value"></div></div></div>
+    <div id="list" role="listbox" hidden><div role="option">Boston</div><div role="option">Denver</div></div><button type="submit">Submit application</button></form><script>
+    var menu = document.getElementById("menu"), list = document.getElementById("list");
+    menu.onclick = function () { list.hidden = false; };
+    list.onclick = function (e) { document.querySelector(".select__single-value").textContent = e.target.textContent; menu.value = ""; list.hidden = true; };</script></body></html>`,
   "/jobs/embedded": page(`<h1>Engineer</h1><div id="grnhse_app"><iframe id="grnhse_iframe" src="/greenhouse-form.html" width="800" height="1600"></iframe></div>`),
   "/jobs/to-embed-link": page(`<h1>Engineer</h1><a href="https://boards.greenhouse.io/embed/job_app?for=acme&token=1">Apply now</a>`),
   "/jobs/button": page(`<h1>Engineer</h1><button type="button" onclick="document.getElementById('f').style.display='block'">Apply</button>
@@ -181,6 +191,11 @@ describe.skipIf(!run)("following a posting to the company's careers site", () =>
       process.env[EMBEDDED_GREENHOUSE_FLAG] = "false";
       const off = await withPage((p) => driver.fill(p, ctxFor("/jobs/embedded")));
       expect(off).toMatchObject({ status: "needs_user", needsUser: { kind: "unsupported", reason: OFFSITE_FORM_REASON } });
+    }, TIMEOUT);
+
+    it("opens a folded form with a button whose words start with a sign", async () => {
+      const fill = await withPage((p) => driver.fill(p, { ...ctxFor("/jobs/folded"), answers: { "field:menu": "Denver" } }));
+      expect(fill.fields.find((f) => f.label.startsWith("Office"))?.value, JSON.stringify(fill)).toBe("Denver");
     }, TIMEOUT);
 
     it("fills the iframe that stays when the page builds it again", async () => {

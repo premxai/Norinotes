@@ -8,6 +8,7 @@ describe("which request is the application itself", () => {
   it("counts a POST to the form's own site, whatever the company is called", () => {
     expect(isSubmitRequest(post(form), form)).toBe(true);
     expect(isSubmitRequest(post("https://boards-api.greenhouse.io/v1/boards/acme/jobs/1"), "https://boards.greenhouse.io/acme/jobs/1")).toBe(true);
+    expect(isSubmitRequest(post("https://boards.greenhouse.io/datadog/jobs/1"), "https://job-boards.greenhouse.io/embed/job_app?for=datadog&token=1")).toBe(true);
   });
   it("never counts reads, trackers, captchas, a bot check, or a tracker that carries the form's address", () => {
     for (const r of [

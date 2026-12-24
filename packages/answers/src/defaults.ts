@@ -330,6 +330,8 @@ export function defaultAnswer(q: PendingQuestion, facts: Facts, ctx: { jobCountr
   if (needsPersonalAuthAnswer(label, support)) return null;
   // Whether an agency would clear someone is not in the profile, and "a citizen living in the US" is two facts.
   if (/\bclearance\b/.test(label)) return null;
+  // Being a citizen here says nothing about a second citizenship.
+  if (/\b(dual|multiple|another|other|second)\b.{0,20}\b(citizen|national)/.test(label)) return null;
   if (CITIZENSHIP_QUESTION.test(label)) {
     if (/\b(resid(e|es|ing)|living|located)\b/.test(label)) return null;
     // Only the citizenship and permanent residence the profile states; being authorised to work says neither.

@@ -264,7 +264,9 @@ ticked for a job that has not ended, and a school is picked from a menu only whe
 **How the form opens.** A hosted posting opens at `job-boards.greenhouse.io/{token}/jobs/{id}`, never `/embed/`. A posting on
 a company's site opens there, with robots.txt checked for each page opened, and the form is filled inside its iframe
 (`APPLY_EMBEDDED_GREENHOUSE=false` turns that off). HTTP 429 (`SITE_BUSY_REASON`) throws, so the queue tries again two
-minutes later; a 401, 403 or "Access Denied" goes to the person at once.
+minutes later; a 401, 403 or "Access Denied" goes to the person at once, who may press Try again. Some company
+pages keep the form folded away until their own Apply button opens it (`revealIframe`): folded, the browser hardly draws it
+and its menus cannot be clicked.
 
 **What is special when filling.** The file box (`.file-upload[data-allow-s3]`) breaks for good when a file is chosen before its
 `presigned_fields` request was answered, so the upload waits for it, up to 8 s (`UPLOAD_READY_SCRIPT`). A follow-up field can
@@ -295,7 +297,11 @@ alert waits two minutes when the application carries a Nori address, because Nor
 embedded one. Set `TIMINGS=<file>` to write the live-view times: 24 Dec 2026, Finish to the check on screen 2.0 s hosted and
 7.0 s embedded, ticking it to sent 0.5 s. That is this computer and a local page: a real site is slower.
 
-**Measured on live forms.** @@MEASURED@@
+**Measured on live forms.** 24 Dec 2026, 155 fresh postings at 155 companies, nothing sent. On the last two sets, which the code had
+not seen before: out of 100 jobs, 76 and 81 forms were filled once the person had answered their questions, and 15 and 0 with
+nothing asked. About one form in seven had a wrong or incomplete answer, each fixed since with a test. Median 2.5 s to
+prepare and 14 to 17 s in the browser; $0.001 a form plus $0.01 to $0.04 for a tailored resume. Details and what is not
+verified: [eval/greenhouse-live-run1.md](eval/greenhouse-live-run1.md).
 
 ## Lever
 
