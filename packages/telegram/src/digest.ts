@@ -1,4 +1,4 @@
-import { and, applications, channelMessages, companies, desc, eq, freshJobSql, gte, isNull, jobs, profiles, shortlist, sql, type Db } from "@norinote/db";
+import { and, applications, channelMessages, companies, desc, eq, freshJobSql, gte, isCoreRowSql, isNull, jobs, profiles, shortlist, sql, type Db } from "@norinote/db";
 import { companyKey, isSkippedCompany, readSkipCompanies } from "@norinote/shared";
 import type { InlineButton, InlineKeyboard } from "./client.js";
 import { clip, esc, fitBand, MAX_TEXT } from "./format.js";
@@ -40,7 +40,7 @@ export async function selectDigest(db: Db, userId: string, count: number, now: D
     .innerJoin(jobs, eq(jobs.id, shortlist.jobId))
     .innerJoin(companies, eq(companies.id, jobs.companyId))
     .leftJoin(applications, and(eq(applications.userId, shortlist.userId), eq(applications.jobId, shortlist.jobId)))
-    .where(and(eq(shortlist.userId, userId), eq(shortlist.status, "new"), isNull(jobs.closedAt), eq(companies.blocked, false), freshJobSql(now), isNull(applications.id)))
+    .where(and(eq(shortlist.userId, userId), eq(shortlist.status, "new"), isCoreRowSql(), isNull(jobs.closedAt), eq(companies.blocked, false), freshJobSql(now), isNull(applications.id)))
     .orderBy(sql`(EXISTS (SELECT 1 FROM unnest(${shortlist.reasons}) AS r WHERE r LIKE 'widened:%')) asc`, desc(shortlist.fit), desc(shortlist.createdAt))
     .limit(Math.max(40, count * 8));
 

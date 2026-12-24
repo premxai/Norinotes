@@ -23,7 +23,7 @@ type Rec = Record<string, unknown>;
 const rec = (v: unknown): Rec => (v && typeof v === "object" && !Array.isArray(v) ? (v as Rec) : {});
 
 /** Keys of `preferences` that are not user-facing preferences. */
-const EXTRA_KEYS = ["onboarding", "eeoConsent", "inbox", "telegram", "pronouns", "remotePreference", "noticePeriodWeeks", "securityClearance", "over18", "willingToRelocate", "heardAbout", "attestations", "yearsExperience", "seniority"] as const;
+const EXTRA_KEYS = ["onboarding", "eeoConsent", "inbox", "telegram", "pronouns", "remotePreference", "noticePeriodWeeks", "securityClearance", "over18", "willingToRelocate", "heardAbout", "attestations", "yearsExperience", "seniority", "matching"] as const;
 
 // ---- input ------------------------------------------------------------------------------------------------------------
 

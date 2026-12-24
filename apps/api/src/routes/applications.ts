@@ -12,7 +12,7 @@ import { JOBS } from "@norinote/queue";
 import { requireConfirmedEmail, requireUser } from "../auth/session.js";
 import { HttpError, intParam, notFound, parseBody, uuidParam } from "../http.js";
 import { applicationFlow } from "../application-flow.js";
-import { UNSCORED_DISMISSAL } from "../job-discovery.js";
+import { UNSCORED_DISMISSAL } from "../best-picks.js";
 import { brandfetchLogo, companyLogoDomain, sendsOnItsOwn, toApplication, toJob, toMatch, toResume, toRunEvent } from "../serialize.js";
 import { enqueueRequired, enqueueSoft, limitUser, type AppEnv, type Ctx } from "../types.js";
 

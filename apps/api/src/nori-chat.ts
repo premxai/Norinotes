@@ -7,7 +7,7 @@
  */
 import { z } from "zod";
 import { AiUnavailableError, BudgetExceededError, complete } from "@norinote/ai";
-import { and, applications, asc, companies, desc, eq, gte, jobs, lanes, lt, noriChatMessages, noriChatUndo, shortlist, sql, type Db } from "@norinote/db";
+import { and, applications, asc, companies, desc, eq, gte, isCoreRowSql, jobs, lanes, lt, noriChatMessages, noriChatUndo, shortlist, sql, type Db } from "@norinote/db";
 import { AGGRESSIVENESS, type Aggressiveness } from "@norinote/match";
 import { getNoriSettings, getSchedule, isNoriPaused, nextRunOn, recommendedJobIds, saveNoriSettings, saveSchedule, setNoriPaused, startBatch, stopBatch, type NoriSchedule } from "@norinote/apply";
 
@@ -58,7 +58,7 @@ async function contextFor(db: Db, userId: string, now: Date): Promise<string> {
   const [counts] = await db.select({
     matches: sql<number>`count(*) filter (where ${shortlist.status} = 'new')::int`,
     recommended: sql<number>`count(*) filter (where ${shortlist.status} = 'new' and ${shortlist.fit} >= ${settings.minFit})::int`,
-  }).from(shortlist).where(eq(shortlist.userId, userId));
+  }).from(shortlist).where(and(eq(shortlist.userId, userId), isCoreRowSql()));
   const recent = await db.select({ title: jobs.title, company: companies.name, status: applications.status, at: applications.updatedAt })
     .from(applications).innerJoin(jobs, eq(jobs.id, applications.jobId)).innerJoin(companies, eq(companies.id, jobs.companyId))
     .where(eq(applications.userId, userId)).orderBy(desc(applications.updatedAt)).limit(8);

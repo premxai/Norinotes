@@ -372,7 +372,16 @@ const textArraySql = (xs: readonly string[]): SQL =>
  * so the same `laneFitsSql` runs on it. `jobs` must be in scope; nothing else is needed.
  */
 export function inlineLanesFitSql(inline: ReadonlyArray<Pick<LaneLike, "titles" | "locations" | "remote">>): SQL {
+  return inlineSql(inline, laneFitsSql());
+}
+
+/** The same for places alone: some of `inline` accepts the job's location, whatever its title. */
+export function inlinePlacesFitSql(inline: ReadonlyArray<Pick<LaneLike, "titles" | "locations" | "remote">>): SQL {
+  return inlineSql(inline, locationFitsSql());
+}
+
+function inlineSql(inline: ReadonlyArray<Pick<LaneLike, "titles" | "locations" | "remote">>, fits: SQL): SQL {
   if (inline.length === 0) return sql`false`;
   const values = inline.map((l) => sql`(${textArraySql(l.titles)}, ${textArraySql(l.locations)}, ${l.remote}::boolean)`);
-  return sql`EXISTS (SELECT 1 FROM (VALUES ${sql.join(values, sql`, `)}) AS ${sql.identifier("lanes")}(titles, locations, remote) WHERE ${laneFitsSql()})`;
+  return sql`EXISTS (SELECT 1 FROM (VALUES ${sql.join(values, sql`, `)}) AS ${sql.identifier("lanes")}(titles, locations, remote) WHERE ${fits})`;
 }

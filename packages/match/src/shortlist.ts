@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { SQL } from "drizzle-orm";
 import { AiUnavailableError, complete, embed } from "@norinote/ai";
 import {
-  and, evidenceState, applications, asc, careerPointEmbeddings, careerPoints, verifiedFact, companies, cosineDistance, desc, eq, freshJobSql, inArray, isNotNull, isNull, jobEmbeddings, jobSpecs, jobs, lanes,
+  and, evidenceState, applications, asc, careerPointEmbeddings, careerPoints, verifiedFact, companies, cosineDistance, desc, eq, freshJobSql, inArray, isCoreRowSql, isNotNull, isWideRowSql, isNull, jobEmbeddings, jobSpecs, jobs, lanes,
   MAX_JOB_AGE_HOURS, notInArray, or, outcomeEvents, shortlist, sql, type Db,
 } from "@norinote/db";
 import { profileEmbedding } from "@norinote/graph";
@@ -16,6 +16,7 @@ import { workModeExclusion, needsWorkplaceText } from "./work-mode.js";
 import { APPLY_POLICIES, assessJob, companyCooldown } from "./decision.js";
 import { checkGates, salaryState } from "./gates.js";
 import { heuristicSpec } from "./heuristic-spec.js";
+import { PICKS_TARGET, WIDE_CHUNK, WIDE_LIMIT, WIDE_SCAN, pickKindOf, pickLanes, recordMatchingRun } from "./picks.js";
 import { engineJobSql } from "./engine.js";
 import { inlineLanesFitSql, laneFitsSql, locationFits, locationFitsSql, matchingLanes, previewTitleFilter, type JobLike, type LaneLike } from "./lanes.js";
 import { corpus, queryText, scoreBm25, specDocument } from "./bm25.js";
@@ -190,9 +191,10 @@ const VECTOR_CACHE_MAX = 20_000;
 
 /**
  * Embeds each distinct requirement text once (cached across users and runs), in batches. When the AI service is
- * unavailable the vectors found so far are returned: a requirement without one is scored on skills alone.
+ * unavailable the vectors found so far are returned: a requirement without one is scored on skills alone. The wide pass
+ * reads the cache but does not fill it (`remember`): its texts would push out the ones every run needs.
  */
-async function requirementVectors(texts: readonly string[], embedFn: EmbedFn): Promise<Map<string, number[]>> {
+async function requirementVectors(texts: readonly string[], embedFn: EmbedFn, remember = true): Promise<Map<string, number[]>> {
   const out = new Map<string, number[]>();
   const missing: string[] = [];
   for (const t of new Set(texts)) {
@@ -215,8 +217,10 @@ async function requirementVectors(texts: readonly string[], embedFn: EmbedFn): P
     group.forEach((batch, g) => batch.forEach((t, j) => {
       const v = results[g]![j];
       if (!v) return;
-      if (vectorCache.size >= VECTOR_CACHE_MAX) vectorCache.clear();
-      vectorCache.set(t, v);
+      if (remember) {
+        if (vectorCache.size >= VECTOR_CACHE_MAX) vectorCache.clear();
+        vectorCache.set(t, v);
+      }
       out.set(t, v);
     }));
   }
@@ -399,6 +403,8 @@ type ScoreOptions = {
    * the lane minimum: widening never re-admits a lane job under a lower bar. Gates still apply.
    */
   widened?: boolean;
+  /** The wide pass (Best Picks only): no second look for jobs below the bar. */
+  wide?: boolean;
   /** Widening: a job without a stored spec is read with the heuristic spec in memory, and candidates flagged `rankLexically` get a skill-overlap similarity. */
   heuristic?: boolean;
 };
@@ -452,7 +458,7 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
   }
   const vectors = so.preview ? new Map<string, number[]>() : await requirementVectors(
     passed.flatMap((c) => requirementTexts(buildRequirements(specs.get(c.jobId)!.spec, skills))),
-    opts.embedFn ?? ((texts) => embed(texts)),
+    opts.embedFn ?? ((texts) => embed(texts)), !so.wide,
   );
   const lp = passed.some((c) => c.rankLexically) ? lexicalProfile(profile.points, skills) : null;
   const laneFloor = Math.min(...profile.lanes.map((l) => l.minFit), 1);
@@ -493,7 +499,7 @@ async function scoreCandidates(db: Db, profile: MatchProfile, candidates: Candid
       out.belowMinFitIds.push(c.jobId);
       // Widened runs skip the maybe pass: the widening floor is already a maybe-level bar, and a lane job widening
       // dropped stays dropped. The plain lane scoring drop gets the second look.
-      if (!so.widened && !so.preview) {
+      if (!so.widened && !so.preview && !so.wide) {
         const review = evaluate(MAYBE_SOFTENING);
         const fit = calibrateFit(review.fit, spec.roleFamily);
         if (fit >= MAYBE_MIN_FIT) maybes.push({
@@ -621,9 +627,12 @@ async function fitAndSave(db: Db, profile: MatchProfile, candidates: CandidateJo
   // A job back above the lane floor leaves the maybe queue first, so the save below refreshes it where it is.
   await db.transaction(async (tx) => {
     const { version } = await evidenceState(tx, profile.userId, profile.evidenceVersion);
+    await clearWideRows(tx, profile.userId, candidates.map((c) => c.jobId));
     await promoteMaybeRows(tx, profile.userId, top.map((i) => i.jobId));
     stats.saved = await saveShortlistRows(tx, profile.userId, [...top, ...hidden], version);
     stats.maybes = await saveMaybeRows(tx, profile.userId, r.maybes, version);
+    // Suitable jobs past the limit still belong in Best Picks.
+    if (engineJobSql(opts.engineAts)) await saveWideRows(tx, profile, r.scored.filter((row) => row.lane !== "hidden").slice(limit), version);
   });
   stats.items = [...top, ...hidden].map(({ jobId, fit, fitMap, reasons, similarity, confidence, rankScore }) => ({ jobId, fit, fitMap, reasons, similarity, confidence, rankScore }));
   return stats;
@@ -747,12 +756,25 @@ export async function buildShortlist(db: Db, userId: string, opts: BuildShortlis
     await promoteMaybeRows(tx, userId, items.map((i) => i.jobId));
     await tx.delete(shortlist).where(and(eq(shortlist.userId, userId), inArray(shortlist.status, ["new", "maybe"]),
       eq(shortlist.laneReason, "Awaiting a fresh match with verified facts")));
+    // This run decides about these jobs again, as if the wide pass had never listed them.
+    await clearWideRows(tx, userId, candidates.map((c) => c.jobId));
     stats.saved = await saveShortlistRows(tx, userId, [...all, ...hidden], version);
     stats.maybes = await saveMaybeRows(tx, userId, base.maybes, version);
   });
   const kept = [...all, ...hidden, ...base.maybes].map((i) => i.jobId);
   await removeStaleWidened(db, userId, all.map((i) => i.jobId));
   await removeStaleRows(db, profile, laneFilter, engine, kept, opts.now);
+  let wideScored = 0;
+  if (engine) {
+    // Only Best Picks reads these rows: a failure here must not undo or repeat the run above.
+    try {
+      wideScored = await saveWidePicks(db, profile, opts, engine, { decided: [...kept, ...base.gated.map((g) => g.jobId), ...base.belowMinFitIds],
+        picks: items.filter((i) => pickKindOf(profile.lanes.flatMap((l) => l.titles), i.title) === "role").length });
+    } catch (err) {
+      warnSwallowed("match.wide_picks_failed", err);
+    }
+  }
+  await recordMatchingRun(db, userId, opts.now, base.scoredCount + wideScored);
   stats.widened = widenedItems.map((w) => ({ jobId: w.jobId, by: w.widenedBy }));
   stats.poolUsed = widenedItems.some((w) => w.widenedBy === "role_pool");
   stats.items = [...all, ...hidden].map((i) => ({
@@ -760,6 +782,81 @@ export async function buildShortlist(db: Db, userId: string, opts: BuildShortlis
     widenedBy: (i as { widenedBy?: WidenedBy }).widenedBy ?? null, confidence: i.confidence, rankScore: i.rankScore,
   }));
   return stats;
+}
+
+// ---- the wide pass (Best Picks) -----------------------------------------------------------------------------------------
+
+/** Takes wide rows nobody acted on off the list: these jobs, or all of them when none are named. */
+async function clearWideRows(db: Db, userId: string, jobIds?: readonly string[], keep: readonly string[] = []): Promise<void> {
+  if (jobIds?.length === 0) return;
+  await db.delete(shortlist).where(and(
+    eq(shortlist.userId, userId), eq(shortlist.status, "new"), isWideRowSql(),
+    jobIds ? inArray(shortlist.jobId, [...jobIds]) : undefined, keep.length ? notInArray(shortlist.jobId, [...keep]) : undefined,
+  ));
+}
+
+/**
+ * Saves scored jobs for Best Picks only, best first. Always in the review lane and marked `flags.wide`, so nothing sends,
+ * prepares or announces them. A row the matching run itself saved, and one the person acted on, is never touched. A job
+ * it had put in the second-look queue moves to Best Picks when it now reaches the minimum fit.
+ */
+async function saveWideRows(db: Db, profile: MatchProfile, items: readonly ScoredItem[], evidenceVersion: number): Promise<string[]> {
+  const titles = profile.lanes.flatMap((l) => l.titles);
+  const rows = items.filter((i) => pickKindOf(titles, i.title)).slice(0, WIDE_LIMIT);
+  if (rows.length === 0) return [];
+  await db.insert(shortlist)
+    .values(rows.map((r) => ({ userId: profile.userId, evidenceVersion, jobId: r.jobId, fit: r.fit, fitMap: r.fitMap, reasons: r.reasons,
+      lane: "review" as const, laneReason: r.laneReason ?? null, flags: { ...r.flags, wide: true }, status: "new" as const })))
+    .onConflictDoUpdate({
+      target: [shortlist.userId, shortlist.jobId],
+      set: { evidenceVersion, fit: sql`excluded.fit`, fitMap: sql`excluded.fit_map`, reasons: sql`excluded.reasons`,
+        lane: sql`excluded.lane`, laneReason: sql`excluded.lane_reason`, flags: sql`excluded.flags`, status: "new" },
+      setWhere: or(eq(shortlist.status, "maybe"), and(eq(shortlist.status, "new"), isWideRowSql())),
+    });
+  return rows.map((r) => r.jobId);
+}
+
+/**
+ * Scores the suitable jobs of the last 7 days the run above did not decide about, from their stored readings: first every
+ * job in the person's places whose title is one of their roles, then closely related titles, only when their own roles
+ * give few picks. Same gates, same minimum fit. Returns how many were scored.
+ */
+async function saveWidePicks(db: Db, profile: MatchProfile, opts: BuildShortlistOptions, engine: SQL, st: { decided: readonly string[]; picks: number }): Promise<number> {
+  const seen = new Set(st.decided);
+  const found: ScoredItem[] = [];
+  let scored = 0;
+  const distance = opts.profileEmbedding ? cosineDistance(jobEmbeddings.embedding, opts.profileEmbedding) : sql<null>`null`;
+  for (const related of [false, true]) {
+    // Twice the target, so a few skips do not empty the list before the next run.
+    if (related && st.picks + found.length >= PICKS_TARGET * 2) break;
+    const wanted = pickLanes(profile.lanes, related);
+    if (!wanted.length) continue;
+    const metadata = await db.select({ jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote }).from(jobs)
+      .innerJoin(companies, eq(companies.id, jobs.companyId))
+      .where(and(openAndFreshSql(opts.now), engine, previewTitleFilter(wanted), inlineLanesFitSql(wanted), specExistsSql(), notActedOnSql(profile.userId)))
+      .orderBy(desc(sql`coalesce(${jobs.postedAt}, ${jobs.firstSeenAt})`), jobs.id).limit(WIDE_SCAN * 2);
+    const ids = metadata.filter((j) => !seen.has(j.jobId) && matchingLanes(wanted, j).length > 0).slice(0, WIDE_SCAN - scored).map((j) => j.jobId);
+    for (const id of ids) seen.add(id);
+    for (let i = 0; i < ids.length; i += WIDE_CHUNK) {
+      const chunk = await db.select({
+        jobId: jobs.id, title: jobs.title, location: jobs.location, remote: jobs.remote, companyName: companies.name, ...safetyColumns,
+        distance, descriptionChars: descriptionCharsSql(), recency: recencySql(),
+      }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).leftJoin(jobEmbeddings, eq(jobEmbeddings.jobId, jobs.id))
+        .where(inArray(jobs.id, ids.slice(i, i + WIDE_CHUNK)));
+      const r = await scoreCandidates(db, profile, chunk.map(({ distance: d, ...c }) => d == null
+        ? { ...c, similarity: 0, rankLexically: true } : { ...c, similarity: 1 - Number(d) }), opts, { wide: true });
+      scored += r.scoredCount;
+      found.push(...r.scored.filter((row) => row.lane !== "hidden"));
+    }
+  }
+  await db.transaction(async (tx) => {
+    const { version } = await evidenceState(tx, profile.userId, profile.evidenceVersion);
+    // The person's own roles first: related ones must not push them past the limit.
+    const kind = (i: ScoredItem) => Number(pickKindOf(profile.lanes.flatMap((l) => l.titles), i.title) !== "role");
+    const saved = await saveWideRows(tx, profile, found.sort((a, b) => kind(a) - kind(b) || byRank(a, b)), version);
+    await clearWideRows(tx, profile.userId, undefined, saved);
+  });
+  return scored;
 }
 
 // ---- the widening ladder ----------------------------------------------------------------------------------------------
@@ -896,7 +993,7 @@ async function removeStaleRows(db: Db, profile: MatchProfile, laneFilter: SQL, e
     .innerJoin(jobs, eq(jobs.id, shortlist.jobId))
     .innerJoin(companies, eq(companies.id, jobs.companyId))
     .where(and(
-      eq(shortlist.userId, profile.userId), inArray(shortlist.status, ["new", "maybe"]), openAndFreshSql(now), engine,
+      eq(shortlist.userId, profile.userId), inArray(shortlist.status, ["new", "maybe"]), isCoreRowSql(), openAndFreshSql(now), engine,
       keepJobIds.length > 0 ? notInArray(shortlist.jobId, [...keepJobIds]) : undefined,
     ));
   if (rows.length === 0) return;
@@ -1051,6 +1148,7 @@ export async function matchNewJobs(db: Db, jobIds: readonly string[], opts: Matc
     const stats = await fitAndSave(db, profile, close, opts);
     result.saved += stats.saved;
     result.perUser[userId] = stats;
+    await recordMatchingRun(db, userId, opts.now);
   }
   return result;
 }

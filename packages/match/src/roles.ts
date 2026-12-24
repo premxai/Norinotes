@@ -197,15 +197,18 @@ const FAMILY_ADJACENT: Partial<Record<RoleFamily, string[]>> = {
   marketing: ["Marketing Manager", "Content Marketing Manager", "Growth Marketing Manager", "Product Marketing Manager", "Brand Manager"],
   customer_success: ["Customer Success Manager", "Support Engineer", "Solutions Engineer", "Customer Support Specialist"],
   operations: ["Operations Manager", "Program Manager", "Project Manager", "Business Operations Manager"],
-  finance: ["Financial Analyst", "Accountant", "Finance Manager", "FP&A Analyst"],
+  finance: ["Financial Analyst", "Accountant", "Finance Manager", "FP&A Analyst", "Accounting Specialist", "Accounting Analyst", "Accounting Manager"],
   people: ["Recruiter", "Talent Acquisition Partner", "People Operations Specialist", "HR Business Partner"],
   legal: ["Counsel", "Attorney", "Paralegal", "Legal Counsel"],
 };
+/** Nurses only: other health care jobs need their own training. */
+const NURSING_ADJACENT = ["Registered Nurse", "Charge Nurse", "Clinical Nurse", "Clinic Nurse", "Nurse Case Manager", "Licensed Practical Nurse", "Nurse Practitioner"];
 
 /** Titles next to `title` in the same family (a Frontend Engineer is next to a Software Engineer and a UI Engineer). */
 export function adjacentTitles(title: string): string[] {
   const c = roleFamilyOf(title);
   if (c.family === "software_engineering") return [...SOFTWARE_ADJACENT[c.subfamily ?? "general"]];
+  if (c.family === "healthcare" && c.specialty === "nursing") return [...NURSING_ADJACENT];
   return [...(FAMILY_ADJACENT[c.family] ?? [])];
 }
 

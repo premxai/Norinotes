@@ -4,7 +4,7 @@
  * away. What needs them (a question, a captcha, a code that did not come) is parked and never guessed; Stop cancels
  * whatever has not started. The batch counts as the person's approval for each of its applications.
  */
-import { and, applications, applyBatches, asc, companies, desc, eq, freshJobSql, gte, inArray, isNull, jobs, lanes, profiles, shortlist, sql, type Db } from "@norinote/db";
+import { and, applications, applyBatches, asc, companies, desc, eq, freshJobSql, gte, inArray, isCoreRowSql, isNull, jobs, lanes, profiles, shortlist, sql, type Db } from "@norinote/db";
 import { DEFAULT_MIN_FIT, RECENT_COMPANY_DAYS, companyCooldown, loadMatchProfile, salaryState, loadCalibration, decideApplies, readAggressiveness, type Aggressiveness } from "@norinote/match";
 import { isSkippedCompany, readSkipCompanies } from "@norinote/shared";
 import { lockTaken, stampLock, userSendLockKey } from "./locks.js";
@@ -380,7 +380,7 @@ export async function recommendedJobIds(db: Db, userId: string, opts: { now?: Da
   const rows = await db.select({ jobId: shortlist.jobId, companyId: jobs.companyId, companyName: companies.name, atsType: jobs.atsType })
     .from(shortlist).innerJoin(jobs, eq(jobs.id, shortlist.jobId)).innerJoin(companies, eq(companies.id, jobs.companyId))
     .leftJoin(applications, and(eq(applications.jobId, shortlist.jobId), eq(applications.userId, userId)))
-    .where(and(eq(shortlist.userId, userId), eq(shortlist.status, "new"), isNull(jobs.closedAt), eq(companies.blocked, false), isNull(applications.id), freshJobSql(now)))
+    .where(and(eq(shortlist.userId, userId), eq(shortlist.status, "new"), isCoreRowSql(), isNull(jobs.closedAt), eq(companies.blocked, false), isNull(applications.id), freshJobSql(now)))
     .orderBy(desc(shortlist.fit)).limit(200);
   const candidates = rows.filter((r) => !(opts.atsTypes?.length && !opts.atsTypes.includes(r.atsType)) && !recent.blocks(r.companyId, r.jobId) && !skip.has(normalizeCompany(r.companyName)));
   if (candidates.length === 0) return [];

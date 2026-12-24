@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { dailyCapUse } from "@norinote/apply";
-import { and, applications, companies, desc, eq, inArray, jobs, outcomes, runEvents, shortlist } from "@norinote/db";
+import { and, applications, companies, desc, eq, inArray, isCoreRowSql, jobs, ne, or, outcomes, runEvents, shortlist } from "@norinote/db";
 import { requireUser } from "../auth/session.js";
 import { intParam } from "../http.js";
 import type { AppEnv, Ctx } from "../types.js";
@@ -64,7 +64,8 @@ export function agentRoutes(ctx: Ctx): Hono<AppEnv> {
       id: shortlist.id, createdAt: shortlist.createdAt, fit: shortlist.fit, reasons: shortlist.reasons, status: shortlist.status,
       jobId: jobs.id, title: jobs.title, companyName: companies.name,
     }).from(shortlist).innerJoin(jobs, eq(jobs.id, shortlist.jobId)).innerJoin(companies, eq(companies.id, jobs.companyId))
-      .where(eq(shortlist.userId, userId)).orderBy(desc(shortlist.createdAt)).limit(limit);
+      // Best Picks can hold hundreds of extra scored jobs: they are not news one by one.
+      .where(and(eq(shortlist.userId, userId), or(isCoreRowSql(), ne(shortlist.status, "new")))).orderBy(desc(shortlist.createdAt)).limit(limit);
     for (const s of scored) {
       const job = { title: s.title, companyName: s.companyName };
       // The shortlist keeps no time for a dismissal, so a skip is dated by when the job was scored.
