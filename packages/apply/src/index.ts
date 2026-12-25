@@ -16,17 +16,20 @@ export { createBrowserPool, PoolRunError } from "./pool.js";
 export type { BrowserPool, BrowserPoolOptions, PoolArtifacts, PoolRunOptions, PoolRunResult, PoolStats, RunHandle } from "./pool.js";
 export { DRIVERS, detectDriver, driverForPosting, defaultUnknownFormHandler, UNSUPPORTED_FORM_REASON, greenhouseDriver, leverDriver, ashbyDriver, greenhouseFormUrl, leverFormUrl, ashbyFormUrl } from "./drivers/index.js";
 export { submitAllowed } from "./flow.js";
+export { leftBlank, preparedQuestions, reviewAnswers, storedCorrections } from "./review.js";
+export type { PreparedQuestion, ReviewAnswer, ReviewLock } from "./review.js";
 export { buildReceipt, formatReceipt, groupFields, sectionFor, RECEIPT_SECTIONS } from "./receipt.js";
 export type { ApplicationReceipt, DraftedAnswer, ReceiptField, ReceiptSection, ReceiptSectionName } from "./receipt.js";
-export { loadApplicant, loadApplyInputs, profileFromRows, MissingInputError } from "./inputs.js";
+export { markChromeClick, OWN_CHROME_REASON, parkForChrome, personSends, SERVER_SENDS } from "./person-sends.js";
+export { formAnswers, loadApplicant, loadApplyInputs, resumeFileName, profileFromRows, MissingInputError } from "./inputs.js";
 export type { ApplyInputs } from "./inputs.js";
 export { questionId, classifyField, cleanLabel, foreignWorkCountry, phoneCountryValue } from "./form.js";
 export { workdayDriver, workdaySite, workdayApplyUrl, readWorkdayStep, workdayFields, readWorkdayForm, smartRecruitersDriver, workableDriver, workableFormUrl, ripplingDriver, ripplingFormUrl, icimsDriver, bamboohrDriver, jazzhrDriver, careersSiteDriver, WORKDAY_REASON, WORKDAY_SIGN_IN_REASON, NOT_YET_REASON } from "./drivers/index.js";
 export { fillFields, pickOption } from "./fill.js";
 export type { FillOutcome, FillTimings } from "./fill.js";
-export { discoverFields, detectCaptcha, findSubmitButton } from "./form.js";
+export { discoverFields, detectCaptcha, findSubmitButton, manualUploadReason } from "./form.js";
 export type { DiscoveredField } from "./form.js";
-export { CAPTCHA_REASON, EMAIL_CODE_REASON, ACCOUNT_REASON, BLOCKED_REASON, FINISH_CAPTCHA_REASON, FINISH_ACCOUNT_REASON } from "./flow.js";
+export { REFUSED_BY_SITE, CAPTCHA_REASON, EMAIL_CODE_REASON, ACCOUNT_REASON, BLOCKED_REASON, FINISH_CAPTCHA_REASON, FINISH_ACCOUNT_REASON } from "./flow.js";
 export { prepareForm, loadFormSchema, readFormFromPage, applyYourselfReason } from "./prepare.js";
 export type { PrepareFormDeps, PrepareFormResult } from "./prepare.js";
 export { followToForm, classifyPage, greenhouseIframe, isGreenhouseEmbed, type CareerSite, type CareerSiteKind } from "./careers.js";
@@ -46,7 +49,7 @@ export {
   type BatchCounts, type BatchSkip, type BatchView, type DrainStep, type NoriSettings, type StartBatchResult,
 } from "./batch.js";
 export {
-  APPLY_DECISION_STEP, STRONG_FIT, STRONG_FIT_STEP, autopilotOn, autopilotStrongFit, newStrongFits, prepareStrongFitsAhead,
+  APPLY_DECISION_STEP, STRONG_FIT, STRONG_FIT_STEP, autoApplyPick, autopilotOn, autopilotStrongFit, newStrongFits, prepareStrongFitsAhead,
   type AutopilotResult, type PrepareAheadResult, type StrongFit,
 } from "./strong-fit.js";
 export {

@@ -1,4 +1,4 @@
-import { handoff, type Bundle } from "./types.js";
+import { editsOf, handoff, samePosting, type Bundle } from "./types.js";
 
 const status = document.querySelector("#status")!;
 async function start() {
@@ -9,8 +9,8 @@ async function start() {
   if (!session) return;
   const { id, dashboard, origin, title } = session;
   const current = new URL(tab.url);
-  if (current.origin !== origin) {
-    status.textContent = "Return to the original employer site to continue.";
+  if (current.origin !== origin && !samePosting(tab.url, session.applyUrl)) {
+    status.textContent = "This isn’t the page Nori opened. Go back to it, or use the resume and answers on the application’s page in Nori.";
     return;
   }
   document.querySelector("#job")!.textContent = title + " · " + current.host;
@@ -36,15 +36,14 @@ async function start() {
   action("#fill", async () => {
     const bundle: Bundle = await chrome.tabs.sendMessage(dashboard, { id });
     if (new URL(bundle.applyUrl).origin !== origin) throw new Error();
-    const [injected] = await chrome.scripting.executeScript({ target: { tabId }, files: ["employer.js"] });
+    const [injected] = await chrome.scripting.executeScript({ target: { tabId }, files: ["receipts.js", "employer.js"] });
     const { filled, missing, login } = await chrome.tabs.sendMessage(tabId, { bundle }, { documentId: injected!.documentId });
     if (login) return "Finish signing in or verifying your account, then fill again.";
     return `Filled ${filled}. ${missing} required fields need review.${bundle.pdf ? "" : " No tailored PDF yet."} Reopen on each new step.`;
   });
 
   action("#done", async () => {
-    const changes = Object.entries(await chrome.storage.session.get(null))
-      .filter(([key]) => key.startsWith(tabId + ":")).slice(0, 50).map(([, value]) => value);
+    const changes = await editsOf(tabId);
     const completion = {
       submitted: true, confirmationText: document.querySelector("input")!.value.trim() || "User confirmed submission in Chrome",
       confirmationUrl: current.origin + current.pathname, changes,

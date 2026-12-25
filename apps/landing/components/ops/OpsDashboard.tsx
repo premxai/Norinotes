@@ -429,7 +429,7 @@ export function OpsDashboard() {
             </div>
           </div>
           <p className="mt-4 text-[13px] leading-relaxed" style={{ color: p.secondary }}>
-            Sign in with an admin account listed in <code className="font-mono text-[12px]" style={{ color: p.ink }}>OPS_ADMIN_EMAILS</code> or enter your{" "}
+            Sign in with an admin account listed in <code className="font-mono text-[12px]" style={{ color: p.ink }}>OPS_ADMIN_IDS</code> or enter your{" "}
             <code className="font-mono text-[12px]" style={{ color: p.ink }}>OPS_TOKEN</code>.
           </p>
           <label className="mt-4 block text-[11px] font-medium" style={{ color: p.muted }} htmlFor="ops-token-input">
@@ -583,7 +583,7 @@ export function OpsDashboard() {
         {/* Footer quick link */}
         <div className="border-t p-2.5" style={{ borderColor: p.border }}>
           <Link
-            href="/overview"
+            href="/dashboard"
             title="Back to User App"
             className="flex items-center justify-center gap-2 rounded-[6px] border px-2.5 py-1.5 text-[12px] font-medium"
             style={{ borderColor: p.border, backgroundColor: p.card, color: p.secondary }}

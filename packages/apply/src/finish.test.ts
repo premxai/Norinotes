@@ -6,6 +6,9 @@ import {
   createApplication, createMemoryInputBus, finishApplications, LiveInput, applyLiveInput, CompanyGate,
   type BrowserPool, type Driver, type DriverContext, type FillResult, type FinishDeps, type LiveInputBus, type PoolRunOptions, type SubmitResult,
 } from "./index.js";
+import { letServerSend } from "./let-server-send.js";
+
+letServerSend();
 
 let t: TestDb;
 beforeAll(async () => { t = await createTestDb(); });

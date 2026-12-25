@@ -1,18 +1,20 @@
 import { notifyApplyObserver } from "../apply-observer.js";
-import { bundle, complete, Completion } from "./autofill.js";
+import { bundle, complete, Completion, sentFromChrome } from "./autofill.js";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { Hono } from "hono";
 import { z } from "zod";
-import { and, applications, applyBatches, asc, companies, desc, eq, inArray, inboxMessages, jobs, or, queryRows, resumes, runEvents, shortlist, sql, type Db } from "@norinote/db";
-import { applicationInFlight, runLastSeen, RUN_FRESH_MS, approveAndSubmit, approveBeforePrepared, clearSubmitClick, createApplication, dailyCapReached, LiveInput, liveFrameKey, logEvent, markSent, MAX_FINISH_BATCH, retryApplication, saveAnswers, submitMayHaveHappened, transitionApplication, unansweredQuestions, type ApplicationRow, type ApproveResult } from "@norinote/apply";
-import { saveAnswer } from "@norinote/answers";
+import { and, applications, applyBatches, asc, companies, desc, eq, inArray, inboxMessages, jobBookmarks, jobs, or, queryRows, resumes, runEvents, shortlist, sql, type Db } from "@norinote/db";
+import { applicationInFlight, runLastSeen, RUN_FRESH_MS, approveAndSubmit, approveBeforePrepared, clearSubmitClick, createApplication, dailyCapReached, LiveInput, liveFrameKey, logEvent, markChromeClick, markSent, MAX_FINISH_BATCH, retryApplication, reviewAnswers, saveAnswers, storedCorrections, submitMayHaveHappened, transitionApplication, unansweredQuestions, type ApplicationRow, type ApproveResult } from "@norinote/apply";
+import { classifySlot, EEO_SLOTS, saveAnswer } from "@norinote/answers";
+import { findVerification } from "@norinote/inbox";
 import { loadCalibration } from "@norinote/match";
 import { JOBS } from "@norinote/queue";
 import { requireConfirmedEmail, requireUser } from "../auth/session.js";
 import { HttpError, intParam, notFound, parseBody, uuidParam } from "../http.js";
 import { applicationFlow } from "../application-flow.js";
-import { brandfetchLogo, companyLogoDomain, sendsOnItsOwn, toApplication, toJob, toResume, toRunEvent } from "../serialize.js";
+import { UNSCORED_DISMISSAL } from "../best-picks.js";
+import { brandfetchLogo, companyLogoDomain, sendsOnItsOwn, toApplication, toJob, toMatch, toResume, toRunEvent } from "../serialize.js";
 import { enqueueRequired, enqueueSoft, limitUser, type AppEnv, type Ctx } from "../types.js";
 
 /** `send: true`: Apply is the approval; the application is prepared and goes straight on to the employer's form. */
@@ -87,7 +89,7 @@ export async function sendApplication(ctx: Ctx, userId: string, app: Application
     const res = await approveApplication(ctx, app);
     if (!res.ok && res.cap) throw new HttpError(429, `Today's limit of ${res.cap.cap} applications is used up`, "Raise the daily limit in Nori's settings, or try again tomorrow.");
   } else {
-    const res = await approveBeforePrepared(ctx.db, app.id, { now: ctx.now(), message: "Apply pressed: Nori sends it as soon as it is prepared", data: { approvedBy: "user", send: true } });
+    const res = await approveBeforePrepared(ctx.db, app.id, { now: ctx.now(), message: "Apply pressed: it goes on as soon as it is prepared", data: { approvedBy: "user", send: true } });
     if (!res.ok) throw new HttpError(429, `Today's limit of ${res.cap.cap} applications is used up`, "Raise the daily limit in Nori's settings, or try again tomorrow.");
   }
   const [row] = await ctx.db.select().from(applications).where(eq(applications.id, app.id)).limit(1);
@@ -96,7 +98,10 @@ export async function sendApplication(ctx: Ctx, userId: string, app: Application
 
 /** The user's approval of a prepared (or parked) application: save any answers, move it to applying, queue the browser step. */
 export async function approveApplication(ctx: Ctx, app: ApplicationRow, answers?: Record<string, string>): Promise<ApproveResult> {
-  if (answers && Object.keys(answers).length > 0) await saveAnswers(ctx.db, app.id, answers);
+  // Once it is on its way the stored answers are the record of what the form got, so a late click changes none of them.
+  if (answers && Object.keys(answers).length > 0 && ["prepared", "needs_user"].includes(app.status)) {
+    await saveAnswers(ctx.db, app.id, storedCorrections(app.receipt, answers));
+  }
   const res = await approveAndSubmit(ctx.db, app.id, { now: ctx.now(), by: "user" });
   if (res.ok && res.started) await enqueueRequired(ctx, JOBS.applyRun, { applicationId: app.id, trigger: "click" });
   return res;
@@ -126,6 +131,8 @@ export async function answerApplication(ctx: Ctx, userId: string, app: Applicati
     if (!value.trim()) continue;
     const question = asked.find((q) => q.id === key || q.text === key);
     if (!question) continue;
+    // Gender, race, service or disability: for this form only, never kept for another.
+    if (EEO_SLOTS.has(classifySlot({ key: question.id, label: question.text, type: "select", options: [], required: true }))) continue;
     try {
       await saveAnswer(db, userId, question.text, value.trim(), "user");
     } catch (err) {
@@ -150,7 +157,8 @@ export async function answerApplication(ctx: Ctx, userId: string, app: Applicati
     const res = await approveAndSubmit(db, app.id, { now: ctx.now(), by: "user" });
     if (res.ok) {
       status = res.status;
-      if (res.started) { await enqueueRequired(ctx, JOBS.applyRun, { applicationId: app.id, trigger: "click" }); resumed = true; }
+      if (res.started) await enqueueRequired(ctx, JOBS.applyRun, { applicationId: app.id, trigger: "click" });
+      resumed = res.started || status === "ready_to_finish";
     } else refused = res.reason;
   }
   if (refused) {
@@ -159,6 +167,9 @@ export async function answerApplication(ctx: Ctx, userId: string, app: Applicati
   }
   return { ok: true, status, resumed };
 }
+
+/** An emailed code is shown on the application's page this long around the person's own Submit. */
+const CODE_SHOWN_MS = 15 * 60_000;
 
 export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
@@ -172,9 +183,15 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     if (!row) throw notFound("Job not found");
     const [resume] = app.resumeId ? await db.select().from(resumes).where(and(eq(resumes.id, app.resumeId), eq(resumes.applicationId, app.id))).limit(1) : [];
     const events = await db.select().from(runEvents).where(eq(runEvents.applicationId, app.id)).orderBy(asc(runEvents.ts), asc(runEvents.id)).limit(500);
+    // The employer may email a code after the person's Submit in their Chrome. Older than their click when they press twice.
+    const clicked = app.status === "ready_to_finish" ? Date.parse(String(app.receipt?.chromeClickedAt)) : NaN;
+    const mail = clicked > ctx.now().getTime() - CODE_SHOWN_MS
+      ? await findVerification(db, { applicationId: app.id, since: new Date(clicked - CODE_SHOWN_MS), accept: "code" }) : null;
     return {
+      ...(mail?.type === "code" ? { emailedCode: mail.code } : {}),
       application: {
         ...toApplication(app, artifacts, { batchRunning: await batchRunning(db, app) }),
+        ...(app.status === "prepared" || app.status === "ready_to_finish" ? { review: reviewAnswers(app) } : {}),
         ...(app.answersBeforeGraphReview ? { answersBeforeGraphReview: app.answersBeforeGraphReview } : {}),
       },
       job: toJob(row.job, { name: row.companyName, logoUrl: logo(row.logoDomain) }),
@@ -209,25 +226,36 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const active = inArray(applications.status, ["queued", "preparing", "prepared", "applying", "awaiting_code", "needs_user", "ready_to_finish"]);
     if (c.req.query("view") === "activity") {
       const rows = await db.select({
-        status: applications.status, approvedAt: applications.approvedAt, receipt: applications.receipt, batch: batchFields,
+        id: applications.id, status: applications.status, approvedAt: applications.approvedAt, receipt: applications.receipt, batch: batchFields,
       }).from(applications).leftJoin(applyBatches, eq(applyBatches.id, applications.batchId)).where(and(mine, active));
       const sends = await batchSender(db, c.get("user").id, rows);
       return c.json(rows.map((a) => ({
-        status: a.status, sendsOnItsOwn: sendsOnItsOwn(a, sends(a.batch)),
-        receipt: { handoff: a.status === "applying" ? a.receipt?.handoff ?? null : null },
+        id: a.id, status: a.status, sendsOnItsOwn: sendsOnItsOwn(a, sends(a.batch)),
+        receipt: {
+          handoff: a.status === "applying" ? a.receipt?.handoff ?? null : null,
+          ...(a.status === "ready_to_finish" && a.receipt?.needsUser ? { needsUser: a.receipt.needsUser } : {}),
+        },
       })));
     }
     // Keep pending requests reachable even after 200 more recent applications.
     const recent = db.select({ id: applications.id }).from(applications).where(mine).orderBy(desc(applications.createdAt)).limit(200);
-    const rows = await db.select({ app: applications, job: jobs, companyName: companies.name, logoDomain: companyLogoDomain, resume: resumes, batch: batchFields }).from(applications)
+    const rows = await db.select({
+      app: applications, job: jobs, companyName: companies.name, logoDomain: companyLogoDomain, resume: resumes, batch: batchFields,
+      savedAt: jobBookmarks.createdAt,
+      match: { fit: shortlist.fit, fitMap: shortlist.fitMap, reasons: shortlist.reasons, createdAt: shortlist.createdAt, laneReason: shortlist.laneReason },
+    }).from(applications)
       .innerJoin(jobs, eq(jobs.id, applications.jobId))
       .innerJoin(companies, eq(companies.id, jobs.companyId))
+      .leftJoin(jobBookmarks, and(eq(jobBookmarks.jobId, jobs.id), eq(jobBookmarks.userId, applications.userId)))
+      .leftJoin(shortlist, and(eq(shortlist.jobId, jobs.id), eq(shortlist.userId, applications.userId)))
       .leftJoin(resumes, and(eq(resumes.id, applications.resumeId), eq(resumes.applicationId, applications.id)))
       .leftJoin(applyBatches, eq(applyBatches.id, applications.batchId))
       .where(and(mine, or(active, inArray(applications.id, recent)))).orderBy(desc(applications.createdAt));
     const sends = await batchSender(db, c.get("user").id, rows);
     return c.json(rows.map((x) => ({
       application: toApplication(x.app, artifacts, { batchRunning: sends(x.batch) }),
+      saved: x.savedAt !== null,
+      match: x.match && x.match.laneReason !== UNSCORED_DISMISSAL ? toMatch(x.job.id, x.match) : null,
       job: toJob({ ...x.job, descriptionText: x.job.descriptionText.slice(0, LIST_DESCRIPTION_CHARS) }, { name: x.companyName, logoUrl: logo(x.logoDomain) }),
       resume: x.resume ? toResume(x.resume) : null,
     })));
@@ -256,7 +284,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const res = await approveApplication(ctx, app, body.answers);
     if (!res.ok && res.cap) throw new HttpError(429, "Today's limit is used up", `Your limit is ${res.cap.cap} applications a day. Raise it in You, or send this one tomorrow.`);
     if (!res.ok) throw new HttpError(409, "This application is not ready to submit", res.reason);
-    if (res.started) notifyApplyObserver(ctx, app.userId, app.id);
+    if (res.started || res.status === "ready_to_finish") notifyApplyObserver(ctx, app.userId, app.id);
     return c.json({ ok: true, status: res.status, started: res.started });
   });
 
@@ -280,6 +308,17 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     await complete(ctx, app, await parseBody(c, Completion));
     notifyApplyObserver(ctx, app.userId, app.id);
     return c.json({ ok: true, status: "submitted" });
+  });
+
+  // The person pressed Submit in their Chrome. The answer comes from the employer's page (extension-complete) or from them.
+  r.post("/:id/extension-clicked", auth, async (c) => {
+    const app = await ownedApplication(db, c.get("user").id, uuidParam(c));
+    if (app.status !== "submitted") {
+      await markChromeClick(db, app.id, ctx.now());
+      await logEvent(db, app.id, "chrome_submit", "You pressed Submit in your Chrome");
+      notifyApplyObserver(ctx, app.userId, app.id);
+    }
+    return c.json({ ok: true });
   });
 
   // Tailor the resume for this application on request: for a job the person applies to themselves (Workday and the other
@@ -367,9 +406,12 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const user = c.get("user");
     const { ids } = await parseBody(c, Finish);
     limitUser(ctx, "finish", user.id, 30, 3_600_000, "You started Finish many times in a row. Try again in a few minutes.");
-    const rows = await db.select({ id: applications.id }).from(applications)
+    const parked = await db.select({ id: applications.id, atsType: jobs.atsType, applyUrl: jobs.applyUrl, receipt: applications.receipt }).from(applications)
+      .innerJoin(jobs, eq(jobs.id, applications.jobId))
       .where(and(eq(applications.userId, user.id), eq(applications.status, "ready_to_finish"), ids ? inArray(applications.id, ids) : undefined))
-      .orderBy(asc(applications.updatedAt)).limit(MAX_FINISH_BATCH);
+      .orderBy(asc(applications.updatedAt)).limit(200);
+    const rows = parked.filter((a) => !sentFromChrome(a.receipt, a)).slice(0, MAX_FINISH_BATCH);
+    if (!rows.length && parked.length) throw new HttpError(409, "Send this one from your own Chrome", "Nori does not send applications itself.");
     if (!rows.length) throw new HttpError(409, "Nothing is waiting for its last step", "Only applications with one step left can be finished.");
     const applicationIds = rows.map((r) => r.id);
     await enqueueRequired(ctx, JOBS.applyFinish, { userId: user.id, applicationIds }, { dedupeKey: `finish:${user.id}`, dedupeSeconds: 30 });

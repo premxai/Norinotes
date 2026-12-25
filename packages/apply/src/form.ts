@@ -3,7 +3,7 @@
  * entry exists), profile values, submit-button lookup and CAPTCHA detection. Filling lives in fill.ts. Every answer a form
  * needs is prepared before the click (prepare.ts), so an unknown required question becomes `pending`, never a guess.
  */
-import { countryIn, disabilityOption, employerSupport, needsPersonalAuthAnswer } from "@norinote/answers";
+import { asksAboutAnotherPerson, asksAboutWork, asksJobCountry, countryIn, disabilityOption, employerSupport, needsPersonalAuthAnswer, NUMBERS_ONLY, workCountryIn } from "@norinote/answers";
 import type { Locator, Page } from "playwright";
 import type { ApplicantProfile, FormField, PendingQuestion } from "./types.js";
 import { runScript, DISCOVER_SCRIPT, FIND_SUBMIT_SCRIPT, CAPTCHA_SCRIPT } from "./dom.js";
@@ -23,12 +23,18 @@ export type DiscoveredField = FormField & {
   id?: string;
   autocomplete?: string;
   placeholder?: string;
+  /** The text the form shows under the question. */
+  description?: string;
+  /** The box takes only digits. */
+  numeric?: boolean;
   /** How the filler should set it (see WidgetStrategy in recipes.ts). */
   widget?: "text" | "native-select" | "combobox" | "radio-label" | "checkbox-label" | "checkbox" | "yesno" | "file" | "location" | "phone-country" | "date"
     | "button-select" | "prompt";
   multiple?: boolean;
   /** The adapter identified an upload that cannot take a resume or a prepared answer. */
   manualUpload?: boolean;
+  /** A place that only counts once picked from the site's own suggestions: typed text is thrown away by the page. */
+  mustPick?: boolean;
 };
 
 export function manualUploadReason(fields: Pick<DiscoveredField, "manualUpload" | "required" | "label">[]): string | undefined {
@@ -56,8 +62,9 @@ export function questionId(label: string): string {
 export function cleanLabel(raw: string, options: string[] = []): string {
   let s = clean(raw);
   // A radio or checkbox group's label can arrive with its options' text glued on ("RaceHispanic or Latino..."): cut there.
-  const cuts = options.map((o) => clean(o)).filter((o) => o.length >= 4).map((o) => s.indexOf(o)).filter((i) => i > 0);
-  if (cuts.length) s = s.slice(0, Math.min(...cuts));
+  // A statement that only names one of them ('By choosing "I Accept", I hereby ...') is kept whole.
+  const glued = options.map((o) => clean(o)).filter((o) => o.length >= 4).map((o) => ({ at: s.indexOf(o), end: s.indexOf(o) + o.length })).filter((o) => o.at > 0);
+  if (glued.length > 1 || glued[0]?.end === s.length) s = s.slice(0, Math.min(...glued.map((o) => o.at)));
   const mark = s.search(/[✱＊]/);
   if (mark > 0) s = s.slice(0, mark);
   s = s.replace(/\s*\*+\s*$/, "").trim();
@@ -67,7 +74,12 @@ export function cleanLabel(raw: string, options: string[] = []): string {
 /** Find every input/textarea/select in the main application form. Tags the chosen form with data-norinote-form. */
 export async function discoverFields(page: Page, preferred: string[] = PREFERRED_FORM_SELECTORS, opts: { comboOptions?: boolean } = {}): Promise<DiscoveredField[]> {
   const fields = await runScript<DiscoveredField[]>(page, DISCOVER_SCRIPT, preferred);
-  for (const f of fields) f.label = cleanLabel(f.label, f.options);
+  for (const f of fields) {
+    f.label = cleanLabel(f.label, f.options);
+    // "Start date year" alone says nothing about which start.
+    if (/^(school|degree|discipline|(start|end)-(month|year))--\d+$/.test(f.key ?? "")) f.label += " (education)";
+    else if (/^(company-name|title|current-role|(start|end)-date-(month|year))-\d+$/.test(f.key ?? "")) f.label += " (work history)";
+  }
   for (const f of fields) {
     if (!f.combobox || !opts.comboOptions || f.widget === "location" || f.widget === "phone-country") continue;
     // react-select style: the listbox only renders while open, so open it, read the options, close it.
@@ -88,9 +100,11 @@ export function classifyField(field: Pick<FormField, "label" | "kind">): FieldCl
   // A follow-up ("If yes, what type of sponsorship?"), an agreement or acknowledgement ("By providing your phone number
   // you agree…", "I understand that next steps will be sent via email") and a question asked the other way round ("authorized
   // to work without sponsorship?") are not the profile field their words mention: the plan answers them or the person does.
-  if (has(/^(if (yes|no|so|not|other|applicable|you (answered|selected|chose|checked))|please (explain|elaborate|specify|list|provide))\b/)) return "custom";
+  if (has(/^(if ["“”']*(yes|no|so|not|other|applicable|you (answered|selected|chose|checked))|please (explain|elaborate|specify|list|provide))\b/)) return "custom";
   if (has(/\b(i (understand|agree|acknowledge|consent|certify|confirm|attest)|by (providing|submitting|checking|clicking|applying)|you (agree|consent)|consent to)\b/)) return "custom";
-  if (has(/without (any )?(future |visa |employer |company )*sponsorship/)) return "custom";
+  if (has(/\b(without|not|don't|won't|cannot|unable)\b.{0,80}\bsponsor/)) return "custom";
+  // A referrer's name, a manager's email: never the person's own.
+  if (asksAboutAnotherPerson({ key: "", label: field.label, type: field.kind === "select" || field.kind === "radio" || field.kind === "checkbox" ? field.kind : "text", required: false, options: [] })) return "custom";
   const support = employerSupport(l);
   if (needsPersonalAuthAnswer(l, support)) return "custom";
   // Only the planner knows which country "this country" means. The fallback profile is US-only.
@@ -106,6 +120,10 @@ export function classifyField(field: Pick<FormField, "label" | "kind">): FieldCl
   // "How did you hear about us (eg LinkedIn, a friend)?" names a source in its example list: the profile's link is not
   // the answer. The plan answers it from the person's own answers, or it goes to them.
   if (has(/(how|where) did you (first )?(hear|find|learn|discover|come across)|hear about (us|this|the|our)|referral source|source of (this )?application/)) return "custom";
+  // "Experience with GitHub Actions", "email marketing": the words of a link or a contact, not the box for one.
+  if (asksAboutWork(l) && has(/linkedin|github|e-?mail|phone|mobile|website|portfolio|blog/)) return "custom";
+  // The job's country is not the person's.
+  if (asksJobCountry(l)) return "custom";
   if (has(/linkedin/)) return "linkedin";
   if (has(/github/)) return "github";
   if (has(/twitter|\bx\.com\b|\bx (handle|profile)\b|gitlab|mastodon|bluesky|dribbble|behance|stack ?overflow|facebook|instagram|tiktok/)) return "social";
@@ -186,19 +204,10 @@ export function phoneDialCode(profile: ApplicantProfile): string | undefined {
   return `+${digits}`;
 }
 
-const OTHER_COUNTRIES = [
-  "united kingdom", "uk", "great britain", "britain", "england", "scotland", "wales", "northern ireland", "ireland",
-  "canada", "australia", "new zealand", "india", "germany", "france", "spain", "portugal", "italy", "netherlands", "belgium",
-  "switzerland", "austria", "sweden", "norway", "denmark", "finland", "poland", "czech republic", "czechia", "romania", "greece",
-  "european union", "eu", "eea", "europe", "singapore", "japan", "china", "hong kong", "south korea", "korea", "taiwan", "israel",
-  "uae", "united arab emirates", "saudi arabia", "brazil", "mexico", "argentina", "chile", "colombia", "philippines", "vietnam",
-  "indonesia", "malaysia", "thailand", "south africa", "nigeria", "kenya", "egypt", "pakistan", "bangladesh", "turkey",
-];
-const OTHER_RE = new RegExp(String.raw`\b(${OTHER_COUNTRIES.join("|")}|u\.k\.)(?![a-z])`, "i");
-
-/** The non-US country a work-authorization or sponsorship question names, or null. The profile only knows the US answer. */
+/** The non-US country (or place nobody knows) a work-authorization or sponsorship question names, or null. The profile only knows the US answer. */
 export function foreignWorkCountry(label: string): string | null {
-  return OTHER_RE.exec(label)?.[1] ?? null;
+  const named = workCountryIn(label);
+  return named === "US" ? null : named;
 }
 
 const EEO_KEYS: Partial<Record<FieldClass, string[]>> = {
@@ -280,14 +289,14 @@ export async function comboboxOptionTexts(page: Page, selector: string): Promise
 }
 
 /** The shared PendingQuestion for a field the form needs and nobody could answer. Id: field:<key> when the field has one. */
-export function pendingFromField(field: FormField & { key?: string | null }): PendingQuestion {
+export function pendingFromField(field: FormField & { key?: string | null; numeric?: boolean }): PendingQuestion {
   const type: PendingQuestion["type"] =
     field.kind === "textarea" ? "textarea"
     : field.kind === "select" || field.kind === "radio" ? "select"
     : field.kind === "checkbox" ? ((field.options?.length ?? 0) > 1 ? "multiselect" : "boolean")
     : field.kind === "file" ? "file"
     : "text";
-  return { id: field.key ? `field:${field.key}` : questionId(field.label), text: field.label, type, options: field.options ?? [], required: field.required };
+  return { id: field.key ? `field:${field.key}` : questionId(field.label), text: field.numeric ? field.label + NUMBERS_ONLY : field.label, type, options: field.options ?? [], required: field.required };
 }
 
 /** Locate the submit control (button text first, then type=submit in the form). Never clicks it. */

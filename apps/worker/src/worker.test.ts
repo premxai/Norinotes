@@ -1,14 +1,15 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Page } from "playwright";
 import { createFakeProvider, setProvider } from "@norinote/ai";
-import { DISCOVERY_AGE_HOURS, applications, applyBatches, careerPoints, companies, eq, inboxMessages, jobSpecs, jobs, lanes, profiles, resumes, runEvents, shortlist, users, type Db } from "@norinote/db";
+import { DISCOVERY_AGE_HOURS, applications, applyBatches, careerPoints, companies, eq, inboxMessages, jobSpecs, jobs, lanes, missedJobChecks, profiles, resumes, runEvents, shortlist, users, type Db } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
-import { setNoriPaused, type BrowserPool, type Driver, type FillResult, type Preparer } from "@norinote/apply";
+import { drainBatches, retryApplication, SERVER_SENDS, setNoriPaused, type BrowserPool, type Driver, type FillResult, type Preparer } from "@norinote/apply";
 import { saveAnswer } from "@norinote/answers";
 import { embedCareerPoints } from "@norinote/graph";
 import { assignInboxAddress, receiveInbound } from "@norinote/inbox";
 import type { JobSpecModelOutput } from "@norinote/match";
 import { MemoryQueue, JOBS } from "@norinote/queue";
+import { stapplyServer } from "../../../packages/ingest/src/__fixtures__/stapply.js";
 import { loadConfig, type WorkerConfig } from "./config.js";
 import { createLogger, silentLogger } from "./log.js";
 import { startWorker, type Worker } from "./worker.js";
@@ -43,7 +44,7 @@ async function seedUser(db: Db, opts: { workAuth?: Record<string, unknown> } = {
 // Ingest -> understand -> match
 // ---------------------------------------------------------------------------------------------------------------------
 
-const BOARD_URL = "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true";
+const BOARD_URL = "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true&pay_transparency=true";
 const feed = {
   jobs: [
     {
@@ -156,11 +157,12 @@ describe("worker: poll, understand, match", () => {
 // ---------------------------------------------------------------------------------------------------------------------
 
 function stubPool() {
-  const state = { runs: 0 };
+  const state = { runs: 0, labels: [] as string[] };
   const pool: BrowserPool = {
     artifactsDir: "/tmp/artifacts",
-    async run(_label, fn) {
+    async run(label, fn) {
       state.runs++;
+      state.labels.push(label);
       const value = await fn({} as Page, { context: {} as never, keepArtifacts: () => {}, screenshot: async (tag) => `/tmp/artifacts/${tag}.png` });
       return { value, artifacts: {} };
     },
@@ -215,9 +217,95 @@ async function seedApplication(db: Db, userId: string, title = "Backend Engineer
 
 const statusOf = async (db: Db, id: string) => (await db.select().from(applications).where(eq(applications.id, id)))[0]!;
 
+/**
+ * The one promise of the switch (packages/apply/src/person-sends.ts): while it is off, no way of starting an application
+ * opens an employer's page here, let alone presses Submit, even with ALLOW_REAL_SUBMIT=true as in production.
+ */
+describe("worker: with server sending off, nothing presses Submit", () => {
+  const env = process.env.ALLOW_REAL_SUBMIT;
+  beforeAll(() => { process.env.ALLOW_REAL_SUBMIT = "true"; });
+  afterAll(() => { if (env === undefined) delete process.env.ALLOW_REAL_SUBMIT; else process.env.ALLOW_REAL_SUBMIT = env; });
+
+  it("whichever way it was started", async () => {
+    expect([...SERVER_SENDS]).toEqual([]); // as shipped
+    const queue = new MemoryQueue();
+    const pool = stubPool();
+    const touched: string[] = [];
+    const driver: Driver = {
+      name: "greenhouse", detect: () => true, formUrl: () => null,
+      async fill() { touched.push("fill"); return filled(); },
+      async submit() { touched.push("submit"); return { status: "submitted", submitClicked: true, durationMs: 1 } as never; },
+    };
+    const worker = await startWorker({
+      db: t.db, queue, config: config(), log: silentLogger, now: () => NOW, scheduler: false, seed: false, pool: pool.pool, preparer: stubPreparer(t.db),
+      fetch: (async () => new Response("not found", { status: 404 })) as typeof globalThis.fetch, applyOverrides: { drivers: [driver], stillOpen: undefined },
+    });
+    const change = (id: string, to: Partial<typeof applications.$inferInsert>) => t.db.update(applications).set(to).where(eq(applications.id, id));
+    const lost = new Date(NOW.getTime() - 30 * 60_000);
+    const started: Record<string, string> = {};
+    const app = async (name: string, to: Partial<typeof applications.$inferInsert> = {}) => {
+      const userId = await seedUser(t.db);
+      const id = started[name] = await seedApplication(t.db, userId, name);
+      if (Object.keys(to).length) await change(id, to);
+      return { id, userId };
+    };
+    const prepare = async (id: string) => { await queue.enqueue(JOBS.prepareApplication, { applicationId: id }); await queue.drain(); };
+    try {
+      // Apply on Jobs, on Queue, in Telegram or Apply now: approved, then prepared.
+      await prepare((await app("approved before it was prepared", { approvedAt: NOW })).id);
+
+      // A click on a prepared one, and runs autopilot or a batch queued before the switch went off.
+      for (const trigger of ["click", "autopilot"] as const) {
+        const { id } = await app(`a queued ${trigger} run`);
+        await prepare(id);
+        await queue.enqueue(JOBS.applyRun, { applicationId: id, trigger });
+        await queue.drain();
+      }
+
+      // A batch, by the drain.
+      const batched = await app("a batch");
+      const [batch] = await t.db.insert(applyBatches).values({ userId: batched.userId, status: "running", total: 1, explicitlySelected: true }).returning();
+      await change(batched.id, { batchId: batch!.id });
+      await prepare(batched.id);
+      expect(await drainBatches(t.db, { now: NOW })).toEqual([]);
+
+      // A run a deploy cut short on the employer's page.
+      const cut = await app("a lost run");
+      await prepare(cut.id);
+      await change(cut.id, { status: "applying", approvedAt: lost, attempts: 1, updatedAt: lost });
+      await worker.consumers.recoverStaleRuns();
+      await queue.drain();
+
+      // Try again, and an old Finish request.
+      const again = await app("a retry");
+      await prepare(again.id);
+      await change(again.id, { status: "ready_to_finish", approvedAt: lost });
+      expect(await retryApplication(t.db, again.id)).toMatchObject({ ok: true });
+      await queue.enqueue(JOBS.applyRun, { applicationId: again.id, trigger: "click" });
+      const finish = await app("an old Finish");
+      await prepare(finish.id);
+      await change(finish.id, { status: "ready_to_finish", approvedAt: lost });
+      await queue.enqueue(JOBS.applyFinish, { userId: finish.userId, applicationIds: [finish.id] });
+      await queue.drain();
+
+      expect(queue.failures()).toEqual([]);
+      const statuses: Record<string, string> = {};
+      for (const [name, id] of Object.entries(started)) statuses[name] = (await statusOf(t.db, id)).status;
+      expect(statuses).toEqual(Object.fromEntries(Object.keys(started).map((name) => [name, "ready_to_finish"])));
+      expect(touched).toEqual([]);
+      expect(pool.state.labels).toEqual([]);
+    } finally {
+      await worker.stop();
+    }
+  });
+});
+
 describe("worker: prepare and apply", () => {
   let worker: Worker;
   let queue: MemoryQueue;
+  // The run itself, which stays in the code while the switch is off.
+  beforeAll(() => { SERVER_SENDS.add("greenhouse"); });
+  afterAll(() => { SERVER_SENDS.clear(); });
   afterEach(async () => { await worker?.stop(); });
 
   /** No network: the seeded jobs have no text, so preparing reads their postings; every posting is gone unless `fetch` says otherwise. */
@@ -241,7 +329,7 @@ describe("worker: prepare and apply", () => {
     const [app] = await t.db.select().from(applications).where(eq(applications.id, appId));
     const [job] = await t.db.select().from(jobs).where(eq(jobs.id, app!.jobId));
     const posting = (async (input: string | URL | Request) => {
-      if (String(input) !== `https://boards-api.greenhouse.io/v1/boards/lean-acme/jobs/${job!.externalId}?content=true`) return new Response("not found", { status: 404 });
+      if (String(input) !== `https://boards-api.greenhouse.io/v1/boards/lean-acme/jobs/${job!.externalId}?content=true&pay_transparency=true`) return new Response("not found", { status: 404 });
       return new Response(JSON.stringify({
         id: job!.externalId, title: "Backend Engineer", absolute_url: "https://boards.greenhouse.io/lean-acme/jobs/1", location: { name: "Remote" },
         company_name: "Acme Robotics", content: "&lt;p&gt;Build backend APIs in Python.&lt;/p&gt;",
@@ -505,6 +593,52 @@ describe("worker: inbox and lifecycle", () => {
     }
   });
 
+  it("with the storage limits on, the sweep deletes what may not be shown and warns near a limit; with them off it deletes nothing", async () => {
+    const [c] = await t.db.insert(companies).values({ atsType: "greenhouse", atsToken: `limit${n++}`, name: "Limit", firstReadAt: new Date(NOW.getTime() - 60 * 86_400_000), lastSuccessAt: NOW }).returning();
+    const posted = new Date(NOW.getTime() - 40 * 86_400_000);
+    const id = `limit-a${n++}`;
+    const [j] = await t.db.insert(jobs).values({ companyId: c!.id, atsType: "greenhouse", externalId: id, title: "Engineer", applyUrl: `https://example.test/${id}`, postedAt: posted, firstSeenAt: posted, dedupeKey: id }).returning();
+    const there = async () => (await t.db.select().from(jobs).where(eq(jobs.id, j!.id))).length;
+    for (const mode of ["off", "store", "on"] as const) {
+      const lines: Array<Record<string, unknown>> = [];
+      const worker = await startWorker({
+        db: t.db, queue: new MemoryQueue(), config: { ...config(), jobLimits: mode, jobLimitCounts: { jobs: 1, descriptions: 1, matching: 1 } },
+        log: createLogger((l) => lines.push(JSON.parse(l)), () => NOW), now: () => NOW, scheduler: false, seed: false, pool: stubPool().pool,
+      });
+      try {
+        await worker.consumers.sweepJobs();
+        expect(await there()).toBe(mode === "on" ? 0 : 1);
+        expect(lines.some((l) => l.event === "jobs.limits")).toBe(mode === "on");
+        if (mode === "on") expect(lines.some((l) => l.event === "jobs.limit_near" && l.level === "warn")).toBe(true);
+      } finally { await worker.stop(); }
+    }
+  });
+
+  it("runs the missed-jobs check only when it is switched on and due, and stores a failure instead of retrying at once", async () => {
+    const day = 86_400_000;
+    let at = NOW;
+    const row = { ats_type: "phenom", country_iso: "US", posted_at: new Date(NOW.getTime() - day).toISOString(), is_stale: false, url: "https://x.test/1", company: "Acme", ats_id: "1", requisition_id: null, fetched_at: NOW.toISOString() };
+    const lines: Array<Record<string, unknown>> = [];
+    const start = (missedJobsEveryMs: number, fetch: typeof globalThis.fetch) => startWorker({
+      db: t.db, queue: new MemoryQueue(), config: { ...config(), missedJobsEveryMs }, log: createLogger((l) => lines.push(JSON.parse(l)), () => at), now: () => at,
+      scheduler: false, seed: false, pool: stubPool().pool, fetch,
+    });
+    const file = stapplyServer("all", [row], NOW).fetch;
+    const rows = () => t.db.select().from(missedJobChecks).orderBy(missedJobChecks.ranAt);
+    const off = await start(0, file);
+    try { expect(await off.consumers.checkMissedJobs()).toBe(false); } finally { await off.stop(); }
+    const on = await start(7 * day, file);
+    try {
+      expect(await on.consumers.checkMissedJobs()).toBe(true);
+      expect(await on.consumers.checkMissedJobs()).toBe(false);
+      expect(lines.find((l) => l.event === "jobs.missed")).toMatchObject({ ok: true, jobs: 1, reasons: { system_unsupported: 1 } });
+      at = new Date(NOW.getTime() + 8 * day); // the file is now too old
+      expect(await on.consumers.checkMissedJobs()).toBe(true);
+      expect(await on.consumers.checkMissedJobs()).toBe(false);
+    } finally { await on.stop(); }
+    expect((await rows()).map((r) => [r.summary !== null, r.error])).toEqual([[true, null], [false, expect.stringMatching(/file is from/)]]);
+  });
+
   it("finds a visible company's logo domain in its postings and logs the counts", async () => {
     const [c] = await t.db.insert(companies).values({ atsType: "greenhouse", atsToken: `logo${n++}`, name: "Logoworks", firstReadAt: new Date(NOW.getTime() - 30 * 86_400_000) }).returning();
     const posted = new Date(NOW.getTime() - 3_600_000);
@@ -548,6 +682,12 @@ describe("config", () => {
     expect(loadConfig({ BROWSER_POOL_SIZE: "4", DATABASE_URL: "postgres://x", SCHEDULE_EVERY_MINUTES: "5" })).toMatchObject({ browserPoolSize: 4, scheduleEveryMs: 300_000, databaseUrl: "postgres://x" });
     expect(loadConfig({ BROWSER_POOL_SIZE: "nope" }).browserPoolSize).toBe(3);
     expect(loadConfig({})).toMatchObject({ jobSweepEveryMs: 3_600_000, jobSweepBatch: 500 });
+    expect(loadConfig({})).toMatchObject({ jobLimits: "off", jobLimitCounts: { jobs: 750_000, descriptions: 150_000, matching: 50_000 } });
+    expect(loadConfig({}).missedJobsEveryMs).toBe(0);
+    expect(loadConfig({ MISSED_JOBS_EVERY_DAYS: "7" }).missedJobsEveryMs).toBe(7 * 86_400_000);
+    expect(loadConfig({ JOB_LIMITS: "true" }).jobLimits).toBe("off");
+    expect(loadConfig({ JOB_LIMITS: "store" }).jobLimits).toBe("store");
+    expect(loadConfig({ JOB_LIMITS: " On ", JOB_MAX_ROWS: "9000", JOB_MAX_DESCRIPTIONS: "0" })).toMatchObject({ jobLimits: "on", jobLimitCounts: { jobs: 9000, descriptions: 150_000 } });
     expect(loadConfig({ JOB_SWEEP_EVERY_MINUTES: "0", JOB_SWEEP_BATCH: "50" })).toMatchObject({ jobSweepEveryMs: 0, jobSweepBatch: 50 });
     expect(loadConfig({})).toMatchObject({ logoDomainsEveryMs: 900_000, logoDomainsBatch: 500 });
     expect(loadConfig({ LOGO_DOMAINS_EVERY_MINUTES: "0", LOGO_DOMAINS_BATCH: "20" })).toMatchObject({ logoDomainsEveryMs: 0, logoDomainsBatch: 20 });

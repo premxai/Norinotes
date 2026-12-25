@@ -5,7 +5,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { buttonClass } from "@/components/Button";
 import { FormError } from "@/components/auth/fields";
 import { ATTESTATIONS, type Attestation } from "@/lib/api";
-import { STEPS, takeFocusNext, useOnboarding } from "@/lib/onboarding";
+import { STEPS, loadOnboarding, takeFocusNext, useOnboarding } from "@/lib/onboarding";
 
 /* Onboarding's parts (onboarding spec section 6). Text fields reuse the auth pages' Field. */
 
@@ -179,7 +179,7 @@ export function AttestationChoices({ name, value, onChange }: { name: string; va
             onChange={(v) => onChange(k, v)}
           />
           {value[k] && (
-            <button type="button" onClick={() => onChange(k, null)} className="min-h-9 self-start text-small font-medium text-ink-2 underline underline-offset-[3px]">
+            <button type="button" onClick={() => onChange(k, null)} className="min-h-11 self-start text-small font-medium text-ink-2 underline underline-offset-[3px]">
               Ask me each time
             </button>
           )}
@@ -282,7 +282,7 @@ export function ChipsInput({
           {values.map((v) => (
             <li key={v} className="flex h-[34px] items-center gap-1 rounded-full bg-tint pr-1 pl-3 text-small text-ink">
               {v}
-              <button type="button" aria-label={`Remove ${v}`} onClick={() => remove(v)} className="grid size-6 place-items-center rounded-full text-ink-2 hover:bg-surface">
+              <button type="button" aria-label={`Remove ${v}`} onClick={() => remove(v)} className="relative grid size-6 place-items-center rounded-full text-ink-2 after:absolute after:-inset-y-2.5 after:-inset-x-1.5 hover:bg-surface">
                 <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
                   <path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
                 </svg>
@@ -361,7 +361,10 @@ export function StepLoading() {
   const s = useOnboarding();
   return (
     <p aria-live="polite" className="text-body text-ink-2">
-      {s.status === "failed" ? (s.error ?? "Something went wrong.") : "Loading your details…"}
+      {s.status === "failed" ? <>
+        {s.error ?? "Something went wrong."}{" "}
+        <button type="button" className="font-semibold underline" onClick={() => void loadOnboarding()}>Retry</button>
+      </> : "Loading your details…"}
     </p>
   );
 }

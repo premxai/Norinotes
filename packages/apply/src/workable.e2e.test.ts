@@ -17,6 +17,9 @@ import { CONFIRM_RE } from "./dom.js";
 import { manualUploadReason } from "./form.js";
 import { parseJobUrl, schemaFieldsFromDom } from "./schema.js";
 import { chromiumInstalled, startFormServer, type FormServer } from "./test-helpers.js";
+import { letServerSend } from "./let-server-send.js";
+
+letServerSend();
 
 it("does not mistake conditional instructions for a receipt", () => {
   expect("If we have received your application, you will get an email.").not.toMatch(CONFIRM_RE);

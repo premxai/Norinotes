@@ -138,10 +138,12 @@ async function postPage(t: Target, applied: Applied, offset: number, searchText:
     body: JSON.stringify({ appliedFacets: applied, limit: PAGE_SIZE, offset, searchText }),
   }, http);
   if (!res.ok) { drop(res); throw new StatusError(url, res.status); }
-  return (await res.json()) as ListPage;
+  const page = (await res.json()) as ListPage;
+  if (!Array.isArray(page?.jobPostings)) throw new Error("Workday response is missing the job list");
+  return page;
 }
 
-type ReadState = { jobs: Map<string, NormalizedJob>; complete: boolean; aborted: boolean; t: Target; http: HttpOptions | undefined; now: number };
+type ReadState = { jobs: Map<string, NormalizedJob>; complete: boolean; limited?: RateLimitedError; t: Target; http: HttpOptions | undefined; now: number };
 
 /** Add a page's postings (deduped by externalPath across the whole read); returns how many were new to this slice. */
 function addPage(state: ReadState, page: ListPage, seen: Set<string>): number {
@@ -161,7 +163,7 @@ function addPage(state: ReadState, page: ListPage, seen: Set<string>): number {
  */
 async function readSlice(state: ReadState, applied: Applied, depth: number, firstPage?: ListPage): Promise<void> {
   const seen = new Set<string>(); // wrap detection is per slice: overlapping slices legitimately share jobs
-  const fail = (err: unknown) => { state.complete = false; if (err instanceof RateLimitedError) state.aborted = true; };
+  const fail = (err: unknown) => { state.complete = false; if (err instanceof RateLimitedError) state.limited = err; };
   let first: ListPage;
   try {
     first = firstPage ?? await postPage(state.t, applied, 0, "", state.http);
@@ -180,7 +182,7 @@ async function readSlice(state: ReadState, applied: Applied, depth: number, firs
       const sum = facet.values.reduce((n, v) => n + (v.count ?? 0), 0);
       if (sum < total && facet.values.every((v) => v.count != null)) state.complete = false;
       for (const v of facet.values) {
-        if (state.aborted) { state.complete = false; return; }
+        if (state.limited) return;
         await readSlice(state, { ...applied, [facet.param]: [v.id] }, depth + 1);
       }
       return;
@@ -190,7 +192,7 @@ async function readSlice(state: ReadState, applied: Applied, depth: number, firs
   }
 
   for (let offset = PAGE_SIZE; offset < Math.min(total, TOTAL_CAP); offset += PAGE_SIZE) {
-    if (state.aborted) { state.complete = false; return; }
+    if (state.limited) return;
     let page: ListPage;
     try {
       page = await postPage(state.t, applied, offset, "", state.http);
@@ -204,6 +206,7 @@ async function readSlice(state: ReadState, applied: Applied, depth: number, firs
       return;
     }
   }
+  if (seen.size < total) state.complete = false;
 }
 
 async function getDetail(t: Target, externalPath: string, http: HttpOptions | undefined): Promise<Detail | null> {
@@ -260,7 +263,7 @@ async function fillDetails(t: Target, byPath: Map<string, NormalizedJob>, wanted
 export const workday: Connector = {
   atsType: "workday",
   ready: true,
-  capabilities: { maxConcurrencyPerHost: 8 },
+  capabilities: { maxConcurrencyPerHost: 4 },
   async listJobs(token: string, http?: HttpOptions, opts?: WorkdayListOptions): Promise<ListResult> {
     const t = target(token);
     if (!t) return { jobs: [], complete: false, notFound: true };
@@ -279,8 +282,9 @@ export const workday: Connector = {
       throw err;
     }
 
-    const state: ReadState = { jobs: new Map(), complete: true, aborted: false, t, http, now };
+    const state: ReadState = { jobs: new Map(), complete: true, t, http, now };
     await readSlice(state, {}, 0, first);
+    if (state.limited) return { jobs: [...state.jobs.values()], complete: false, rateLimitedAfterMs: state.limited.retryAfterMs };
     const wanted = opts?.detailsFor;
     const jobs = wanted && wanted.size > 0 ? await fillDetails(t, state.jobs, wanted, http) : [...state.jobs.values()];
     return { jobs, complete: state.complete };

@@ -11,13 +11,34 @@ goes straight onto the real names; the old ones are deleted once the new stack w
 | Worker | Fly (sjc), no public ports | `fly.worker.toml`, `Dockerfile` target `worker` |
 | Database | Supabase Pro, us-west-1 (paid from the account's credits) | `DATABASE_URL` |
 | Files | Supabase Storage through its S3 API, bucket `artifacts` | `S3_*`, `ARTIFACTS_DIR` |
-| Account emails | Resend | `RESEND_API_KEY`, `MAIL_FROM` |
+| Account emails | Supabase Auth | [SMTP and templates](accounts.md) |
 | Inbox addresses | Cloudflare Email Routing and an Email Worker, `@in.norinote.xyz` | `INBOUND_WEBHOOK_SECRET` |
 | Telegram | A new bot from BotFather | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` |
 | Company logos | Brandfetch Logo API (free, no attribution) | `BRANDFETCH_CLIENT_ID` |
 
 Code is in the public repository `premxai/Norinotes`. One frontend is deployed: `apps/landing`. It serves the site and
 the dashboard (route group `(app)`: `/overview`, `/jobs`, `/applications`, `/inbox`, `/graph`, `/settings`).
+
+## Repeat releases: stop if any check fails
+
+1. Run `ALLOW_REAL_SUBMIT=false node scripts/gate.mjs` on the exact revision. This disables real submissions in tests only.
+   Check for conflicting runtime overrides on both apps before deploying or rolling back. Do not use the provisioning
+   smoke script on production: it writes data. Keep synthetic tests isolated from employer submissions and messaging.
+2. Confirm at least one allowlisted operator has a verified email or a working operator token before rollout.
+   Record the current Fly image references, Vercel deployment and schema revision. Both services migrate on startup:
+   review pending SQL for data loss and rollback compatibility **before** restarting either. Check connection headroom
+   for overlapping machines. Production requires a shared DATABASE_URL; absent credentials now stop startup.
+3. Verify the latest successful Supabase backup timestamp, retention and recovery target. Database backups do not
+   include Storage object bytes: verify a separate private backup of the artifacts bucket. Rehearse recovery on an
+   isolated, synthetic stack with workers, outbound integrations and schedules disabled. Restore a seeded database
+   and its matching object snapshot to a new target, verify row counts, owner-only file access and checksums,
+   and record elapsed time and recovery point. Never restore over the live project as a test.
+4. After approval deploy API first, then worker. Check `/api/health`, `/api/health/ai`, `/api/health/worker`, worker polling and the
+   Vercel site. Check that submission settings agree across both services. On regression stop rollout and restore the previous compatible
+   images and frontend; do not reverse migrations automatically.
+5. Monitor HTTP 5xx (`api.error`), requests taking at least two seconds (`api.slow`) and operator p95 latency.
+   Keep the outside monitor and Telegram alerts on ([alerts](alerts.md)). Check `worker.problem`, `worker.alert_failed`
+   and job logs; reconcile employer receipts before considering retries.
 
 ## DNS
 
@@ -91,7 +112,11 @@ Set once per app with `fly secrets set NAME=value -a <app>`, never in the toml f
 | `DATABASE_URL` (Supabase direct connection) | yes | yes |
 | `SESSION_SECRET` (long random string) | yes | yes |
 | `OPENAI_API_KEY` | yes | yes |
-| `RESEND_API_KEY` | yes | |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` ([Google sign-in](accounts.md)) | for Google sign-in | |
+| `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` ([cutover checklist](accounts.md)) | yes | |
+| `RESEND_API_KEY` | yes ("You already have an account" email) | yes (forwarding) |
+| `OPS_ADMIN_IDS` (Supabase Auth UUIDs of verified accounts) or `OPS_TOKEN` | for operator access | |
+| `ALERT_TELEGRAM_CHAT_ID` (private operator chat, [alerts](alerts.md)) | for alerts | for alerts |
 | `TELEGRAM_BOT_TOKEN`, `TELEGRAM_BOT_USERNAME` | yes | yes |
 | `INBOUND_WEBHOOK_SECRET` | yes | |
 | `S3_ENDPOINT`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | yes | yes |
@@ -111,10 +136,10 @@ history. `DATABASE_URL_POOLER` in that file is the pooler string for local scrip
 
 ```powershell
 Get-Content .env.production | Where-Object { $_ -match '^[A-Z0-9_]+=.+' -and $_ -notmatch '^DATABASE_URL_POOLER=' } | flyctl secrets import -a norinote-api
-$w = 'DATABASE_URL','SESSION_SECRET','OPENAI_API_KEY','TELEGRAM_BOT_TOKEN','TELEGRAM_BOT_USERNAME','S3_ENDPOINT','S3_ACCESS_KEY_ID','S3_SECRET_ACCESS_KEY'; Get-Content .env.production | Where-Object { $_ -match '^([A-Z0-9_]+)=.+' -and $w -contains $Matches[1] } | flyctl secrets import -a norinote-worker
+$w = 'DATABASE_URL','SESSION_SECRET','OPENAI_API_KEY','TELEGRAM_BOT_TOKEN','TELEGRAM_BOT_USERNAME','RESEND_API_KEY','ALERT_TELEGRAM_CHAT_ID','S3_ENDPOINT','S3_ACCESS_KEY_ID','S3_SECRET_ACCESS_KEY'; Get-Content .env.production | Where-Object { $_ -match '^([A-Z0-9_]+)=.+' -and $w -contains $Matches[1] } | flyctl secrets import -a norinote-worker
 ```
 
-## Order
+## First-time provisioning only
 
 1. Create the accounts and apps: Cloudflare (add the site, check the copied records, switch the nameservers at
    Spaceship), Supabase project in us-west-1 (the `artifacts` bucket and an S3 key; the first migration enables
@@ -126,8 +151,8 @@ $w = 'DATABASE_URL','SESSION_SECRET','OPENAI_API_KEY','TELEGRAM_BOT_TOKEN','TELE
    and add the records it prints. Create the Vercel project with the real `NEXT_PUBLIC_*` values and add its domains.
 4. Load the boards (`scripts/import-seeds.mts`) and let the worker collect for a day.
 5. Turn on the inbox addresses (Cloudflare Email Routing for `in.norinote.xyz` and the Email Worker, docs/inbox.md).
-6. Test end to end. `scripts/smoke.mts` checks the wiring (pages, headers, CORS, cookie, a throwaway account from
-   sign-up to deletion); then by hand in a browser: sign up, verify email, upload a resume, see today's jobs, tailor a
+6. Test end to end. `scripts/smoke.mts` checks the wiring (pages, headers, CORS, optional verified test login/logout
+   via SMOKE_EMAIL and SMOKE_PASSWORD); then by hand in a browser: sign up, verify email, upload a resume, see today's jobs, tailor a
    resume, dry-run an application, mark an outcome, Telegram digest, inbox address.
 
    ```bash
@@ -136,4 +161,4 @@ $w = 'DATABASE_URL','SESSION_SECRET','OPENAI_API_KEY','TELEGRAM_BOT_TOKEN','TELE
 
 7. Once it works, delete the old Fly app and Vercel project. The old Neon databases go when deliberately deleted.
 
-Real submission is on (`ALLOW_REAL_SUBMIT = "true"` in fly.worker.toml, since 2026-11-07): an application is sent only after the user approves it. Applications carry the user's own email, and emailed codes are typed in Norinote or come through their mail filter (docs/inbox.md). Set it to "false" and redeploy the worker to make every run a dry run.
+Real submission is on (`ALLOW_REAL_SUBMIT = "true"` in fly.worker.toml, since 2026-11-07): an application is sent only after the user approves it. Since 24 Dec 2026 the server still sends nothing, because `SERVER_SENDS` (packages/apply/src/person-sends.ts) is empty: people send from their own Chrome. Applications carry the person's Nori address unless they chose their own email; Nori reads codes sent to the Nori address (docs/inbox.md). The first real send: docs/greenhouse.md. Set it to "false" and redeploy the worker to make every run a dry run.

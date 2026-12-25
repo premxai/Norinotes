@@ -58,7 +58,7 @@ const text = (markup, size) =>
     .png()
     .toBuffer();
 const line1 = await text(`<span foreground="#FFFAF0" letter_spacing="-1400">Close your laptop.</span>`, 60);
-const line2 = await text(`<span foreground="#FFDFAE" letter_spacing="-1400">Nori keeps applying.</span>`, 60);
+const line2 = await text(`<span foreground="#FFDFAE" letter_spacing="-1400">Nori keeps working.</span>`, 60);
 const [m1, m2] = await Promise.all([sharp(line1).metadata(), sharp(line2).metadata()]);
 
 const out = join(APP, "app", "opengraph-image.png");

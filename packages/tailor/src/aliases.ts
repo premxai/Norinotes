@@ -124,7 +124,7 @@ Natural Language Processing | nlp
 Computer Vision |
 Large Language Models | llm; llms; large language model
 Generative AI | genai; gen ai; generative artificial intelligence
-Retrieval-Augmented Generation | ~RAG; retrieval augmented generation
+Retrieval-Augmented Generation | ~RAG; retrieval augmented generation; retrieval-augmented; retrieval augmented
 Prompt Engineering |
 MLOps | ml ops
 PyTorch |

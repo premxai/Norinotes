@@ -1,8 +1,13 @@
 import type { Metadata } from "next";
-import { ResumePage } from "@/components/app/ResumePage";
+import { Suspense } from "react";
+import { ResumePage } from "@/components/app/resume/ResumePage";
 
-export const metadata: Metadata = { title: "Resume & Answers", robots: { index: false, follow: false } };
+export const metadata: Metadata = { title: "Resume", robots: { index: false, follow: false } };
 
-export default async function ResumeRoute({ searchParams }: { searchParams: Promise<{ tab?: string }> }) {
-  return <ResumePage initialTab={(await searchParams).tab === "answers" ? "answers" : "builder"} />;
+export default function Page() {
+  return (
+    <Suspense>
+      <ResumePage />
+    </Suspense>
+  );
 }

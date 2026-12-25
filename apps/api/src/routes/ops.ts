@@ -1,9 +1,9 @@
 import { Hono, type Context } from "hono";
-import { getCookie } from "hono/cookie";
 import { aiConfigured } from "@norinote/ai";
-import { and, eq, gt, sessions, sql, users } from "@norinote/db";
+import { sql } from "@norinote/db";
+import { MISSED_REASONS, type MissedJobsSummary, type MissedReason } from "@norinote/ingest";
 import { safeEqual } from "@norinote/telegram";
-import { sha256 } from "../auth/password.js";
+import { authenticate } from "../auth/session.js";
 import { HttpError, intParam } from "../http.js";
 import type { ApiMetricsSnapshot } from "../metrics.js";
 import { DEFERRED_STEPS } from "../profile-model.js";
@@ -126,6 +126,19 @@ export type OpsOverview = {
       lastError: string;
     }>;
   };
+  /** The last missed-jobs check that worked, and the error of a later one that did not. Null before the first. */
+  missedJobs: {
+    ranAt: string | null;
+    error: string | null;
+    fileUpdatedAt: string | null;
+    days: number;
+    jobs: number;
+    foundPct: number;
+    supportedPct: number | null;
+    reasons: Array<{ label: string; jobs: number }>;
+    systems: Array<{ system: string; jobs: number; sampled: number; foundPct: number | null; mainReason: string | null }>;
+    companies: Array<{ name: string; system: string; reason: string }>;
+  } | null;
   telegramOutbox: {
     sent7d: number;
     pending: number;
@@ -223,32 +236,10 @@ async function requireOperator(ctx: Ctx, c: Context<AppEnv>): Promise<void> {
   const givenToken = c.req.header("x-ops-token")?.trim() ?? "";
   if (opsToken && givenToken && safeEqual(givenToken, opsToken)) return;
 
-  const cookie = getCookie(c, ctx.config.cookieName);
-  if (!cookie) throw new HttpError(401, "Operator authentication required");
-  const now = ctx.now();
-  const [row] = await ctx.db
-    .select({ email: users.email })
-    .from(sessions)
-    .innerJoin(users, eq(users.id, sessions.userId))
-    .where(and(eq(sessions.id, sha256(cookie)), gt(sessions.expiresAt, now)))
-    .limit(1);
-  if (!row) throw new HttpError(401, "Operator authentication required");
-
-  const admins = (process.env.OPS_ADMIN_EMAILS ?? "")
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-
-  if (admins.length > 0) {
-    if (!admins.includes(row.email.toLowerCase())) {
-      throw new HttpError(403, "Operator access required");
-    }
-    return;
-  }
-
-  if (ctx.config.production) {
-    throw new HttpError(403, "Operator access not configured (set OPS_ADMIN_EMAILS or OPS_TOKEN)");
-  }
+  const user = await authenticate(ctx, c);
+  const admins = (process.env.OPS_ADMIN_IDS ?? "").split(",").map((s) => s.trim());
+  if (!admins.includes(user.id)) throw new HttpError(403, "Operator access required");
+  if (!user.emailVerifiedAt) throw new HttpError(403, "Confirm your email first, then reload this page or use an operator token.");
 }
 
 const STEP_LABELS: Record<string, string> = {
@@ -257,6 +248,27 @@ const STEP_LABELS: Record<string, string> = {
   preferences: "3. Job Preferences",
   done: "Completed",
 };
+
+type MissedRow = { ran_at: string | Date; summary: MissedJobsSummary | null; error: string | null };
+
+/** `rows`: the newest check, and the newest one that worked. */
+function missedJobsView(rows: MissedRow[]): OpsOverview["missedJobs"] {
+  if (!rows.length) return null;
+  const good = rows.find((r) => r.summary);
+  const s = good?.summary;
+  const label = (reason: string) => MISSED_REASONS[reason as MissedReason] ?? reason;
+  return {
+    ranAt: good ? new Date(good.ran_at).toISOString() : null,
+    error: rows.find((r) => !r.summary && (!good || new Date(r.ran_at) > new Date(good.ran_at)))?.error ?? null,
+    fileUpdatedAt: s?.fileUpdatedAt ?? null, days: s?.days ?? 7, jobs: s?.jobs ?? 0, foundPct: s?.foundPct ?? 0, supportedPct: s?.supportedPct ?? null,
+    reasons: Object.entries(s?.reasons ?? {}).sort((a, b) => b[1] - a[1]).map(([reason, jobs]) => ({ label: label(reason), jobs })),
+    systems: (s?.systems ?? []).slice(0, 12).map((x) => {
+      const main = Object.entries(x.reasons).sort((a, b) => b[1] - a[1])[0];
+      return { system: x.system, jobs: x.jobs, sampled: x.sampled, foundPct: x.sampled ? Math.round((x.found / x.sampled) * 100) : null, mainReason: main ? label(main[0]) : null };
+    }),
+    companies: (s?.companies ?? []).slice(0, 10).map((x) => ({ name: x.name, system: x.system, reason: label(x.reason) })),
+  };
+}
 
 export function opsRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
@@ -312,6 +324,7 @@ export function opsRoutes(ctx: Ctx): Hono<AppEnv> {
       tgOutboxRes,
       tgFailRes,
       freshnessRes,
+      missedRes,
     ] = await Promise.all([
       ctx.db.execute(sql`
         SELECT
@@ -320,7 +333,7 @@ export function opsRoutes(ctx: Ctx): Hono<AppEnv> {
           count(*) FILTER (WHERE created_at >= ${since24h}::timestamptz)::int AS new_24h,
           count(*) FILTER (WHERE created_at >= ${since7d}::timestamptz)::int AS new_7d,
           (SELECT count(*)::int FROM profiles WHERE preferences->'onboarding'->>'completedAt' IS NOT NULL) AS onboarded,
-          (SELECT count(DISTINCT user_id)::int FROM sessions WHERE last_seen_at >= ${since7d}::timestamptz) AS active_7d
+          (SELECT count(DISTINCT user_id)::int FROM auth.sessions WHERE updated_at >= ${since7d}::timestamptz) AS active_7d
         FROM users
       `),
       ctx.db.execute(sql`
@@ -570,6 +583,11 @@ export function opsRoutes(ctx: Ctx): Hono<AppEnv> {
           (SELECT max(ts) FROM run_events) AS last_apply_event,
           (SELECT max(sent_at) FROM channel_messages WHERE status = 'sent') AS last_tg_sent,
           (SELECT max(received_at) FROM inbox_messages) AS last_inbound
+      `),
+      ctx.db.execute(sql`
+        (SELECT ran_at, summary, error FROM missed_job_checks ORDER BY ran_at DESC, id DESC LIMIT 1)
+        UNION ALL
+        (SELECT ran_at, summary, error FROM missed_job_checks WHERE summary IS NOT NULL ORDER BY ran_at DESC, id DESC LIMIT 1)
       `),
     ]);
 
@@ -854,7 +872,7 @@ export function opsRoutes(ctx: Ctx): Hono<AppEnv> {
         latencyMs: null,
         detail: `${queuedApps} active · ${stuckRuns.length > 0 ? `${stuckRuns.length} stuck` : fillSuccessRate7d !== null ? `${fillSuccessRate7d}% 7d fill rate` : "idle"}`,
       },
-      { id: "resend", name: "Resend Email", category: "messaging", status: resendOk ? "operational" : "off", latencyMs: null, detail: resendOk ? "Auth & reply forwarding active" : "RESEND_API_KEY unset" },
+      { id: "resend", name: "Resend Email", category: "messaging", status: resendOk ? "operational" : "off", latencyMs: null, detail: resendOk ? "Reply forwarding active" : "RESEND_API_KEY unset" },
       {
         id: "inbound",
         name: "Cloudflare Inbound",
@@ -950,6 +968,7 @@ export function opsRoutes(ctx: Ctx): Hono<AppEnv> {
         lastInboundAt: isoOrNull(inb.last_at),
         topFailingBoards,
       },
+      missedJobs: missedJobsView(rowsOf(missedRes)),
       telegramOutbox: {
         sent7d: tgo.sent_7d,
         pending: tgo.pending,

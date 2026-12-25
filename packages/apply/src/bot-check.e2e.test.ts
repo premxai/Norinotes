@@ -8,6 +8,9 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { ashbyDriver, createBrowserPool, type BrowserPool, type DriverContext } from "./index.js";
 import { chromiumInstalled, startFixtureServer, type FixtureServer } from "./test-helpers.js";
+import { letServerSend } from "./let-server-send.js";
+
+letServerSend();
 
 const run = chromiumInstalled();
 const NAV = Array.from({ length: 40 }, (_, i) => `<li><a href="/jobs/${i}">Role ${i}</a></li>`).join("");

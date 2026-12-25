@@ -9,9 +9,8 @@
 import type { Page } from "playwright";
 import { followToForm, greenhouseIframe, revealIframe } from "../careers.js";
 import { fillFields, uploadBlocked } from "../fill.js";
-import { CONFIRMATION_SCRIPT, EMAIL_CODE_SCRIPT, runScript } from "../dom.js";
-import { BLOCKED_REASON, CAPTCHA_REASON, declineCookies, EMAIL_CODE_REASON, submitAllowed } from "../flow.js";
-import { detectCaptcha, discoverFields, findSubmitButton } from "../form.js";
+import { BLOCKED_REASON, CAPTCHA_REASON, declineCookies, submitFlow } from "../flow.js";
+import { detectCaptcha, discoverFields } from "../form.js";
 import { greenhouseFormIsOffsite, OFFSITE_FORM_REASON } from "../schema.js";
 import type { Driver, DriverContext, FillResult, NeedsUserKind, SubmitResult } from "../types.js";
 import { GREENHOUSE_FORM_SELECTORS } from "./greenhouse.js";
@@ -113,9 +112,14 @@ async function fillEmbedded(page: Page, ctx: DriverContext, started: number): Pr
   const first = await greenhouseIframe(page);
   if (first) await revealIframe(page, first);
   await page.waitForLoadState("load", { timeout: 5000 }).catch(() => {});
-  const frame = await greenhouseIframe(page);
+  // Some pages build the iframe again after they load. Wait for the one that stays and shows its form.
+  let frame = await greenhouseIframe(page);
+  for (const until = Date.now() + 15_000; Date.now() < until; frame = await greenhouseIframe(page)) {
+    const shown = await frame?.locator("form input:not([type=hidden])").first().waitFor({ state: "attached", timeout: 5000 }).then(() => true, () => false);
+    await page.waitForTimeout(500);
+    if (shown && frame && !frame.isDetached()) break;
+  }
   if (!frame) return { status: "failed", formUrl: page.url(), fields: [], files: [], pending: [], error: "The embedded form went away", durationMs: Date.now() - started };
-  await frame.locator("form input:not([type=hidden])").first().waitFor({ state: "attached", timeout: 10_000 }).catch(() => {});
   const root = frame as unknown as Page;
   ctx.formRoot = root;
   const fields = await discoverFields(root, GREENHOUSE_FORM_SELECTORS);
@@ -124,7 +128,9 @@ async function fillEmbedded(page: Page, ctx: DriverContext, started: number): Pr
   const out = await fillFields(root, ctx, fields, ctx.strategyHints ?? {});
   const result = { formUrl: page.url(), fields: out.filled, files: out.files, pending: out.pending, strategies: out.strategies, healed: out.healed, durationMs: Date.now() - started };
   if (out.uploadFailed) return uploadBlocked({ ...result, status: "needs_user" });
-  if (await detectCaptcha(page)) return { ...result, status: "needs_user", needsUser: { kind: "captcha", reason: CAPTCHA_REASON } };
+  if (!out.pending.length && await detectCaptcha(page) && !(await ctx.handoff?.("captcha"))) {
+    return { ...result, status: "needs_user", needsUser: { kind: "captcha", reason: CAPTCHA_REASON } };
+  }
   if (out.pending.length) {
     const n = out.pending.length;
     return { ...result, status: "needs_user", needsUser: { kind: "questions", reason: `${n} required question${n === 1 ? "" : "s"} need${n === 1 ? "s" : ""} your answer` } };
@@ -132,49 +138,9 @@ async function fillEmbedded(page: Page, ctx: DriverContext, started: number): Pr
   return { ...result, status: "filled" };
 }
 
-const CONFIRM_WAIT_MS = 25_000;
+/** Greenhouse's receipt page inside the frame. */
+const EMBED_RECEIPT_URL = /\/embed\/job_app\/confirmation\/?$/;
 
-/**
- * Send the embedded form: the click is stored before it happens (as in flow.ts), then the page is watched for a thank-you
- * message, a captcha challenge or an emailed-code step, in the iframe or around it. Never clicks when not allowed.
- */
-async function submitEmbedded(page: Page, ctx: DriverContext): Promise<SubmitResult> {
-  const started = Date.now();
-  const base = () => ({ durationMs: Date.now() - started });
-  if (!submitAllowed(ctx)) {
-    ctx.onEvent("submit_refused", "Not submitting: dry run, or ALLOW_REAL_SUBMIT is not \"true\"", undefined, "warn");
-    return { status: "failed", submitClicked: false, error: "Refusing to submit: dryRun is set or ALLOW_REAL_SUBMIT is not \"true\"", ...base() };
-  }
-  const frame = await greenhouseIframe(page);
-  const btn = frame ? await findSubmitButton(frame as unknown as Page) : null;
-  if (!btn) return { status: "failed", submitClicked: false, error: "Submit button not found in the embedded form", ...base() };
-  await ctx.recordSubmitClick();
-  ctx.onEvent("submit", `Clicking "${btn.label}"`, { label: btn.label });
-  try {
-    await btn.locator.click();
-  } catch (err) {
-    return { status: "failed", submitClicked: true, error: err instanceof Error ? err.message : String(err), ...base() };
-  }
-  for (const until = Date.now() + CONFIRM_WAIT_MS; Date.now() < until; await page.waitForTimeout(1000)) {
-    const inFrame = await greenhouseIframe(page);
-    const roots = [page, ...(inFrame ? [inFrame as unknown as Page] : [])];
-    for (const root of roots) {
-      const confirmationText = await runScript<string | null>(root, CONFIRMATION_SCRIPT).catch(() => null);
-      if (confirmationText) {
-        ctx.onEvent("submitted", confirmationText, { submitMs: Date.now() - started });
-        return { status: "submitted", submitClicked: true, confirmationText, finalUrl: page.url(), ...base() };
-      }
-      if (await runScript<boolean | null>(root, EMAIL_CODE_SCRIPT).catch(() => null)) {
-        return { status: "needs_user", submitClicked: true, usedCode: true, needsUser: { kind: "verification_code", reason: EMAIL_CODE_REASON }, ...base() };
-      }
-    }
-    if (await detectCaptcha(page)) {
-      ctx.onEvent("captcha", "Captcha challenge after submit; leaving it for the user", undefined, "warn");
-      return { status: "needs_user", submitClicked: true, needsUser: { kind: "captcha", reason: CAPTCHA_REASON }, ...base() };
-    }
-  }
-  return {
-    status: "failed", submitClicked: true, finalUrl: page.url(), ...base(),
-    error: "Clicked submit, but no confirmation appeared. It may not have gone through: check the employer's site or your email before trying again.",
-  };
-}
+/** Send the embedded form the way a hosted one is sent (flow.ts), looking in the frame and on the page around it. */
+const submitEmbedded = (page: Page, ctx: DriverContext): Promise<SubmitResult> =>
+  submitFlow(page, ctx, { name: "greenhouse", receiptUrl: EMBED_RECEIPT_URL, frame: () => greenhouseIframe(page) as unknown as Promise<Page | null> });

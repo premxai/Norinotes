@@ -28,7 +28,7 @@ Only private chats that are linked get anything. Any other chat gets one line: c
 | Daily shortlist | once per local day from `dailyTime` (default 09:00) in `timezone` (default UTC, or the browser's zone at link time); nothing on a day with nothing new | per job: Apply n, Skip n, Details n (link to `/jobs?job=<id>`) |
 | Questions | unanswered pending questions on the user's parked applications that no earlier message asked (30 days) | choice: one button per option; text: Type answer n (or reply to the message); files, multi-select, over 10 options: Answer in the app |
 | Submitted | an application reached `submitted` | Receipt (link to `/applications/<id>`) |
-| Needs you | parked without questions: captcha, emailed code not received, Workday or other account wall, blocked site | Finish in Norinote, Open the posting |
+| Needs you | parked without questions: captcha, emailed code not received, Workday or other account wall, blocked site | Open in Nori, Open the posting |
 | Inbox | interview invite, recruiter reply or offer in the owned inbox (never spam): sender, subject, a short snippet | Open in Norinote |
 | Daily summary | at most once a day from `summaryTime` (default 20:00), only if something happened | Open Norinote |
 

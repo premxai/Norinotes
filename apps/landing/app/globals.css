@@ -1,5 +1,14 @@
 @import "tailwindcss";
 
+/* The dashboard's sidebar with its words showing: from 1024 px, unless the person folded it (lib/rail.ts). */
+@custom-variant rail-open {
+  @media (width >= 64rem) {
+    :root:not([data-rail="icons"]) & {
+      @slot;
+    }
+  }
+}
+
 /*
  * Nori design tokens (Dawn). The source of truth is docs/landing-design-spec.md, sections 2 to 6 and 10; change it
  * there first. The default Tailwind palette, fonts, radii, shadows, breakpoints and easings are cleared, so only these
@@ -24,18 +33,28 @@
   --color-danger-tint: #fbeae6; /* the form error box (auth spec section 5), the Rejected and Didn't go through chips (4b) */
   --color-peach-tint: #fbe7dc; /* the Interview chip (dashboard 4b spec section 3) */
   /* The career graph's dots (dashboard 4c spec section 3.2), each over 3:1 on surface in both themes. */
+  --color-graph-role: #1d6b45;
+  --color-graph-education: #8a5a00;
+  --color-graph-skill: #1d4e89;
   --color-graph-project: #b21663;
   --color-graph-result: #c2653b;
   --color-graph-cert: #7a5aa6;
   --color-accent-tint: #e6efe8; /* the "From your resume" tag (onboarding spec section 5) */
   --color-warning: #8a5a00;
-  /* Dashboard v2's status chips (components/app/v2/StatusChip): working (Applying), waiting, needs you. */
+  /* Dashboard v2's status chips (components/marketing/StatusChip): working (Applying), waiting, needs you. */
   --color-info: #1d4e89;
   --color-info-tint: #e3eef9;
   --color-success: #059669;
   --color-success-tint: #ecfdf5;
   --color-warning-tint: #fbeedb;
   --color-needs: #9a4a12;
+  /* The dashboard's own names (the .desk block below gives both themes); here they fall back to Dawn. */
+  --color-soft: var(--color-surface-2);
+  --color-soft-2: var(--color-tint);
+  --color-grass: var(--color-accent);
+  --color-grass-soft: var(--color-accent-tint);
+  --color-cheer: var(--color-accent-tint);
+  --color-bar: var(--color-line-strong);
   --color-sky: #fcd8b3; /* the Dawn hero sky's average: the fill shown before the scene loads */
 
   --font-*: initial;
@@ -75,6 +94,28 @@
   --text-tag: 0.6875rem;
   --text-tag--line-height: 1.3;
 
+  /* The dashboard's type scale: Newsreader for the first four, Figtree for the rest. In rem, so a larger browser font grows it. */
+  --text-page: 2.375rem;
+  --text-page--line-height: 2.875rem;
+  --text-page--letter-spacing: -0.02em;
+  --text-page-sm: 2rem;
+  --text-page-sm--line-height: 2.375rem;
+  --text-page-sm--letter-spacing: -0.02em;
+  --text-panel: 1.875rem;
+  --text-panel--line-height: 2.25rem;
+  --text-panel--letter-spacing: -0.015em;
+  --text-card: 1.5rem;
+  --text-card--line-height: 1.875rem;
+  --text-card--letter-spacing: -0.01em;
+  --text-job: 1.125rem;
+  --text-job--line-height: 1.5rem;
+  --text-md: 1rem;
+  --text-md--line-height: 1.5rem;
+  --text-sm: 0.9375rem;
+  --text-sm--line-height: 1.375rem;
+  --text-xs: 0.8125rem;
+  --text-xs--line-height: 1.125rem;
+
   --breakpoint-*: initial;
   --breakpoint-tablet: 48rem;
   --breakpoint-laptop: 64rem;
@@ -104,6 +145,8 @@
   --shadow-*: initial;
   --shadow-e1: 0 1px 2px rgb(31 42 36 / 0.06), 0 8px 24px rgb(31 42 36 / 0.1);
   --shadow-e2: 0 16px 48px rgb(31 42 36 / 0.16);
+  --shadow-menu: 0 12px 32px rgb(23 23 23 / 0.15);
+  --shadow-side: -16px 0 40px rgb(23 23 23 / 0.12);
 
   --ease-*: initial;
   --ease-out: cubic-bezier(0.2, 0.8, 0.2, 1);
@@ -217,7 +260,7 @@
  * short, and there the placeholders' 900 px gave way on settling and moved what was below them (You's Account page
  * shifted by 0.11, dashboard 4c spec section 11).
  */
-html:not(.settled) main > section:not(#hero):not(.app-theme *),
+html:not(.settled) main > section:not(#hero):not(.app-theme *, .desk *),
 html:not(.settled) body > footer {
   content-visibility: auto;
   contain-intrinsic-size: auto 900px;
@@ -324,6 +367,9 @@ dialog.sheet[open] > * {
   --color-success-tint: #ecfdf5;
   --color-danger: #dc2626;
   --color-danger-tint: #fef2f2;
+  --color-graph-role: #059669;
+  --color-graph-education: #ea580c;
+  --color-graph-skill: #2563eb;
   --color-graph-project: #be185d;
   --color-graph-result: #976600;
   --color-graph-cert: #7c3aed;
@@ -358,6 +404,9 @@ dialog.sheet[open] > * {
     --color-success-tint: #064e3b;
     --color-danger: #f87171;
     --color-danger-tint: #2c1317;
+    --color-graph-role: #34d399;
+    --color-graph-education: #fb923c;
+    --color-graph-skill: #60a5fa;
     --color-graph-project: #f472b6;
     --color-graph-result: #fde047;
     --color-graph-cert: #a78bfa;
@@ -389,10 +438,367 @@ dialog.sheet[open] > * {
   --color-success-tint: #064e3b;
   --color-danger: #f87171;
   --color-danger-tint: #2c1317;
+  --color-graph-role: #34d399;
+  --color-graph-education: #fb923c;
+  --color-graph-skill: #60a5fa;
   --color-graph-project: #f472b6;
   --color-graph-result: #fde047;
   --color-graph-cert: #a78bfa;
   color-scheme: dark;
+}
+
+/*
+ * The dashboard ("grass green"): a white page, near-black for the main button, grey for structure, and green only for
+ * ticks, the current page, what is chosen or saved, progress and good news. `.desk` is on the shell (AppShell). The older
+ * names (info, success, warning, peach) keep pointing at the nearest of these, for the parts shared with sign-up.
+ */
+.desk {
+  --color-bg: #ffffff;
+  --color-surface: #ffffff;
+  --color-surface-2: #f6f6f5;
+  --color-soft: #f6f6f5;
+  --color-soft-2: #efefed;
+  --color-tint: #efefed;
+  --color-line: #e5e5e3;
+  --color-line-strong: #8a8a88;
+  --color-ink: #171717;
+  --color-ink-2: #5e5e5c;
+  --color-accent: #171717;
+  --color-accent-hover: #000000;
+  --color-on-accent: #ffffff;
+  --color-accent-tint: #edf6e6;
+  --color-grass: #3b7a1e;
+  --color-grass-soft: #edf6e6;
+  --color-cheer: #dff1d3;
+  --color-bar: #8f8f8d;
+  --color-info: #171717;
+  --color-info-tint: #f6f6f5;
+  --color-success: #3b7a1e;
+  --color-success-tint: #edf6e6;
+  --color-warning: #171717;
+  --color-warning-tint: #f6f6f5;
+  --color-needs: #171717;
+  --color-peach: #171717;
+  --color-peach-tint: #f6f6f5;
+  --color-danger: #a8362b;
+  --color-danger-tint: #fbedea;
+  /* The Career Graph's kinds: checked to stay apart in colour-blind sight, light and dark (each dot also has its name). */
+  --color-graph-role: #2f7d1a;
+  --color-graph-project: #d6336c;
+  --color-graph-result: #e8890c;
+  --color-graph-education: #00a3a3;
+  --color-graph-cert: #6d3fc4;
+  --color-graph-skill: #3b82f6;
+  --scrim: rgb(23 23 23 / 0.32);
+  color-scheme: light;
+  --font-sans: var(--font-figtree-ext), var(--font-figtree), system-ui, sans-serif;
+  --font-serif: var(--font-newsreader-ext), var(--font-newsreader), Georgia, serif;
+  --font-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
+  --radius-input: 12px;
+  --radius-row: 14px;
+  --radius-card: 18px;
+  --radius-sheet: 24px;
+  /* The page grid: one side margin and one gap, everywhere. */
+  --gutter: 1.25rem;
+  --gap: 1rem;
+  --rail: 0px;
+  /* The phone's bottom tabs, with the space iPhones keep under them. */
+  --tabs: calc(4rem + env(safe-area-inset-bottom, 0px));
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 1rem;
+  line-height: 1.5rem;
+}
+@media (width >= 48rem) {
+  .desk {
+    --gutter: 2rem;
+    --gap: 1.25rem;
+    --rail: 76px;
+    --tabs: 0px;
+  }
+}
+@media (width >= 64rem) {
+  :root:not([data-rail="icons"]) .desk {
+    --rail: 232px;
+  }
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-app-theme="light"]) .desk {
+    --color-bg: #161615;
+    --color-surface: #1b1b1a;
+    --color-surface-2: #20201e;
+    --color-soft: #20201e;
+    --color-soft-2: #2a2a28;
+    --color-tint: #2a2a28;
+    --color-line: #343431;
+    --color-line-strong: #83837d;
+    --color-ink: #f3f3f0;
+    --color-ink-2: #ababa5;
+    --color-accent: #f3f3f0;
+    --color-accent-hover: #ffffff;
+    --color-on-accent: #171717;
+    --color-accent-tint: #22301b;
+    --color-grass: #93cc74;
+    --color-grass-soft: #22301b;
+    --color-cheer: #2d4422;
+    --color-bar: #7b7b76;
+    --color-info: #f3f3f0;
+    --color-info-tint: #20201e;
+    --color-success: #93cc74;
+    --color-success-tint: #22301b;
+    --color-warning: #f3f3f0;
+    --color-warning-tint: #20201e;
+    --color-needs: #f3f3f0;
+    --color-peach: #f3f3f0;
+    --color-peach-tint: #20201e;
+    --color-danger: #f2a093;
+    --color-danger-tint: #3a211d;
+    --color-graph-role: #30721a;
+    --color-graph-project: #fc517b;
+    --color-graph-result: #e18100;
+    --color-graph-education: #18a096;
+    --color-graph-cert: #967def;
+    --color-graph-skill: #0d63ac;
+    --shadow-menu: 0 12px 32px rgb(0 0 0 / 0.5);
+    --shadow-side: -16px 0 40px rgb(0 0 0 / 0.5);
+    --scrim: rgb(0 0 0 / 0.56);
+    color-scheme: dark;
+  }
+}
+:root[data-app-theme="dark"] .desk {
+  --color-bg: #161615;
+  --color-surface: #1b1b1a;
+  --color-surface-2: #20201e;
+  --color-soft: #20201e;
+  --color-soft-2: #2a2a28;
+  --color-tint: #2a2a28;
+  --color-line: #343431;
+  --color-line-strong: #83837d;
+  --color-ink: #f3f3f0;
+  --color-ink-2: #ababa5;
+  --color-accent: #f3f3f0;
+  --color-accent-hover: #ffffff;
+  --color-on-accent: #171717;
+  --color-accent-tint: #22301b;
+  --color-grass: #93cc74;
+  --color-grass-soft: #22301b;
+  --color-cheer: #2d4422;
+  --color-bar: #7b7b76;
+  --color-info: #f3f3f0;
+  --color-info-tint: #20201e;
+  --color-success: #93cc74;
+  --color-success-tint: #22301b;
+  --color-warning: #f3f3f0;
+  --color-warning-tint: #20201e;
+  --color-needs: #f3f3f0;
+  --color-peach: #f3f3f0;
+  --color-peach-tint: #20201e;
+  --color-danger: #f2a093;
+  --color-danger-tint: #3a211d;
+  --color-graph-role: #30721a;
+  --color-graph-project: #fc517b;
+  --color-graph-result: #e18100;
+  --color-graph-education: #18a096;
+  --color-graph-cert: #967def;
+  --color-graph-skill: #0d63ac;
+  --shadow-menu: 0 12px 32px rgb(0 0 0 / 0.5);
+  --shadow-side: -16px 0 40px rgb(0 0 0 / 0.5);
+  --scrim: rgb(0 0 0 / 0.56);
+  color-scheme: dark;
+}
+/* The page behind the dashboard (over-scroll, and before it draws). */
+html:has(.desk) {
+  background: #ffffff;
+  /* Always room for the scrollbar, so nothing moves sideways between a short page, a long one and an open panel. */
+  scrollbar-gutter: stable;
+  scroll-padding-top: 5rem;
+  scroll-padding-bottom: 7rem;
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-app-theme="light"]):has(.desk) {
+    background: #161615;
+  }
+}
+html[data-app-theme="dark"]:has(.desk) {
+  background: #161615;
+}
+.desk :focus-visible {
+  outline: 3px solid var(--color-ink);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+.desk :is(input, textarea, select):focus-visible {
+  outline: none;
+  border-color: var(--color-ink);
+  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-ink) 15%, transparent);
+}
+.desk :is(input[type="checkbox"], input[type="radio"]) {
+  accent-color: var(--color-grass);
+}
+.desk :is(input[type="checkbox"], input[type="radio"]):focus-visible {
+  outline: 3px solid var(--color-ink);
+  outline-offset: 2px;
+}
+.desk ::placeholder {
+  color: var(--color-ink-2);
+  opacity: 1;
+}
+.desk ::selection {
+  background: var(--color-cheer);
+  color: var(--color-ink);
+}
+/* An underlined action or link: the dashboard's quiet button. Its touch area is 44 px tall without moving the text. */
+.desk .link {
+  position: relative;
+  font-weight: 600;
+  color: var(--color-ink);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.desk .link::after {
+  content: "";
+  position: absolute;
+  inset: -12px -6px;
+}
+/* Logos are drawn for light backgrounds, so their tile stays light in both themes. The thin shadow shows a white one. */
+.desk .logo-tile {
+  color: transparent;
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1px var(--color-line);
+}
+.desk .logo-tile img {
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.6));
+}
+.desk .link:hover {
+  text-decoration-thickness: 2px;
+}
+.desk .link:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+/* Side panels, dialogs and the phone's bottom sheets are native <dialog>s, so focus stays inside and Escape closes them. */
+.desk dialog.over {
+  position: fixed;
+  margin: 0;
+  border: 0;
+  padding: 0;
+  max-width: none;
+  max-height: none;
+  color: var(--color-ink);
+  background: var(--color-bg);
+  overscroll-behavior: contain;
+}
+.desk dialog.over::backdrop {
+  background: rgb(23 23 23 / 0.32);
+  animation: scene-in 160ms ease-out;
+}
+.desk dialog.side {
+  inset: 0 0 0 auto;
+  width: min(540px, 100vw);
+  height: 100dvh;
+  box-shadow: var(--shadow-side);
+}
+.desk dialog.side[open] {
+  animation: side-in 200ms var(--ease-out);
+}
+.desk dialog.box {
+  inset: 0;
+  margin: auto;
+  width: min(480px, calc(100vw - 2rem));
+  height: fit-content;
+  max-height: calc(100dvh - 2rem);
+  overflow: auto;
+  border-radius: var(--radius-sheet);
+  box-shadow: var(--shadow-menu);
+}
+@media (width < 48rem) {
+  .desk dialog.side {
+    width: 100vw;
+  }
+  .desk dialog.box {
+    inset: auto 0 0;
+    margin: 0;
+    width: 100vw;
+    max-height: 88dvh;
+    border-radius: var(--radius-sheet) var(--radius-sheet) 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .desk dialog.box[open] {
+    animation: sheet-up 200ms var(--ease-out);
+  }
+}
+html:has(.desk dialog.over[open]) {
+  overflow: hidden;
+}
+/* The room kept for the scrollbar is as dark as the page behind the panel (the backdrop does not reach it). */
+html:has(.desk dialog.over[open]) {
+  background: #b5b5b5;
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-app-theme="light"]):has(.desk dialog.over[open]) {
+    background: #141414;
+  }
+}
+html[data-app-theme="dark"]:has(.desk dialog.over[open]) {
+  background: #141414;
+}
+@keyframes side-in {
+  from {
+    translate: 32px 0;
+    opacity: 0;
+  }
+}
+/* Loading shapes: a slow fade, no moving shine; still with reduced motion. */
+.desk .skeleton {
+  border-radius: 8px;
+  background: var(--color-soft-2);
+  animation: skeleton 1.6s ease-in-out infinite alternate;
+}
+@keyframes skeleton {
+  to {
+    opacity: 0.45;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .desk .skeleton {
+    animation: none;
+  }
+}
+.desk details > summary {
+  list-style: none;
+}
+.desk details > summary::-webkit-details-marker {
+  display: none;
+}
+/*
+ * Nori lives on the grass at the foot of a page: it moves with the page, clicks pass through it, and it stays under the
+ * bars, so it can never cover a button. A page without grass has no Nori.
+ */
+html:has(.desk) .nori,
+html:has(.desk) .nori * {
+  pointer-events: none;
+}
+html:has(.desk) .nori {
+  z-index: 20;
+}
+html:has(.desk):not(:has(.desk [data-nori-seat="strip"])) .nori {
+  visibility: hidden;
+}
+/* The grass, dimmed at night. */
+.desk .grass {
+  background: url("/app/grass.webp") center top / max(100%, 760px) auto no-repeat;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-app-theme="light"]) .desk .grass {
+    filter: brightness(0.62) saturate(0.9);
+  }
+}
+:root[data-app-theme="dark"] .desk .grass {
+  filter: brightness(0.62) saturate(0.9);
 }
 
 /* Keep shared auth inputs and actions compact inside the setup card. */
@@ -491,6 +897,11 @@ dialog.sheet[open] > * {
 }
 @media (prefers-reduced-motion: reduce) {
   .graph-pulse { animation: none; opacity: 0.5; }
+}
+
+/* Keep the legal labels and code monospaced without downloading another 70 KB font. */
+.legal {
+  --font-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
 }
 
 /* Privacy and Terms, printed or saved as a PDF (legal pages spec section 5): the text alone, tables as tables. */

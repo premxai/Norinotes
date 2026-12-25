@@ -8,10 +8,11 @@ import { getConnector } from "./connectors/index.js";
 import { BlockedByHostError } from "./connectors/workday.js";
 import { feedHost, RateLimitedError } from "./http.js";
 import { RobotsDisallowedError } from "./robots.js";
+import { BOARD_STALE_MS, markSeenGone } from "./seen.js";
 import type { HostBackoff } from "./http.js";
 import { toListResult } from "./list-result.js";
 import {
-  EMPTY_DISABLE_MS, ERROR_STREAK_LIMIT, errorRetryMs, MISSING_READS_TO_CLOSE, pollIntervalMs, PRIORITY, PROBATION_MS,
+  CUT_SHORT_RETRY_MS, EMPTY_DISABLE_MS, ERROR_STREAK_LIMIT, errorRetryMs, MISSING_READS_TO_CLOSE, pollIntervalMs, PRIORITY, PROBATION_MS,
   PROBATION_RECHECK_MS, RECHECK_MS,
 } from "./schedule.js";
 import { ensureCompany, upsertJobs } from "./store.js";
@@ -43,6 +44,8 @@ export type PollResult = {
   newJobIds: string[];
   /** Jobs in the feed that are not fresh, so their description was not stored (see `upsertJobs`). */
   trimmed: number;
+  /** Jobs in the feed that got no row, only a record that they were seen (`PollOptions.onlyFresh`). */
+  unstored: number;
   /** Set (and nothing else done) when the board belongs to a blocked reposting aggregator. */
   skipped: "blocked" | null;
   /** The feed answered 304: nothing changed, no job was touched. */
@@ -72,12 +75,14 @@ export type PollOptions = {
   demand?: number;
   /** Of the company's jobs from the last 7 days, how many match an enabled lane; often enough, it is read hourly. Default 0. */
   matching7d?: number;
+  /** The storage limits are on: store only jobs that may be shown (see `UpsertOptions.onlyFresh`). */
+  onlyFresh?: boolean;
 };
 
 type CompanyRow = typeof companies.$inferSelect;
 
 const emptyResult = (skipped: PollResult["skipped"]): PollResult => ({
-  added: 0, updated: 0, closed: 0, total: 0, newJobIds: [], trimmed: 0, skipped,
+  added: 0, updated: 0, closed: 0, total: 0, newJobIds: [], trimmed: 0, unstored: 0, skipped,
   notModified: false, notFound: false, complete: true, status: null, previousStatus: null, nextPollAt: null,
 });
 
@@ -141,12 +146,31 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
   if (opts.backoff?.isBackedOff(host)) throw new HostBackedOffError(host, opts.backoff.cooldownMs(host));
 
   // A stored validator is only trusted while the board is healthy; a board coming back from a bad spell is read in full.
-  const etag = row && (row.status === "active" || row.status === "candidate") ? row.etag : null;
+  let etag = row && (row.status === "active" || row.status === "candidate") ? row.etag : null;
+  // Not read for a month: what was remembered of its postings is gone, so this read counts as the board's first and
+  // must be a full one. Otherwise its old undated postings would look new.
+  if (opts.onlyFresh && row?.firstReadAt && row.lastSuccessAt && now.getTime() - row.lastSuccessAt.getTime() >= BOARD_STALE_MS - 24 * 3_600_000) {
+    await db.update(companies).set({ firstReadAt: null }).where(eq(companies.id, row.id));
+    row = { ...row, firstReadAt: null };
+    etag = null;
+  }
+  if (row && etag) {
+    // A 304 cannot supply the second complete read needed to confirm a removal.
+    const [pending] = await db.select({ id: jobs.id }).from(jobs).where(and(
+      eq(jobs.companyId, row.id), isNull(jobs.closedAt), sql`${jobs.missingReads} > 0`,
+    )).limit(1);
+    if (pending || (row.emptySince && now.getTime() - row.emptySince.getTime() >= EMPTY_DISABLE_MS)) etag = null;
+  }
   let listed;
   try {
     listed = toListResult(await getConnector(atsType).listJobs(token, { ...opts.http, fetch: opts.fetch }, { etag }));
   } catch (err) {
-    if (err instanceof RateLimitedError) opts.backoff?.rateLimited(host, err.retryAfterMs);
+    if (err instanceof RateLimitedError) {
+      opts.backoff?.rateLimited(host, err.retryAfterMs);
+      // Not a failure of the board, but it goes behind the host's other due boards: with the same boards first every
+      // time, one company that always refuses us would keep its whole host unread.
+      if (row) await db.update(companies).set({ nextPollAt: after(now, errorRetryMs(1)) }).where(eq(companies.id, row.id));
+    }
     else if (err instanceof BlockedByHostError || err instanceof RobotsDisallowedError) {
       if (row) await recordBlocked(db, row, now, err instanceof BlockedByHostError ? `blocked by host (${err.status})` : err.reason);
       // The host answered (with a refusal): this is the board's problem, not a reason to back the whole host off.
@@ -154,7 +178,8 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
     } else if (row) await recordFailure(db, row, now);
     throw err;
   }
-  opts.backoff?.ok(host);
+  if (listed.rateLimitedAfterMs !== undefined) opts.backoff?.rateLimited(host, listed.rateLimitedAfterMs);
+  else opts.backoff?.ok(host);
 
   const feedJobs = listed.jobs.filter((j) => !isBlockedCompany({ name: j.companyName }));
   const name = row?.name ?? feedJobs[0]?.companyName ?? prettifyToken(token);
@@ -195,6 +220,7 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
         const rows = await tx.update(jobs).set({ closedAt: now }).where(and(eq(jobs.companyId, company.id), isNull(jobs.closedAt))).returning({ id: jobs.id });
         closed = rows.length;
         if (rows.length > 0) await autoCloseDeadApplications(tx as unknown as Db, rows.map((r) => r.id), now);
+        await markSeenGone(tx as unknown as Db, company.id, [], now);
         status = "dead";
         nextPollAt = after(now, RECHECK_MS);
       } else {
@@ -211,7 +237,7 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
   }
 
   return db.transaction(async (tx) => {
-    const { ids, newIds, updated, trimmed } = await upsertJobs(tx as unknown as Db, company.id, atsType, kept, now);
+    const { ids, newIds, updated, trimmed, unstored } = await upsertJobs(tx as unknown as Db, company.id, atsType, kept, now, { onlyFresh: opts.onlyFresh });
 
     // Two complete reads in a row must miss a job before it closes; an incomplete read counts nothing.
     let closed = 0;
@@ -224,6 +250,7 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
       const closedIds = rows.filter((r) => r.closedAt !== null).map((r) => r.id);
       closed = closedIds.length;
       if (closedIds.length > 0) await autoCloseDeadApplications(tx as unknown as Db, closedIds, now);
+      await markSeenGone(tx as unknown as Db, company.id, kept.map((j) => j.externalId), now);
     }
 
     const cutoff = after(now, -7 * 24 * 3_600_000).toISOString();
@@ -232,7 +259,7 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
     const newJobs7d = Number(recent?.n ?? 0);
 
     // Status, priority and the time the board has been empty.
-    const count = ids.length;
+    const count = ids.length + unstored;
     let status = company.status;
     let priority = company.priority;
     let emptySince = company.emptySince;
@@ -246,7 +273,10 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
       status = now.getTime() - emptySince.getTime() >= EMPTY_DISABLE_MS ? "disabled" : "active";
     }
     // (an incomplete read with no jobs proves nothing: status stays as it was)
-    const nextPollAt = after(now, status === "disabled" ? RECHECK_MS : pollIntervalMs({ atsType, newJobs7d, demand, matching7d, boosted }));
+    const interval = status === "disabled" ? RECHECK_MS : pollIntervalMs({ atsType, newJobs7d, demand, matching7d, boosted });
+    // A read the host cut short saw only the first pages: the rest is not left for a day or two.
+    const cutShort = listed.rateLimitedAfterMs !== undefined;
+    const nextPollAt = after(now, cutShort ? Math.min(interval, CUT_SHORT_RETRY_MS) : interval);
 
     await tx.update(companies).set({
       status, priority, emptySince, nextPollAt, newJobs7d,
@@ -255,13 +285,14 @@ export async function pollBoard(db: Db, board: { atsType: AtsType; token: string
       // An expired boost is dropped on the next successful poll.
       boostUntil: company.boostUntil && company.boostUntil.getTime() > now.getTime() ? company.boostUntil : null,
       notFoundSince: count > 0 || listed.complete ? null : company.notFoundSince,
-      lastJobCount: count,
+      // An incomplete read does not know how many jobs the board has.
+      lastJobCount: listed.complete ? count : Math.max(count, company.lastJobCount),
       // A validator from an incomplete read would hide the jobs that were missed.
       etag: listed.complete ? (listed.etag ?? null) : null,
     }).where(eq(companies.id, company.id));
 
     return {
-      added: newIds.length, updated, closed, total: count, newJobIds: newIds, trimmed, skipped: null,
+      added: newIds.length, updated, closed, total: count, newJobIds: newIds, trimmed, unstored, skipped: null,
       notModified: false, notFound: false, complete: listed.complete, status, previousStatus, nextPollAt,
     };
   });

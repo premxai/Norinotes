@@ -5,7 +5,7 @@ import { applications, companies, eq, inboxMessages, jobs, outcomes, profiles, u
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import type { ApplicationStatus, AtsType } from "@norinote/shared";
 import {
-  assignInboxAddress, awaitVerification, classifyMessage, createStubForwarder, forwardMessage, getInboxSettings, handleInboxReceive,
+  assignInboxAddress, awaitVerification, classifyMessage, createStubForwarder, forwardMessage, getInboxSettings, handleInboxReceive, noForwarder,
   linkApplication, purgeExpiredInbox, receiveInbound, reclassifyFallbackMessages, settleAmbiguous, signWebhook, smallModel, updateInboxSettings, verifyProviderRequest,
   verifyWebhookSignature, type AppCandidate, type InboxModel,
 } from "./index.js";
@@ -87,6 +87,15 @@ describe("linking", () => {
     applyUrl: "https://boards.greenhouse.io/acme/jobs/1", externalId: "1", updatedAt: new Date("2026-10-01"), ...o,
   });
 
+  it("only breaks a shared Workday reference tie with a unique employer match", () => {
+    const a = cand({ id: "a", companyName: "Globex", externalId: "R-1204", atsType: "workday" });
+    const b = cand({ id: "b", companyName: "Initech", externalId: "wd:00000000-0000-4000-8000-000000000000:R-1204", atsType: "workday" });
+    const email = { from: "no-reply@myworkday.com", fromName: "Careers", subject: "Application R-1204", text: "" };
+    expect(linkApplication([a, b], email, "confirmation").ambiguous).toBe(true);
+    expect(linkApplication([a, b], { ...email, subject: "Initech application R-1204" }, "confirmation"))
+      .toMatchObject({ app: { id: "b" }, ambiguous: false });
+  });
+
   it("uses the job reference, the careers domain and the board link", () => {
     const a = cand({ id: "ref", companyName: "Globex", externalId: "R-1204", atsType: "workday", atsToken: "globex" });
     const b = cand({ id: "other", companyName: "Globex", externalId: "R-9999", atsType: "workday", atsToken: "globex" });
@@ -96,6 +105,8 @@ describe("linking", () => {
     expect(linkApplication([d], { from: "talent@initrode-careers.com", fromName: "", subject: "Hello", text: "About your application" }, "recruiter_reply").app?.id).toBe("dom");
     const e = cand({ id: "board", companyName: "Pied Piper", atsToken: "piedpiper" });
     expect(linkApplication([e, cand({ companyName: "Hooli", atsToken: "hooli" })], { from: "x@greenhouse-mail.io", fromName: "Greenhouse", subject: "Update", text: "See https://boards.greenhouse.io/piedpiper/jobs/42" }, "other").app?.id).toBe("board");
+    const eu = cand({ id: "eu", companyName: "Pied Piper", atsType: "lever", atsToken: "piedpiper" });
+    expect(linkApplication([eu, cand({ companyName: "Hooli", atsToken: "hooli" })], { from: "no-reply@hire.lever.co", fromName: "Lever", subject: "Update", text: "See https://jobs.eu.lever.co/piedpiper/42" }, "other").app?.id).toBe("eu");
   });
 
   it("prefers the application waiting for a code, then the most recent", () => {
@@ -317,6 +328,40 @@ describe("settings, forwarding and retention", () => {
     const later = await receiveInbound(t.db, withTo(NEWSLETTER, address));
     if (!later.stored) throw new Error("not stored");
     expect(await forwardMessage(t.db, later.messageId, fwd)).toEqual({ forwarded: false, reason: "disabled" });
+  });
+
+  it("says a message was not forwarded when no provider is set up, and forwards it once there is one", async () => {
+    const { address } = await seedUser(t.db);
+    const r = await receiveInbound(t.db, withTo(CALENDLY_INTERVIEW, address));
+    if (!r.stored) throw new Error("not stored");
+    expect(await forwardMessage(t.db, r.messageId, noForwarder)).toEqual({ forwarded: false, reason: "not_configured" });
+    const meta = async () => (await t.db.select().from(inboxMessages).where(eq(inboxMessages.id, r.messageId)))[0]!.meta;
+    expect(await meta()).toMatchObject({ forwardError: expect.stringMatching(/not set up/) });
+    expect((await meta()).forwardedAt).toBeUndefined();
+    expect(await forwardMessage(t.db, r.messageId, createStubForwarder())).toEqual({ forwarded: true });
+    expect(await meta()).toMatchObject({ forwardError: null, forwardedAt: expect.any(String) });
+  });
+
+  it("links a reply to the company it names, not to the last one sent from the same address", async () => {
+    const { userId, address } = await seedUser(t.db);
+    const acme = await seedApp(t.db, userId, "Acme", { status: "submitted" });
+    const globex = await seedApp(t.db, userId, "Globex", { status: "submitted" });
+    await t.db.update(applications).set({ replyAddresses: [address] }).where(eq(applications.userId, userId));
+    const hi = { from: "Sam <sam.recruiter@gmail.com>", subject: "Hello" };
+    expect(await receiveInbound(t.db, genericPayload(address, { ...hi, text: "I am hiring at Acme and liked your resume.", messageId: "same-1" }))).toMatchObject({ applicationId: acme });
+    expect(await receiveInbound(t.db, genericPayload(address, { ...hi, text: "I am hiring at Globex and liked your resume.", messageId: "same-2" }))).toMatchObject({ applicationId: globex });
+  });
+
+  it("reads an interview invitation with a meeting passcode as an interview, and forwards it", async () => {
+    const { userId, address } = await seedUser(t.db);
+    const waiting = await seedApp(t.db, userId, "Acme", { status: "awaiting_code", domain: "acme.test" });
+    const r = await receiveInbound(t.db, genericPayload(address, { from: "Sam <sam@acme.test>", subject: "Interview with Acme", text: "We would like to invite you to an interview on Zoom. Passcode: 482913", messageId: "zoom-1" }));
+    expect(r).toMatchObject({ kind: "interview", code: null, wake: null });
+    if (!r.stored) throw new Error("not stored");
+    expect(await forwardMessage(t.db, r.messageId, createStubForwarder())).toEqual({ forwarded: true });
+    // A real code mail that also mentions interviews is still a code.
+    const code = await receiveInbound(t.db, genericPayload(address, { from: "no-reply@us.greenhouse-mail.io", subject: "Security code for your application to Acme", text: "Your security code is 482913. If we like your profile we will invite you to an interview.", messageId: "code-iv" }));
+    expect(code).toMatchObject({ kind: "verification_code", code: "482913", applicationId: waiting });
   });
 
   it("deletes messages past the default or the user's own retention", async () => {

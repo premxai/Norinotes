@@ -33,7 +33,7 @@ export function ResumeStep() {
   function replaceResume() {
     setReplacing(true);
     setFailure(null);
-    setIngest(null);
+    setText("");
   }
 
   // While reading: the detail cycles, and Nori alternates reading and sorting papers.
@@ -52,6 +52,7 @@ export function ResumeStep() {
   async function read(what: { file: File } | { text: string }) {
     setFailure(null);
     if ("file" in what && what.file.size > MAX_BYTES) return setFailure({ text: "That file is too large. Resumes up to 10 MB are accepted." });
+    if ("text" in what && what.text.trim().length < 20) return setFailure({ text: "Paste at least 20 characters of your resume." });
     setReading("file" in what ? what.file.name : "Your pasted resume");
     const r = "file" in what ? await api.resumeFile(what.file) : await api.resumeText(what.text);
     setReading(null);
@@ -75,7 +76,7 @@ export function ResumeStep() {
     router.push(STEPS[1].path);
   }
 
-  const hasResume = s.ingest || (!replacing && s.profile?.rawResumeText);
+  const hasResume = !replacing && (s.ingest || s.profile?.rawResumeText);
   const phase = reading ? "reading" : hasResume ? "graph" : "empty";
   return (
     <StepShell
@@ -103,7 +104,7 @@ export function ResumeStep() {
         </div>
       ) : phase === "graph" ? (
         <>
-          {s.ingest?.note && <p className="text-small text-ink-2">Read with basic parsing for now; the detailed read follows when the AI service is back. Nothing you need to do.</p>}
+          {s.ingest?.note && <p className="text-small text-ink-2">{s.ingest.note}</p>}
           <ResumeGraph contact={{ ...s.profile, ...s.ingest?.profilePatch }} reduced={reduced}
             busy={busy} onContinue={next} onReplace={replaceResume} />
         </>
@@ -125,7 +126,7 @@ export function ResumeStep() {
             <button type="button" onClick={() => void read({ text })} className={buttonClass("primary", "min-h-12")}>
               Read this
             </button>
-            <button type="button" onClick={() => setPaste(false)} className="py-1.5 text-[0.9375rem] font-semibold text-ink underline underline-offset-[3px]">
+            <button type="button" onClick={() => { setFailure(null); setPaste(false); }} className="py-1.5 text-[0.9375rem] font-semibold text-ink underline underline-offset-[3px]">
               Upload a file instead
             </button>
           </div>
@@ -154,7 +155,8 @@ export function ResumeStep() {
               <span className="max-tablet:hidden">Drop your resume here, or choose a file</span>
               <span className="tablet:hidden">Choose your resume</span>
             </span>
-            <span className="text-small text-ink-2">PDF or DOCX, up to 10 MB</span>
+            <span className="text-small text-ink-2">PDF, DOCX or TXT, up to 10 MB</span>
+            <span className="text-small text-ink-2">Each upload is saved privately. Download or delete it anytime from Resume.</span>
             <span className={buttonClass("primary", "min-h-12 max-tablet:w-full")}>Choose a file</span>
             <input
               ref={input}
@@ -168,10 +170,19 @@ export function ResumeStep() {
               }}
             />
           </label>
-          <button type="button" onClick={() => setPaste(true)} className="self-start py-1.5 text-[0.9375rem] font-semibold text-ink underline underline-offset-[3px]">
+          <button type="button" onClick={() => { setFailure(null); setPaste(true); }} className="self-start py-1.5 text-[0.9375rem] font-semibold text-ink underline underline-offset-[3px]">
             Paste the text instead
           </button>
         </div>
+      )}
+      {replacing && !reading && (
+        <button type="button" className="self-start font-semibold underline underline-offset-4" onClick={() => {
+          setReplacing(false);
+          setPaste(false);
+          setFailure(null);
+        }}>
+          Keep current resume
+        </button>
       )}
     </StepShell>
   );

@@ -1,5 +1,5 @@
 import type { ApplicationStatus } from "@norinote/shared";
-import { and, applications, asc, desc, eq, inArray, jobs, lt, runEvents, sql } from "@norinote/db";
+import { and, applications, asc, desc, eq, inArray, isNotNull, isNull, jobs, lt, or, profiles, runEvents, sql } from "@norinote/db";
 import type { Db } from "@norinote/db";
 import type { Payload } from "@norinote/queue";
 import { defaultUnknownFormHandler, driverForPosting, DRIVERS } from "./drivers/index.js";
@@ -11,6 +11,8 @@ import { browserTier, prepareManagedView, runBrowser, stagehandEnabled, verifica
 import { tenantAccount } from "./vault.js";
 import { PoolRunError, type BrowserPool, type PoolArtifacts } from "./pool.js";
 import { buildReceipt, type DraftedAnswer } from "./receipt.js";
+import { keptDrafts } from "./review.js";
+import { OWN_CHROME_REASON, parkForChrome, personSends } from "./person-sends.js";
 import { companyGateFor, type CompanyGate } from "./gate.js";
 import { recordStrategies, type WidgetStrategy } from "./recipes.js";
 import { isTerminal, MAX_ATTEMPTS, submitMayHaveHappened } from "./state.js";
@@ -60,6 +62,11 @@ export type ApplyDeps = {
   runTimeoutMs?: number;
   /** "Watch Nori apply": receives a viewport JPEG about every `liveFrameMs` while the run is on the page. Unset = none. */
   liveFrames?: LiveFrameSink;
+  /**
+   * The person sent this one themselves just now, so they are likely there: a bot check is handed to them on the page it
+   * came up on, for this long, before the application parks for Finish. Unset = parks at once.
+   */
+  handoffNowMs?: number;
   /** Interval between live frames (default 1000 ms). */
   liveFrameMs?: number;
   /**
@@ -85,6 +92,8 @@ export type StepResult = {
 };
 
 const DEFAULT_CODE_TIMEOUT_MS = 90_000;
+/** The API stamps a mail when it arrives, the worker the click: their clocks may differ a little. */
+const CODE_CLOCK_SLACK_MS = 5000;
 const DEFAULT_RUN_TIMEOUT_MS = 150_000;
 
 /** Applications whose browser step is running in this process. Guards against two workers' handlers overlapping on one. */
@@ -109,7 +118,8 @@ const result = (applicationId: string, status: StepResult["status"], extra: Part
  *   applying        -> submitted | needs_user | failed | prepared (dry run)   (runs the browser)
  *   awaiting_code   -> applying again if the waiting page is gone
  *   needs_user      -> applying / preparing once the questions are answered
- *   ready_to_finish -> waits for the person's Finish (a captcha or a sign-in only they can do)
+ *   ready_to_finish -> waits for the person's Finish (a captcha or a sign-in only they can do), or for them to send it
+ *                      from their own Chrome (person-sends.ts)
  */
 export async function runApplication(db: Db, applicationId: string, deps: ApplyDeps): Promise<StepResult> {
   const row = await loadApplication(db, applicationId);
@@ -162,6 +172,8 @@ export async function driveApplication(db: Db, applicationId: string, deps: Appl
 /** How long a run may leave an application untouched before it counts as lost: apply.run's 20-minute lease, plus a margin. */
 export const STALE_RUN_MS = 25 * 60_000;
 
+const COMPANY_BUSY = "company busy";
+
 /** A browser step of this process is on this application right now (Cancel is refused while one is). */
 export const applicationInFlight = (applicationId: string): boolean => inflight.has(applicationId);
 
@@ -189,11 +201,14 @@ export async function failAbandonedRun(db: Db, applicationId: string, cause: unk
   const row = await loadApplication(db, applicationId);
   if (!row || (row.status !== "applying" && row.status !== "awaiting_code")) return false;
   if (submitMayHaveHappened(row)) return false;
+  // Nothing went wrong, it is only another person's turn at this company: `staleRuns` picks it up again.
+  if (cause instanceof Error && cause.message === COMPANY_BUSY) return false;
   const message = `The apply run stopped before it finished: ${cause instanceof Error ? cause.message : String(cause)}`;
   const res = await transitionApplication(db, applicationId, "failed", { from: row.status, now: opts.now, error: message, message: `Failed: ${message}` });
   return res.ok && !res.noop;
 }
 
+/** `status` says which queue job picks it up: `prepare.application` for preparing, `apply.run` for the rest. */
 export type StaleRun = { applicationId: string; status: "preparing" | "applying" | "awaiting_code" };
 
 /**
@@ -201,13 +216,27 @@ export type StaleRun = { applicationId: string; status: "preparing" | "applying"
  * Nothing touched them for STALE_RUN_MS and no run of this process has them. The caller queues them again
  * (`prepare.application` for preparing, `apply.run` for the rest), and `runApplication` carries on from where they are;
  * it never clicks submit again when an earlier run may have (see applyStepInner).
+ *
+ * The same for work whose queue job was lost before any run began: an application still `queued`, and a prepared one the
+ * person approved with Apply that was never taken to the form. `prepare.application` carries both on. A batch approves
+ * its own, and while Nori is paused both wait for the person. A finished dry run looks the same (back to prepared, still
+ * approved, attempts 0) but nothing was lost: it is left alone, so it never runs again, or for real, by itself.
  */
 export async function staleRuns(db: Db, opts: { now?: Date; olderThanMs?: number; limit?: number } = {}): Promise<StaleRun[]> {
   const cutoff = new Date((opts.now ?? new Date()).getTime() - (opts.olderThanMs ?? STALE_RUN_MS));
   const rows = await db.select({ applicationId: applications.id, status: applications.status }).from(applications)
-    .where(and(inArray(applications.status, ["preparing", "applying", "awaiting_code"]), lt(applications.updatedAt, cutoff)))
+    .leftJoin(profiles, eq(profiles.userId, applications.userId))
+    .where(and(lt(applications.updatedAt, cutoff), or(
+      inArray(applications.status, ["preparing", "applying", "awaiting_code"]),
+      and(
+        sql`coalesce(${profiles.preferences} ->> 'noriPaused', 'false') <> 'true'`,
+        or(eq(applications.status, "queued"), and(eq(applications.status, "prepared"), isNotNull(applications.approvedAt), isNull(applications.batchId), eq(applications.attempts, 0),
+          sql`coalesce(${applications.receipt} ->> 'dryRun', 'false') <> 'true'`)),
+      ),
+    )))
     .orderBy(asc(applications.updatedAt)).limit(opts.limit ?? 50);
-  return rows.filter((r) => !inflight.has(r.applicationId)) as StaleRun[];
+  return rows.filter((r) => !inflight.has(r.applicationId))
+    .map((r) => ({ applicationId: r.applicationId, status: r.status === "applying" || r.status === "awaiting_code" ? r.status : "preparing" }));
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -266,7 +295,7 @@ async function prepareStep(db: Db, row: ApplicationRow, deps: ApplyDeps): Promis
 // applying
 // ---------------------------------------------------------------------------------------------------------------------
 
-type BrowserOutcome = { fill: FillResult; submit?: SubmitResult; screenshotPath?: string; driverName: string; fallback?: boolean };
+type BrowserOutcome = { fill: FillResult; submit?: SubmitResult; screenshotPath?: string; driverName: string; fallback?: boolean; ownChrome?: boolean };
 
 /** The receipt as it is now with `patch` on top, for a move that sets the receipt: what was prepared stays. */
 async function receiptWith(db: Db, applicationId: string, patch: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -323,6 +352,9 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   // A posting kept on the company's own careers site has no ATS in its address: the job's stored ATS picks the driver,
   // which follows the page's Apply step (an Ashby job on a company page, as a Greenhouse one is followed today).
   const driver = driverForPosting(inputs.applyUrl, inputs.atsType, drivers);
+  // Every way to send ends here (a click, a batch, autopilot, Finish, Retry, a run queued before the switch went off): what
+  // the person sends never reaches a browser of ours.
+  if (personSends(inputs)) return done("ready_to_finish", await parkForChrome(db, id));
   const managed = driver && isManagedForm(driver.name);
   const eligible = !session && (!driver || managed || driver.name === "careers-site");
   const useStagehand = eligible && !deps.unknownForm && stagehandEnabled(inputs.applyUrl);
@@ -348,8 +380,10 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   // The click is the one step that cannot be undone: it is stored, and the write confirmed, before the driver clicks.
   // A code that went missing, or a captcha that held the form, on an earlier run says nothing about this click, so their
   // marks go.
+  let clickedAt: Date | undefined;
   const recordSubmitClick = async () => {
     await flush();
+    clickedAt = now();
     const [marked] = await db.update(applications)
       .set({ receipt: sql`coalesce(${applications.receipt}, '{}'::jsonb) || '{"submitClicked":true,"awaitingCode":false,"codeMissing":false,"captchaHeld":false}'::jsonb`, updatedAt: new Date() })
       .where(and(eq(applications.id, id), eq(applications.status, "applying"),
@@ -380,7 +414,8 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
       const original = activePage.url?.();
       const passed = kind === "manual"
         ? await handOffToPerson(db, activePage, id, kind, { ...deps, inputs: deps.inputs! })
-        : await session!.handoff(id, kind);
+        : session ? await session.handoff(id, kind)
+        : await handOffToPerson(db, activePage, id, kind, { ...deps, inputs: deps.inputs!, handoffTimeoutMs: deps.handoffNowMs });
       if (!passed) return false;
       if (kind === "manual" && new URL(original).origin !== new URL(activePage.url()).origin) return false;
       const touched = new Set<string>();
@@ -396,6 +431,12 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
       controlling = false;
     }
   };
+  // Held only while another browser is free, so one person's bot check never keeps everybody else's applications waiting.
+  const holdForPerson = async (kind: "captcha" | "account") => {
+    const { active, size, waiting } = deps.pool.stats();
+    return kind === "captcha" && active < size && !waiting ? control(kind) : false;
+  };
+  const canHold = !session && !fallback && !managed && !!driver && !!deps.handoffNowMs && !!deps.inputs;
   const ctx: DriverContext = {
     uploadChecks: new Map(),
     preserved,
@@ -411,13 +452,14 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     onEvent,
     recordSubmitClick,
     ...(inputs.strategyHints ? { strategyHints: inputs.strategyHints } : {}),
-    ...(session ? { handoff: control } : {}),
+    ...(session ? { handoff: control } : canHold ? { handoff: holdForPerson } : {}),
     ...(deps.codes || deps.verification ? {
       waitForCode: async (hint: string) => {
         await flush();
         const timeoutMs = verificationBudget(activePage, deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS);
         if (!timeoutMs) return null;
-        const since = now();
+        // The site mails the code on the click, often before the page asks for it. A few seconds more for two machines' clocks.
+        const since = new Date((clickedAt ?? now()).getTime() - CODE_CLOCK_SLACK_MS);
         await transitionApplication(db, id, "awaiting_code", { from: "applying", receipt: await receiptWith(db, id, { submitClicked: true, awaitingCode: true }), message: "Waiting for the emailed verification code" });
         let code: string | null = null;
         let found = "Code received";
@@ -440,8 +482,8 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   const gate = deps.companyGate ?? companyGateFor(db);
   const release = await gate.acquire(inputs.companyKey ?? inputs.companyName, deps.companyWaitMs ?? 120_000);
   if (!release) {
-    await logEvent(db, id, "company_busy", "Another application to this company is running or cooling down; will retry", { level: "warn" });
-    return result(id, "applying", { retry: true, message: "company busy" });
+    await logEvent(db, id, "company_busy", "Another application to this company is being sent. Nori tries this one again by itself", { level: "warn" });
+    return result(id, "applying", { retry: true, message: COMPANY_BUSY });
   }
 
   let outcome: BrowserOutcome;
@@ -492,18 +534,21 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     const run = session
       ? { value: await watched(session.page, session.handle), artifacts: {} }
       : await runBrowser(deps.pool, useStagehand ? "stagehand" : inputs.atsType ?? driverName, id, watched, {
-        timeoutMs: (deps.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS) + (deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS) + (account.tenantAccount ? 180_000 : 0),
+        timeoutMs: (deps.runTimeoutMs ?? DEFAULT_RUN_TIMEOUT_MS) + (deps.codeTimeoutMs ?? DEFAULT_CODE_TIMEOUT_MS) + (account.tenantAccount ? 180_000 : 0) + (canHold ? deps.handoffNowMs! : 0),
         owner: row.userId, personal: !!account.tenantAccount || useStagehand || !!(deps.inputs && deps.liveFrames && driver && !managed),
       });
     outcome = run.value;
     artifacts = run.artifacts;
     async function onPage(page: Parameters<Parameters<BrowserPool["run"]>[1]>[0], handle: Parameters<Parameters<BrowserPool["run"]>[1]>[1]): Promise<BrowserOutcome> {
+      // A posting that led on to one of the systems the person sends (a Greenhouse job with a Lever form).
+      const landedOnTheirs = (fill: FillResult) => [page.url?.(), ctx.formRoot?.url?.(), fill.formUrl].some((applyUrl) => personSends({ atsType: inputs.atsType, applyUrl }));
       const recheckUploads = async (fill: FillResult) => await uploadsConfirmed(ctx) ? fill : uploadBlocked(fill);
       const runFallback = async (handler: UnknownFormHandler): Promise<BrowserOutcome> => {
         const fallbackCtx = { ...ctx, ...account };
         const fill = await recheckUploads(managed && useStagehand
           ? await driver.fill(page, { ...fallbackCtx, managedForm: handler })
           : await handler.handle(page, fallbackCtx));
+        if (fill.status === "filled" && !fill.pending.length && submitAllowed(ctx) && landedOnTheirs(fill)) return { fill, driverName, ownChrome: true };
         // Only the built-in managed handler can authorize submission, never an injected fallback.
         const submit = useStagehand && fill.status === "filled" && !fill.pending.length && submitAllowed(ctx)
           ? await submitFlow(page, ctx, { name: driverName }) : undefined;
@@ -539,6 +584,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
       }
       fill = await recheckUploads(fill);
       if (fill.status !== "filled" || !driver || !submitAllowed(ctx)) return { fill, screenshotPath, driverName } satisfies BrowserOutcome;
+      if (landedOnTheirs(fill)) return { fill, screenshotPath, driverName, ownChrome: true } satisfies BrowserOutcome;
       const submit = await driver.submit(page, ctx);
       if (submit.needsUser?.kind === "blocked") {
         fill = { ...fill, fields: handoffFields(fill.fields, preserved, corrections) };
@@ -579,7 +625,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   const clickRecorded = submitMayHaveHappened(latest);
   const prepared = latest.receipt?.prepared;
   const receiptFor = (extra: Partial<Parameters<typeof buildReceipt>[0]> = {}): Record<string, unknown> => ({
-    ...(buildReceipt({ driver: driverName, dryRun, fill, submit, screenshotPath: outcome.screenshotPath, ...artifactPaths(artifacts), drafted: (prepared as { drafted?: DraftedAnswer[] } | undefined)?.drafted, now: now(), ...extra }) as unknown as Record<string, unknown>),
+    ...(buildReceipt({ driver: driverName, dryRun, fill, submit, screenshotPath: outcome.screenshotPath, ...artifactPaths(artifacts), drafted: keptDrafts((prepared as { drafted?: DraftedAnswer[] } | undefined)?.drafted, inputs.answers), now: now(), ...extra }) as unknown as Record<string, unknown>),
     ...(clickRecorded ? { submitClicked: true } : {}),
     ...(prepared ? { prepared } : {}),
     ...(fill.timings ? { timings: { ...fill.timings, ...(submit ? { submitMs: submit.durationMs } : {}) } } : {}),
@@ -604,6 +650,8 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     const error = fill.error ?? "The form could not be filled";
     return done("failed", await transitionApplication(db, id, "failed", { from: "applying", error, receipt: receiptFor(), message: error }));
   }
+
+  if (outcome.ownChrome) return done("ready_to_finish", await parkForChrome(db, id, receiptFor()));
 
   // Filled, and not allowed (or not asked) to submit: dry run.
   if (!submit) {
@@ -635,11 +683,11 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   }
   // Submit failed. Before the click it is safe to try again; after, it is not.
   const error = submit.error ?? "Submit failed";
-  if (!submit.submitClicked && clickRecorded) {
+  if (submit.submitClicked || clickRecorded) {
     const after = `The run stopped at the submit click (${error}). The employer may have the application: check before trying again.`;
     return done("failed", await transitionApplication(db, id, "failed", { from: "applying", error: after, receipt: receiptFor(), message: after }));
   }
-  if (!submit.submitClicked && latest.attempts < MAX_ATTEMPTS) {
+  if (latest.attempts < MAX_ATTEMPTS) {
     await logEvent(db, id, "apply_retry", `Submit failed before the click, will retry: ${error}`, { level: "warn" });
     await countRetry(db, latest);
     return result(id, "applying", { retry: true, message: error });
@@ -748,10 +796,13 @@ async function handOffToPerson(db: Db, page: Page, applicationId: string, kind: 
  * An application the person did not get past goes back to ready_to_finish.
  */
 export async function finishApplications(db: Db, userId: string, applicationIds: string[], deps: FinishDeps): Promise<StepResult[]> {
-  const ids = [...new Set(applicationIds)].slice(0, MAX_FINISH_BATCH);
-  const rows = await db.select({ id: applications.id, ats: jobs.atsType }).from(applications)
+  let ids = [...new Set(applicationIds)].slice(0, MAX_FINISH_BATCH);
+  const rows = await db.select({ id: applications.id, ats: jobs.atsType, applyUrl: jobs.applyUrl }).from(applications)
     .innerJoin(jobs, eq(jobs.id, applications.jobId))
     .where(and(inArray(applications.id, ids), eq(applications.userId, userId), eq(applications.status, "ready_to_finish")));
+  // The person sends these from their own Chrome: no browser is opened, and they stay as they are.
+  const theirs = ids.filter((id) => rows.some((r) => r.id === id && personSends({ atsType: r.ats, applyUrl: r.applyUrl })));
+  ids = ids.filter((id) => !theirs.includes(id));
   const groups: { ats: string; ids: string[] }[] = [];
   for (const id of ids) {
     const ats = rows.find((r) => r.id === id)?.ats ?? "";
@@ -759,7 +810,7 @@ export async function finishApplications(db: Db, userId: string, applicationIds:
     if (last && browserTier(last.ats) === "local-fly" && browserTier(ats) === "local-fly") last.ids.push(id);
     else groups.push({ ats, ids: [id] });
   }
-  const results: StepResult[] = [];
+  const results: StepResult[] = theirs.map((id) => result(id, "ready_to_finish", { waiting: "user", message: OWN_CHROME_REASON }));
   for (const group of groups) results.push(...await finishGroup(db, userId, group.ids, group.ats, deps));
   return results;
 }
@@ -820,7 +871,7 @@ export function createApplyHandler(db: Db, deps: ApplyDeps): (payload: Payload<"
   return async (payload) => {
     const approved = await approveAndSubmit(db, payload.applicationId);
     if (!approved.ok) await logEvent(db, payload.applicationId, "apply_run", `Not started (${payload.trigger}): ${approved.reason}`, { level: "warn" });
-    const last = await driveApplication(db, payload.applicationId, deps);
+    const last = await driveApplication(db, payload.applicationId, payload.trigger === "click" ? deps : { ...deps, handoffNowMs: undefined });
     if (last.retry) throw new Error(last.message ?? "apply step failed; retrying");
   };
 }

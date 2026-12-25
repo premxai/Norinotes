@@ -5,8 +5,9 @@ import { useRouter } from "next/navigation";
 import { startTransition, useEffect, useRef, useState } from "react";
 import { buttonClass } from "@/components/Button";
 import { SceneFrame } from "@/components/SceneFrame";
-import { PageHead } from "@/components/app/PageHead";
+import { Page } from "@/components/app/ui/Page";
 import { noriReact } from "@/lib/auth-flow";
+import { startOver } from "@/lib/use-polling";
 
 /* Page not found and something broke (error pages spec sections 3 and 4): as full pages on the fork scene, and inside
    the dashboard's shell. The error's details never reach the page. */
@@ -51,12 +52,13 @@ function useNori(kind: ErrorKind) {
  * Try again: fetches the page's server data afresh and re-renders the broken part (section 4). If it breaks again, the
  * boundary shows again as it was.
  */
-function useRetry(reset?: () => void) {
+function useRetry(reset?: () => void, before?: () => Promise<void>) {
   const router = useRouter();
   const [trying, setTrying] = useState(false);
-  const retry = () => {
+  const retry = async () => {
     if (!reset || trying) return;
     setTrying(true);
+    await before?.();
     startTransition(() => {
       router.refresh();
       reset();
@@ -119,7 +121,7 @@ export function FullError({ kind, reset }: { kind: ErrorKind; reset?: () => void
             <Link href="/" prefetch={false} className={buttonClass("primary", "min-h-12")}>
               Go to the home page
             </Link>
-            <Link href="/queue" prefetch={false} className={buttonClass("outline", "min-h-12")}>
+            <Link href="/dashboard" prefetch={false} className={buttonClass("outline", "min-h-12")}>
               Open your dashboard
             </Link>
           </div>
@@ -134,20 +136,22 @@ export function FullError({ kind, reset }: { kind: ErrorKind; reset?: () => void
 /** Inside the dashboard: the shell stays; the title row and a card in the content area, no scene. */
 export function ShellError({ kind, reset }: { kind: ErrorKind; reset?: () => void }) {
   useNori(kind);
-  const { trying, retry } = useRetry(reset);
+  const { trying, retry } = useRetry(reset, startOver);
   const heading = useFocusOnError(kind);
   const w = WORDS[kind];
   return (
-    <main id="main" className="mx-auto flex max-w-[960px] flex-col gap-4 px-4 pb-24 tablet:gap-5 tablet:px-8 tablet:pb-12 laptop:px-10 laptop:pt-7">
-      <PageHead>
-        <h1 ref={heading} tabIndex={-1} className="font-serif text-[2rem] leading-[1.05] text-ink outline-none laptop:text-[2.5rem]">
+    <Page
+      grass
+      title={
+        <span ref={heading} tabIndex={-1} className="outline-none">
           {w.title}
-        </h1>
-      </PageHead>
-      <div className="flex max-w-[560px] flex-col items-start gap-4 rounded-card border-[1.5px] border-line bg-surface p-5 tablet:p-6">
-        <p className="text-[1.0625rem] leading-[1.55] text-ink-2">{w.lead}</p>
-        <Buttons kind={kind} retry={retry} trying={trying} home={{ href: "/queue", label: "Go to Queue" }} />
+        </span>
+      }
+    >
+      <div className="flex max-w-[34rem] flex-col items-start gap-5">
+        <p className="text-md text-ink-2">{w.lead}</p>
+        <Buttons kind={kind} retry={retry} trying={trying} home={{ href: "/dashboard", label: "Go to the Dashboard" }} />
       </div>
-    </main>
+    </Page>
   );
 }

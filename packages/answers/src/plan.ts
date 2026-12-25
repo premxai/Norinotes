@@ -24,16 +24,17 @@ import type { CareerPoint, PendingQuestion } from "@norinote/shared";
 import { fitAnswer, loadContext, pickBankAnswer } from "./answers.js";
 import { DEFAULT_MATCH_THRESHOLD, findSimilar, loadBank, markUsed, saveAnswer, type BankRow } from "./bank.js";
 import { candidatePrefix, isAiTrap, NEVER_DRAFT, PROSE } from "./draft.js";
-import { careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, SLOTS, slotValue, type Slot, type SlotField } from "./slots.js";
+import { countryCode, countryDisplay } from "./defaults.js";
+import { onlyTheirs, asksAboutAnotherPerson, asksForNoAi, asksJobCountry, careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, SLOTS, slotValue, STANDING_SLOTS, type Slot, type SlotContext, type SlotField } from "./slots.js";
 import { findTerms, mentionsSkill } from "@norinote/tailor/terms";
-import { contentTokens, distinctiveTokens, matchOption, MULTI_SEPARATOR, normalizeQuestion } from "./text.js";
+import { contentTokens, distinctiveTokens, isNo, isYes, matchOption, MULTI_SEPARATOR, normalizeQuestion, NUMBERS_ONLY } from "./text.js";
 
 export type PlanField = SlotField & {
   /** Slot remembered for this label by the form recipe cache. Skips classification. */
   slotHint?: Slot | null;
 };
 
-export type PlanSource = "answers" | "profile" | "eeo" | "decline" | "bank" | "model" | "large";
+export type PlanSource = "answers" | "profile" | "eeo" | "decline" | "job" | "bank" | "model" | "large";
 
 export type PlanEntry = {
   key: string;
@@ -80,6 +81,9 @@ export type PlanFormInput = {
 
 export const fieldAnswerKey = (key: string): string => `field:${key}`;
 
+/** The stored answer of a question the person emptied before sending: the form gets nothing there, not even a profile value. */
+export const LEAVE_BLANK = "@blank";
+
 /** Same slug as @norinote/apply's questionId: lower case, dashes, at most 80 characters. */
 export function questionSlug(label: string): string {
   const slug = label.toLowerCase().replace(/\*/g, "").replace(/\s+/g, " ").trim().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
@@ -110,14 +114,17 @@ export function pickProblem(f: SlotField, evidence: string | null | undefined, f
   return null;
 }
 
+/** Words a question about the right to work, or help with it, uses. */
+const AUTH_WORDS = /authori[sz]|eligib|legal|permit|right to work|sponsor|visa|citizen|immigration|green card|permanent resident/;
+
 const isChoice = (f: SlotField) => f.options.length > 0 || CHOICE_TYPES.has(f.type);
 const isMulti = (f: SlotField) => f.type === "multiselect" || (f.type === "checkbox" && f.options.length > 1);
 /** Free text that asks for prose, not a short fact. */
 export const isLongText = (f: SlotField): boolean =>
   !isChoice(f) && f.type !== "file" && (f.type === "textarea" || PROSE.test(f.label.toLowerCase()));
 
-const toPending = (f: SlotField): PendingQuestion => ({
-  id: fieldAnswerKey(f.key), text: f.label, required: f.required, options: f.options,
+export const toPending = (f: SlotField): PendingQuestion => ({
+  id: fieldAnswerKey(f.key), text: f.type === "number" ? f.label + NUMBERS_ONLY : f.label, required: f.required, options: f.options,
   type: f.type === "textarea" ? "textarea" : f.type === "file" ? "file" : isMulti(f) ? "multiselect"
     : f.options.length > 0 ? "select" : f.type === "checkbox" || f.type === "boolean" ? "boolean" : "text",
 });
@@ -153,7 +160,7 @@ export const isCandidateClaim = (sentence: string): boolean => CANDIDATE_CLAIM.t
 
 // ---- the batched small-model call -------------------------------------------------------------------------------------
 
-const SMALL_SLOTS = SLOTS.filter((s) => !["resume", "resume_text", "eeo_signature"].includes(s)) as [Slot, ...Slot[]];
+const SMALL_SLOTS = SLOTS.filter((s) => !["resume", "resume_text", "eeo_signature", "history"].includes(s) && !STANDING_SLOTS.has(s)) as [Slot, ...Slot[]];
 
 const SmallReply = z.object({
   fields: z.array(z.object({
@@ -273,6 +280,41 @@ export function draftProblem(d: z.infer<typeof LargeReply>["answers"][number], f
 
 const addUsage = (u: PlanUsage, x: Usage) => { u.costMicros += x.costMicros; };
 
+/**
+ * The words a question must use before a model (or a recipe it taught) may file it under a topic the profile answers. A
+ * "Yes, I would relocate" is not the answer to "Do you live in one of the regions we cannot hire in?".
+ */
+const FILED_WORDS: Partial<Record<Slot, RegExp>> = {
+  work_auth: AUTH_WORDS, sponsorship: AUTH_WORDS,
+  relocation: /relocat|\bmov(e|ing)\b/,
+  criminal: /convict|crim|felon|misdemean|offen[cs]e|arrest|background/,
+  age: /\bage\b|years old|\b18\b|eighteen|\bminor\b/,
+  start_date: /start|begin|\bjoin|availab/,
+  salary: /salar|compensation|\bpay\b|\brates?\b|remunerat|wage|\bote\b|earn|\$|\busd\b/,
+  consent: /consent|agree|acknowledg|accept|confirm|certif|attest|authori[sz]|permission|understand|privacy|terms|polic/,
+};
+const filedRight = (slot: Slot, label: string) => FILED_WORDS[slot]?.test(label.toLowerCase()) ?? true;
+
+/** A yes or no about where the person lives ("one of these states?", "within 50 miles?"): theirs, never a model's reading of an address. */
+const asksWhereTheyLive = (f: PlanField) => isChoice(f) && /\b(do|are|is) (you|your)\b[^.?]{0,50}\b(resid(e|es|ing|ence)|liv(e|ing)|located|based|local)\b/i.test(f.label);
+
+const FOLLOW_UP = /^if (?:you )?(?:(?:have )?(?:answered|selected|chose|checked|said|responded) )?["“”'’]*(yes|no|not|so)\b/i;
+
+/**
+ * "N/A" for a required box that only matters after the other answer to the question it follows. The question must be the
+ * one just before it (or the sponsorship one it names), and Nori must have answered that one itself.
+ */
+export function notApplicable(f: PlanField, fields: readonly PlanField[], entries: ReadonlyMap<string, Pick<PlanEntry, "status" | "value" | "slot">>): string | null {
+  const m = FOLLOW_UP.exec(f.label.trim());
+  if (!m || !f.required || isChoice(f) || f.type === "file") return null;
+  const bySponsor = /sponsor/i.test(f.label) ? fields.filter((x) => entries.get(x.key)?.slot === "sponsorship") : [];
+  const asked = bySponsor.length === 1 ? bySponsor[0] : bySponsor.length ? undefined : fields[fields.findIndex((x) => x.key === f.key) - 1];
+  const said = asked && isChoice(asked) ? entries.get(asked.key) : undefined;
+  if (said?.status !== "ready" || !said.value) return null;
+  const wantsYes = /^(yes|so)$/i.test(m[1]!);
+  return (wantsYes ? isNo(said.value) : isYes(said.value)) ? "N/A" : null;
+}
+
 /** Build the answer plan for one form. See the file comment for the order of sources. */
 export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> {
   const t0 = Date.now();
@@ -282,8 +324,10 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
   const points = await ctx.points();
   const career = careerFacts(points);
   const explicit = input.explicit ?? {};
+  const about: SlotContext = { jobCountry: ctx.job.country, company: ctx.job.company, jobLocation: ctx.job.location, employers: points.filter((p) => p.kind === "role").map((p) => p.org ?? "").filter(Boolean) };
   const threshold = input.threshold ?? DEFAULT_MATCH_THRESHOLD;
-  const noModel = input.noModel || input.ownDataOnly;
+  // An employer that asks for no AI gets no words from one.
+  const noModel = input.noModel || input.ownDataOnly || input.fields.some((f) => asksForNoAi(f.label, f.description));
   const entries = new Map<string, PlanEntry>();
   const learned: Record<string, Slot> = {};
   const fields = input.fields;
@@ -299,25 +343,43 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
   for (const f of fields) {
     // Stable keys and label rules first; the recipe's remembered slot only for what they cannot place.
     const own = classifySlot(f);
-    const personal = own === "custom" && isServiceTransition(f.label);
-    const slot = !personal && own === "custom" && f.slotHint && f.slotHint !== "custom" ? f.slotHint : own;
+    const jobCountry = own === "custom" && f.type !== "file" && asksJobCountry(f.label);
+    const personal = (own === "custom" && (isServiceTransition(f.label) || asksAboutAnotherPerson(f) || asksWhereTheyLive(f) || onlyTheirs(f))) || jobCountry;
+    const slot = !personal && own === "custom" && f.slotHint && f.slotHint !== "custom" && filedRight(f.slotHint, f.label) ? f.slotHint : own;
     slotOf.set(f.key, slot);
-    const given = [fieldAnswerKey(f.key), questionSlug(f.label), f.label, f.key].map((k) => explicit[k]).find((v) => v !== undefined && v.trim() !== "");
+    const stored = [fieldAnswerKey(f.key), questionSlug(f.label), f.label, f.key].map((k) => explicit[k]).find((v) => v !== undefined && v.trim() !== "");
+    if (stored === LEAVE_BLANK && !f.required) { set(f, slot, { status: "skip", reason: "You left this one blank" }); continue; }
+    const given = stored === LEAVE_BLANK ? undefined : stored;
     if (given !== undefined && !EEO_SLOTS.has(slot)) {
       const fitted = f.type === "file" ? given : isChoice(f) && f.options.length ? fitAnswer(toPending(f), given) : given.trim();
       if (fitted) { set(f, slot, { status: "ready", value: fitted, source: "answers" }); continue; }
     }
+    if (jobCountry) {
+      // Where the job is, from its posting, when it is in one country only.
+      const code = isAiTrap(f.label, f.description, f.placeholder) ? null : ctx.job.onlyCountry;
+      const name = code && countryDisplay(code);
+      const hits = f.options.filter((o) => countryCode(o) === code);
+      const value = !name ? null : f.options.length === 0 ? name : hits.length === 1 ? hits[0]! : null;
+      if (value) { set(f, slot, { status: "ready", value, source: "job" }); continue; }
+    }
     if (personal) { unresolved(f, slot, "Only you can answer this"); continue; }
+    if (asksForNoAi(f.label, f.description)) { unresolved(f, slot, "The employer asks you not to use AI, and Nori is one, so only you should answer this"); continue; }
+    // "I understand that my employment is at will", "I authorize you to contact my references": theirs to agree to, and no model's.
+    if (own === "custom" && isChoice(f) && /^i (understand|acknowledge|agree|authori[sz]e|consent|accept|certify|confirm)\b/i.test(f.label.trim())) { unresolved(f, own, "Only you can agree to this"); continue; }
     // Before any rule, bank or model: a question with instructions aimed at AI tools is the person's alone.
     if (isAiTrap(f.label, f.description, f.placeholder)) { unresolved(f, slot, "This question has instructions aimed at AI tools, so only you should answer it"); continue; }
     if (slot !== "custom") {
-      const v = slotValue(slot, f, ctx.facts, career, { jobCountry: ctx.job.country });
+      const v = slotValue(slot, f, ctx.facts, career, about);
       if (v.status === "ready") set(f, slot, { status: "ready", value: v.value, source: v.source });
+      else if (STANDING_SLOTS.has(slot)) custom.push(f);
+      // A form that insists on a self-identification answer and offers no way to decline: the person's own choice for it.
+      else if (EEO_SLOTS.has(slot) && v.status === "pending" && given !== undefined && fitAnswer(toPending(f), given)) set(f, slot, { status: "ready", value: fitAnswer(toPending(f), given)!, source: "answers" });
       else set(f, slot, { status: v.status, reason: v.reason });
       continue;
     }
     if (f.type === "file") { unresolved(f, slot, "The form asks for a file Nori does not have"); continue; }
-    if (NEVER_DRAFT.test(f.label.toLowerCase())) { unresolved(f, slot, "Only you can answer this"); continue; }
+    // Where the job is, is not where the person lives.
+    if (NEVER_DRAFT.test(f.label.toLowerCase()) || /\b(country|location|office|city|state)\b.{0,30}\bapplying\b/i.test(f.label)) { unresolved(f, slot, "Only you can answer this"); continue; }
     custom.push(f);
   }
   timings.deterministicMs = Date.now() - t0;
@@ -353,6 +415,16 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
       await markUsed(db, used);
     }
   }
+  // "If you answered No above, which countries ...?" after a Yes: the form insists on words, and "N/A" is the true answer.
+  const sayNotApplicable = () => {
+    for (const f of fields.filter((x) => (entries.get(x.key)?.status ?? "pending") === "pending")) {
+      const value = notApplicable({ ...f, required: true }, fields, entries);
+      // One the form can do without stays empty, and no model writes in it.
+      if (value) set(f, "custom", f.required ? { status: "ready", value, source: "profile" } : { status: "skip", reason: "only for the other answer" });
+    }
+  };
+  sayNotApplicable();
+  rest = rest.filter((f) => !entries.has(f.key));
   timings.bankMs = Date.now() - t1;
 
   // Claims about the candidate are grounded in their own facts only; the posting may support what is said about the
@@ -363,7 +435,8 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
   // Optional prose is left blank: a wrong essay costs more than an empty optional box.
   for (const f of long.filter((x) => !x.required)) set(f, "custom", { status: "skip", reason: "optional free text" });
   const longRequired = long.filter((f) => f.required);
-  const short = rest.filter((f) => !isLongText(f));
+  const short = rest.filter((f) => !isLongText(f) && !STANDING_SLOTS.has(slotOf.get(f.key)!));
+  for (const f of rest.filter((x) => !isLongText(x) && STANDING_SLOTS.has(slotOf.get(x.key)!))) unresolved(f, slotOf.get(f.key)!, "Only you can answer this");
   const saves: Promise<unknown>[] = [];
   const remember = (f: PlanField, value: string) => {
     if (isChoice(f)) return;
@@ -397,9 +470,12 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
         if (!r) { unresolved(f, "custom", "No rule or saved answer covers this question"); continue; }
         const slot = r.slot as Slot;
         if (slot !== "custom") {
-          learned[normalizeQuestion(f.label)] = slot;
           // Classified as a profile, legal or EEO slot: the value still comes from the profile, never from the model.
-          const v = slotValue(slot, f, ctx.facts, career, { jobCountry: ctx.job.country });
+          // Work authorisation is a yes or no only for a question that asks about it, not for one a model filed there
+          // ("Do you live in the US and can you work remotely?").
+          if (!filedRight(slot, f.label)) { unresolved(f, "custom", "Only you can answer this"); continue; }
+          learned[normalizeQuestion(f.label)] = slot;
+          const v = slotValue(slot, f, ctx.facts, career, about);
           if (v.status === "ready") { set(f, slot, { status: "ready", value: v.value, source: v.source }); continue; }
           if (LEGAL_SLOTS.has(slot) || EEO_SLOTS.has(slot)) { set(f, slot, { status: v.status, reason: v.reason }); continue; }
         } else {
@@ -417,6 +493,9 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
           continue;
         }
         const text = (r.text ?? "").trim();
+        // The same rule as for a choice: a fact it can quote, or the person answers (a favourite food is not in a résumé).
+        const why = text ? pickProblem(f, r.evidence, `${facts}\n${candidateFacts(points, ctx.facts)}`) : null;
+        if (why) { unresolved(f, slot, why); continue; }
         const bad = text ? ungroundedTokens(text, `${facts}\n${ctx.job.title}\n${ctx.job.company}`) : ["(empty)"];
         if (!text || bad.length || text.split(/\s+/).length > 40) { unresolved(f, slot, bad.length ? `A drafted answer mentioned facts not in your profile (${bad.slice(0, 3).join(", ")})` : "The drafted answer was too long"); continue; }
         set(f, slot, { status: "ready", value: text, source: "model" });
@@ -470,6 +549,8 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
       set(f, "custom", { status: "ready", value: text, source: "large" });
     }
   }
+  // Again, for a follow-up to a question the model answered.
+  sayNotApplicable();
   timings.largeMs = Date.now() - t3;
   await Promise.all(saves);
 

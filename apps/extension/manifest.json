@@ -2,13 +2,18 @@
   "manifest_version": 3,
   "minimum_chrome_version": "116",
   "name": "Norinote — Local Autofill",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Fill a job application from Norinote. You review and submit it yourself.",
   "permissions": ["activeTab", "scripting", "storage", "alarms"],
+  "host_permissions": ["https://jobs.lever.co/*", "https://jobs.eu.lever.co/*", "https://jobs.ashbyhq.com/*", "https://job-boards.greenhouse.io/*", "https://job-boards.eu.greenhouse.io/*", "https://boards.greenhouse.io/*", "https://boards.eu.greenhouse.io/*"],
   "action": { "default_popup": "popup.html", "default_title": "Fill with Norinote" },
   "background": { "service_worker": "worker.js" },
   "content_scripts": [{
     "matches": ["https://norinote.xyz/*", "https://www.norinote.xyz/*"],
     "js": ["dashboard.js"]
+  }, {
+    "matches": ["https://job-boards.greenhouse.io/embed/job_app*", "https://job-boards.eu.greenhouse.io/embed/job_app*", "https://boards.greenhouse.io/embed/job_app*", "https://boards.eu.greenhouse.io/embed/job_app*"],
+    "js": ["frame.js"],
+    "all_frames": true
   }]
 }

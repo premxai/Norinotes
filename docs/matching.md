@@ -50,3 +50,36 @@ share of must-haves resolve to any canonical skill node with the hand table alon
 ontology behind it (`PGLITE_DIR=data/pglite npx tsx packages/match/scripts/coverage-report.mts`).
 The aggregation is `coverageStats`/`coverageGain` in `match/src/coverage.ts`, pinned by tests; the
 report is read-only.
+
+## The two job lists
+
+**All Jobs** (`view=new`, 21 days) is the whole board. The page opens it on the person's own roles and places
+(`roles=mine&places=mine`, `searchPreferences` in `apps/api/src/best-picks.ts`), shown as filters they can remove, add to or
+clear. A typed search covers every job, not only those roles. Without a role of their own, the latest role on their résumé
+stands in; without either, nothing is filtered.
+
+**Best Picks** (`view=discover`, 7 days) is a short list from the same jobs: at most 50 (`PICKS_LIMIT`), at most 3 per
+employer. It is made when somebody opens it, from facts stored once per job. There is no model call, no detailed score, and
+nothing is written, so it cannot add to what Nori sends. The steps (`packages/match/src/picks.ts`, `best-picks.ts`):
+
+1. Find open jobs whose title is one of the person's roles, other names for it included ("RN", "Machine Learning Engineer"
+   for an AI engineer), in their places. The database finds the words; the exact title and place check runs in code.
+2. Read the stored facts of at most 600 of them, near home first, then newest.
+3. Leave out what a hard rule excludes (`checkGates`: citizenship, clearance, sponsorship, pay floor, years, place), the
+   wrong work mode, a job clearly above their level, and one that nothing in their career connects to. A workplace the
+   employer states in its own field (`statedWorkplace`) wins over the feed's flag and the reading. A fact that is not
+   stated never excludes a job. A level the reading only guessed moves a job down, not out.
+4. Order by shared skills, level, past role, place and freshness. This number is never shown.
+5. Label each one. **Strong match**: one of their roles, at their level, with at least three shared skills covering 30% of
+   what the job lists, or two covering half. Everything else is a **Good match**. Each says two or three reasons, and only
+   ones the stored facts support.
+6. While their own roles give fewer than 20 (`PICKS_TARGET`), closely related roles follow, labelled "Related role". They
+   need two shared skills and 40% coverage. Nothing else is added: a short list stays short and says so.
+
+Postings with one title at one employer are joined only when their text is the same, salary and workplace lines aside.
+
+A job the matching run already scored uses that score for its order and label; one it put below the bar or ruled out is not a
+pick. A list is reused for 5 minutes per person in the API's memory. What they skip, apply to or what closes leaves at once,
+and a change to their roles, places, facts or skipped companies makes a new list.
+
+Percentages belong to the detailed score, which stays with the matching run that decides what Nori may send.

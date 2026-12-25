@@ -168,7 +168,7 @@ function toastTexture() {
   g.fillStyle = "#fff";
   g.font = "600 64px system-ui, -apple-system, 'Segoe UI', sans-serif";
   g.textBaseline = "middle";
-  g.fillText("Autopilot is on. Nori takes it from here.", 162, 92);
+  g.fillText("Autopilot is on. Nori gets them ready.", 162, 92);
   const tex = new THREE.CanvasTexture(el);
   tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 8;
@@ -206,7 +206,7 @@ function lockTexture(icon: HTMLImageElement | null) {
   g.font = font(600, 236);
   g.fillText("9:41", W / 2, 420);
   const cards: [string, string][] = [
-    ["Application sent", "Brex received Elena’s resume."],
+    ["Ready to send", "Brex: resume and answers are done."],
     ["Needs your input", "Linear asked one question only you can answer."],
   ];
   cards.forEach(([title, body], i) => {

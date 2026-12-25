@@ -93,6 +93,8 @@ export async function startFormServer(): Promise<FormServer> {
     void (async () => {
       try {
         if (url.pathname === "/__submit") { state.submits++; res.writeHead(200, { "content-type": "application/json" }).end("{\"ok\":true}"); return; }
+        const answer = /^\/__answer\/(\d{3})$/.exec(url.pathname);
+        if (answer) { res.writeHead(Number(answer[1]), { "content-type": "application/json" }).end("{}"); return; }
         if (url.pathname === "/__shim.js") { res.writeHead(200, { "content-type": "text/javascript" }).end(await readFile(path.join(FORMS_DIR, "shim.js"))); return; }
         const m = /^\/forms\/(css\/)?([\w.-]+)$/.exec(url.pathname);
         if (!m) { res.writeHead(404).end("not found"); return; }

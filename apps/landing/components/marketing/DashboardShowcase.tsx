@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { StatusChip } from "../app/v2/StatusChip";
+import { StatusChip } from "./StatusChip";
 import s from "./DashboardShowcase.module.css";
 
 const jobs = [

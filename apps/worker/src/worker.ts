@@ -1,5 +1,5 @@
 import path from "node:path";
-import { connect, migrate, type Db, type DbHandle } from "@norinote/db";
+import { startFileCleanup, connect, migrate, type Db, type DbHandle } from "@norinote/db";
 import { checkStillOpen, createBrowserPool, createLiveFrameSink, drainBatches, liveInputBusFor, runSchedules, type ApplyDeps, type BrowserPool, type LiveInputBus, type Preparer } from "@norinote/apply";
 import { JOBS } from "@norinote/queue";
 import { artifactsRoot, fileStoreFromEnv } from "@norinote/shared/files";
@@ -8,13 +8,17 @@ import { seedCompanies } from "@norinote/ingest";
 import { createVerificationWaiter, startInboxRetention } from "@norinote/inbox";
 import { createQueue, type QueueAdapter } from "@norinote/queue";
 import { closeSharedBrowser } from "@norinote/tailor";
-import { createAiAlert } from "./ai-alert.js";
+import { createWorkerAlert } from "./worker-alert.js";
 import { loadConfig, type WorkerConfig } from "./config.js";
 import { registerConsumers, type Consumers } from "./consumers.js";
 import { createLogger, type Logger } from "./log.js";
 import { createPreparer } from "./preparer.js";
 import { renderLoopDeps } from "./render-score.js";
 import { startTelegram } from "./telegram.js";
+import { createWatch, findProblems } from "./watch.js";
+
+/** Each check reads the queue table once (about a second in production). */
+const WATCH_EVERY_MS = 10 * 60_000;
 
 export type WorkerOptions = {
   config?: WorkerConfig;
@@ -56,14 +60,14 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
   const log = opts.log ?? createLogger();
   const now = opts.now ?? (() => new Date());
   // One line per AI cooldown (bad key, outage, rate limit) in the worker's own log format. Never the key.
-  const aiAlert = createAiAlert({
+  const alert = createWorkerAlert({
     token: process.env.TELEGRAM_BOT_TOKEN,
     chatId: process.env.ALERT_TELEGRAM_CHAT_ID,
     log,
   });
   setAiLogger((event, fields) => {
     log.warn(event, fields);
-    aiAlert(event, fields);
+    alert.event(event, fields);
   });
 
   let handle: DbHandle | null = null;
@@ -80,7 +84,7 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
 
   const apply: ApplyDeps = {
     pool,
-    preparer: opts.preparer ?? createPreparer(db, { artifactsDir: config.artifactsDir, pool, renderLoop: renderLoopDeps(db, config, now) }),
+    preparer: opts.preparer ?? createPreparer(db, { artifactsDir: config.artifactsDir, pool, inbox: { domain: config.inboundEmailDomain }, renderLoop: renderLoopDeps(db, config, now) }),
     // A code reaches the waiting run from the person's private Nori inbox (or typed in Nori). A link, or no code in time, parks the application.
     verification: createVerificationWaiter(db),
     codeTimeoutMs: config.codeWaitMs,
@@ -100,7 +104,10 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
   // pg-boss needs to be running before queues can be worked.
   await queue.start();
   const liveInputs = opts.liveInputs ?? liveInputBusFor(config.databaseUrl);
-  const consumers = await registerConsumers({ db, queue, log, config, apply, liveInputs, fetch: opts.fetch, now });
+  const consumers = await registerConsumers({
+    db, queue, log, config, apply, liveInputs, fetch: opts.fetch, now,
+    onExhausted: (name, reason) => alert.event("job.exhausted", { queue: name, reason }),
+  });
 
   if (opts.warmUp !== false && ownsPool) {
     // No Chromium installed (or no display libraries) must not stop ingest and matching from running.
@@ -147,6 +154,13 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
     hintsTimer.unref();
   }
 
+  // Missed-jobs check: every hour the worker asks whether the next one is due (MISSED_JOBS_EVERY_DAYS; off by default).
+  let missedTimer: ReturnType<typeof setInterval> | null = null;
+  if (opts.scheduler !== false && config.missedJobsEveryMs > 0) {
+    missedTimer = setInterval(() => { void consumers.checkMissedJobs(); }, 3_600_000);
+    missedTimer.unref();
+  }
+
   // AI catch-up: once the AI service works again, redo what was done without it (heuristic job specs, basic resume
   // readings, inbox mail sorted by the fallback, failed site reads), every AI_CATCH_UP_EVERY_MINUTES (10).
   let catchUpTimer: ReturnType<typeof setInterval> | null = null;
@@ -186,9 +200,21 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
     drainTimer.unref();
   }
 
+  // Watch: stalled collection, waiting or failing work, a silent database. The first look is after one full interval, so
+  // time spent stopped for a deploy is not mistaken for a stall.
+  let watchTimer: ReturnType<typeof setInterval> | null = null;
+  if (opts.scheduler !== false) {
+    const watch = createWatch({
+      find: () => findProblems(db, { now: now(), engineAts: config.engineAts, pgboss: queue.kind === "pgboss" }), log, onProblem: alert.problem,
+    });
+    watchTimer = setInterval(() => { void watch(); }, WATCH_EVERY_MS);
+    watchTimer.unref();
+  }
+
   // Inbox retention: delete messages past INBOX_RETENTION_DAYS (default 90) or the user's own setting, every 6 hours.
   const stopRetention = opts.scheduler !== false ? startInboxRetention(db, { log: (event, fields) => log.info(event, fields) }) : () => undefined;
   // Telegram: daily shortlist, questions and events for linked chats (only with TELEGRAM_BOT_TOKEN). See docs/telegram.md.
+  const stopCleanup = startFileCleanup({ db, target: "worker", root: config.artifactsDir ?? artifactsRoot(), files: null, production: false });
   const stopTelegram = opts.scheduler !== false ? startTelegram(db, queue, log) : () => undefined;
 
   log.info("worker.started", { queue: queue.kind, database: handle ? handle.kind : "injected", poolSize: config.browserPoolSize });
@@ -200,10 +226,13 @@ export async function startWorker(opts: WorkerOptions = {}): Promise<Worker> {
     if (logoTimer) clearInterval(logoTimer);
     if (discoveryTimer) clearInterval(discoveryTimer);
     if (hintsTimer) clearInterval(hintsTimer);
+    if (missedTimer) clearInterval(missedTimer);
     if (drainTimer) clearInterval(drainTimer);
+    if (watchTimer) clearInterval(watchTimer);
     await consumers.stopSweep();
     stopRetention();
     stopTelegram();
+    await stopCleanup();
     if (catchUpTimer) clearInterval(catchUpTimer);
     // The match batch is handed on once running jobs have finished: an understand job ending during the wait adds to it.
     await queue.stop({ beforeClose: () => consumers.flushMatchBatch().catch(() => {}) });

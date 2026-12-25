@@ -2,10 +2,11 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type GraphEdge, type GraphNode, type GraphSource, type Ingest } from "@/lib/api";
+import { GRAPH_LINKS_ENABLED } from "@/lib/graph-links";
 import { setNodes } from "@/lib/onboarding";
 import {
-  GRAPH_KINDS, ObsidianGraphCanvas, titleOfNode, type ObsidianGraphHandle,
-} from "@/components/app/you/ObsidianGraphCanvas";
+  GRAPH_KINDS, GraphCanvas, titleOfNode, type GraphHandle,
+} from "@/components/app/graph/GraphCanvas";
 import { StepFooter } from "./controls";
 
 const noMatches = new Set<string>();
@@ -27,6 +28,7 @@ function SourceLinks({ contact, refresh }: { contact: Contact; refresh: () => vo
   const [sources, setSources] = useState<GraphSource[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
   const [revision, setRevision] = useState(0);
 
   useEffect(() => {
@@ -36,9 +38,10 @@ function SourceLinks({ contact, refresh }: { contact: Contact; refresh: () => vo
       const result = await api.graphSources();
       if (!live) return;
       if (!result.ok) {
-        setError(result.error);
+        setLoadError(result.error);
         return;
       }
+      setLoadError("");
       const next = result.data.sources;
       setSources(next);
       const finished = next.some((s) =>
@@ -62,12 +65,13 @@ function SourceLinks({ contact, refresh }: { contact: Contact; refresh: () => vo
     setRevision((n) => n + 1);
   }
 
-  if (!contact.github && !contact.website && !contact.linkedin && !sources.length) return null;
+  const links = GRAPH_LINKS_ENABLED ? ([["github", contact.github], ["site", contact.website]] as const).filter(([, value]) => value) : [];
+  if (!links.length && !contact.linkedin && !sources.length && !loadError) return null;
   return (
     <section className="flex flex-col gap-2 text-small text-ink-2">
       <h2 className="font-semibold text-ink">Profile links</h2>
-      {(contact.github || contact.website) && <p>Connect your public GitHub repositories or portfolio to add facts to this graph. You can continue while Nori reads them.</p>}
-      {([["github", contact.github], ["site", contact.website]] as const).map(([kind, value]) => {
+      {links.length > 0 && <p>Connect your public GitHub repositories or portfolio to suggest facts for your approval. Review them on your dashboard.</p>}
+      {links.map(([kind, value]) => {
         if (!value) return null;
         const key = sourceKey(kind, value);
         if (sources.some((s) => s.kind === kind && sourceKey(kind, s.value) === key)) return null;
@@ -82,10 +86,15 @@ function SourceLinks({ contact, refresh }: { contact: Contact; refresh: () => vo
       })}
       {sources.filter((s) => s.kind !== "linkedin").map((s) => (
         <p key={s.id} className="wrap-anywhere" role="status">
-          {s.kind === "github" ? "GitHub · " : ""}{s.value} — {s.status === "done" ? `${s.factsAdded} ${s.factsAdded === 1 ? "fact" : "facts"} added` : s.status === "failed" ? "Couldn’t read this source. Retry from your dashboard." : "Reading…"}
+          {s.kind === "github" ? "GitHub · " : ""}{s.value} — {s.status === "done" ? `${s.factsAdded} ${s.factsAdded === 1 ? "suggestion" : "suggestions"} from the last scan` : s.status === "failed" ? "Couldn’t read this source. Retry from your dashboard." : "Reading…"}
         </p>
       ))}
       {contact.linkedin && <p className="wrap-anywhere">{contact.linkedin} — LinkedIn is saved for forms only, never read.</p>}
+      {loadError && (
+        <p role="alert">
+          {loadError} <button type="button" className={action} onClick={() => setRevision((n) => n + 1)}>Retry sources</button>
+        </p>
+      )}
       {error && <p role="alert">{error}</p>}
     </section>
   );
@@ -103,8 +112,14 @@ export function ResumeGraph({ contact, reduced, busy, onContinue, onReplace }: {
   const [revision, setRevision] = useState(0);
   const [selectedId, select] = useState<string | null>(null);
   const refresh = useCallback(() => setRevision((n) => n + 1), []);
-  const canvas = useRef<ObsidianGraphHandle>(null);
+  const canvas = useRef<GraphHandle>(null);
   const [showMap, setShowMap] = useState(!reduced);
+  const details = useRef<HTMLDivElement>(null);
+
+  // The details sit under the map, often below the fold: bring them into view when a dot is picked.
+  useEffect(() => {
+    if (selectedId) details.current?.scrollIntoView({ block: "nearest", behavior: reduced ? "auto" : "smooth" });
+  }, [selectedId, reduced]);
 
   useEffect(() => {
     let live = true;
@@ -118,7 +133,8 @@ export function ResumeGraph({ contact, reduced, busy, onContinue, onReplace }: {
     return () => { live = false; };
   }, [revision]);
 
-  const selected = graph?.nodes.find((n) => n.id === selectedId) ?? graph?.nodes[0];
+  const selected = graph?.nodes.find((n) => n.id === selectedId);
+  const hasFacts = Boolean(graph?.nodes.length);
   const quote = selected?.sourceQuote ?? selected?.origin?.label;
   const neighbors = new Set(graph?.edges.flatMap(({ src, dst }) => src === selected?.id ? [dst] : dst === selected?.id ? [src] : []));
   const related = graph?.nodes.filter((n) => neighbors.has(n.id)).map(titleOfNode);
@@ -126,7 +142,7 @@ export function ResumeGraph({ contact, reduced, busy, onContinue, onReplace }: {
     <>
       {error ? (
         <p role="alert" className="text-small text-ink">Your resume is saved. {error} <button type="button" className={action} onClick={refresh}>Retry graph</button></p>
-      ) : !graph ? <p role="status">Loading your graph…</p> : !selected ? <p>No facts yet. Try another resume.</p> : (
+      ) : !graph ? <p role="status">Loading your graph…</p> : !hasFacts ? <p>No facts yet. Try another resume.</p> : (
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-small text-ink-2">
             {GRAPH_KINDS.map(({ kind, label, cssVar }) => {
@@ -141,29 +157,36 @@ export function ResumeGraph({ contact, reduced, busy, onContinue, onReplace }: {
             <span>{graph.edges.length} links</span>
           </div>
           {showMap ? (
-            <ObsidianGraphCanvas embedded ariaLabel="Your career graph" ref={canvas} nodes={graph.nodes} edges={graph.edges}
-              selectedId={selected.id} searchQuery="" searchMatches={noMatches} onSelect={select} />
+            <GraphCanvas embedded ariaLabel="Your career graph" ref={canvas} nodes={graph.nodes} edges={graph.edges}
+              selectedId={selectedId} searchQuery="" searchMatches={noMatches} onSelect={select} />
           ) : <button type="button" className={action} onClick={() => setShowMap(true)}>Show interactive graph</button>}
-          <div className="flex flex-col gap-2 rounded-row border border-line bg-surface p-3 text-small text-ink">
-            <select aria-label="Explore career facts and skills" value={selected.id} className="min-w-0 w-full bg-surface font-semibold" onChange={(e) => {
+          <div ref={details} className="flex scroll-mb-24 flex-col gap-2 rounded-row border border-line bg-surface p-3 text-small text-ink">
+            {/* The map is a drawing, so this list stays for keyboards and screen readers; it shows only while focused. */}
+            <select aria-label="Explore career facts and skills" value={selected?.id ?? ""} className="sr-only focus:not-sr-only" onChange={(e) => {
               select(e.target.value);
               canvas.current?.flyTo(e.target.value);
             }}>
+              <option value="" disabled>Choose a fact or skill</option>
               {graph.nodes.map((n) => <option key={n.id} value={n.id}>{factLabel(n)}</option>)}
             </select>
             <div aria-live="polite" className="wrap-anywhere text-ink-2">
-              {selected.props.statement && <p>{selected.props.statement}</p>}
-              {selected.source && <p>From {selected.source}{quote && selected.type !== "metric" && `: ${quote}`}</p>}
-              {!!related?.length && <p>Connected to: {related.join(", ")}</p>}
+              {selected ? (
+                <>
+                  <p className="font-semibold text-ink">{factLabel(selected)}</p>
+                  {selected.props.statement && selected.props.statement !== titleOfNode(selected) && <p>{selected.props.statement}</p>}
+                  {selected.source && <p>From {selected.source}{quote && selected.type !== "metric" && `: ${quote}`}</p>}
+                  {!!related?.length && <p>Connected to: {related.join(", ")}</p>}
+                </>
+              ) : <p>{showMap ? "Click a dot to see its details." : "Show the graph, then click a dot to see its details."}</p>}
             </div>
           </div>
         </div>
       )}
       <SourceLinks contact={contact} refresh={refresh} />
-      <button type="button" onClick={onReplace} className={`self-start py-1.5 text-[0.9375rem] ${action}`}>
+      <button type="button" disabled={busy} onClick={onReplace} className={`self-start py-1.5 text-[0.9375rem] ${action}`}>
         Use a different file
       </button>
-      {selected && !error && <StepFooter onContinue={onContinue} busy={busy} />}
+      {hasFacts && !error && <StepFooter onContinue={onContinue} busy={busy} />}
     </>
   );
 }

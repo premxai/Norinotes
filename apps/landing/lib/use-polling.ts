@@ -3,6 +3,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Result } from "@/lib/api";
 
+/** The last good answer per key, so a page opened again shows it at once (and keeps its scroll) while it is fetched afresh. */
+const last = new Map<string, unknown>();
+/** Every fetch on the screen now, the shell's included. */
+const running = new Set<() => Promise<void>>();
+/** For "Try again" after a page broke: drops every kept answer, one of which may be what broke it, and fetches afresh. */
+export async function startOver() {
+  last.clear();
+  await Promise.all([...running].map((run) => run()));
+}
+
 /**
  * Fetches now and again after each answer, while the tab is visible (4a spec sections 7 and 12): paused while hidden,
  * fetched again on return, and never two requests at once. `every` can depend on the latest data (2 s while an
@@ -23,7 +33,7 @@ export function usePolling<T>(key: string | null, fetcher: () => Promise<Result<
     let inflight: Promise<void> | null = null;
     let queued: Promise<void> | null = null;
     let timer = 0;
-    let data: T | null = null;
+    let data: T | null = (last.get(key) as T | undefined) ?? null;
     const next = () => {
       clearTimeout(timer);
       const { every: e } = latest.current;
@@ -33,8 +43,11 @@ export function usePolling<T>(key: string | null, fetcher: () => Promise<Result<
       if (document.hidden) return next();
       const r = await latest.current.fetcher();
       if (!live) return;
-      if (r.ok) data = r.data;
-      setState((s) => (r.ok ? { key, data: r.data, error: null, status: r.status } : { key, data: s.key === key ? s.data : null, error: r.error, status: r.status }));
+      if (r.ok) {
+        data = r.data;
+        last.set(key, r.data);
+      }
+      setState((s) => (r.ok ? { key, data: r.data, error: null, status: r.status } : { key, data: s.key === key ? s.data : data, error: r.error, status: r.status }));
       next();
     };
     run.current = () => {
@@ -51,6 +64,8 @@ export function usePolling<T>(key: string | null, fetcher: () => Promise<Result<
       });
       return inflight;
     };
+    const again = () => run.current();
+    running.add(again);
     void run.current();
     const onShow = () => {
       if (!document.hidden) void run.current();
@@ -58,6 +73,7 @@ export function usePolling<T>(key: string | null, fetcher: () => Promise<Result<
     document.addEventListener("visibilitychange", onShow);
     return () => {
       live = false;
+      running.delete(again);
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onShow);
     };
@@ -65,5 +81,6 @@ export function usePolling<T>(key: string | null, fetcher: () => Promise<Result<
 
   const refresh = useCallback(() => run.current(), []);
   const fresh = state.key === key;
-  return { data: fresh ? state.data : null, error: fresh ? state.error : null, status: fresh ? state.status : 0, loading: !fresh, refresh };
+  const kept = !fresh && key ? ((last.get(key) as T | undefined) ?? null) : null;
+  return { data: fresh ? state.data : kept, error: fresh ? state.error : null, status: fresh ? state.status : 0, loading: !fresh && kept === null, refresh };
 }

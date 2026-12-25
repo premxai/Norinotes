@@ -1,8 +1,14 @@
-import { evidenceState, applications, companies, eq, inboxAddresses, jobs, profiles, resumes, users } from "@norinote/db";
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { copyFile, mkdir, rename, rm, stat } from "node:fs/promises";
+import path from "node:path";
+import { applicationInbox } from "@norinote/answers";
+import { evidenceState, applications, companies, eq, jobs, profiles, resumes, users } from "@norinote/db";
 import { loadRecipe, type WidgetStrategy } from "./recipes.js";
 import type { Db } from "@norinote/db";
-import { parseWorkAuthMap } from "@norinote/shared";
+import { parseWorkAuthMap, splitName } from "@norinote/shared";
 import { artifactsRoot, ensureLocalFile, fileStoreFromEnv } from "@norinote/shared/files";
+import { leftBlank } from "./review.js";
 import type { ApplicantProfile } from "./types.js";
 
 /** Everything the driver needs, read from the database at the moment the browser step starts. */
@@ -42,14 +48,9 @@ export function profileFromRows(user: { email: string }, profile: {
 } | null): ApplicantProfile {
   const contact = rec(profile?.contact);
   const full = str(contact.fullName, contact.name, contact.full_name);
-  let first = str(contact.firstName, contact.first_name, contact.first);
-  let last = str(contact.lastName, contact.last_name, contact.last);
-  if (full && (!first || !last)) {
-    const parts = full.split(/\s+/);
-    first ??= parts[0];
-    last ??= parts.length > 1 ? parts.slice(1).join(" ") : undefined;
-  }
-  const fullName = full ?? [first, last].filter(Boolean).join(" ");
+  const set = { first: str(contact.firstName, contact.first_name, contact.first), last: str(contact.lastName, contact.last_name, contact.last) };
+  const fullName = full ?? [set.first, set.last].filter(Boolean).join(" ");
+  const { first, last } = splitName(fullName, set);
   const location = str(profile?.location, contact.location, contact.city);
   const country = str(contact.country) ?? (location && COUNTRY_TAIL.test(location) ? "US" : undefined);
   // The parts of the address some forms ask for one box at a time (Workday's address section).
@@ -62,7 +63,7 @@ export function profileFromRows(user: { email: string }, profile: {
 
   const us = parseWorkAuthMap(profile?.workAuth).US;
   return {
-    fullName, firstName: first ?? "", lastName: last ?? "",
+    fullName, firstName: first, lastName: last,
     email: str(contact.email, user.email) ?? user.email,
     phone: str(contact.phone, contact.mobile),
     linkedin: str(contact.linkedin, contact.linkedIn),
@@ -80,19 +81,52 @@ export function profileFromRows(user: { email: string }, profile: {
 
 export class MissingInputError extends Error {}
 
-export async function loadApplicant(db: Db, userId: string) {
+type Applicant = ApplicantProfile & { ownEmail?: string };
+
+export async function loadApplicant(db: Db, userId: string): Promise<Applicant> {
   const [user] = await db.select().from(users).where(eq(users.id, userId)).limit(1);
   if (!user) throw new MissingInputError("user not found");
   const [profile] = await db.select().from(profiles).where(eq(profiles.userId, userId)).limit(1);
-  const [inbox] = await db.select({ address: inboxAddresses.address }).from(inboxAddresses)
-    .where(eq(inboxAddresses.userId, userId)).orderBy(inboxAddresses.createdAt).limit(1);
   // By default (useInboxEmail !== false), applications use the person's dedicated private Nori inbox address so
   // verification codes and employer replies arrive directly without needing Gmail OAuth (replies forward to their
   // personal email). Users who explicitly opt out use their own email on applications instead.
-  const useInboxEmail = rec(rec(profile?.preferences).inbox).useInboxEmail !== false;
   const applicant = profileFromRows(user, profile ?? null);
-  if (useInboxEmail && inbox?.address) applicant.email = inbox.address;
-  return applicant;
+  const inbox = await applicationInbox(db, userId, profile?.preferences);
+  return inbox ? { ...applicant, email: inbox, ownEmail: applicant.email } : applicant;
+}
+
+/** The name the employer sees on the uploaded resume: "Ada_Lovelace_Resume.pdf", in letters every site takes. */
+export function resumeFileName(fullName: string): string {
+  const name = fullName.normalize("NFKD").replace(/\p{M}+/gu, "").replace(/['’]/g, "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
+  return name ? `${name}_Resume.pdf` : "Resume.pdf";
+}
+
+/** The answers as the form gets them: what the person was shown, the boxes left blank marked LEAVE_BLANK. */
+export function formAnswers(app: { answers: Record<string, string>; receipt: Record<string, unknown> | null }, who: Pick<Applicant, "email" | "ownEmail">): Record<string, string> {
+  return {
+    ...leftBlank(app),
+    // Prepared before they had a Nori address: the form gets the address codes and replies are read from.
+    ...Object.fromEntries(Object.entries(app.answers).map(([k, v]) => [k, who.ownEmail && v === who.ownEmail ? who.email : v])),
+  };
+}
+
+/** The stored PDF is named by its id. Forms get a copy next to it under the person's name. */
+async function namedCopy(pdfPath: string, resumeId: string, fullName: string): Promise<string> {
+  if (!existsSync(pdfPath)) return pdfPath; // the upload itself says what is wrong
+  const to = path.join(path.dirname(pdfPath), resumeId, resumeFileName(fullName));
+  const there = async () => existsSync(to) && (await stat(to)).size === (await stat(pdfPath)).size;
+  if (await there()) return to;
+  await mkdir(path.dirname(to), { recursive: true });
+  // Whole or not at all: another run of the same application may be reading it.
+  const part = `${to}.${randomUUID()}`;
+  await copyFile(pdfPath, part);
+  try {
+    await rename(part, to);
+  } catch (err) {
+    await rm(part, { force: true });
+    if (!(await there())) throw err; // else the other run got there first
+  }
+  return to;
 }
 
 export async function loadApplyInputs(db: Db, applicationId: string): Promise<ApplyInputs> {
@@ -104,7 +138,8 @@ export async function loadApplyInputs(db: Db, applicationId: string): Promise<Ap
     .where(eq(applications.id, applicationId)).limit(1);
   if (!row) throw new MissingInputError("application, job or company not found");
 
-  const applicant = await loadApplicant(db, row.app.userId);
+  const { ownEmail, ...applicant }: Applicant = await loadApplicant(db, row.app.userId);
+  const answers = formAnswers(row.app, { ownEmail, email: applicant.email });
 
   if (!row.app.resumeId) throw new MissingInputError("no tailored resume is attached to this application");
   const [resume] = await db.select().from(resumes).where(eq(resumes.id, row.app.resumeId)).limit(1);
@@ -129,7 +164,7 @@ export async function loadApplyInputs(db: Db, applicationId: string): Promise<Ap
     jobTitle: row.title,
     companyName: row.companyName,
     profile: applicant,
-    resumePdfPath: resume.pdfPath,
-    answers: row.app.answers,
+    resumePdfPath: await namedCopy(resume.pdfPath, resume.id, applicant.fullName),
+    answers,
   };
 }

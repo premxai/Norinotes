@@ -30,7 +30,7 @@ import { parseHttpUrl } from "./util.js";
 export const WORKDAY_REASON = "This Workday site did not show an application form Nori can fill. Open the posting and apply yourself.";
 /** The sign-in wall of a Workday application, as one step left rather than a dead end. */
 export const WORKDAY_SIGN_IN_REASON =
-  "One step left: Workday asks you to sign in or create an account with this employer. Press Finish and sign in yourself in Nori's live view. Without your permission Nori never creates accounts and never stores your password.";
+  "One step left: Workday asks you to sign in or create an account with this employer. Send it from your own Chrome and sign in there yourself. Without your permission Nori never creates accounts and never stores your password.";
 
 const WORKDAY_HOST = /(^|\.)(myworkdayjobs|myworkdaysite)\.com$/i;
 const LOCALE = /^[a-z]{2}-[a-z]{2}$/i;

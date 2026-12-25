@@ -16,6 +16,9 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from
 import { createBrowserPool, ripplingDriver, type BrowserPool, type DriverContext } from "./index.js";
 import { ripplingFields } from "./drivers/rippling.js";
 import { chromiumInstalled, startFormServer, type FormServer } from "./test-helpers.js";
+import { letServerSend } from "./let-server-send.js";
+
+letServerSend();
 
 const run = chromiumInstalled();
 const TIMEOUT = 90_000;

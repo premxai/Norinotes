@@ -14,6 +14,7 @@ export interface FileStore {
   put(key: string, body: Uint8Array, contentType: string): Promise<void>;
   /** The file's bytes, or null when there is no such key. */
   get(key: string): Promise<Uint8Array | null>;
+  deleteObject(key: string): Promise<void>;
   /** Removes every key under `prefix`; returns how many. */
   deletePrefix(prefix: string): Promise<number>;
 }
@@ -79,6 +80,10 @@ export function createS3FileStore(opts: S3Options): FileStore & { requireUnversi
       if (!res.ok) throw fail("download", res);
       return new Uint8Array(await res.arrayBuffer());
     },
+    async deleteObject(key) {
+      const res = await send(url(key), { method: "DELETE" });
+      if (!res.ok && res.status !== 404) throw fail("delete", res);
+    },
     async deletePrefix(prefix) {
       let removed = 0;
       let token: string | undefined;
@@ -87,18 +92,17 @@ export function createS3FileStore(opts: S3Options): FileStore & { requireUnversi
         const res = await send(`${base}?${q}`);
         if (!res.ok) throw fail("listing", res);
         const xml = await res.text();
-        const keys = [...xml.matchAll(/<Key>([^<]*)<\/Key>/g)].map((m) => unescapeXml(m[1]!));
-        for (let i = 0; i < keys.length; i += 10) {
-          await Promise.all(keys.slice(i, i + 10).map(async (key) => {
-            if (!key.startsWith(prefix)) throw new Error("Unexpected storage key");
-            const del = await send(url(key), { method: "DELETE" });
-            if (!del.ok && del.status !== 404) throw fail("delete", del);
-            removed++;
-          }));
+        if (!xml.includes("<ListBucketResult") || !xml.includes("</ListBucketResult>")) throw new Error("Invalid storage response");
+        for (const m of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) {
+          const key = unescapeXml(m[1]!);
+          if (!key.startsWith(prefix) || key.split("/").some((part) => part === "." || part === "..")) throw new Error("Invalid listing");
+          const del = await send(url(key), { method: "DELETE" });
+          if (!del.ok && del.status !== 404) throw fail("delete", del);
+          removed++;
         }
-        const truncated = xml.includes("<IsTruncated>true</IsTruncated>");
-        token = truncated ? unescapeXml(/<NextContinuationToken>([^<]*)</.exec(xml)?.[1] ?? "") : undefined;
-        if (truncated && !token) throw new Error("Incomplete storage listing");
+        const more = /<IsTruncated>true<\/IsTruncated>/.test(xml);
+        token = more ? unescapeXml(/<NextContinuationToken>([^<]*)</.exec(xml)?.[1] ?? "") : undefined;
+        if (more && !token) throw new Error("Incomplete storage listing");
       } while (token);
       return removed;
     },
@@ -127,15 +131,17 @@ export async function ensureLocalFile(store: FileStore | null, file: string, roo
   return true;
 }
 
-/** The writer and restore read deletion markers before accessing a scope (scripts/backup/artifacts.py). */
-export async function purgeArtifactBackups(userId: string, keys: string[], env = process.env) {
+/**
+ * Fences an account off from the daily backups (scripts/backup/artifacts.py), then removes and verifies every snapshot
+ * of its files. Throws, to be retried, while a backup is writing that account. A no-op when BACKUP_* is unset.
+ */
+export async function purgeArtifactBackups(userId: string, legacyKeys: string[], env: Record<string, string | undefined> = process.env): Promise<void> {
   const { BACKUP_BUCKET: bucket, BACKUP_REGION: region, BACKUP_ACCESS_KEY_ID: accessKeyId, BACKUP_SECRET_ACCESS_KEY: secretAccessKey } = env;
-  if ([bucket, region, accessKeyId, secretAccessKey].every((v) => v === undefined)) return;
+  if ([bucket, region, accessKeyId, secretAccessKey].every((v) => !v)) return;
   if (!bucket || !region || !accessKeyId || !secretAccessKey || !/^[a-z0-9-]+$/.test(region)) throw new Error("Incomplete backup configuration");
   const store = createS3FileStore({ endpoint: `https://s3.${region}.amazonaws.com`, bucket, region, accessKeyId, secretAccessKey });
   await store.requireUnversioned();
-  const legacy = keys.filter((key) => !/^(?:resumes|applications)\/[^/]+\//.test(key));
-  for (const identity of [`user:${userId}`, ...legacy.map((key) => `file:${key}`)]) {
+  for (const identity of [`user:${userId}`, ...legacyKeys.map((key) => `file:${key}`)]) {
     const scope = createHash("sha256").update(identity).digest("hex");
     await store.put(`norinote/control/deleted/${scope}`, new Uint8Array([1]), "application/octet-stream");
     if (await store.get(`norinote/control/writing/${scope}`)) throw new Error("Backup in progress");

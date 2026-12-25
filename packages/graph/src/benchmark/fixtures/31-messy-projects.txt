@@ -1,0 +1,22 @@
+Omar Lindqvist
+omar.lindqvist@example.com | Denver, CO
+
+EXPERIENCE
+Software Engineer | Slate River Software | Jan 2022 - Present
+- Moved billing jobs to Temporal and cut failed runs 35%.
+- Wrote Go services on PostgreSQL.
+
+PROJECTS
+Plover — Shift Planner for Small Clinics | Solo developer | TypeScript, Svelte, Hono | plover.example.app
+- Used by 14 clinics to plan 900 shifts a month.
+Quarry | Python, DuckDB | 2024
+- Scans 2 GB of logs in 3 seconds with DuckDB.
+Sandpiper: Job Queue Dashboard . Tech lead . React, Redis, Temporal . https://github.com/example/sandpiper
+- Cut time to find a stuck job from 20 minutes to 2 minutes.
+Fennel - a recipe scaler that runs offline
+
+SKILLS
+TypeScript, Python, Go, Svelte, Hono, DuckDB, Temporal, PostgreSQL, React, Redis
+
+EDUCATION
+B.S. Computer Science, Mesa State University, 2017 - 2021

@@ -9,6 +9,11 @@ export const ATS_TYPES = [
 export const AtsType = z.enum(ATS_TYPES);
 export type AtsType = z.infer<typeof AtsType>;
 
+/** Workday requisitions are board-local. Legacy rows still carry the bare reference. */
+export function postingReference(ats: AtsType, storedId: string): string {
+  return ats === "workday" ? storedId.replace(/^wd:[0-9a-f-]{36}:/i, "") : storedId;
+}
+
 /** A job as the API returns it. Dates are ISO strings on the wire. */
 export const Job = z.object({
   id: z.string(),

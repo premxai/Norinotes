@@ -66,7 +66,11 @@ marker keyed by the scope hash so old backups cannot be restored or stray
 source files copied again. It removes every snapshot for that scope (including
 partial writes and manifests) and verifies the prefix is empty before deleting
 database rows. If a backup is writing that scope or AWS fails, the API returns
-503 and keeps the account retryable. A failed attempt can already have erased
+503 and keeps the account retryable. Provider-side deletions bypass the
+API precheck: the Auth cascade queues the purge for the API cleanup sweep,
+which retries failures. These external deletions are not synchronous.
+Monitor cleanup failures and leave API purge credentials configured.
+A failed attempt can already have erased
 some copies and stopped future backups for that account: retry deletion.
 If a crashed job leaves a writing marker, pause the schedule, verify no
 writer is running, then remove only that stale writing marker and retry.
@@ -100,6 +104,8 @@ The command refuses the live bucket name and nonempty targets. It checks each
 hash before writing and reads back every restored file. On any failure treat
 the entire target as incomplete and retry in a new bucket. Compare the count
 to the backup log minus deleted scopes, check a sample PDF and confirm anonymous access is denied.
+Original résumé objects are encrypted: they need the matching database rows
+and per-version keys. Never reinstate keys for deleted versions.
 Reconcile with the corresponding database recovery point and subsequent user
 deletions before any separately approved promotion. Remove drill copies after
 verification. Repeat periodically and after credential or provider changes.

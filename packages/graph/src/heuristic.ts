@@ -5,7 +5,7 @@
  */
 import { certificationsFromSections, type CertSections } from "./certifications.js";
 import { CERT_WORD } from "./certifications.js";
-import { findSkills, normalizeSkills } from "./skills.js";
+import { canonicalSkill, findSkills, mentionedSkills, normalizeSkills } from "./skills.js";
 import {
   DATE_RANGE, DATE_SOURCE, extractMetrics, extractScope, isPresent, normalizeDate, sectionOf, type Metric, type Section,
 } from "./text.js";
@@ -34,6 +34,7 @@ const EMPLOYMENT_PART = /^\(?(?:intern(?:ship)?|contract(?:or)?|freelance|part[-
 function isLocationPart(p: string): boolean {
   if (/^(?:remote|hybrid|on-?site)(?:\s*\(.*\))?$/i.test(p)) return true;
   if (TITLE_RE.test(p)) return false;
+  if (/^[A-Z][\p{L}.' ]{1,40},\s*[A-Z]{2},\s*(?:USA?|United States|Canada)$/u.test(p)) return true;
   const m = /^([A-Z][\p{L}.' ]{1,40}?),\s*([A-Z][\p{L}]*(?:\s+[A-Z][\p{L}]*)?)$/u.exec(p);
   if (!m) return false;
   if (/^[A-Z]{2}$/.test(m[2]!)) return true;
@@ -41,7 +42,9 @@ function isLocationPart(p: string): boolean {
 }
 /** Product names that tag a role ("Cloud Infrastructure Engineer, Google Cloud") are employer context, not the title. */
 const PRODUCT_TAIL = /[,–-]\s*(?:Google Cloud(?: Platform)?|Amazon Web Services|AWS|Microsoft Azure|Azure|GCP)\s*$/i;
-const SEP_RE = /\s[|•·—–-]\s/;
+const SEP_RE = /\s[|•·—–.-]\s/;
+/** The visible text of a link beside a header ("Details", "Demo"), which names nothing. */
+const LINK_LABEL = /^(?:details|links?|website|(?:live )?demo|view(?: project)?|source code|case study)$/i;
 const DEGREE_RE = /\b(?:bachelor|master|doctor|ph\.?d|b\.?s\.?c?|b\.?a\.?|b\.?e\.?|b\.?tech|m\.?s\.?c?|m\.?a\.?|m\.?tech|mba|diploma|associate|certificate|certification|high school|degree)\b/i;
 const SCHOOL_RE = /\b(?:university|college|institute|school|academy|polytechnic)\b/i;
 
@@ -62,6 +65,12 @@ function deglue(s: string): string {
     out.push(token);
   }
   return out.join(" ").trim();
+}
+
+/** "Northwind Robotics, Austin, TX" is Northwind Robotics; "University of California, Davis, CA" needs its campus. */
+function withoutCity(org: string): string {
+  const name = org.replace(/,\s*[A-Z][\p{L}.' ]{1,30},\s*[A-Z]{2}$/u, "");
+  return /\bUniversity of [A-Z]\w+$/.test(name) ? org : name;
 }
 
 type Header = { title: string; org: string | null; start: string | null; end: string | null; lone: boolean; raw: string };
@@ -85,12 +94,12 @@ function parseHeader(rawLines: string[]): Header {
       s = s.replace(single[0], " | ");
     }
   }
-  let parts = s.split(/\s*[|•·]\s*|\s+[—–]\s+|\s+-\s+|\s{3,}/).map((p) => stripEdges(clean(p))).filter(Boolean);
+  let parts = s.split(/\s*[|•·]\s*|\s+[—–.]\s+|\s+-\s+|\s{3,}/).map((p) => stripEdges(clean(p))).filter(Boolean);
   parts = parts.flatMap((p) => {
     const at = /^(.+?)\s+(?:at|@)\s+(.+)$/i.exec(p);
     return at && TITLE_RE.test(at[1]!) ? [at[1]!, at[2]!] : [p];
   });
-  parts = parts.map(deglue).filter((p) => !EMPLOYMENT_PART.test(p) && !isLocationPart(p));
+  parts = parts.map(deglue).filter((p) => !EMPLOYMENT_PART.test(p) && !LINK_LABEL.test(p) && !isLocationPart(p));
   if (parts.length === 1) {
     const c = parts[0]!.split(/\s*,\s*/);
     if (c.length >= 2 && TITLE_RE.test(c[0]!) && !TITLE_RE.test(c[1]!)) parts = [c[0]!, c.slice(1).join(", ")];
@@ -106,7 +115,7 @@ function parseHeader(rawLines: string[]): Header {
   let title = clean(parts[ti] ?? "");
   const org = parts.find((p, i) => i !== ti && !/^\d+$/.test(p)) ?? null;
   if (parts.length >= 2) title = title.replace(PRODUCT_TAIL, "").trim();
-  return { title, org: org ? clean(org) : null, start, end, lone, raw: rawLines.join(" ") };
+  return { title, org: org ? withoutCity(clean(org)) : null, start, end, lone, raw: rawLines.join(" ") };
 }
 
 function looksLikeHeader(line: string, previous?: string): boolean {
@@ -144,6 +153,22 @@ export function achievementText(quote: string): string | null {
   return /^(?:in |by |within )?[$€£]?\d[\d,.]*\s*(?:%|x|×|[a-z]+)?[.!]?$/i.test(quantity) ? null : text;
 }
 
+const TITLE_LIMIT = 200;
+const CLAUSE_END = /[;:,](?=\s)|\.(?=\s+[A-Z])|\s+[–—-](?=\s)/g;
+
+/** A result's title in its own words. One too long for a title stops at its last clause, or failing that word, and says so with "…". */
+export function resultTitle(text: string): string {
+  const full = clean(text);
+  if (full.length <= TITLE_LIMIT) return full;
+  const room = full.slice(0, 140);
+  // Stopping inside brackets would leave half an aside.
+  const open = (at: number) => room.lastIndexOf("(", at - 1) > room.lastIndexOf(")", at - 1);
+  const ends = [...room.matchAll(CLAUSE_END)].map((m) => m.index).filter((at) => at >= 40 && !open(at) && !/\b(?:e\.g|i\.e|vs)\.?$/i.test(room.slice(0, at)));
+  const word = room.lastIndexOf(" "), aside = open(word) ? room.lastIndexOf("(") : -1;
+  const at = ends.at(-1) ?? (aside >= 40 ? aside : word);
+  return `${room.slice(0, at > 0 ? at : room.length).replace(/[\s,;:(–—-]+$/, "")}…`;
+}
+
 /**
  * Flat ATS exports keep every entry on one line ("Principal Engineer | Acme | Mar 2021 - Present | did things; Senior
  * Engineer | ..."). A line with two or more date ranges is cut where a new "Title | Org | date" header begins.
@@ -167,6 +192,16 @@ function expandEntries(line: string): string[] {
 /** Group lines into entries: a header (title, organisation, dates) followed by bullets. Used for experience and projects. */
 const CONTACT_LINE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\.[A-Za-z]{2,}|^\s*(?:phone|e-?mail|tel(?:ephone)?)\s*[:=]/i;
 
+/** "Cashier", "Corner Store", "2018 - 2019" on their own lines: short lines leading to a date line open a new entry. */
+function opensDatedHeader(line: string, following: string[], previous: string): boolean {
+  if (line.length > 60 || !/^[A-Z]/.test(line) || /[.;,]$/.test(line)) return false;
+  // A long line without a full stop may have wrapped.
+  if (!/[.!?]$/.test(previous) && previous.length > 60) return false;
+  const next = following.map((l) => l.trim()).filter(Boolean).slice(0, 2);
+  const at = next.findIndex((l) => l.length <= 60 && DATE_RANGE.test(l));
+  return at >= 0 && next.slice(0, at + 1).every((l) => !BULLET.test(l));
+}
+
 function parseEntries(lines: string[]): Block[] {
   const blocks: Block[] = [];
   let pending: string[] = [];
@@ -181,7 +216,7 @@ function parseEntries(lines: string[]): Block[] {
     cur = { header, bullets: [], quotes: [] };
     blocks.push(cur);
   };
-  for (const raw of lines) {
+  for (const [at, raw] of lines.entries()) {
     for (const line of expandEntries(raw.trim())) {
       if (!line) continue;
       // A contact line never belongs to a role header.
@@ -196,7 +231,8 @@ function parseEntries(lines: string[]): Block[] {
         continue;
       }
       const hasRange = DATE_RANGE.test(line);
-      if (cur && hasLast && !pending.length && !looksLikeHeader(line, cur.bullets.at(-1))) {
+      if (cur && hasLast && !pending.length && !looksLikeHeader(line, cur.bullets.at(-1))
+        && !opensDatedHeader(line, lines.slice(at + 1, at + 6), cur.quotes.at(-1) ?? "")) {
         const last = cur.bullets.length - 1;
         cur.bullets[last] = clean(`${cur.bullets[last]} ${line}`);
         cur.quotes[last] = `${cur.quotes[last]} ${line}`.trim();
@@ -204,7 +240,9 @@ function parseEntries(lines: string[]): Block[] {
       }
       if (hasRange && pending.some((p) => DATE_RANGE.test(p))) flush();
       if (pending.length >= 3) flush();
-      const prose = line.length > 110 || line.split(/\s+/).length > 14;
+      // A sentence under a header describes the job; it is never the employer.
+      const words = line.split(/\s+/).length;
+      const prose = line.length > 110 || words > 14 || (words > 4 && /[a-z]{2}\.$/.test(line) && !COMPANY_HINT.test(line));
       if (prose && !hasRange && pending.length) flush();
       // A prose line carrying a date range is a new entry header, not a bullet of the previous one.
       if (cur && !hasLast && !pending.length && prose && !hasRange) {
@@ -229,14 +267,27 @@ const uniqMetrics = (ms: Metric[]) => {
 // Preserve non-metric terms such as 5G/LTE even if they resemble rates.
 const keepDescription = (line: string) => !!achievementText(line) || !extractMetrics(line).length;
 
-function entryToPoints(kind: "role" | "project", b: Block): DraftPoint[] {
+/** A bullet with a number is worth its own point: "cut p95 latency 40%" is what a recruiter reads. */
+function resultPoints(b: Pick<Block, "bullets" | "quotes">, owner: Pick<DraftPoint, "org" | "startDate" | "endDate">): DraftPoint[] {
+  return b.bullets.flatMap((bullet, i) => {
+    const metrics = extractMetrics(bullet);
+    if (!metrics.length || !achievementText(bullet)) return [];
+    return [{
+      kind: "achievement" as const, title: resultTitle(bullet),
+      org: owner.org, startDate: owner.startDate, endDate: owner.endDate, text: bullet,
+      skills: findSkills(bullet), scope: extractScope(bullet), metrics, sourceQuote: b.quotes[i] ?? bullet,
+    }];
+  });
+}
+
+function entryToPoints(b: Block): DraftPoint[] {
   const bullets = b.bullets.filter(keepDescription);
   const text = bullets.map((x) => `• ${x}`).join("\n");
   const all = `${b.header.title} ${text}`;
   const scope: Record<string, unknown> = {};
   for (const bullet of bullets) for (const [k, v] of Object.entries(extractScope(bullet))) if (!(k in scope)) scope[k] = v;
-  const points: DraftPoint[] = [{
-    kind,
+  const role: DraftPoint = {
+    kind: "role",
     title: b.header.title,
     org: b.header.org,
     startDate: b.header.start,
@@ -246,28 +297,61 @@ function entryToPoints(kind: "role" | "project", b: Block): DraftPoint[] {
     scope,
     metrics: uniqMetrics(bullets.flatMap(extractMetrics)),
     sourceQuote: b.header.raw,
-  }];
-  // A bullet with a number is worth its own point: "cut p95 latency 40%" is what a recruiter reads.
-  b.bullets.forEach((bullet, i) => {
-    const metrics = extractMetrics(bullet);
-    if (!metrics.length || !achievementText(bullet)) return;
-    points.push({
-      kind: "achievement",
-      title: bullet.length <= 200 ? bullet : "Achievement",
-      org: b.header.org,
-      startDate: b.header.start,
-      endDate: b.header.end,
-      text: bullet,
-      skills: findSkills(bullet),
-      scope: extractScope(bullet),
-      metrics,
-      sourceQuote: b.quotes[i] ?? bullet,
-    });
-  });
-  return points;
+  };
+  return [role, ...resultPoints(b, role)];
 }
 
-function parseProjects(lines: string[]): DraftPoint[] {
+const OWNER_PART: [RegExp, string][] = [
+  [/^(?:solo(?:[- ](?:build|built|project|developer|dev|founder|creator|maintainer))?|built solo|sole (?:developer|author|creator|engineer|maintainer))$/i, "owner"],
+  [/^(?:creator|author|owner|founder|co-?founder|maintainer|creator (?:&|and) maintainer)$/i, "owner"],
+  [/^(?:tech(?:nical)? lead|team lead|project lead|lead (?:developer|engineer))$/i, "lead"],
+  [/^(?:(?:core |open[- ]source )?contributor|team member|team project|group project)$/i, "contributor"],
+];
+const URL_PART = /^(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,12}(?:\/[^\s,]*)?$/;
+const STORE_PART = /^(?:marketplace|github|gitlab|app store|google play|play store|chrome web store|npm|pypi|devpost|paper|arxiv|code|live|site|video)$/i;
+
+type ProjectHeader = { name: string; description: string | null; scope: Record<string, unknown>; tools: string[] };
+
+/** "Name - What it is . Solo build . Python, Docker   example.com" and the many shorter forms of it. */
+function projectHeader(raw: string, listed: readonly string[]): ProjectHeader {
+  const segments = raw.replace(DATE_RANGE, " | ").split(/\s*[|•·]\s*|\s+\.\s+|\s{3,}/).map((p) => clean(stripEdges(p))).filter(Boolean);
+  const first = segments.shift() ?? raw;
+  const cut = /\s[—–-]\s|:\s/.exec(first);
+  const name = clean(stripEdges(cut ? first.slice(0, cut.index) : first)) || clean(raw);
+  const known = new Set(listed.map((s) => s.toLowerCase()));
+  const isTool = (s: string) => canonicalSkill(s) !== null || known.has(s.toLowerCase());
+  const head: ProjectHeader = { name, description: null, scope: {}, tools: [] };
+  const stack = /^(.+?)\s*\(([^()]+)\)$/.exec(name);
+  const inside = stack?.[2]?.split(/\s*[,;/]\s*/) ?? [];
+  if (stack && inside.every(isTool)) { head.name = stack[1]!; head.tools.push(...inside); }
+  const place = (part: string, last: boolean) => {
+    const owner = OWNER_PART.find(([re]) => re.test(part));
+    if (owner) { head.scope.ownership = owner[1]; return; }
+    if (URL_PART.test(part) && !isTool(part) && (last || /^https?:|\//.test(part))) {
+      head.scope.url = /^https?:/.test(part) ? part : `https://${part}`;
+      return;
+    }
+    // A tool list names at least one known tool, and every item is as short as a tool's name.
+    const items = part.replace(/^(?:tech(?:nologies| stack)?|stack|tools|built with)\s*:\s*/i, "").split(/\s*[,;]\s*/).filter(Boolean);
+    if (items.some(isTool) && items.every((i) => i.split(" ").length <= 3 && /^[A-Z0-9]|^[a-z]+[A-Z.]|^\S+$/.test(i))) { head.tools.push(...items); return; }
+    if (last && (STORE_PART.test(part) || LINK_LABEL.test(part))) return;
+    if (/^(?:19|20)\d{2}$|^(?:personal|side|hobby|academic|class|course) project$/i.test(part) || isLocationPart(part) || !/[a-z]/i.test(part)) return;
+    if (!head.description && /\s/.test(part)) head.description = part;
+  };
+  if (cut) place(clean(stripEdges(first.slice(cut.index + cut[0].length))), false);
+  segments.forEach((part, i) => place(part, i === segments.length - 1));
+  return head;
+}
+
+export function inlineProjectDescription(p: Pick<DraftPoint, "kind" | "sourceQuote" | "title">) {
+  if (p.kind !== "project" || !p.sourceQuote?.startsWith(p.title)) return false;
+  const rest = p.sourceQuote.slice(p.title.length).replace(DATE_RANGE, "").trim();
+  return /^[:–—|-]\s*.*[a-z]/i.test(rest);
+}
+
+const STACK_LINE = /^(?:tech(?:nologies| stack)?|stack|tools|built with)\s*:\s*\S/i;
+
+function parseProjects(lines: string[], listed: readonly string[]): DraftPoint[] {
   // Projects usually are "Name | Stack (dates)" followed by bullets; lines with no title word still count as headers here.
   const out: DraftPoint[] = [];
   let cur = null as { name: string; raw: string; bullets: string[]; quotes: string[] } | null;
@@ -275,25 +359,32 @@ function parseProjects(lines: string[]): DraftPoint[] {
     if (!cur) return;
     const header = parseHeader([cur.raw]);
     const bullets = cur.bullets.filter(keepDescription);
-    const text = bullets.map((x) => `• ${x}`).join("\n");
-    const name = clean(stripEdges(cur.raw.replace(DATE_RANGE, " ").split(/\s[|—–-]\s|:\s/)[0] ?? cur.name)) || cur.name;
+    const head = projectHeader(cur.raw, listed);
+    const text = bullets.length ? [head.description, ...bullets.map((x) => `• ${x}`)].filter(Boolean).join("\n") : "";
     const year = normalizeDate(/\b(?:19|20)\d{2}\b/.exec(cur.raw)?.[0]);
-    out.push({
-      kind: "project", title: name, org: null, startDate: header.start ?? year, endDate: header.start ? (header.lone ? year : header.end) : year, text: text || cur.raw,
-      skills: findSkills(`${cur.raw} ${text}`), scope: {}, metrics: uniqMetrics(bullets.flatMap(extractMetrics)), sourceQuote: cur.raw,
-    });
+    const project: DraftPoint = {
+      kind: "project", title: head.name, org: null, startDate: header.start ?? year, endDate: header.start ? (header.lone ? year : header.end) : year, text: text || cur.raw,
+      skills: normalizeSkills([...findSkills(`${cur.raw} ${text}`), ...head.tools]), scope: head.scope,
+      metrics: uniqMetrics(bullets.flatMap(extractMetrics)), sourceQuote: cur.raw,
+    };
+    out.push(project, ...resultPoints(cur, project));
     cur = null;
   };
   for (const raw of lines) {
     const line = raw.trim();
     if (!line) continue;
     const b = BULLET.exec(line);
+    // The link or the stack on a line of its own still belongs to the project above.
+    if (cur && !b && ((URL_PART.test(line) && canonicalSkill(line) === null) || STACK_LINE.test(line))) { cur.raw += `   ${line}`; continue; }
     if (b && cur) { cur.bullets.push(clean(b[1]!)); cur.quotes.push(line); continue; }
     if (b) continue;
     if (cur && cur.bullets.length === 0 && line.length > 90) { cur.bullets.push(clean(line)); cur.quotes.push(line); continue; }
-    if (cur && cur.bullets.length > 0 && !looksLikeHeader(line) && line.length > 40 && !/^[A-Z][\w .&'-]{0,40}\s[|:–—-]/.test(line)) {
+    // "Name: what it is . Tech lead . React" after a finished bullet starts the next project, however long it is.
+    const named = /[.!?]$/.test(cur?.bullets.at(-1) ?? "") && /^[A-Z][\w .&'-]{0,40}:\s/.test(line) && SEP_RE.test(line);
+    if (cur && cur.bullets.length > 0 && !named && !looksLikeHeader(line) && line.length > 40 && !/^[A-Z][\w .&'-]{0,40}\s[|:–—-]/.test(line)) {
       const last = cur.bullets.length - 1;
       cur.bullets[last] = clean(`${cur.bullets[last]} ${line}`);
+      cur.quotes[last] = `${cur.quotes[last]} ${line}`;
       continue;
     }
     done();
@@ -301,6 +392,69 @@ function parseProjects(lines: string[]): DraftPoint[] {
   }
   done();
   return out;
+}
+
+const VENUE = /\b(?:arxiv|biorxiv|medrxiv|ssrn|preprint|journal|proceedings|proc\.|conference|workshop|symposium|transactions|letters|ieee|acm|springer|elsevier|nature|neurips|icml|iclr|cvpr|iccv|eccv|acl|emnlp|naacl|aaai|kdd|sigir|usenix|doi|under review|in review|submitted|in press|published)\b/i;
+const YEAR = /\b(?:19|20)\d{2}\b/;
+/** "R. Osei, L. Brandt" or "Osei, R., & Brandt, L.": initials beside surnames. */
+const AUTHORS = /^(?:[A-Z]\.\s?)+[A-Z][\p{L}'-]+|^[A-Z][\p{L}'-]+,\s*(?:[A-Z]\.\s?)+|\bet al\b/u;
+
+function publicationPoint(raw: string, bullets: string[]): DraftPoint | null {
+  const quoted = /["“]([^"”]{8,}?)[.,]?["”]/.exec(raw)?.[1];
+  const parts = raw.split(/\s*[|•·]\s*|\s+[—–.]\s+|\s{3,}|(?<=[a-z)\d]{2}[.?!])\s+(?=[A-Z])|(?<=\((?:19|20)\d{2}\)\.?)\s+/).map((p) => clean(stripEdges(p))).filter(Boolean);
+  const named = parts.filter((p) => !AUTHORS.test(p) && !STORE_PART.test(p) && /\s/.test(p));
+  const title = quoted ?? named.find((p) => !VENUE.test(p) || p.split(" ").length > 8) ?? named[0];
+  if (!title) return null;
+  const year = normalizeDate([...raw.matchAll(new RegExp(YEAR.source, "g"))].at(-1)?.[0]);
+  return {
+    kind: "project", title: title.replace(/[.]$/, "").replace(new RegExp(`,\\s*(?:${YEAR.source})$`), ""), org: null, startDate: year, endDate: year,
+    text: [raw, ...bullets.map((b) => `• ${b}`)].join("\n"), skills: findSkills([raw, ...bullets].join("\n")),
+    scope: { type: "publication" }, metrics: uniqMetrics(bullets.flatMap(extractMetrics)), sourceQuote: raw,
+  };
+}
+
+type Paper = { raw: string; bullets: string[]; listed: boolean };
+
+/** A research section mixes positions (an organisation, a title, dates) with papers (a title, a venue, a year). */
+function parseResearch(lines: string[]): DraftPoint[] {
+  const positions: string[] = [];
+  const papers: Paper[] = [];
+  let paper = null as Paper | null;
+  let inPosition = false;
+  lines.forEach((source, i) => {
+    const line = source.trim();
+    if (!line) return;
+    const bullet = BULLET.exec(line)?.[1];
+    const following = lines.slice(i + 1).find((l) => l.trim())?.trim() ?? "";
+    if (bullet) {
+      if (inPosition) positions.push(line);
+      else if (paper && !paper.listed) paper.bullets.push(clean(bullet));
+      else papers.push(paper = { raw: clean(bullet), bullets: [], listed: true });
+      return;
+    }
+    if (DATE_RANGE.test(line) || (TITLE_RE.test(line) && line.length <= 90 && !VENUE.test(line) && DATE_RANGE.test(following))) {
+      inPosition = true;
+      paper = null;
+      positions.push(line);
+      return;
+    }
+    const cites = VENUE.test(line) || YEAR.test(line);
+    // A header's second line, or the rest of a wrapped bullet, stays with the position.
+    if (inPosition && (!cites || !/^[A-Z"“]/.test(line))) { positions.push(line); return; }
+    inPosition = false;
+    if (paper && (paper.bullets.length ? !cites : !YEAR.test(paper.raw))) {
+      if (paper.bullets.length) paper.bullets.push(`${paper.bullets.pop()} ${line}`);
+      else paper.raw += ` ${line}`;
+      return;
+    }
+    papers.push(paper = { raw: line, bullets: [], listed: false });
+  });
+  const roles = parseEntries(positions).filter((b) => b.header.start && b.header.title);
+  return [
+    ...roles.flatMap(entryToPoints),
+    // A line with neither a venue nor a year is a research interest, not a paper.
+    ...papers.filter((p) => VENUE.test(p.raw) || YEAR.test(p.raw)).flatMap((p) => publicationPoint(p.raw, p.bullets) ?? []),
+  ];
 }
 
 function parseEducation(lines: string[]): DraftPoint[] {
@@ -313,13 +467,13 @@ function parseEducation(lines: string[]): DraftPoint[] {
     const range = DATE_RANGE.exec(raw);
     const year = /\b((?:19|20)\d{2})\b/.exec(raw)?.[1] ?? null;
     const body = clean(raw.replace(DATE_RANGE, " ").replace(/\b(?:GPA|CGPA)\b[^|,;]*/i, " "));
-    const parts = body.split(/\s*[|•·]\s*|\s+[—–]\s+|\s+-\s+|\s{2,}|,\s*(?=[A-Z]|\d{4})/).map((p) => stripEdges(clean(deglue(p)).replace(/[.]+$/, ""))).filter(Boolean);
+    const parts = body.split(/\s*[|•·]\s*|\s+[—–.]\s+|\s+-\s+|\s{2,}|,\s*(?=[A-Z]|\d{4})/).map((p) => stripEdges(clean(deglue(p)).replace(/[.]+$/, ""))).filter(Boolean);
     const schoolMatches = parts.filter((p) => SCHOOL_RE.test(p));
     const school = schoolMatches.find((p) => !DEGREE_RE.test(p)) ?? schoolMatches[schoolMatches.length - 1] ?? parts[parts.length - 1] ?? null;
     const degree = parts.find((p) => p !== school && DEGREE_RE.test(p)) ?? parts.find((p) => p !== school) ?? school;
     if (!degree) return;
     out.push({
-      kind: "education", title: degree, org: school === degree ? null : school,
+      kind: "education", title: degree.replace(/\s+(?:19|20)\d{2}$/, ""), org: school === degree ? null : school,
       startDate: range ? normalizeDate(range[1]) : null,
       endDate: range ? (isPresent(range[2]) ? null : normalizeDate(range[2])) : normalizeDate(year),
       text: raw, skills: findSkills(raw), scope: {}, metrics: [], sourceQuote: raw,
@@ -390,6 +544,19 @@ function expandInlineHeadings(text: string): string {
   return text;
 }
 
+/**
+ * The skills a resume lists in its own skills section. The graph keeps only skills seen in a job or project; a resume
+ * made from it must still be able to list what the person listed themselves, by the names they used: Selenium stays
+ * Selenium, not the Playwright it is filed under for matching.
+ */
+export function listedSkills(text: string): string[] {
+  // "Excel (Power Query, pivot tables)" is three skills.
+  const lines = (splitSections(expandInlineHeadings(text)).get("skills") ?? []).map((l) => l.replace(/\s*\(([^)]*)\)/g, ", $1"));
+  const items = lines.flatMap((l) => (BULLET.exec(l)?.[1] ?? l).replace(/^[A-Za-z][A-Za-z &/+#.-]{1,35}:\s*/, "").split(/\s*[,;|•·]\s*|\s{2,}/))
+    .map((i) => clean(i).replace(/[.:]+$/, "")).filter((i) => i && i.length <= 40 && i.split(" ").length <= 4 && /[A-Za-z]/.test(i) && !/^\d|\byears?$/i.test(i));
+  return items.filter((x, i) => items.findIndex((y) => y.toLowerCase() === x.toLowerCase()) === i);
+}
+
 /** Parse resume text into draft career points without a model. */
 export function heuristicPoints(textRaw: string): DraftPoint[] {
   const expanded = expandInlineHeadings(textRaw);
@@ -400,15 +567,23 @@ export function heuristicPoints(textRaw: string): DraftPoint[] {
   // Contract work, academic appointments and section-less resumes: roles can live in the head or an unrecognised section.
   // The fallback is strict: an entry needs an organisation or dates, so prose and stray lines do not become roles.
   if (!roleBlocks.length) {
+    const name = clean(textRaw.trim().split("\n")[0] ?? "");
     roleBlocks = parseEntries([...(sections.get("head") ?? []), ...(sections.get("other") ?? [])])
-      .filter((b) => b.header.start !== null || b.header.org !== null);
+      .filter((b) => b.header.start !== null || b.header.org !== null)
+      // The name at the top of the page is not a job title.
+      .filter((b) => b.header.title !== name);
   }
-  for (const b of roleBlocks) points.push(...entryToPoints("role", b));
-  points.push(...parseProjects(sections.get("projects") ?? []));
+  const lists = parseSkillLines(sections.get("skills") ?? []);
+  const listed = [...new Set(lists.flatMap((p) => p.skills))];
+  for (const b of roleBlocks) points.push(...entryToPoints(b));
+  points.push(...parseResearch(sections.get("publications") ?? []));
+  points.push(...parseProjects(sections.get("projects") ?? [], listed));
+  // The person's own skills list names tools the shared table does not know: look for them where the work is described.
+  for (const p of points) p.skills = normalizeSkills([...p.skills, ...mentionedSkills(`${p.title}\n${p.text}\n${p.sourceQuote ?? ""}`, listed)]);
   points.push(...parseEducation(sections.get("education") ?? []));
   // Licences, certifications and clinical cards: the licences section, then credentials named anywhere else in the text.
   // The expanded text is used so flat exports get their inline headings too.
   points.push(...certificationsFromSections(certificationSections(expanded)));
-  points.push(...parseSkillLines(sections.get("skills") ?? []));
+  points.push(...lists);
   return points;
 }

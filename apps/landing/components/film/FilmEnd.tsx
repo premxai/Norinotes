@@ -6,10 +6,10 @@ import styles from "./FilmEnd.module.css";
 const questions = [
   [
     "Does Nori apply without asking me?",
-    "Only if you turn on Autopilot, and then only within your daily limit and skip list. With Autopilot off, you check each tailored resume and its answers before anything is sent.",
+    "No. Nori gets each application ready: the tailored resume, the answers and the filled form. You check it and press Submit yourself, from Chrome on your own computer.",
   ],
   ["Will it make things up on my resume?", "No. Every change comes from your own history, and each one shows the line it came from. Legal and eligibility questions are answered only from your profile."],
-  ["Which job sites does it work with?", "Nori applies on Greenhouse, Lever and Ashby today. Workday needs an account with each employer, which Nori never creates, so those jobs come to you."],
+  ["Which job sites does it work with?", "Nori’s Chrome extension fills Greenhouse, Lever and Ashby forms by itself. On Workday and companies’ own sites you sign in if asked and press its button to fill each step."],
   ["Can I use my current resume?", "Yes. Upload it, then check the skills, projects and past roles Nori found. That becomes the source for every tailored version."],
   ["What happens to my email?", "Nori uses its own inbox address for codes and replies. It keeps the text of those messages for 90 days by default, never keeps attachments, and deletes them with your account."],
   ["How much does it cost?", "Nori is free during the beta, for up to 10 tailored applications a day. Pro will be $9 a month. Nothing is charged yet."],
@@ -20,7 +20,7 @@ export function FilmEnd() {
     <section id="get-started" className={styles.end} aria-labelledby="film-invitation">
       <div className={styles.invitation}>
         <h2 id="film-invitation">What would you do with your evenings back?</h2>
-        <p>Set your rules once. Nori finds the jobs, tailors your resume and applies, and tells you when it needs you.</p>
+        <p>Set your rules once. Nori finds the jobs, tailors your resume and gets every application ready for you to send.</p>
         <Link className={styles.start} href="/signup">
           Get started free <span aria-hidden="true">→</span>
         </Link>
@@ -53,7 +53,7 @@ export function FilmEnd() {
               <Image src="/icon-32.png" width={30} height={30} alt="" />
               nori
             </Link>
-            <p>Your AI job agent. It finds jobs that fit, tailors your resume and applies, within limits you set.</p>
+            <p>Your AI job agent. It finds jobs that fit, tailors your resume and gets each application ready for you to send.</p>
             <Link className={styles.cta} href="/signup">
               Start free <span aria-hidden="true">→</span>
             </Link>

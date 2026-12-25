@@ -8,6 +8,7 @@ import { and, applications, applyBatches, companies, desc, eq, gte, inArray, isN
 import { AGGRESSIVENESS, decideApplies } from "@norinote/match";
 import { MAX_BATCH, WEEKDAYS, batchView, dailyCapUse, getNoriSettings, getSchedule, isNoriPaused, nextRunOn, recentBatches, recommendedJobIds, saveNoriSettings, saveSchedule, setNoriPaused, startBatch, stopBatch, type NoriSchedule } from "@norinote/apply";
 import { JOBS } from "@norinote/queue";
+import { stopReason } from "../serialize.js";
 import { requireConfirmedEmail, requireUser } from "../auth/session.js";
 import { HttpError, notFound, parseBody, uuidParam } from "../http.js";
 import { chatHistory, chatTurn, undoChatAction } from "../nori-chat.js";
@@ -32,8 +33,9 @@ const Settings = z.object({
 }).strict();
 
 /** What a parked application needs from the person, for the "Needs you" list. */
-function needOf(a: { pendingQuestions: unknown[]; receipt: Record<string, unknown> | null; error: string | null }): "questions" | "code" | "captcha" | "account" | "offsite" | "unsupported" | "other" {
+function needOf(a: { status: string; pendingQuestions: unknown[]; receipt: Record<string, unknown> | null; error: string | null }): "questions" | "code" | "captcha" | "account" | "offsite" | "unsupported" | "chrome" | "other" {
   if (a.pendingQuestions.length > 0) return "questions";
+  if (a.status === "ready_to_finish") return "chrome";
   // Nori cannot fill this one at all: the person applies on the employer's page. Its own kind, so the page can say so
   // instead of showing it as a question to answer.
   if (/not supported|apply yourself/i.test(a.error ?? "")) return "unsupported";
@@ -47,13 +49,13 @@ function needOf(a: { pendingQuestions: unknown[]; receipt: Record<string, unknow
 /** Why a batch left a job out, for the one-line reply when it could add none (packages/apply/src/batch.ts). */
 const BATCH_SKIP_WHY: Record<string, string> = {
   not_found: "not found",
-  not_supported: "not on Greenhouse",
+  not_supported: "on a site Nori does one at a time, so press Apply on the job itself",
   applied_recently: "at a company applied to in the last 60 days",
   skipped_company: "at a company you skip",
   same_company: "at a company another job in the batch is at",
   already_applied: "already sent",
   duplicate_recent: "applied to recently",
-  not_a_fit: "not ones Nori would send for you",
+  not_a_fit: "not ones Nori would pick for you",
 };
 
 export function noriRoutes(ctx: Ctx): Hono<AppEnv> {
@@ -107,14 +109,14 @@ export function noriRoutes(ctx: Ctx): Hono<AppEnv> {
       if (room <= 0) throw new HttpError(429, `Today's limit of ${settings.dailyLimit} applications is used up`, "Raise the daily limit in Nori's settings, or try again tomorrow.");
       jobIds = await recommendedJobIds(db, user.id, { now, limit: Math.min(body.limit ?? 10, room), atsTypes: ctx.config.batchAts });
     }
-    if (jobIds.length === 0) throw new HttpError(409, "No jobs for Nori to send right now", "Nori sends new matches it would apply to on its own, within this week's pace. Pick jobs yourself to send others.");
+    if (jobIds.length === 0) throw new HttpError(409, "No jobs for Nori to get ready right now", "Nori picks new matches it would apply to on its own, within this week's pace. Pick jobs yourself for others.");
     const res = await startBatch(db, user.id, jobIds, { now, atsTypes: ctx.config.batchAts, explicitlySelected: "jobIds" in body });
     for (const a of res.added) if (a.created) await enqueueSoft(ctx, JOBS.prepareApplication, { applicationId: a.applicationId });
     if (!res.batchId) {
       const counts = new Map<string, number>();
       for (const s of res.skipped) counts.set(s.reason, (counts.get(s.reason) ?? 0) + 1);
       const why = [...counts].map(([reason, n]) => `${n} ${BATCH_SKIP_WHY[reason] ?? "couldn't be added"}`).join(", ");
-      throw new HttpError(409, "None of these jobs can be added to a batch", why ? `Left out: ${why}.` : undefined);
+      throw new HttpError(409, "Nori could not get any of these ready together", why ? `Left out: ${why}.` : undefined);
     }
     const [batch] = await db.select().from(applyBatches).where(eq(applyBatches.id, res.batchId)).limit(1);
     return c.json({ batch: await batchView(db, batch!, ctx.now()), added: res.added.length, skipped: res.skipped }, 201);
@@ -213,7 +215,7 @@ export function noriRoutes(ctx: Ctx): Hono<AppEnv> {
     return c.json(res);
   });
 
-  /** Everything parked for the person, newest first, with what it needs (`status` ready_to_finish: one step left, Finish does it). */
+  /** Everything parked for the person, newest first, with what it needs (`status` ready_to_finish: the person sends it from their own Chrome). */
   r.get("/needs-you", auth, async (c) => {
     const rows = await db.select({ app: applications, title: jobs.title, company: companies.name, applyUrl: jobs.applyUrl })
       .from(applications).innerJoin(jobs, eq(jobs.id, applications.jobId)).innerJoin(companies, eq(companies.id, jobs.companyId))
@@ -221,7 +223,7 @@ export function noriRoutes(ctx: Ctx): Hono<AppEnv> {
       .orderBy(desc(applications.updatedAt)).limit(100);
     return c.json({
       items: rows.map(({ app, title, company, applyUrl }) => ({
-        applicationId: app.id, jobId: app.jobId, title, company, applyUrl, status: app.status, needs: needOf(app), reason: app.error,
+        applicationId: app.id, jobId: app.jobId, title, company, applyUrl, status: app.status, needs: needOf(app), reason: stopReason(app),
         questions: app.pendingQuestions.length, batchId: app.batchId, updatedAt: app.updatedAt,
       })),
     });

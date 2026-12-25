@@ -31,7 +31,8 @@ there is no per-user web search.
 
 Production `ENGINE_ATS` / `BATCH_ATS` on both apps are
 `greenhouse,lever,ashby,workable,rippling,workday`. Keep the two values the same across API and worker. Workday
-Autopilot parks at the employer sign-in (`account` → Finish); the other five can send end to end.
+Autopilot parks at the employer sign-in (`account`). Since 24 Dec 2026 Nori prepares only and the person sends every one from
+their own Chrome ([applying.md](applying.md#send-from-my-chrome)).
 
 ### Turning another system on
 
@@ -56,8 +57,8 @@ and `scripts/eval/lever-live.mts` with the fictional applicant, no model key and
   consent and custom questions that Norinote never drafts.
 - 8 of the 34 forms needed nothing from the person.
 
-Lever pages load an invisible hCaptcha. No challenge appeared while filling, but one can appear at submit. When it
-does, the application parks as `ready_to_finish` and the person solves it in the live view. No real Lever submission
+Lever pages load an invisible hCaptcha. No challenge appeared while filling, but one can appear at submit. The person
+sends every Lever application from their own Chrome. No real Lever submission
 has been sent yet, so watch the first ones. Lever's feed dates jobs by `createdAt`, which can be earlier than the
 posting date, so a few fresh Lever jobs leave the 7-day window early.
 
@@ -130,8 +131,12 @@ Early applicants get far more interviews, so the boards where people's jobs appe
   3 h, SmartRecruiters 2 h, the rest 30 minutes), whatever its demand. Per-host limits (`HOST_BOARDS_PER_RUN`,
   `POLLS_PER_HOST`, Workable 2), robots.txt and Crawl-delay (http.ts), Retry-After and the host back-off apply to every
   read. A host that keeps refusing us is backed off: its boards are skipped for the rest of the poll cycle, and a
-  Retry-After it named is honoured as a cooldown across cycles (up to an hour; ten minutes when it names none), so a
-  long refusal is not probed again the moment a cycle turns. Greenhouse, Lever, Ashby, Breezy, Pinpoint, Teamtailor and
+  Retry-After it named is honoured as a cooldown across cycles (up to an hour; when it names none, ten minutes, doubling
+  up to an hour while the host does not answer in between), so a
+  long refusal is not probed again the moment a cycle turns. Polls already queued for it are dropped without a request
+  and without a retry: the boards stay due, and the scheduler takes them up after the cooldown. A host that goes from one
+  cooldown into the next without answering gets 3 boards a run (`PROBE_BOARDS`) until one is read, and a refused board
+  waits 30 minutes, behind the host's others. Greenhouse, Lever, Ashby, Breezy, Pinpoint, Teamtailor and
   Personio are read with If-None-Match, so an hourly read of an unchanged board is a 304 with no body.
 - A user waiting on a company (signup, a lane change) still boosts it for 24 hours (`boost_until`), which puts it first
   in the queue.
@@ -142,8 +147,10 @@ Implementation notes (migration 0003, `packages/ingest/src/poll.ts`, `schedule.t
 - Extra columns: `host` (politeness group: Workday by wdN cluster, Oracle by tenant host, others by feed host), `status_reason`,
   `empty_since`, `boost_until` (a user is waiting on the company: it polls at priority 200 until then; the boost lapses by itself);
   `jobs.missing_reads` counts complete reads that missed a job (closed at 2, reset when seen).
-- Priorities: curated registry 100, boards promoted by discovery 50, seeds 0, empty boards -10. `nextBoards` orders by effective priority, then `next_poll_at`
-  (never polled first), at most `HOST_BOARDS_PER_RUN` per host group; the worker queues candidates (validation) on their own budget
+- Priorities: curated registry 100, boards promoted by discovery 50, seeds 0, empty boards -10. `nextBoards` gives every host group its own share, at most
+  `HOST_BOARDS_PER_RUN`: half for the longest overdue boards whatever their priority, the rest by effective priority, then
+  `next_poll_at` (never polled first). A run takes the hosts in turn (boosted boards go first), so no host can fill it;
+  boards still in the queue are not picked again, and a host with a full share waiting gets no more; the worker queues candidates (validation) on their own budget
   (`VALIDATE_PER_RUN`) and runs at most 2 (Workable), the connector's `maxConcurrencyPerHost` or `POLLS_PER_HOST` (4) polls per host group.
 - A 401/403 from the host (`BlockedByHostError`) disables the board with a reason and no retries; it is rechecked weekly.
 - robots.txt (packages/ingest/src/robots.ts, enforced in http.ts for every feed request): read once per origin and kept 6 h,
@@ -152,6 +159,10 @@ Implementation notes (migration 0003, `packages/ingest/src/poll.ts`, `schedule.t
   disallowed. A robots.txt that answers 4xx or HTML allows everything; 5xx or a timeout is a retryable failure and
   nothing is fetched from that origin meanwhile.
   Failed polls back off 30 min, 1 h, 2 h, 4 h, 6 h and count once per window.
+- Workday's clusters differ: wd1, wd3, wd5 and wd103 sit behind Cloudflare, which answers our User-Agent with 429 even on a
+  single first request (checked 2026-12-24 from two networks; the same reads worked in November). Slower reading does not help
+  and we do not disguise ourselves, so those boards stay mostly unread. A read cut short by a refusal keeps the jobs it
+  saw, closes nothing, keeps `last_job_count`, and is tried again within 6 hours. Lists come newest first.
 - Workday list rows carry no text; `understand.job` fetches the posting (`fillJobDescription`) when the job fits a lane.
 - Seeds: `npx tsx scripts/import-seeds.mts [--dry-run] [--only workday,oracle] [--include-empty] [--dir folder]`.
 
@@ -336,13 +347,16 @@ board, of unknown age, so those undated jobs never count. Older jobs stay in the
 The one exception is a job the user added by pasting its link (`saved_jobs`): it always shows for that user, whatever its age
 or lane fit.
 
+All Jobs (`view=new`) reaches further back: a dated US job up to 21 days old (`DISCOVERY_AGE_HOURS`, `discoveryJobSql`), but
+after day 7 only while a read in the last 24 hours still listed it. Picks, matching and automatic applications stay on 7 days.
+
 ## Lean storage
 
 A full collection is about 1.3M open jobs, and almost all of their size is `description_text`. A job nobody can be shown
-needs only its small row, so the collector still knows it has seen it. Job rows are never deleted (an undated job inserted
-again would count as new).
+needs only its small row, so the collector still knows it has seen it. This section is how it works
+with `JOB_LIMITS=off` (the default), where job rows are never deleted; "Storage limits" below is the other way.
 
-- At write time (`upsertJobs`, packages/ingest/src/store.ts): a job that is not fresh when written (posted more than 7
+- At write time (`upsertJobs`, packages/ingest/src/store.ts): a job that is not fresh when written (posted more than 21
   days ago, or undated and listed on the board's first read; `isFreshJob` in packages/db/src/fresh.ts mirrors
   `freshJobSql`) is stored without its description. A known job that is not fresh keeps whatever text it has, so later
   polls neither refill a trimmed job nor wipe one a user needs. Such jobs are never queued for understanding: the worker
@@ -357,6 +371,75 @@ again would count as new).
   single-posting read) and understands it when it has no spec, so tailoring and answers have the job to work from.
 - Freed space is reused by Postgres, but the table file does not shrink by itself. After the first sweep of a large
   existing database, run `VACUUM FULL jobs` once (it locks the table) to give the space back.
+
+## Storage limits
+
+`JOB_LIMITS` (worker) decides how much is kept. Code: `packages/ingest/src/prune.ts` (age), `seen.ts` (memory),
+`packages/match/src/limits.ts` (limits). Migration 0036.
+
+- `off` (default): as in "Lean storage"; nothing is deleted.
+- `store`: a job that is not fresh gets no row, only a small `job_seen` record. Nothing is deleted.
+- `on`: the sweep also deletes, then keeps three counts under their limits.
+
+**Age.** A row goes when its job is closed for 7 days, older than 21 days, undated and of unknown age, or outside the US (6
+hours of grace). A job somebody refers to is never deleted: `applications`, `saved_jobs`, `job_bookmarks`, `shortlist` (any
+status) and `outcome_events` are checked, the row is locked, and they are checked again in the delete itself, so a job saved
+at that moment stays. All five cascade, so before any delete the code reads the foreign keys of the live database and stops
+if a table it does not know points to `jobs`. **A new table that references `jobs.id` must be added to `prune.ts` and its test.**
+
+**Already seen.** `job_seen` has one record per posting without a row: company, a hash of the posting's id, the earliest date
+known, why, and when it left the board. While it is there:
+
+- an undated posting does not count as new, and a posting that gets a new date keeps its first one (`original_posted_at`, also
+  for stored jobs, when the date moves by more than 2 days);
+- closed postings whose rows are gone still count in the ghost-job and repost counts;
+- the board's size (`last_job_count`, active or empty) counts every posting it lists, stored or not.
+
+A record goes 30 days after its posting left the board, or when it is 60 days old if that is later (repost counts look back
+60 days). When a board was not read for 30 days its records go too and its next read counts as its first.
+
+**Limits** (`JOB_MAX_ROWS` 750,000, `JOB_MAX_DESCRIPTIONS` 150,000, `JOB_MAX_MATCHING` 50,000). `jobs.limit_near` is logged as a
+warning from 80%. Over the row limit, repeats go first (same company, title and place), then the oldest jobs that suit no
+enabled role of anybody; jobs that do suit somebody stay even if the limit is passed. Text and matching data go from the oldest
+jobs that suit nobody, then the oldest that do. `job_storage` keeps the date each of these reached, so a poll does not put the
+text back and the model is not paid to read those jobs again. Postings dropped by the row limit may return below 80%.
+
+**A job without a description** loads it when somebody opens it (POST `/api/jobs/:id/description`).
+
+### First cleanup of a full database
+
+1. Release with `JOB_LIMITS` unset. The migration adds two indexes on existing tables; writes to `jobs` wait while its one builds.
+2. Set `JOB_LIMITS=store`, so polls stop storing old jobs. Without this step they would come back during the cleanup.
+3. `npx tsx scripts/clean-jobs.mts`: a dry run with the counts by reason.
+4. `npx tsx scripts/clean-jobs.mts --apply`: small batches; it can be stopped and started again.
+5. `VACUUM (FULL, ANALYZE) jobs;` gives the space back to the disk. It locks the table while it copies what is left.
+6. Set `JOB_LIMITS=on`.
+
+## Missed-jobs check
+
+Which recent US jobs does Nori not have, and why? `checkMissedJobs` (packages/ingest/src/missed-jobs.ts) compares Nori with
+Stapply's public daily file. `MISSED_JOBS_EVERY_DAYS=7` on the worker runs it weekly (0 or unset: off). On demand:
+`npx tsx scripts/missed-jobs.mts` prints the same report for the database in `DATABASE_URL` (`--save` also stores it). It only
+measures: nothing from the file is stored as a job, and no board is added.
+
+- **Licence** (https://www.stapply.ai/terms, read 2026-12-24): CC0 1.0. Any use, also commercial, without attribution, except
+  `taiwanjobs` and `teaching_vacancies` (credit required; not US, so not used). Reading parts of the files is expected use;
+  "excessive automated requests" are not allowed. The paid Stapply API is something else and is not used.
+- **Reading** (`stapply-file.ts`): the file is 5 GB of Parquet, stored by column. The check reads the country, date and
+  system columns with range requests, one at a time, then five more columns for the parts that hold a sampled job. Limits:
+  300 MB and 30 minutes. Measured on 24 December 2026: 62 MB, 1,114 requests, 6.4 minutes, 299 MB of memory at the peak for
+  the whole process, 296,000 US jobs counted. It stops, and says why, when the file is over 3 days old, changes while it is read, is not the size
+  the manifest gives, or a column is missing or has another type.
+- **Counting**: US jobs posted in the 7 days before the file, not marked stale, per job system. Other job boards in the file
+  (Built In, Wellfound, Y Combinator, ...) are left out. Jobs on systems Nori does not read are counted, not sampled.
+- **Sample**: 200 random jobs per system Nori reads, looked up by the job system's own id, then scaled up. With 200 jobs a
+  system's share is right to about 7 points either way.
+- **Reasons**: `MISSED_REASONS`. "The job system refuses us" means the board was blocked, or under a quarter of the boards on its host
+  were read in the last 2 days.
+- **Not exact**: an employer that lists one job on two systems (Phenom in front of Workday) counts twice, and jobs without a
+  date are left out.
+- **Result**: one row in `missed_job_checks` (60 are kept), one `jobs.missed` log line, and "Missed Jobs" on `/ops`. A failed
+  run is stored with its error and tried again a day later.
 
 ## Company logos
 

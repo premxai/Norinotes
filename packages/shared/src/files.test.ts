@@ -11,6 +11,7 @@ function memoryStore(): FileStore & { keys: Map<string, Uint8Array> } {
     keys,
     async put(key, body) { keys.set(key, body); },
     async get(key) { return keys.get(key) ?? null; },
+    async deleteObject(key) { keys.delete(key); },
     async deletePrefix(prefix) {
       let n = 0;
       for (const k of [...keys.keys()]) if (k.startsWith(prefix)) { keys.delete(k); n++; }

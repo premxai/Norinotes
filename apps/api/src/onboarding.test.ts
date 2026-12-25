@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { careerPoints, eq, inboxAddresses, lanes } from "@norinote/db";
+import { JOBS } from "@norinote/queue";
 import { makeApi, RESUME, type Api } from "./testkit.js";
 
 let api: Api;
@@ -7,6 +8,13 @@ beforeAll(async () => { api = await makeApi(); });
 afterAll(() => api.close());
 
 describe("onboarding preference fields", () => {
+  it("rematches after a remote-only edit without saved lanes", async () => {
+    const { cookie, user } = await api.signup("remote-change@example.com");
+    const result = await api.call("PUT", "/api/profile", { cookie, body: { preferences: { remote: "no" } } });
+    expect(result.status).toBe(200);
+    expect(api.queuedOf(JOBS.matchUser)).toContainEqual({ name: JOBS.matchUser, payload: { userId: user.id, reason: "profile" } });
+  });
+
   it("rejects past calendar dates and unknown job titles", async () => {
     const { cookie } = await api.signup("dates@example.com");
     const save = (step: string, data: object) => api.call("PUT", "/api/onboarding", { cookie, body: { step, data } });
@@ -77,6 +85,16 @@ describe("resume to career graph", () => {
 });
 
 describe("onboarding steps", () => {
+  it("keeps a last name the person set until their full name changes", async () => {
+    const { cookie } = await api.signup("lastname@example.com");
+    const save = async (body: Record<string, unknown>) => (await api.call("PUT", "/api/profile", { cookie, body })).json;
+    const names = async (body: Record<string, unknown>) => { const r = await save(body); return (r.profile ?? r) as Record<string, unknown>; };
+    expect(await names({ fullName: "Ana Garcia Lopez" })).toMatchObject({ firstName: "Ana", lastName: "Lopez" });
+    expect(await names({ lastName: "Garcia Lopez" })).toMatchObject({ fullName: "Ana Garcia Lopez", firstName: "Ana", lastName: "Garcia Lopez" });
+    expect(await names({ fullName: "Ana Garcia Lopez", phone: "+1 415 555 0101" })).toMatchObject({ lastName: "Garcia Lopez" });
+    expect(await names({ fullName: "Ana Maria King" })).toMatchObject({ firstName: "Ana", lastName: "King" });
+  });
+
   it("walks the six steps, then creates the first lane and the inbox address", async () => {
     const { cookie, user } = await api.signup("wizard@example.com");
     const start = await api.call("GET", "/api/onboarding", { cookie });
@@ -208,6 +226,18 @@ describe("onboarding steps", () => {
     expect((await api.call("PUT", "/api/onboarding", { body: { step: "contact", data: {} } })).status).toBe(401);
   });
 
+  it("keeps the standing answers forms ask for: address, office work, every employer listed", async () => {
+    const { cookie } = await api.signup("standing@example.com");
+    const put = (body: unknown) => api.call("PUT", "/api/profile", { cookie, body });
+    expect((await api.call("GET", "/api/me", { cookie })).json.profile).toMatchObject({ address: null, zip: null, worksOnSite: null, listsAllEmployers: null });
+    const answers = { address: "100 Example Street", zip: "78701", worksOnSite: true, listsAllEmployers: false };
+    expect((await put(answers)).json).toMatchObject(answers);
+    expect((await put({ city: "Austin" })).json).toMatchObject({ ...answers, city: "Austin" });
+    // Taking an answer back makes Nori ask again.
+    expect((await put({ worksOnSite: null, zip: null })).json).toMatchObject({ address: "100 Example Street", zip: null, worksOnSite: null, listsAllEmployers: false });
+    expect((await put({ worksOnSite: "yes" })).status).toBe(400);
+  });
+
   it("updates the profile and its daily cap with PUT /api/profile", async () => {
     const { cookie } = await api.signup("profile@example.com");
     const res = await api.call("PUT", "/api/profile", { cookie, body: { autoApplyDailyCap: 5, phone: "  +44 20 7946 0958 ", preferences: { remote: "only" } } });
@@ -219,7 +249,7 @@ describe("onboarding steps", () => {
 });
 
 describe("career graph", () => {
-  it("returns nodes per point and per skill with point-to-skill edges", async () => {
+  it("returns nodes per point and per skill, joined point to skill and result to job", async () => {
     const { cookie } = await api.signup("graph@example.com");
     await api.call("POST", "/api/profile/resume", { cookie, body: { text: RESUME } });
     const g = await api.call("GET", "/api/graph", { cookie });
@@ -228,12 +258,13 @@ describe("career graph", () => {
     expect(types.has("role")).toBe(true);
     expect(types.has("skill")).toBe(true);
     expect(g.json.edges.length).toBeGreaterThan(0);
-    const ids = new Set(g.json.nodes.map((n: { id: string }) => n.id));
+    const typeOf = new Map<string, string>(g.json.nodes.map((n: { id: string; type: string }) => [n.id, n.type]));
     for (const e of g.json.edges) {
-      expect(ids.has(e.src)).toBe(true);
-      expect(ids.has(e.dst)).toBe(true);
-      expect(e.type).toBe("used");
+      expect(typeOf.has(e.src)).toBe(true);
+      if (e.type === "part_of") expect([typeOf.get(e.src), typeOf.get(e.dst)]).toEqual(["metric", expect.stringMatching(/^(role|project)$/)]);
+      else expect([e.type, typeOf.get(e.dst)]).toEqual(["used", "skill"]);
     }
+    expect(g.json.edges.some((e: { type: string }) => e.type === "part_of")).toBe(true);
     for (const n of g.json.nodes) expect(n).toEqual(expect.objectContaining({ id: expect.any(String), label: expect.any(String), props: expect.any(Object) }));
   });
 

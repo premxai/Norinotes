@@ -202,7 +202,59 @@ export const jobs = pgTable("jobs", {
   index("jobs_company_idx").on(t.companyId),
   // Only jobs that still carry their text (fresh or referenced ones, a small share): the storage sweep walks these.
   index("jobs_with_text_idx").on(t.id).where(sql`${t.descriptionText} <> ''`),
+  // Deleting a job looks for reposts that point to it: without this, every delete reads the whole table.
+  index("jobs_repost_of_idx").on(t.repostOfJobId).where(sql`${t.repostOfJobId} IS NOT NULL`),
 ]);
+
+/** Why a posting has no row in `jobs` (see job_seen). */
+export type JobSeenReason = "old" | "undated" | "foreign" | "closed" | "repeat" | "limit";
+
+/**
+ * Postings Nori knows but keeps no row for: too old, outside the US, closed, or over a storage limit. Without this an old
+ * posting that is still on its board would be inserted again as a new one. A posting is either here or in `jobs`. The
+ * keys are 64-bit hashes (`hashtextextended`), so a record is small. It goes 30 days after the posting left its board.
+ */
+export const jobSeen = pgTable("job_seen", {
+  companyId: uuid("company_id").notNull().references(() => companies.id, { onDelete: "cascade" }),
+  /** Hash of the job system's own id (`postingReference`). */
+  key: bigint("key", { mode: "bigint" }).notNull(),
+  /** The earliest date known for the posting: posted, original posted or first seen. */
+  knownAt: ts("known_at").notNull(),
+  /** When a complete read no longer listed it, or its job closed. Null while it is on the board. */
+  goneAt: ts("gone_at"),
+  reason: text("reason").$type<JobSeenReason>().notNull(),
+  /** Hash of the normalised title: repost counts (ghost jobs). */
+  titleKey: bigint("title_key", { mode: "bigint" }).notNull(),
+  /** Hash of the dedupe key, of a closed job only: its repost keeps the first posting's date. */
+  repostKey: bigint("repost_key", { mode: "bigint" }),
+}, (t) => [
+  primaryKey({ columns: [t.companyId, t.key] }),
+  index("job_seen_gone_idx").on(t.goneAt).where(sql`${t.goneAt} IS NOT NULL`),
+]);
+
+/** One row: what the storage limits last counted, and how far they reach (see limits.ts in packages/match). */
+export const jobStorage = pgTable("job_storage", {
+  id: integer("id").primaryKey().default(1),
+  jobs: integer("jobs").notNull().default(0),
+  descriptions: integer("descriptions").notNull().default(0),
+  matching: integer("matching").notNull().default(0),
+  /** Feeds store no description for jobs of this date or older: the limit had to drop them. */
+  textFloor: ts("text_floor"),
+  /** Jobs of this date or older that suit nobody's roles are not read by the model again. */
+  matchingFloor: ts("matching_floor"),
+  /** The same for jobs that do suit somebody's roles. */
+  matchingFloorSuited: ts("matching_floor_suited"),
+  checkedAt: ts("checked_at").notNull().defaultNow(),
+});
+
+/** The weekly missed-jobs check (packages/ingest/src/missed-jobs.ts): one row per run, the last 60 are kept. */
+export const missedJobChecks = pgTable("missed_job_checks", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  ranAt: ts("ran_at").notNull().defaultNow(),
+  /** The report (`MissedJobsSummary`); null when the run failed. */
+  summary: jsonb("summary").$type<Record<string, unknown>>(),
+  error: text("error"),
+});
 
 export const jobSpecs = pgTable("job_specs", {
   id: id(),
@@ -233,7 +285,9 @@ export const users = pgTable("users", {
   id: id(),
   /** Stored lower-cased. */
   email: text("email").notNull(),
-  passwordHash: text("password_hash").notNull(),
+  /** Pre-cutover accounts only. Never used to authenticate. */
+  passwordHash: text("password_hash"),
+  authId: uuid("auth_id"),
   emailVerifiedAt: ts("email_verified_at"),
   createdAt: createdAt(),
 }, (t) => [uniqueIndex("users_email_uq").on(t.email)]);
@@ -260,6 +314,17 @@ export const authTokens = pgTable("auth_tokens", {
   createdAt: createdAt(),
 }, (t) => [uniqueIndex("auth_tokens_hash_uq").on(t.tokenHash), index("auth_tokens_user_idx").on(t.userId, t.kind)]);
 
+export const resumeOriginals = pgTable("resume_originals", {
+  id: id(),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  version: integer("version").notNull(),
+  filename: text("filename").notNull(),
+  byteSize: integer("byte_size").notNull(),
+  sha256: text("sha256").notNull(),
+  fileKey: text("file_key").notNull(),
+  createdAt: createdAt(),
+}, (t) => [uniqueIndex("resume_originals_owner_version").on(t.userId, t.version)]).enableRLS();
+
 export const profiles = pgTable("profiles", {
   userId: uuid("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
   /** Name, email, phone, links. */
@@ -272,6 +337,7 @@ export const profiles = pgTable("profiles", {
   /** Equal opportunity defaults (gender, race, veteran, disability), each may be "decline". */
   eeo: jsonb("eeo").$type<Record<string, string>>().notNull().default({}),
   preferences: jsonb("preferences").$type<Record<string, unknown>>().notNull().default({}),
+  resumeUploadCount: integer("resume_upload_count").notNull().default(0),
   resumeText: text("resume_text"),
   /** Applications approved per day (UTC), across lanes and channels. 0 = no limit. */
   dailyCap: integer("daily_cap").notNull().default(0),
@@ -417,7 +483,7 @@ export const jobBookmarks = pgTable("job_bookmarks", {
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
   jobId: uuid("job_id").notNull().references(() => jobs.id, { onDelete: "cascade" }),
   createdAt: createdAt(),
-}, (t) => [primaryKey({ columns: [t.userId, t.jobId] }), index("job_bookmarks_user_created_idx").on(t.userId, t.createdAt)]);
+}, (t) => [primaryKey({ columns: [t.userId, t.jobId] }), index("job_bookmarks_user_created_idx").on(t.userId, t.createdAt), index("job_bookmarks_job_idx").on(t.jobId)]);
 
 /**
  * "Apply for me": a set of jobs the person picked and approved at once (the Nori page). The worker sends the batch's

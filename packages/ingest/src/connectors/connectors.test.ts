@@ -13,7 +13,7 @@ import { ashby, CONNECTORS, getConnector, greenhouse, isSupportedAts, lever, mat
 
 describe("greenhouse", () => {
   it("normalises the board", async () => {
-    const f = routeFetch({ "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true": () => json(ghBoard) });
+    const f = routeFetch({ "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true&pay_transparency=true": () => json(ghBoard) });
     const out = (await greenhouse.listJobs("acme", { fetch: f }) as ListResult).jobs;
     expect(out).toHaveLength(3);
     expect(out[0]).toMatchObject({
@@ -30,7 +30,7 @@ describe("greenhouse", () => {
 
   it("never takes updated_at as the posting date: an edit would make an old job look new", async () => {
     const board = { jobs: [{ id: 1, title: "Analyst", absolute_url: "https://boards.greenhouse.io/acme/jobs/1", updated_at: "2026-11-02T10:00:00Z" }] };
-    const f = routeFetch({ "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true": () => json(board) });
+    const f = routeFetch({ "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true&pay_transparency=true": () => json(board) });
     const out = (await greenhouse.listJobs("acme", { fetch: f }) as ListResult).jobs;
     expect(out[0]?.postedAt).toBeNull();
   });
@@ -42,7 +42,7 @@ describe("greenhouse", () => {
   });
 
   it("fetches one job", async () => {
-    const f = routeFetch({ "https://boards-api.greenhouse.io/v1/boards/acme/jobs/4001?content=true": () => json(ghJob) });
+    const f = routeFetch({ "https://boards-api.greenhouse.io/v1/boards/acme/jobs/4001?content=true&pay_transparency=true": () => json(ghJob) });
     expect(await greenhouse.fetchJob?.("acme", "4001", { fetch: f })).toMatchObject({ externalId: "4001", title: "Senior Frontend Engineer", descriptionText: "Build UI." });
     expect(await greenhouse.fetchJob?.("acme", "9", { fetch: f })).toBeNull();
   });
@@ -67,7 +67,7 @@ describe("lever", () => {
       atsType: "lever", externalId: "11111111-aaaa-bbbb-cccc-222222222222", companyName: "Globex", title: "Backend Engineer",
       location: "San Francisco, CA", remote: false, applyUrl: "https://jobs.lever.co/globex/11111111-aaaa-bbbb-cccc-222222222222",
     });
-    expect(out[0]?.descriptionText).toBe("Build services in Go.\n\nRequirements\n- Go\n- Postgres\n\nWe are an equal opportunity employer.");
+    expect(out[0]?.descriptionText).toBe("Workplace: Hybrid\n\nBuild services in Go.\n\nRequirements\n- Go\n- Postgres\n\nWe are an equal opportunity employer.");
     expect(out[0]?.postedAt?.getTime()).toBe(1700000000000);
     expect(out[1]).toMatchObject({ remote: true, location: "Anywhere" });
   });
@@ -85,7 +85,7 @@ describe("lever", () => {
 
 describe("ashby", () => {
   it("normalises listed jobs only, using plain text or stripped HTML", async () => {
-    const f = routeFetch({ "https://api.ashbyhq.com/posting-api/job-board/initech": () => json(ashbyBoard) });
+    const f = routeFetch({ "https://api.ashbyhq.com/posting-api/job-board/initech?includeCompensation=true": () => json(ashbyBoard) });
     const out = (await ashby.listJobs("initech", { fetch: f }) as ListResult).jobs;
     expect(out.map((j) => j.externalId)).toEqual(["a1", "a2"]);
     expect(out[0]).toMatchObject({
@@ -98,7 +98,7 @@ describe("ashby", () => {
   });
 
   it("fetches one job from the board and parses URLs", async () => {
-    const f = routeFetch({ "https://api.ashbyhq.com/posting-api/job-board/initech": () => json(ashbyBoard) });
+    const f = routeFetch({ "https://api.ashbyhq.com/posting-api/job-board/initech?includeCompensation=true": () => json(ashbyBoard) });
     expect(await ashby.fetchJob?.("initech", "a2", { fetch: f })).toMatchObject({ title: "Platform Engineer" });
     expect(await ashby.fetchJob?.("initech", "a3", { fetch: f })).toBeNull();
     expect(ashby.parseUrl("https://jobs.ashbyhq.com/initech/a1")).toEqual({ token: "initech", externalId: "a1" });
@@ -163,9 +163,9 @@ describe("connector registry", () => {
 
 describe("conditional reads (ETag)", () => {
   const cases = [
-    { name: "greenhouse", connector: greenhouse, url: "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true", body: ghBoard, count: 3 },
+    { name: "greenhouse", connector: greenhouse, url: "https://boards-api.greenhouse.io/v1/boards/acme/jobs?content=true&pay_transparency=true", body: ghBoard, count: 3 },
     { name: "lever", connector: lever, url: "https://api.lever.co/v0/postings/globex?mode=json", body: leverBoard, count: (leverBoard as unknown[]).length },
-    { name: "ashby", connector: ashby, url: "https://api.ashbyhq.com/posting-api/job-board/initech", body: ashbyBoard, count: 0 },
+    { name: "ashby", connector: ashby, url: "https://api.ashbyhq.com/posting-api/job-board/initech?includeCompensation=true", body: ashbyBoard, count: 0 },
   ] as const;
 
   for (const c of cases) {

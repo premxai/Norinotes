@@ -77,6 +77,7 @@ export function pipelineEventsForTransition(args: {
       ...(confirmed ? [{ kind: "sent" as const, data: { by: args.by ?? "system" } }] : [])];
   }
   if (args.to === "ready_to_finish") {
+    if ((args.receipt?.needsUser as { kind?: string } | undefined)?.kind === "own_chrome") return [];
     const captchaHeld = args.receipt?.captchaHeld === true;
     return [{ kind: "captcha_needs_you", data: captchaHeld ? { captchaHeld: true } : {} }];
   }

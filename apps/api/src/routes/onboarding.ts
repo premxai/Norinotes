@@ -15,7 +15,7 @@ import { ingestResume, type IngestResult } from "../resume-ingest.js";
 import { enqueueSoft, limitUser, type AppEnv, type Ctx } from "../types.js";
 
 const Body = z.object({ step: z.enum(ONBOARDING_STEPS), data: z.record(z.string(), z.unknown()).default({}), skip: z.boolean().default(false) });
-const ResumeData = z.object({ text: z.string().min(20, "Paste the full resume text").max(200_000).optional() });
+const ResumeData = z.object({ text: z.string().trim().min(20, "Paste the full resume text").max(200_000).optional() });
 
 export function onboardingRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();

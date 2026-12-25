@@ -1,7 +1,7 @@
 import path from "node:path";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { answerBank, applications, eq, jobs, resumes } from "@norinote/db";
+import { answerBank, applications, eq, jobs, resumes, users } from "@norinote/db";
 import { createFakeProvider, setProvider } from "@norinote/ai";
 import { saveRecipe } from "@norinote/apply";
 import { makeApi, seedApplication, seedJob, seedShortlist, type Api } from "./testkit.js";
@@ -29,7 +29,8 @@ it("scopes the handoff, signed PDF and confirmation to one owner and application
   });
   await saveRecipe(api.db, { fingerprint: "fixture", ats: "greenhouse", companyToken: "fixture",
     fields: [{ label: "Why", labelKey: "why", slot: "custom", type: "textarea", strategy: "text" }] });
-  const pdfPath = path.join(api.artifactsDir, "tailored.pdf");
+  const pdfPath = path.join(api.artifactsDir, "resumes", userId, "tailored.pdf");
+  mkdirSync(path.dirname(pdfPath), { recursive: true });
   writeFileSync(pdfPath, "%PDF-fixture");
   const [pdf] = await api.db.insert(resumes).values({ applicationId: app.id, content: {}, pdfPath }).returning();
   await api.db.update(applications).set({ resumeId: pdf!.id }).where(eq(applications.id, app.id));
@@ -98,4 +99,69 @@ it("allows local completion after an explicit Ashby rejection without clearing t
   expect(row?.receipt).toMatchObject({ submitted: true, submitClicked: true, extensionConfirmed: true });
   expect(row?.receipt?.screenshotPath).toBe("artifacts/rejected.png");
   expect(row?.receipt?.needsUser).toBeUndefined();
+});
+
+it("Lever: approving waits for the person's Chrome, the form gets what they reviewed, and the employer's page is the proof", async () => {
+  const { job } = await seedJob(api.db);
+  await api.db.update(jobs).set({ atsType: "lever", applyUrl: "https://jobs.lever.co/acme/demo" }).where(eq(jobs.id, job.id));
+  const question = { id: "field:urls[LinkedIn]", text: "LinkedIn URL" };
+  const app = await seedApplication(api.db, userId, job.id, {
+    status: "prepared", answers: { "field:cards[1][field0]": "I like the work.", "field:416dda0f-4e70-4098-b101-9a5f061fd5dd_a0a301cc-52c6-4eca-880b-7b727cc684d9": "Platform", "Desired pay?": "165,000 USD" },
+    receipt: { prepared: { questions: [{ id: "field:cards[1][field0]", text: "Why us?" }, { id: "field:gone", text: "Desired pay? (numbers only)", required: true }, question] } },
+  });
+  const [pdf] = await api.db.insert(resumes).values({ applicationId: app.id, content: {}, pdfPath: "resume.pdf" }).returning();
+  await api.db.update(applications).set({ resumeId: pdf!.id }).where(eq(applications.id, app.id));
+  const base = "/api/applications/" + app.id;
+  await api.db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, userId));
+  expect((await api.call("POST", base + "/approve", { cookie })).json).toMatchObject({ ok: true, status: "ready_to_finish" });
+  const needs = (await api.call("GET", "/api/nori/needs-you", { cookie })).json.items.find((i: { applicationId: string }) => i.applicationId === app.id);
+  expect(needs.needs).toBe("chrome");
+  // Nori's own browser is not offered for it.
+  expect((await api.call("POST", "/api/applications/finish", { cookie, body: { ids: [app.id] } })).status).toBe(409);
+
+  const { json } = await api.call("GET", base + "/autofill-bundle", { cookie });
+  expect(json.applyUrl).toBe("https://jobs.lever.co/acme/demo/apply");
+  // A choice prepared on another load of the page, and an answer kept under its question.
+  expect(json.answers).toEqual({ "field:cards[1][field0]": "I like the work.", "field:a0a301cc-52c6-4eca-880b-7b727cc684d9": "Platform", "field:Desired pay?": "165,000 USD" });
+  expect(json.blank).toEqual(["urls[LinkedIn]"]);
+  expect(json.resume.filename).toMatch(/_Resume\.pdf$/);
+
+  expect((await api.call("POST", base + "/extension-clicked", { cookie: other })).status).toBe(404);
+  expect((await api.call("POST", base + "/extension-clicked", { cookie })).status).toBe(200);
+  let [row] = await api.db.select().from(applications).where(eq(applications.id, app.id));
+  // A click is not proof: still waiting, and the person is told.
+  expect(row).toMatchObject({ status: "ready_to_finish", receipt: { chromeClickedAt: expect.any(String) } });
+  const done = { submitted: true, detected: true, confirmationText: "Application submitted!", confirmationUrl: "https://jobs.lever.co/acme/demo/thanks" };
+  expect((await api.call("POST", base + "/extension-complete", { cookie, body: done })).json).toEqual({ ok: true, status: "submitted" });
+  [row] = await api.db.select().from(applications).where(eq(applications.id, app.id));
+  expect(row?.receipt).toMatchObject({ submitted: true, extensionConfirmed: true, confirmationText: "Application submitted!" });
+  expect(row?.receipt?.markedSent).toBeUndefined();
+});
+
+it("Greenhouse: a confirmation from the same posting's older host counts, another site's does not", async () => {
+  const { job } = await seedJob(api.db);
+  await api.db.update(jobs).set({ atsType: "greenhouse", applyUrl: "https://boards.greenhouse.io/acme/jobs/7" }).where(eq(jobs.id, job.id));
+  const app = await seedApplication(api.db, userId, job.id, { status: "ready_to_finish" });
+  const base = "/api/applications/" + app.id;
+  expect((await api.call("GET", base + "/autofill-bundle", { cookie })).json.applyUrl).toBe("https://job-boards.greenhouse.io/acme/jobs/7");
+  const done = (confirmationUrl: string) => api.call("POST", base + "/extension-complete", { cookie, body: { submitted: true, detected: true, confirmationText: "Thank you for applying.", confirmationUrl } });
+  expect((await done("https://boards.greenhouse.io.evil.test/acme/jobs/7/confirmation")).status).toBe(400);
+  expect((await done("https://boards.greenhouse.io/acme/jobs/7/confirmation")).status).toBe(200);
+});
+
+it("a refusal Lever wrote on its form may be sent from the person's Chrome; an unclear send may not", async () => {
+  for (const [reason, status] of [["The site did not accept the form (There was an error verifying your application. Please try again.).", 200], ["Nori pressed submit, but the site did not confirm", 409]] as const) {
+    const { job } = await seedJob(api.db);
+    await api.db.update(jobs).set({ atsType: "lever", applyUrl: "https://jobs.lever.co/acme/demo" }).where(eq(jobs.id, job.id));
+    const app = await seedApplication(api.db, userId, job.id, { status: "needs_user", receipt: { submitClicked: true, needsUser: { kind: "other", reason } } });
+    expect((await api.call("GET", `/api/applications/${app.id}/autofill-bundle`, { cookie })).status).toBe(status);
+  }
+});
+
+it("an Ashby posting kept on the company's site opens Ashby's own form", async () => {
+  const { job } = await seedJob(api.db);
+  await api.db.update(jobs).set({ atsType: "ashby", externalId: "abc-1", applyUrl: "https://acme.test/careers/abc-1" }).where(eq(jobs.id, job.id));
+  const app = await seedApplication(api.db, userId, job.id, { status: "ready_to_finish" });
+  const { json } = await api.call("GET", `/api/applications/${app.id}/autofill-bundle`, { cookie });
+  expect(json.applyUrl).toMatch(/^https:\/\/jobs\.ashbyhq\.com\/[^/]+\/abc-1\/application$/);
 });

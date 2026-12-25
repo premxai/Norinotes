@@ -1,11 +1,14 @@
 import { Hono } from "hono";
+import { routePath } from "hono/route";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
-import { addJobByUrl, discoverCompany } from "@norinote/ingest";
+import { addJobByUrl, discoverCompany, fillJobDescription } from "@norinote/ingest";
+import { safeReason } from "@norinote/shared";
 import { fileStoreFromEnv } from "@norinote/shared/files";
 import { sharedMemoryInputBus } from "@norinote/apply";
 import { createMailer } from "./mailer.js";
 import { ApiMetrics } from "./metrics.js";
+import { createServerErrorAlert } from "./server-errors.js";
 import { errorHandler, HttpError } from "./http.js";
 import { browserOrigins, originGuard, RateLimiter, securityHeaders } from "./security.js";
 import type { ApiDeps, AppEnv, Ctx } from "./types.js";
@@ -49,21 +52,31 @@ export function createApp(deps: ApiDeps): Hono<AppEnv> {
     mailer: deps.mailer ?? createMailer(config, deps.log),
     now: deps.now ?? (() => new Date()),
     addJob: deps.addJob ?? addJobByUrl,
+    fillDescription: deps.fillDescription ?? fillJobDescription,
     discoverCompany: deps.discoverCompany ?? discoverCompany,
     log: deps.log ?? ((line) => console.log(line)),
     limiter: deps.limiter ?? new RateLimiter(),
     metrics: deps.metrics ?? new ApiMetrics(),
     files: deps.files === undefined ? fileStoreFromEnv() : deps.files,
+    authFetch: deps.authFetch ?? fetch,
     previewFetch: deps.previewFetch ?? ((input, init) => fetch(input, init)),
     liveInputs: deps.liveInputs ?? sharedMemoryInputBus(),
     ...(deps.telegram ? { telegram: deps.telegram } : {}),
   };
 
+  const serverError = deps.alert ? createServerErrorAlert(deps.alert) : null;
   const app = new Hono<AppEnv>();
   app.use("/api/*", async (c, next) => {
     const t0 = Date.now();
     await next();
-    ctx.metrics.record(c.req.method, c.req.path, c.res.status, Date.now() - t0);
+    const ms = Date.now() - t0;
+    const route = routePath(c, -1);
+    const status = c.res.status;
+    ctx.metrics.record(c.req.method, route, status, ms);
+    if (status >= 500) serverError?.(c.req.method, route, status, c.error ? safeReason(c.error) : "");
+    if (status >= 500 || ms >= 2_000) {
+      ctx.log(JSON.stringify({ event: status >= 500 ? "api.error" : "api.slow", method: c.req.method, route, status, ms, ...(status >= 500 && c.error ? { error: safeReason(c.error) } : {}) }));
+    }
   });
   app.use("*", securityHeaders);
   app.use("/api/*", cors({ origin: browserOrigins(config), credentials: true, allowHeaders: ["Content-Type", "X-Ops-Token"], allowMethods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"], maxAge: 600 }));
@@ -97,6 +110,6 @@ export function createApp(deps: ApiDeps): Hono<AppEnv> {
   app.route("/api/ops", opsRoutes(ctx));
 
   app.notFound((c) => c.json({ error: "Not found" }, 404));
-  app.onError(errorHandler(ctx.log));
+  app.onError(errorHandler);
   return app;
 }

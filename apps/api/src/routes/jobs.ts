@@ -1,13 +1,13 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { DISCOVERY_AGE_HOURS, MAX_JOB_AGE_HOURS, and, companies, desc, eq, isNull, jobBookmarks, jobSpecs, jobs, savedJobs, shortlist, sql } from "@norinote/db";
-import { addFirecrawlJob, CreditLimitError, RobotsDisallowedError, BlockedSourceError, JobNotFoundError, UnsafeUrlError, UnsupportedJobUrlError, addJobByUrl, listClosedRolesSince } from "@norinote/ingest";
+import { addFirecrawlJob, CreditLimitError, RobotsDisallowedError, BlockedSourceError, JobNotFoundError, UnsafeUrlError, UnsupportedJobUrlError, addJobByUrl, fillJobDescription, listClosedRolesSince } from "@norinote/ingest";
 import { loadCurrentSpec, summarizeSalaryBenchmarks } from "@norinote/match";
 import { JOBS } from "@norinote/queue";
 import { JobSpec } from "@norinote/shared";
 import { requireUser } from "../auth/session.js";
 import { HttpError, intParam, notFound, parseBody, parseWith, uuidParam } from "../http.js";
-import { UNSCORED_DISMISSAL } from "../job-discovery.js";
+import { picksStatus, searchPreferences, UNSCORED_DISMISSAL } from "../best-picks.js";
 import { jobPreview } from "../job-preview.js";
 import { jobLocations, jobsSummary, listJobs, type JobListParams } from "../jobs-query.js";
 import { PAY_SQL_PATTERN, parsePay } from "../listing-facts.js";
@@ -17,27 +17,41 @@ import { enqueueSoft, limitUser, type AppEnv, type Ctx } from "../types.js";
 const flag = (dflt: boolean) => z.enum(["true", "false", "1", "0"]).optional().transform((v) => (v === undefined ? dflt : v === "true" || v === "1"));
 const int = (min: number, max: number) => z.coerce.number().int().min(min).max(max);
 
-const queryFor = (maxHours: number) => z.object({
+/** The job systems a list can be narrowed to. */
+const LISTED_ATS = ["greenhouse", "ashby", "lever", "workable", "rippling", "workday"] as const;
+
+/** `mine` (the person's own roles or places), or a list separated by `|`. */
+const chosen = z.string().trim().max(2000).optional().transform((v) => {
+  if (!v) return undefined;
+  return v === "mine" ? v : v.split("|").map((x) => x.trim().slice(0, 100)).filter(Boolean).slice(0, 30);
+});
+
+const queryFor = (maxHours: number, maxLimit = 200) => z.object({
   view: z.enum(["discover", "best", "new", "today", "saved", "applied"]).default("best"),
   sort: z.enum(["best", "new"]).optional(),
   lanes: z.enum(["true", "false", "1", "0"]).optional(),
   group: flag(true),
   maxAgeHours: int(1, maxHours).default(maxHours),
   clearance: z.enum(["hide", "show"]).default("show"),
-  limit: int(1, 200).default(50),
+  limit: int(1, maxLimit).default(50),
+  roles: chosen,
+  places: chosen,
   q: z.string().trim().max(100).optional(),
   minScore: z.coerce.number().min(0).max(1).optional(),
   status: z.enum(["open", "all"]).default("open"),
   location: z.string().trim().max(100).optional(),
   remote: flag(false),
   onsite: flag(false),
-  ats: z.enum(["greenhouse", "ashby", "lever"]).optional(),
+  ats: z.enum(LISTED_ATS).optional(),
 });
 
 const Query = queryFor(MAX_JOB_AGE_HOURS);
-const DiscoveryQuery = queryFor(DISCOVERY_AGE_HOURS);
+/** All Jobs goes back 21 days and can be read further down than the lists Nori chooses. */
+const AllJobsQuery = queryFor(DISCOVERY_AGE_HOURS, 600);
 
 const SUMMARY_TTL_MS = 5 * 60_000;
+/** How long an opened job waits for its text. */
+const DESCRIPTION_WAIT_MS = 12_000;
 
 const AddUrl = z.object({ url: z.string().trim().min(4, "Paste the link of a job posting").max(2000) });
 
@@ -47,17 +61,18 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
   const { db } = ctx;
   const logo = brandfetchLogo(ctx.config.brandfetchClientId);
   const addJob = ctx.addJob ?? addJobByUrl;
+  const fillDescription = ctx.fillDescription ?? fillJobDescription;
 
   r.get("/", auth, async (c) => {
     const raw = c.req.query();
-    const q = parseWith(raw.view === "discover" ? DiscoveryQuery : Query, raw);
+    const q = parseWith(raw.view === "new" ? AllJobsQuery : Query, raw);
     const params: JobListParams = {
       view: q.view,
       sort: q.sort ?? (q.view === "best" ? "best" : "new"),
       lanes: q.lanes === undefined ? q.view === "best" : q.lanes === "true" || q.lanes === "1",
       maxAgeHours: q.maxAgeHours, clearance: q.clearance, limit: q.limit, q: q.q || undefined, minScore: q.minScore, status: q.status,
       group: q.view === "saved" || q.view === "applied" ? false : q.group, location: q.location || undefined, remote: q.remote,
-      engineAts: ctx.config.engineAts, ats: q.ats, onsite: q.onsite,
+      engineAts: ctx.config.engineAts, ats: q.ats, onsite: q.onsite, roles: q.roles, places: q.places,
     };
     return c.json(await listJobs(db, c.get("user").id, params, ctx.now(), logo));
   });
@@ -74,6 +89,12 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
     summaries.set(userId, { at, value });
     return c.json(value);
   });
+
+  /** The roles and places All Jobs opens on, and where they come from (`chosen`, `resume`, or `none` yet). */
+  r.get("/preferences", auth, async (c) => c.json(await searchPreferences(db, c.get("user").id, ctx.now())));
+
+  /** How many Best Picks there are, out of how many jobs checked, and when. */
+  r.get("/picks-status", auth, async (c) => c.json(await picksStatus(db, c.get("user").id, ctx.now(), ctx.config.engineAts)));
 
   r.get("/locations", auth, async (c) => c.json({ locations: await jobLocations(db, ctx.now()) }));
 
@@ -114,12 +135,50 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
     return c.json(preview);
   });
 
+  /**
+   * The text of a job stored without it: read from the employer's posting now that somebody opened it, and kept. The page
+   * asks for it apart from the job, so the rest shows at once. `gone`: the posting is no longer there. `unavailable`: it
+   * could not be read (the employer's site refuses us or is slow); the original posting still has it.
+   */
+  const reading = new Map<string, ReturnType<typeof fillJobDescription>>();
+  r.post("/:id/description", auth, async (c) => {
+    const id = uuidParam(c);
+    const load = async () => (await db.select({ text: jobs.descriptionText }).from(jobs).where(eq(jobs.id, id)).limit(1))[0];
+    const before = await load();
+    if (!before) throw notFound("Job not found");
+    if (before.text.trim()) return c.json({ state: "ready", descriptionText: before.text });
+    limitUser(ctx, "job-description", c.get("user").id, 120, 3_600_000, "Too many job descriptions. Try again in a few minutes.");
+    let read = reading.get(id);
+    if (!read) {
+      read = fillDescription(db, id, { timeoutMs: DESCRIPTION_WAIT_MS });
+      reading.set(id, read);
+      void read.catch(() => {}).finally(() => reading.delete(id));
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const result = await Promise.race([
+      read.catch((err: unknown) => {
+        ctx.log(`[api] reading a job description failed: ${err instanceof Error ? err.message : String(err)}`);
+        return "failed" as const;
+      }),
+      new Promise<"failed">((resolve) => { timer = setTimeout(() => resolve("failed"), DESCRIPTION_WAIT_MS); }),
+    ]).finally(() => clearTimeout(timer));
+    if (result === "gone") return c.json({ state: "gone" });
+    const text = result === "filled" || result === "has_text" ? (await load())?.text.trim() : "";
+    return c.json(text ? { state: "ready", descriptionText: text } : { state: "unavailable" });
+  });
+
   /** The Save button: bookmarks a job for the Saved tab (it does not add it to the other lists). */
   r.post("/:id/save", auth, async (c) => {
     const id = uuidParam(c);
     const [job] = await db.select({ id: jobs.id }).from(jobs).where(eq(jobs.id, id)).limit(1);
     if (!job) throw notFound("Job not found");
-    await db.insert(jobBookmarks).values({ userId: c.get("user").id, jobId: id, createdAt: ctx.now() }).onConflictDoNothing();
+    try {
+      await db.insert(jobBookmarks).values({ userId: c.get("user").id, jobId: id, createdAt: ctx.now() }).onConflictDoNothing();
+    } catch (err) {
+      // The job was deleted between the two statements (it closed or aged out).
+      if (((err as { cause?: { code?: string } }).cause?.code ?? (err as { code?: string }).code) === "23503") throw notFound("Job not found");
+      throw err;
+    }
     return c.json({ saved: true });
   });
 
@@ -134,7 +193,7 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
     const { url } = await parseBody(c, AddUrl);
     let added;
     try {
-      added = await addJob(db, url, { now: ctx.now() }).catch((err: unknown) => {
+      added = await addJob(db, url, { now: ctx.now(), importer: user.id }).catch((err: unknown) => {
         if (!(err instanceof UnsupportedJobUrlError) || !process.env.FIRECRAWL_API_KEY?.trim()) throw err;
         return addFirecrawlJob(db, user.id, url, { now: ctx.now() });
       });

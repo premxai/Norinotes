@@ -9,10 +9,11 @@ import { useAuthForm, useLinkToken } from "./useAuthForm";
 
 const EXPIRED = { text: "This reset link is invalid or has expired.", link: { href: "/forgot-password", label: "Ask for a new one" } };
 
-/** /reset-password?token=…: a new password. The API signs out every session, so it ends at sign-in. */
-export function ResetForm() {
+/** /reset-password#token=…: a new password. The confirm page also uses it, with the `token` it was given. The API signs out every session, so it ends at sign-in. */
+export function ResetForm({ token: given, title = "Choose a new password", lead = "You'll sign in with it next." }: { token?: string; title?: string; lead?: string } = {}) {
   const form = useAuthForm();
-  const token = useLinkToken();
+  const linked = useLinkToken();
+  const token = given ?? linked;
   const [password, setPassword] = useState("");
   const passwordRef = useRef<HTMLInputElement>(null);
   useDesktopAutofocus(passwordRef);
@@ -20,10 +21,14 @@ export function ResetForm() {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (form.phase !== "idle" || !token) return;
-    if (!form.check([["password", checkNewPassword(password), passwordRef]])) return;
-    form.start();
-    const r = await api.reset(token, password);
-    if (!r.ok) return form.fail(r.status === 400 ? EXPIRED : { text: r.error }, r.status);
+    const chosen = passwordRef.current?.value ?? password;
+    setPassword(chosen);
+    if (!form.check([["password", checkNewPassword(chosen), passwordRef]]) || !form.start()) return;
+    const r = await api.reset(token, chosen);
+    if (!r.ok) {
+      if (r.status === 400) return form.fail(EXPIRED, r.status);
+      return form.fail({ text: r.error, link: EXPIRED.link }, r.status);
+    }
     form.succeed();
     // signed-in (a nod, then a wave) ends the key loop that saving started; a bare nod would hand back to it.
     void noriReact({ event: "signed-in", say: "Password saved." });
@@ -43,7 +48,7 @@ export function ResetForm() {
 
   return (
     <div className="flex flex-col gap-6 laptop:gap-8">
-      <AuthHeading title="Choose a new password" lead="You'll sign in with it next." />
+      <AuthHeading title={title} lead={lead} />
       <form noValidate onSubmit={submit} className="flex flex-col gap-4 laptop:gap-5">
         <PasswordField
           id="reset-password"

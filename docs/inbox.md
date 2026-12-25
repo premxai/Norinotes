@@ -1,21 +1,25 @@
 # Owned inbox (packages/inbox)
 
-Every user gets an address like `nori-k3x9q2mhd4@<INBOUND_EMAIL_DOMAIN>`. Applications carry the user's **own** email
-(since 2026-11-07), so employers reply to their real inbox and nothing depends on Norinote to arrive. The Norinote address
-is where the user sends the mail Norinote should act on, mainly verification codes: a filter in their own mailbox forwards
-code emails to it, Norinote links each one to its application and wakes a run that is waiting for the code. Without the
-filter a code prompt parks the application as needs_user and the user types the code. Every message that does arrive is
-shown in `/api/inbox`, and the user can turn on forwarding of it to another address (off by default; codes are never
-forwarded, since sending one back could match the user's filter again and loop).
+Every user gets an address like `nori-k3x9q2mhd4@<INBOUND_EMAIL_DOMAIN>`. By default **applications carry this address**
+(the form's email box and the resume), so codes and employer replies arrive here by themselves: Norinote links each message
+to its application, wakes a run that is waiting for a code, records what the employer said, and forwards the message to
+the person's account email or the address they chose. Codes are never forwarded. Every message is shown in `/api/inbox`.
+
+- The preparer makes the address before an application is prepared (`ensureInbox`). If it cannot, the application stops
+  with a reason the person can read; it is never sent with a guessed address. The address never changes afterwards.
+- **A reply is never lost quietly.** A message that could not be forwarded says so in the inbox ("Nori couldn't forward this
+  to your email. Read it here."), in the list and in the API (`forwardFailed`), also when forwarding is not configured.
+- A person may choose their own email instead (`preferences.inbox.useInboxEmail: false`). Then employers write to their real
+  inbox, forwarding is off unless they turn it on, and codes reach Norinote only through the filter below, or typed by hand.
 
 ### No Gmail OAuth
 
 Prem's privacy call (2026-12-03): Norinote does **not** connect Gmail with OAuth or Composio. Codes and employer
-replies reach Norinote only through the person's private `@in.norinote.xyz` address (filter forwarding from their own
-mailbox), or by typing a code when a run waits. Google Sign-In on `/signup` and `/signin` is account login only; it
+replies reach Norinote only through the person's private `@in.norinote.xyz` address (written to directly by employers, or by
+filter forwarding from their own mailbox), or by typing a code when a run waits. Google Sign-In on `/signup` and `/signin` is account login only; it
 never reads the person's Gmail.
 
-### The code filter (Gmail)
+### The code filter (Gmail), for people who use their own email
 
 1. Gmail settings, **Forwarding and POP/IMAP**, **Add a forwarding address**: the user's Norinote address. Gmail sends a
    confirmation code to it; it shows in Norinote's inbox (`GET /api/inbox`), and the user enters it in Gmail. Leave
@@ -23,7 +27,7 @@ never reads the person's Gmail.
 2. Create a filter: Has the words `"verification code" OR "security code" OR "one-time" OR "passcode" OR "confirm your email"`,
    then **Forward it to** the Norinote address. Everything else stays only in Gmail.
 
-### Employer replies by forwarding (no OAuth)
+### Employer replies by forwarding (no OAuth), for people who use their own email
 
 Prem's privacy call (2026-12-03): no Gmail tokens. The person forwards employer mail themselves with a one-time filter
 in their own mailbox: match the ATS and company sender domains, forward to their Norinote address. The forwarded
@@ -64,7 +68,7 @@ Forwarding is deliberately not done by re-sending the original message (that bre
 Cloudflare's `forward()` only reaches verified addresses). The worker sends a new message through Resend
 (`createResendForwarder`) from `MAIL_FROM` on the verified domain, named "Norinote inbox", with the original sender as
 Reply-To and In-Reply-To/References for threading, so replying in the user's own mail client answers the employer.
-Without `RESEND_API_KEY` and `MAIL_FROM` on the worker it falls back to the stub, which only logs. Until the user
+Without `RESEND_API_KEY` and `MAIL_FROM` on the worker nothing is forwarded (`noForwarder`), and each message says so. Until the user
 chooses otherwise, mail is forwarded to their account email; they can switch it off or pick another address.
 
 ## How a message flows
@@ -101,7 +105,9 @@ the mail (`R-1204`) 5; a board link with the company's token 3; the subject name
 title, +1 when the sending ATS is the job's ATS. Ties prefer an application waiting for a code (for verification mail) or
 already submitted (for everything else), then the most recent. A verification mail that names no company is linked only
 when exactly one application on that ATS is waiting. An unbroken tie on a verification mail leaves it unlinked
-(`meta.link.ambiguous`): a code typed into the wrong form is worse than none.
+(`meta.link.ambiguous`): a code typed into the wrong form is worse than none. The person's Norinote address is the same on
+all their applications, so it counts as evidence only when one application alone carries it, and never for a code. A code
+that was typed once is never handed out again.
 
 `meta.trusted` is true only when the sender is the company's own domain (strict: `acme.com`, `acmecareers.com`, not
 `acme-careers-example.net`) or the job's ATS (`speaksForApplication`). Untrusted codes are stored and shown but never handed

@@ -58,6 +58,14 @@ describe("understandJob", () => {
     expect(await post(1)).toMatchObject({ payDisclosed: true, payMinUsd: 104000, payMaxUsd: 124800, repostOfJobId: original.id, originalPostedAt: daysAgo(30) });
   });
 
+  it("does not replace a salary the job system stated", async () => {
+    useModel(modelOutput({ pay: { min: 90000, max: 95000, period: "year", currency: "USD" } }));
+    const id = await seedJob(t.db, { companyId: await seedCompany(t.db), description: "Python APIs." });
+    await t.db.update(jobs).set({ payMinUsd: 150000, payMaxUsd: 180000, payDisclosed: true }).where(eq(jobs.id, id));
+    await understandJob(t.db, id);
+    expect((await t.db.select().from(jobs).where(eq(jobs.id, id)))[0]).toMatchObject({ payMinUsd: 150000, payMaxUsd: 180000 });
+  });
+
   it("writes a contract-valid spec with normalised skills, then embeds a compact job text", async () => {
     const fake = useModel(modelOutput());
     const jobId = await seedJob(t.db, { companyId, title: "Backend Engineer", description: "Build APIs in Python on Kubernetes.", remote: true });

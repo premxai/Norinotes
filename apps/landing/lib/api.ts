@@ -1,4 +1,4 @@
-import { handleDevPreview, isDevPreview } from "./dev-preview";
+import { isDevPreview } from "./dev-preview";
 
 /**
  * The `apps/api` calls the app makes (auth spec section 9, onboarding spec section 8). The browser talks to the API
@@ -30,6 +30,9 @@ export type Attestation = (typeof ATTESTATIONS)[number];
 /** The parts of the API's `toProfile` that onboarding reads. */
 export type Profile = {
   fullName: string | null;
+  /** As forms get them: worked out from the full name unless the person set them. */
+  firstName?: string | null;
+  lastName?: string | null;
   email: string | null;
   phone: string | null;
   linkedin: string | null;
@@ -38,9 +41,13 @@ export type Profile = {
   city: string | null;
   state: string | null;
   country: string | null;
+  address?: string | null;
+  zip?: string | null;
   pronouns: string | null;
   workAuth: { authorizedUS?: boolean; needsSponsorship?: boolean; status?: string; visaType?: string };
   willingToRelocate: boolean | null;
+  worksOnSite?: boolean | null;
+  listsAllEmployers?: boolean | null;
   remotePreference: string | null;
   heardAbout: string | null;
   salaryExpectation: { amount: number; currency?: string; period?: string } | null;
@@ -129,9 +136,16 @@ export type Requirements = {
   responsibilities?: string[];
 };
 /** A row of GET /api/jobs: the job, the person's fit (null when it hasn't been scored for them) and their application. */
-export type JobListItem = { job: Job; match: Match | null; applicationStatus: AppStatus | null; saved?: boolean; locations?: number; locationNames?: string[] };
+export type JobListItem = { job: Job; match: Match | null; applicationStatus: AppStatus | null; saved?: boolean; locations?: number; locationNames?: string[]; /** Nothing matched as typed: a near spelling. */ closeMatch?: boolean; pick?: JobPick };
+/** Best Picks: why a job is on the list. `related`: close to the person's roles, not one of them. */
+export type JobPick = { kind: "role" | "related"; label: "strong" | "good"; reasons: string[] };
+/** `GET /api/jobs/picks-status`: how many picks, out of how many open jobs in the person's roles, and when. */
+export type PicksStatus = { total: number; strong: number; related: number; checked: number; lookedAt: string | null; rolesFrom: RolesFrom; roles: string[] };
+/** `GET /api/jobs/preferences`: what All Jobs opens on. No places: anywhere. */
+export type SearchPreferences = { from: RolesFrom; roles: string[]; places: string[] };
+export type RolesFrom = "chosen" | "resume" | "none";
 /** `saved`: the person's saved jobs, newest saved first, whatever their age. `location`: the place contains it. */
-export type JobsQuery = { view: "discover" | "best" | "new" | "saved"; sort?: "best" | "new"; q?: string; minScore?: number; maxAgeHours?: number; clearance?: "hide" | "show"; location?: string; remote?: boolean; onsite?: boolean; ats?: "greenhouse" | "ashby" | "lever"; lanes?: boolean; limit?: number };
+export type JobsQuery = { view: "discover" | "best" | "new" | "saved"; sort?: "best" | "new"; q?: string; minScore?: number; maxAgeHours?: number; clearance?: "hide" | "show"; location?: string; remote?: boolean; onsite?: boolean; ats?: "greenhouse" | "ashby" | "lever" | "workable" | "rippling" | "workday"; lanes?: boolean; limit?: number; /** All Jobs: the person's own (`mine`), or a list. */ roles?: "mine" | string[]; places?: "mine" | string[] };
 
 /** One row of today's shortlist (`GET /api/shortlist`). */
 export type ShortlistEntry = {
@@ -158,6 +172,8 @@ export type QueueFeed = {
   calibration: { used: number; target: number; unlocked: boolean };
   dailyCap: { used: number; limit: number };
   autopilot: { enabled: boolean; paused: boolean };
+  /** Applications waiting for the person to send them from their own Chrome, oldest first (Start opens them). */
+  ready: { id: string; title: string; companyName: string }[];
   laneA: QueueEntry[];
   laneB: QueueEntry[];
 };
@@ -165,26 +181,19 @@ export type QueueFeed = {
 export type AppStatus = "queued" | "preparing" | "prepared" | "applying" | "awaiting_code" | "submitted" | "needs_user" | "ready_to_finish" | "failed";
 export type Question = { id: string; text: string; type: string; options: string[]; required: boolean };
 
-/** The person's turn in a Finish session: the live view takes their clicks and keys (POST /applications/:id/live/input). */
-export type Handoff = { kind: "captcha" | "account" | "manual"; since: string };
-export type LiveKey = "Enter" | "Tab" | "Backspace" | "Delete" | "Escape" | "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Home" | "End" | "Space";
-/** One input for the employer's page; click x and y are fractions (0 to 1) of the frame. */
-export type LiveInput =
-  | { kind: "mousedown" | "mousemove" | "mouseup" | "click"; x: number; y: number }
-  | { kind: "type"; text: string }
-  | { kind: "key"; key: LiveKey; shift?: boolean }
-  | { kind: "scroll"; dy: number }
-  | { kind: "done" }
-  | { kind: "cancel" };
+/**
+ * One question of the prepared form and the answer it will get (`review` on a prepared application). `locked`: not changed
+ * here, because it is the address Nori reads, a self-identification choice from the profile, or a file.
+ */
+export type ReviewAnswer = Question & { value: string; noriWrote?: true; locked?: "email" | "profile" | "file" };
+
 /** An application (`toApplication`). */
 export type Application = {
   id: string;
   jobId: string;
   status: AppStatus;
   pendingQuestions: Question[];
-  /** `handoff`: Nori is waiting on the person in the live view (Finish), at a captcha or a sign-in. */
   receipt: (Record<string, unknown> & {
-    handoff?: Handoff | null;
     needsUser?: { kind: string; reason: string };
     sections?: { fields: { label: string; value: string }[] }[];
   }) | null;
@@ -198,6 +207,8 @@ export type Application = {
   batchId?: string | null;
   /** True when the worker sends it by itself once its spacing slot comes up: it doesn't wait for the person's OK. */
   sendsOnItsOwn?: boolean;
+  /** Every question and its answer, to check before sending. Only on one prepared application; null: the form could not be read yet. */
+  review?: ReviewAnswer[] | null;
 };
 
 export type RunEvent = { id: string; ts: string; level: string; step: string; message: string };
@@ -210,10 +221,20 @@ export type ResumeContent = {
   education: { school: string; degree: string | null; field: string | null; start: string | null; end: string | null }[];
   skills: { group: string; items: string[] }[];
   projects: { name: string; bullets: { id: string; text: string }[] }[];
+  certifications?: string[];
 };
 /** `id` (for GET /resumes/:id.pdf) and `content` come with every stored resume; older callers read only `changes`. */
-export type ResumeView = { id?: string; content?: ResumeContent; changes: { before: string; after: string; reason: string; bulletId?: string }[]; pages?: number; createdAt?: string };
-export type ApplicationDetail = { application: Application; job: Job; resume: ResumeView | null; events: RunEvent[] };
+export type ResumeView = { id?: string; content?: ResumeContent; changes: { before: string; after: string; reason: string; bulletId?: string }[]; pages?: number; createdAt?: string;
+  /** What the job asks for that the person's facts don't show; absent on resumes made before Nori checked this properly. */
+  gaps?: { requirement: string; mustHave: boolean }[];
+  /** The AI service was down, so every line is the person's own wording. */
+  aiUnavailable?: boolean;
+};
+export type ApplicationDetail = {
+  application: Application; job: Job; resume: ResumeView | null; events: RunEvent[];
+  /** The code the employer emailed after the person pressed Submit in their Chrome, for them to type there. */
+  emailedCode?: string;
+};
 export type AgentStatus = { dailyCap: number; usedToday: number; liveSubmit: boolean };
 
 // Part 4b: outcomes, the numbers and the inbox (4b spec sections 3 to 5).
@@ -398,7 +419,7 @@ export type OutcomeSummary = {
   learning: OutcomeLearning | null;
 };
 /** A row of the applications list (`GET /api/applications`). */
-export type ApplicationRow = { application: Application; job: Job; resume: ResumeView | null };
+export type ApplicationRow = { application: Application; job: Job; resume: ResumeView | null; saved?: boolean; match?: Match | null };
 
 export type InboxKind = "verification_code" | "confirmation" | "recruiter_reply" | "interview" | "rejection" | "offer" | "other";
 export type InboxMessage = {
@@ -418,6 +439,9 @@ export type InboxMessage = {
   spam: boolean;
   /** When an application run took this message's code or link; null when Nori never used it. */
   usedAt: string | null;
+  forwardedAt?: string | null;
+  /** It should have gone to the person's own email and did not. */
+  forwardFailed?: boolean;
 };
 export type InboxSettings = { useInboxEmail?: boolean; forwardTo: string | null; forwardEnabled: boolean; retentionDays: number | null };
 
@@ -426,7 +450,7 @@ export type BankAnswer = { id: string; questionText: string; answer: string; sou
 export type TelegramEvents = { digest: boolean; questions: boolean; submitted: boolean; needsUser: boolean; inbox: boolean; summary: boolean; strongFit: boolean };
 export type TelegramSettings = { dailyTime: string; timezone: string; count: number; summaryTime: string; quietHours: { enabled: boolean; start: string; end: string }; events: TelegramEvents };
 export type TelegramState = { configured: boolean; botUsername: string | null; linked: boolean; linkedAt: string | null; settings: TelegramSettings };
-export type Session = { id: string; current: boolean; device: string; createdAt: string; expiresAt: string };
+export type Session = { id: string; current: boolean; device: string; createdAt: string; expiresAt: string | null };
 
 /**
  * Where applications went (GET /api/applications/flow): nodes in columns by `stage` (0 started; 1 sent, needs_you,
@@ -461,11 +485,11 @@ export const SKIP_REASON_LABELS = {
 export type SkipReason = keyof typeof SKIP_REASON_LABELS;
 export type BatchCounts = { total: number; sent: number; working: number; preparing: number; ready: number; needsYou: number; cancelled: number; failed: number };
 export type Batch = { id: string; status: "running" | "stopped" | "done"; createdAt: string; finishedAt: string | null; lastStartedAt: string | null; counts: BatchCounts; waitingFor: "spacing" | "daily_limit" | "preparing" | "you" | "paused" | null; nextAt: string | null };
-export type Needs = "questions" | "code" | "captcha" | "account" | "offsite" | "unsupported" | "other";
+export type Needs = "questions" | "code" | "captcha" | "account" | "offsite" | "unsupported" | "chrome" | "other";
 export type BatchApplication = { id: string; jobId: string; title: string; company: string; status: AppStatus; error: string | null; submittedAt: string | null; needs?: Needs };
 export type BatchSkip = { jobId: string; reason: "not_found" | "skipped_company" | "same_company" | "already_applied" | "duplicate_recent" | string };
 /** `questions` is how many; the questions themselves come with the application (GET /applications/:id). */
-export type NeedsItem = { applicationId: string; jobId: string; title: string; company: string; applyUrl: string; needs: Needs; reason: string | null; questions: number; batchId: string | null; updatedAt: string };
+export type NeedsItem = { status: AppStatus; applicationId: string; jobId: string; title: string; company: string; applyUrl: string; needs: Needs; reason: string | null; questions: number; batchId: string | null; updatedAt: string };
 /** Nori chat and schedule (api-contract.md): every change Nori made is listed, with an undoId when it can be undone. */
 export type NoriAction = { kind: string; summary: string; undoId: string | null };
 export type NoriMessage = { id: string; role: "user" | "nori"; text: string; actions: NoriAction[]; createdAt: string };
@@ -539,6 +563,19 @@ export type OpsOverview = {
     lastInboundAt: string | null;
     topFailingBoards: Array<{ name: string; atsType: string; errorStreak: number; lastError: string }>;
   };
+  /** The weekly missed-jobs check: how many recent US jobs of a public file Nori has, and why it lacks the rest. */
+  missedJobs: {
+    ranAt: string | null;
+    error: string | null;
+    fileUpdatedAt: string | null;
+    days: number;
+    jobs: number;
+    foundPct: number;
+    supportedPct: number | null;
+    reasons: Array<{ label: string; jobs: number }>;
+    systems: Array<{ system: string; jobs: number; sampled: number; foundPct: number | null; mainReason: string | null }>;
+    companies: Array<{ name: string; system: string; reason: string }>;
+  } | null;
   telegramOutbox: {
     sent7d: number;
     pending: number;
@@ -608,10 +645,12 @@ export type OpsOverview = {
 };
 
 /** A failure carries the API's words (`error`) and, for some, more of them (`detail`: the daily limit's 429 names the limit). */
-export type Result<T> = { ok: true; status: number; data: T } | { ok: false; status: number; error: string; detail?: string };
+export type Result<T> = { ok: true; status: number; data: T } | { ok: false; status: number; error: string; detail?: string; code?: string; retryAfter?: number };
 
 async function call<T>(path: string, { method, json, form, headers }: { method?: string; json?: unknown; form?: FormData; headers?: Record<string, string> } = {}): Promise<Result<T>> {
-  if (isDevPreview()) {
+  // The sample data is a file of its own, and production builds leave this branch and that file out.
+  if (process.env.NODE_ENV === "development" && isDevPreview()) {
+    const { handleDevPreview } = await import("./dev-handler");
     return handleDevPreview<T>(path, method ?? (json === undefined && !form ? "GET" : "POST"), json);
   }
   let res: Response;
@@ -632,7 +671,9 @@ async function call<T>(path: string, { method, json, form, headers }: { method?:
   // The API's errors are `{ error, detail? }` and written for people; anything else (a proxy's HTML page) isn't.
   const error = body && typeof body === "object" && "error" in body && typeof body.error === "string" ? body.error : OFFLINE;
   const detail = body && typeof body === "object" && "detail" in body && typeof body.detail === "string" ? body.detail : undefined;
-  return { ok: false, status: res.status, error, ...(detail ? { detail } : {}) };
+  const code = body && typeof body === "object" && "code" in body && typeof body.code === "string" ? body.code : undefined;
+  const retryAfter = body && typeof body === "object" && "retryAfter" in body && typeof body.retryAfter === "number" ? body.retryAfter : undefined;
+  return { ok: false, status: res.status, error, ...(detail ? { detail } : {}), ...(code ? { code } : {}), ...(retryAfter ? { retryAfter } : {}) };
 }
 
 export const api = {
@@ -643,11 +684,11 @@ export const api = {
     if (next) u.searchParams.set("next", next);
     return u.toString();
   },
-  signup: (email: string, password: string) => call<{ user: User; verificationSent?: boolean }>("/auth/signup", { json: { email, password } }),
+  signup: (email: string, password: string) => call<{ ok: true }>("/auth/signup", { json: { email, password } }),
   login: (email: string, password: string) => call<{ user: User }>("/auth/login", { json: { email, password } }),
   forgot: (email: string) => call<{ ok: true }>("/auth/forgot-password", { json: { email } }),
   reset: (token: string, password: string) => call<{ ok: true }>("/auth/reset-password", { json: { token, password } }),
-  verify: (token: string) => call<{ ok: true }>("/auth/verify-email", { json: { token } }),
+  verify: (token: string) => call<{ ok: true; signedIn: boolean; choosePassword?: boolean; resetToken?: string | null }>("/auth/verify-email", { json: { token } }),
   /** The onboarding step ("resume" … "done"), or null when signed out or unreachable. */
   onboardingStep: async () => {
     const r = await call<{ step: Progress }>("/onboarding");
@@ -655,6 +696,20 @@ export const api = {
   },
   onboarding: () => call<{ step: Progress; profile: Profile; skipped: StepId[] }>("/onboarding"),
   saveStep: (step: StepId, data: Record<string, unknown>, skip = false) => call<{ step: Progress; profile: Profile; skipped: StepId[] }>("/onboarding", { method: "PUT", json: { step, data, skip } }),
+  originals: () => call<{ id: string; version: number; filename: string; byteSize: number; createdAt: string }[]>("/profile/originals"),
+  /** The file itself when it is a PDF, else null. The API sends every original as a plain download, so its first bytes say what it is. */
+  originalPdf: async (id: string): Promise<Blob | null> => {
+    if (process.env.NODE_ENV === "development" && isDevPreview()) return new Blob([(await import("./dev-sample")).PDF], { type: "application/pdf" });
+    try {
+      const res = await fetch(`${API_URL}/api/profile/originals/${encodeURIComponent(id)}`, { credentials: "include", cache: "no-store" });
+      if (!res.ok) return null;
+      const bytes = await res.arrayBuffer();
+      return new TextDecoder("latin1").decode(bytes.slice(0, 5)) === "%PDF-" ? new Blob([bytes], { type: "application/pdf" }) : null;
+    } catch {
+      return null;
+    }
+  },
+  deleteOriginal: (id: string) => call<{ ok: true }>(`/profile/originals/${encodeURIComponent(id)}`, { method: "DELETE" }),
   resumeFile: (file: File) => {
     const form = new FormData();
     form.append("file", file);
@@ -672,7 +727,7 @@ export const api = {
   // The dashboard (4a spec sections 7 and 8).
   me: () => call<{ user: User; profile: Profile }>("/me"),
   logout: () => call<{ ok: true }>("/auth/logout", { json: {} }),
-  resendVerification: () => call<{ ok: true; verified?: boolean }>("/auth/resend-verification", { json: {} }),
+  resendVerification: (email?: string) => call<{ ok: true }>("/auth/resend-verification", { json: { email } }),
   shortlistMeta: () => call<{ total: number; widened: string[]; lanesMatched: number; poolUsed: boolean }>("/shortlist/meta"),
   /** Skip a job; a reason may also be added to a job already skipped. `addedToSkipList`: the company went on the skip list. */
   dismiss: (jobId: string, reason?: SkipReason) => call<{ ok: true; reason: SkipReason | null; addedToSkipList: boolean }>(`/shortlist/${encodeURIComponent(jobId)}/dismiss`, { json: reason ? { reason } : {} }),
@@ -680,7 +735,7 @@ export const api = {
   job: (id: string) => call<{ job: Job }>(`/jobs/${encodeURIComponent(id)}`),
   // The Jobs page: open jobs from the last 7 days (all of them, or those that fit the person's searches), one job with
   // what it asks for and the person's fit, and the counts.
-  jobs: ({ view, sort, q, minScore, maxAgeHours, clearance, location, remote, onsite, ats, lanes, limit }: JobsQuery) => {
+  jobs: ({ view, sort, q, minScore, maxAgeHours, clearance, location, remote, onsite, ats, lanes, limit, roles, places }: JobsQuery) => {
     const p = new URLSearchParams({ view, lanes: String(lanes ?? view === "best"), limit: String(limit ?? 100) });
     if (sort) p.set("sort", sort);
     if (q) p.set("q", q);
@@ -691,17 +746,23 @@ export const api = {
     if (remote) p.set("remote", "true");
     if (onsite) p.set("onsite", "true");
     if (ats) p.set("ats", ats);
+    if (roles?.length) p.set("roles", roles === "mine" ? roles : roles.join("|"));
+    if (places?.length) p.set("places", places === "mine" ? places : places.join("|"));
     return call<JobListItem[]>(`/jobs?${p}`);
   },
   jobDetail: (id: string) => call<{ job: Job & { requirements?: Requirements | null; saved?: boolean; company?: JobCompany }; match: Match | null }>(`/jobs/${encodeURIComponent(id)}`),
+  /** Reads the text of a job stored without it. `gone`: no longer posted. `unavailable`: could not be read. */
+  jobDescription: (id: string) => call<{ state: "ready" | "gone" | "unavailable"; descriptionText?: string }>(`/jobs/${encodeURIComponent(id)}/description`, { json: {} }),
   jobPreview: (id: string) => call<JobPreview>(`/jobs/${encodeURIComponent(id)}/preview`),
   jobsSummary: () => call<{ open: number; newToday: number; fitsLanes: number; hasLanes: boolean }>("/jobs/summary"),
+  jobPreferences: () => call<SearchPreferences>("/jobs/preferences"),
+  picksStatus: () => call<PicksStatus>("/jobs/picks-status"),
   /** The 30 most common places of open jobs, for the location filter. */
   jobLocations: () => call<{ locations: { name: string; count: number }[] }>("/jobs/locations"),
   /** Save (bookmark) a job for the Saved tab, or take it off. */
   saveJob: (id: string, on: boolean) => call<{ saved: boolean }>(`/jobs/${encodeURIComponent(id)}/save`, on ? { json: {} } : { method: "DELETE" }),
   applications: () => call<ApplicationRow[]>("/applications"),
-  applicationActivity: () => call<Pick<Application, "status" | "sendsOnItsOwn" | "receipt">[]>("/applications?view=activity"),
+  applicationActivity: () => call<Pick<Application, "id" | "status" | "sendsOnItsOwn" | "receipt">[]>("/applications?view=activity"),
   application: (id: string) => call<ApplicationDetail>(`/applications/${encodeURIComponent(id)}`),
   apply: (jobId: string) => call<Application>("/applications", { json: { jobId } }),
   approve: (id: string, answers?: Record<string, string>) => call<{ ok: true; status: AppStatus }>(`/applications/${encodeURIComponent(id)}/approve`, { json: answers ? { answers } : {} }),
@@ -732,11 +793,6 @@ export const api = {
   notSent: (id: string) => call<{ ok: true; status: AppStatus }>(`/applications/${encodeURIComponent(id)}/not-sent`, { json: {} }),
   /** The code an employer emailed the person, typed while the run waits for it (status awaiting_code). 409: not waiting any more. */
   code: (id: string, code: string) => call<{ ok: true }>(`/applications/${encodeURIComponent(id)}/code`, { json: { code } }),
-  /** Starts one Finish session for these (or the oldest 5 with one step left); the ids come back in the order Nori takes them. 409: none to finish. */
-  finish: (ids?: string[]) => call<{ ok: true; applicationIds: string[] }>("/applications/finish", { json: ids ? { ids } : {} }),
-  /** One click, key, typed text or scroll for the employer's page while Nori waits on the person. 409: it isn't waiting. */
-  takeControl: (id: string) => call<{ ok: true }>(`/applications/${encodeURIComponent(id)}/live/take`, { json: {} }),
-  liveInput: (id: string, input: LiveInput) => call<{ ok: true }>(`/applications/${encodeURIComponent(id)}/live/input`, { json: input }),
   agentStatus: () => call<AgentStatus>("/agent/status"),
   // Part 4b.
   outcomes: (id: string) => call<Outcomes>(`/applications/${encodeURIComponent(id)}/outcomes`),
@@ -774,7 +830,7 @@ export const api = {
   addGraphSource: (kind: GraphSource["kind"], value: string) => call<{ source: GraphSource }>("/graph/sources", { json: { kind, value } }),
   refreshGraphSource: (id: string) => call<{ source: GraphSource }>(`/graph/sources/${encodeURIComponent(id)}/refresh`, { json: {} }),
   removeGraphSource: (id: string) => call<{ ok: true; factsRemoved: number }>(`/graph/sources/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  saveLanes: (lanes: (Omit<Lane, "id"> & { id: string | null })[]) => call<Lane[]>("/lanes", { method: "PUT", json: lanes }),
+  saveLanes: (lanes: (Omit<Lane, "id" | "minFit"> & { id: string | null; minFit?: number })[]) => call<Lane[]>("/lanes", { method: "PUT", json: lanes }),
   saveProfile: (patch: Record<string, unknown>) => call<Profile>("/profile", { method: "PUT", json: patch }),
   answers: () => call<BankAnswer[]>("/profile/answers"),
   editAnswer: (id: string, answer: string) => call<BankAnswer>(`/profile/answers/${encodeURIComponent(id)}`, { method: "PATCH", json: { answer } }),
@@ -794,7 +850,8 @@ export const api = {
   sendNori: (message: string) => call<{ message: NoriMessage; reply: NoriMessage }>("/nori/chat", { json: { message } }),
   undoNori: (undoId: string) => call<{ ok: boolean; summary: string }>(`/nori/chat/undo/${encodeURIComponent(undoId)}`, { json: {} }),
   noriSchedule: () => call<{ schedule: NoriSchedule }>("/nori/schedule"),
-  applyRecommended: (limit?: number) => call<{ batch: Batch; added: number; skipped: BatchSkip[] }>("/nori/batches", { json: { recommended: true, ...(limit ? { limit } : {}) } }),
+  /** Turning it on needs a confirmed email. */
+  saveNoriSchedule: (patch: Partial<Pick<NoriSchedule, "enabled" | "days" | "time" | "timezone">>) => call<{ schedule: NoriSchedule }>("/nori/schedule", { method: "PUT", json: patch }),
   /** Recommended: matches in the person's roles at or above the threshold (GET /jobs?view=best&minScore=). */
   recommended: (minScore: number) => call<JobListItem[]>(`/jobs?view=best&lanes=true&limit=200&minScore=${minScore}`),
   saveTelegram: (settings: Partial<TelegramSettings>) => call<TelegramState>("/channels/telegram", { method: "PUT", json: settings }),
@@ -802,7 +859,6 @@ export const api = {
   unlinkTelegram: () => call<{ ok: true; linked: false }>("/channels/telegram", { method: "DELETE" }),
   changePassword: (current: string, next: string) => call<{ ok: true }>("/auth/change-password", { json: { current, next } }),
   sessions: () => call<Session[]>("/auth/sessions"),
-  endSession: (id: string) => call<{ ok: true }>(`/auth/sessions/${encodeURIComponent(id)}`, { method: "DELETE" }),
   endOtherSessions: () => call<{ revoked: number }>("/auth/sessions/revoke-others", { json: {} }),
   deleteAccount: (confirm: string) => call<{ ok: true }>("/auth/account", { method: "DELETE", json: { confirm } }),
   opsOverview: (days: 7 | 14 | 30 = 14, opsToken?: string) =>

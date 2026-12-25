@@ -13,37 +13,46 @@ export function displayUrl(raw: string) {
   return "";
 }
 
+/** Between two pictures: while the person acts, and while they look. Chromium's own screencast sends every repaint, and one
+ * spinner on the page then costs a whole core: enough to starve every other application on the machine. */
+const ACTING_MS = 120;
+const LOOKING_MS = 400;
+const ACTING_FOR_MS = 2500;
+
 /** One CDP session per handoff. The worker only dials our configured API, never a viewer-supplied address. */
 export function openScreencast(page: Page, receive: (input: LiveInput) => void) {
-  const peers = new Set<WebSocket>();
+  /** Each viewer, and the picture they last got: one skipped while their line was busy goes out on the next look. */
+  const peers = new Map<WebSocket, string | undefined>();
   let session: CDPSession | undefined;
   let latest: string | undefined;
   let stopped = false;
   let starting: Promise<void> | undefined;
+  let actedAt = Date.now();
+  let wake: (() => void) | undefined;
   async function start() {
     const cdp = await page.context().newCDPSession(page);
     if (stopped) return cdp.detach();
     session = cdp;
-    let timer: NodeJS.Timeout | undefined;
-    let nextFrame = 0;
-    let pending = "";
-    cdp.on("Page.screencastFrame", ({ data, sessionId }) => {
-      void cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
-      if (stopped) return;
-      pending = data;
-      if (timer) return;
-      // Coalesce instead of dropping the final frame when the page becomes still.
-      timer = setTimeout(() => {
-        timer = undefined;
-        if (stopped) return;
-        nextFrame = Date.now() + 100;
-        latest = JSON.stringify({ url: displayUrl(page.url()), jpeg: pending });
-        for (const peer of peers) {
-          if (peer.readyState === WebSocket.OPEN && !peer.bufferedAmount) peer.send(latest);
+    void (async () => {
+      while (!stopped) {
+        const started = Date.now();
+        if ([...peers.keys()].some((p) => p.readyState === WebSocket.OPEN)) {
+          const shot = await cdp.send("Page.captureScreenshot", { format: "jpeg", quality: 70, optimizeForSpeed: true }).catch(() => null);
+          if (stopped) return;
+          if (shot) latest = JSON.stringify({ url: displayUrl(page.url()), jpeg: shot.data });
+          for (const [peer, had] of peers) {
+            if (!latest || had === latest || peer.readyState !== WebSocket.OPEN || peer.bufferedAmount) continue;
+            peer.send(latest);
+            peers.set(peer, latest);
+          }
         }
-      }, Math.max(0, nextFrame - Date.now()));
-    });
-    await cdp.send("Page.startScreencast", { format: "jpeg", quality: 70, everyNthFrame: 1 });
+        const gap = Date.now() - actedAt < ACTING_FOR_MS ? ACTING_MS : LOOKING_MS;
+        await new Promise<void>((resolve) => {
+          const timer = setTimeout(resolve, Math.max(30, gap - (Date.now() - started)));
+          wake = () => { clearTimeout(timer); resolve(); };
+        });
+      }
+    })();
   }
   return {
     connect(token: string, instance: string) {
@@ -53,13 +62,12 @@ export function openScreencast(page: Page, receive: (input: LiveInput) => void) 
         handshakeTimeout: 5000, maxPayload: 4096, perMessageDeflate: false,
         headers: { Authorization: "Bearer " + token, ...(instance ? { "fly-force-instance-id": instance } : {}) },
       });
-      peers.add(peer);
+      peers.set(peer, undefined);
       peer.on("error", () => peer.terminate());
       peer.on("close", () => peers.delete(peer));
       peer.on("open", () => {
-        if (latest) peer.send(latest);
         starting ??= start().catch(() => {
-          for (const socket of peers) socket.terminate();
+          for (const socket of peers.keys()) socket.terminate();
           starting = undefined;
         });
       });
@@ -67,17 +75,18 @@ export function openScreencast(page: Page, receive: (input: LiveInput) => void) 
         if (stopped) return;
         try {
           const input = LiveInput.safeParse(JSON.parse(data.toString()));
-          if (input.success) receive(input.data);
+          if (!input.success) return;
+          receive(input.data);
+          if (Date.now() - actedAt > ACTING_MS) wake?.();
+          actedAt = Date.now();
         } catch { /* invalid input */ }
       });
     },
     async stop() {
       stopped = true;
-      for (const peer of peers) peer.terminate();
-      if (session) {
-        await session.send("Page.stopScreencast").catch(() => {});
-        await session.detach().catch(() => {});
-      }
+      wake?.();
+      for (const peer of peers.keys()) peer.terminate();
+      await session?.detach().catch(() => {});
     },
   };
 }

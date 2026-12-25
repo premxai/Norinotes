@@ -1,9 +1,9 @@
 # Terms of service
 
-Last updated: 2026-12-18
+Last updated: 2026-12-24
 
-> **In short.** Nori finds jobs for you, tailors your resume and answers from your own facts, and applies only when
-> you say so: individually, in a batch you pick, or through Auto Apply if you enable it. What you give
+> **In short.** Nori finds jobs for you, tailors your resume and answers from your own facts, and gets each
+> application ready. You check it and send it yourself, from your own browser. What you give
 > it must be true and yours, and you're responsible for what's sent in your name. It can't promise interviews or jobs.
 > Nothing is charged today. You can delete your account any time.
 
@@ -25,11 +25,11 @@ out your other devices on the Account page, and tell us.
 - **Finds jobs** that fit your career graph and your job search, and explains each match.
 - **Tailors your resume and answers** for each job, using only facts from your own resume and what you've told Nori.
   It doesn't invent experience.
-- **Applies only with your OK.** Approve a job individually or pick a batch with **Apply for me**.
-  If you enable an Auto Apply schedule, once calibration unlocks, Nori may send eligible matches in your name
-  without asking about each one, within your daily limit. By default, calibration requires five submitted applications.
-  You can pause automatic sending at any time.
-- **Separate consent for accounts.** Neither applying nor enabling Auto Apply authorizes account creation on
+- **Gets applications ready.** You pick jobs one by one with **Apply**, in a batch with **Get several ready**, or
+  through **Get new jobs ready by itself**, a schedule you enable and can pause at any time. Nori prepares the resume and answers for each, within your daily limit.
+- **Leaves sending to you.** Nori's Chrome extension fills in the employer's form in your own browser. You check it and
+  press Submit. Some forms save what is filled in before you press Submit.
+- **Separate consent for accounts.** Neither applying nor enabling the schedule authorizes account creation on
   employer sites. That would require a separate opt-in.
 - **Applies through the application systems it supports** (such as Greenhouse, Lever and Ashby). Where it can't, it
   tells you and leaves the application to you.
@@ -43,9 +43,8 @@ lose applications. A match or a score is Nori's estimate, not a prediction you c
 ## 4. What you agree to
 
 - What you give Nori is true, and yours to give. Your resume and answers describe you.
-- You check what you approve: an application before you send it, the jobs in a batch, or your Auto Apply settings.
-  What Nori sends after your OK, individually, in a batch or through Auto Apply, is sent in your name, and you're responsible
-  for it as if you'd sent it yourself.
+- You check every application before you send it. It goes out in your name, and you're responsible for what it says,
+  including the answers Nori filled in.
 - You follow the terms of the employers and the application systems you apply through.
 - You use Nori only to look for work for yourself.
 
@@ -75,7 +74,7 @@ this service, at norinote.xyz, and your account on it.
 
 Your resume, your facts, your answers and everything else you give Nori stay yours. You let us store and process
 them only to run Nori for you, as the privacy policy describes: for example, to send OpenAI the text it needs to
-tailor your resume, and to send an employer the application you approved.
+tailor your resume, and to fill in the form of an employer you apply to.
 
 ## 9. Other services
 
