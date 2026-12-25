@@ -76,8 +76,12 @@ export async function startSendKit(site: Site) {
   const said = async (id: string) => (await t.db.select().from(runEvents).where(eq(runEvents.applicationId, id))).map((e) => `${e.step}: ${e.message}`).join("\n");
 
   const pass = async (app: { id: string }, inputs: ReturnType<typeof createMemoryInputBus>, frame: RegExp, selector: string) => {
-    const until = Date.now() + 40_000;
-    while (!(await row(app.id)).receipt?.handoff && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+    // The run may wait for a free browser first. A click before the live view is open reaches nobody.
+    const until = Date.now() + 120_000;
+    while (!(await row(app.id)).receipt?.handoff) {
+      if (Date.now() > until) throw new Error("the page was never handed to the person");
+      await new Promise((r) => setTimeout(r, 50));
+    }
     const page = pages.get(app.id)!;
     const b = (await page.frames().find((f) => frame.test(f.url()))!.locator(selector).boundingBox())!;
     const v = page.viewportSize()!;
