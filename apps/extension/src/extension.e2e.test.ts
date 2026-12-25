@@ -1,6 +1,6 @@
 /**
  * The built extension in a real Chromium: Nori's page, its API and the job sites are all answered from this file, and the
- * browser can reach nothing else. The person's clicks are real input; the extension must never press Submit.
+ * browser can reach nothing else. The person's clicks are real input. Automatic sending is off: the extension must never press Submit.
  */
 import { execFileSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
@@ -95,6 +95,8 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
       if (url.host === "api.norinote.xyz") {
         if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
         if (url.pathname.endsWith(".pdf")) return route.fulfill({ headers: cors, contentType: "application/pdf", body: "%PDF-fixture" });
+        // Automatic sending is off here; the extension asks all the same.
+        if (url.pathname === "/api/sending/next") return route.fulfill({ headers: cors, json: { on: false, open: [], held: [] } });
         const six = SIX.indexOf(url.pathname.split("/")[3]!) + 1;
         if (url.pathname.endsWith("/autofill-bundle")) return route.fulfill({ status: bundleStatus, headers: cors, json: six ? { ...bundle, applyUrl: `https://jobs.ashbyhq.com/acme/job${six}/application`, answers: {} } : bundle });
         calls.push({ path: url.pathname.split("/").pop()!, body: req.postDataJSON() });

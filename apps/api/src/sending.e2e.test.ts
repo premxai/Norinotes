@@ -504,10 +504,11 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     await state(c, "awaiting_code", 120_000);
     const [page, other] = [await tab("one"), await tab("three")];
     expect(await Promise.all([nori, page, other].map((p) => p.evaluate("document.visibilityState")))).toEqual(["visible", "hidden", "hidden"]);
-    // Once a second is all a timer gets there. After five minutes it is once a minute: NORI_HIDDEN_MS=330000 waits for that.
+    // Once a second is all a timer gets there. After five minutes it is once a minute, but for its first few turns: NORI_HIDDEN_MS=330000
+    // waits for that.
     const long = Number(process.env.NORI_HIDDEN_MS ?? 0);
     await nori.waitForTimeout(long);
-    expect(await page.evaluate("new Promise(r => { let n = 0; const t = setInterval(() => n++, 500); const c = new MessageChannel(), end = Date.now() + 8000; c.port1.onmessage = () => Date.now() < end ? c.port2.postMessage(0) : (clearInterval(t), r(n)); c.port2.postMessage(0); })")).toBeLessThan(long ? 4 : 12);
+    expect(await page.evaluate("new Promise(r => { let n = 0; const t = setInterval(() => n++, 500); const c = new MessageChannel(), end = Date.now() + 20_000; c.port1.onmessage = () => Date.now() < end ? c.port2.postMessage(0) : (clearInterval(t), r(n)); c.port2.postMessage(0); })")).toBeLessThan(long ? 10 : 25);
     const [q] = (await item(a)).questions;
     await call("POST", `/api/applications/${a}/answer`, { answers: { [q!.id]: "A pencil." } });
     await call("POST", `/api/applications/${c}/code`, { code: "2342" });
