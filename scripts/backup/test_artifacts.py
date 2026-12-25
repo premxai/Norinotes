@@ -1,4 +1,6 @@
 import unittest
+from datetime import timedelta
+from botocore.exceptions import ClientError
 from unittest.mock import patch
 
 import boto3
@@ -40,6 +42,24 @@ class BackupTest(unittest.TestCase):
         restore(self.s3, "vault", old, self.s3, "recovery-test")
         keys = self.s3.list_objects_v2(Bucket="recovery-test")["Contents"]
         self.assertEqual([obj["Key"] for obj in keys], ["applications/other/file.txt"])
+
+    def test_interrupted_writer(self):
+        marker = MARKERS + "writing/" + scope_for("resumes/user/r.pdf")
+        self.s3.put_object(Bucket="vault", Key=marker, Body=b"previous")
+        with self.assertRaises(ClientError):
+            self.snapshot()
+        head = self.s3.head_object
+
+        def abandoned(**address):
+            response = head(**address)
+            if address["Key"] == marker:
+                response["LastModified"] -= timedelta(hours=2)
+            return response
+
+        with patch.object(self.s3, "head_object", side_effect=abandoned):
+            name = self.snapshot()
+        restore(self.s3, "vault", name, self.s3, "recovery-test")
+        self.assertEqual(self.s3.list_objects_v2(Bucket="vault", Prefix=marker)["KeyCount"], 0)
 
     def test_retention(self):
         self.s3.put_bucket_lifecycle_configuration(

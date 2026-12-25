@@ -6,7 +6,7 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from uuid import uuid4
 
 import boto3
@@ -74,11 +74,26 @@ def deleted(aws, bucket, scope):
     return True
 
 
+def claim_writer(aws, bucket, marker, snapshot):
+    # The scheduled runner is killed after 45 minutes. Only replace an older
+    # abandoned marker, conditionally so another run can't lose its claim.
+    kwargs = dict(Bucket=bucket, Key=marker, Body=snapshot.encode(), ServerSideEncryption="AES256")
+    try:
+        return aws.put_object(**kwargs, IfNoneMatch="*")["ETag"]
+    except ClientError as error:
+        if error.response["ResponseMetadata"]["HTTPStatusCode"] != 412:
+            raise
+        previous = aws.head_object(Bucket=bucket, Key=marker)
+        if datetime.now(timezone.utc) - previous["LastModified"] < timedelta(hours=1):
+            raise
+        return aws.put_object(**kwargs, IfMatch=previous["ETag"])["ETag"]
+
+
 def backup_scope(source, aws, bucket, snapshot, scope, keys):
     # Announce writes before checking the deletion fence. The API installs the
     # fence first and refuses to finish deletion while a writer is active.
     marker = MARKERS + "writing/" + scope
-    write(aws, bucket, marker, b"1")
+    etag = claim_writer(aws, bucket, marker, snapshot)
     try:
         if deleted(aws, bucket, scope):
             return 0
@@ -94,7 +109,7 @@ def backup_scope(source, aws, bucket, snapshot, scope, keys):
         write(aws, bucket, root + "manifest.json", json.dumps(files).encode())
         return len(files)
     finally:
-        aws.delete_object(Bucket=bucket, Key=marker)
+        aws.delete_object(Bucket=bucket, Key=marker, IfMatch=etag)
 
 
 def backup(source, aws, bucket):

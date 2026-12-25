@@ -43,7 +43,7 @@ Use separate identities. Both need `s3:GetBucketVersioning` and
 return 404, not 403). Neither needs GetObject on the backup files.
 
 - Schedule: `s3:GetBucketPublicAccessBlock`, `s3:GetLifecycleConfiguration`;
-  PutObject on `norinote/artifacts/*`; PutObject and DeleteObject on
+  PutObject on `norinote/artifacts/*`; GetObject, PutObject and DeleteObject on
   `norinote/control/writing/*`; GetObject on `norinote/control/deleted/*`.
 - API: DeleteObject on `norinote/artifacts/*`, PutObject on
   `norinote/control/deleted/*`, GetObject on `norinote/control/writing/*`.
@@ -72,7 +72,9 @@ which retries failures. These external deletions are not synchronous.
 Monitor cleanup failures and leave API purge credentials configured.
 A failed attempt can already have erased
 some copies and stopped future backups for that account: retry deletion.
-If a crashed job leaves a writing marker, pause the schedule, verify no
+A new run can reclaim an abandoned writing marker after an hour. Only run
+backups under the scheduled workflow’s 45-minute timeout. For an earlier
+retry after a crashed job, pause the schedule, verify no
 writer is running, then remove only that stale writing marker and retry.
 Never clear a deletion marker as part of recovery.
 
