@@ -2,7 +2,7 @@ import { bareNumber } from "../../../packages/apply/src/number.js";
 import { pickLocation } from "../../../packages/apply/src/place.js";
 import { matchOption } from "../../../packages/answers/src/text.js";
 import { asksFuturePlace, classifySlot, labelKey, onlyTheirs, type FieldType } from "../../../packages/answers/src/slots.js";
-import { isAiTrap, privateField, safeCorrection, unsafeControl, withoutIds } from "@norinote/shared/autofill";
+import { demographicAnswer, isAiTrap, privateField, safeCorrection, unsafeControl, withoutIds } from "@norinote/shared/autofill";
 import type { Bundle, Change } from "./types.js";
 
 /** Around what is left for the person. */
@@ -26,6 +26,27 @@ function workdayKey(el: Element) {
 const blocked = (meta: string) => unsafeControl.test(meta) || isAiTrap(meta);
 const login = () => document.querySelector('input[type=password],input[autocomplete="one-time-code"]');
 
+/** Where a site keeps its voluntary questions about who the person is. Nothing in there is ever learned. */
+const SURVEY = ".ashby-survey-form-container, #demographic-section, .demographic--container, .eeo-section";
+/** One question with everything that answers it. */
+const QUESTION = '[data-field-path], .application-question, [data-automation-id^="formField-"], fieldset, [role="group"]';
+
+const sameName = (el: Control) => el.name
+  ? Array.from((el.form ?? document).querySelectorAll<HTMLInputElement>(`input[type="${el.type}"][name="${CSS.escape(el.name)}"]`)) : [];
+
+/**
+ * The boxes that answer one question together, or none for a box on its own. They share a name, or a block that holds
+ * little else: Ashby names each box after its own words, and a whole section of a form may be one fieldset.
+ */
+function boxes(el: Control): HTMLInputElement[] {
+  if (el.type !== "checkbox") return [];
+  const block = el.closest(QUESTION);
+  const others = block?.querySelectorAll("input:not([type=checkbox],[type=hidden]),select,textarea").length ?? 0;
+  const together = block && others < 2 ? Array.from(block.querySelectorAll<HTMLInputElement>("input[type=checkbox]")) : [];
+  const group = together.length > 1 ? together : sameName(el);
+  return group.length > 1 ? group : [];
+}
+
 function describe(el: Control) {
   if (!/^(text|textarea|email|tel|url|number|date|select-one|select-multiple|radio|checkbox|file)$/.test(el.type)
     || el.matches(":disabled,[readonly],[data-norinote-code]") || el.closest('[hidden],[inert],[aria-hidden=true]')) return;
@@ -38,22 +59,33 @@ function describe(el: Control) {
   const title = wrapper?.querySelector(".ashby-application-form-question-title, label") ?? workdayField(el)?.querySelector("label");
   const group = el.closest('[role="group"],[role="radiogroup"]');
   const groupLabel = group?.getAttribute("aria-labelledby")?.split(/\s+/).map(id => document.getElementById(id)?.textContent).join(" ");
-  const radioQuestion = legend || groupLabel || group?.getAttribute("aria-label")
+  // Lever's question stands above its answer, tied to it by nothing. Its own fields are wrapped in a label as well.
+  const asks = words(el.closest(".application-question")?.querySelector(".application-label"));
+  const together = boxes(el);
+  const question = legend || groupLabel || group?.getAttribute("aria-label")
     || wrapper?.querySelector(".ashby-application-form-question-title")?.textContent
-    || (title && !Array.from(el.labels ?? []).some(l => l === title) ? title.textContent : "");
-  const label = normalize(el.type === "radio" ? radioQuestion || "" : (el.type === "file" && groupLabel) || text("aria-labelledby") || option(el)
-    || title?.textContent || placeholder || "");
-  const meta = withoutIds([wrapper?.querySelector(".ashby-application-form-question-description")?.textContent, label, legend, path, groupLabel, title?.textContent, workdayKey(el), el.name, el.id, el.autocomplete, placeholder, el.getAttribute("aria-label"),
+    || (title && !/^(radio|checkbox)$/.test((title as HTMLLabelElement).control?.getAttribute("type") ?? "") ? title.textContent : "") || asks;
+  // A box that only says "Yes" is named by its question; one with its own sentence by that.
+  const bare = el.type === "checkbox" && /^(yes|i agree|agree|i accept|i understand)\.?$/i.test(option(el));
+  const label = normalize(el.type === "radio" || together.length ? question || "" : (el.type === "file" && groupLabel) || (bare && question)
+    || text("aria-labelledby") || (!["checkbox", "file"].includes(el.type) && asks) || option(el) || title?.textContent || placeholder || "");
+  const meta = withoutIds([wrapper?.querySelector(".ashby-application-form-question-description")?.textContent, label === normalize(asks) ? "" : label, legend, path, groupLabel, title?.textContent, workdayKey(el), el.name, el.id, el.autocomplete, placeholder, el.getAttribute("aria-label"),
     el.getAttribute("data-automation-id"), text("aria-describedby"), text("aria-labelledby"),
     ...Array.from(el.labels ?? [], words), el instanceof HTMLSelectElement ? el.textContent : ""].join(" "));
+  // Not by the words of Lever's question: an approved answer about "payment systems" goes in. It is only never learned.
   if (blocked(meta)) return;
-  const keys = [workdayKey(el), el.name, el.id, path, label].filter((s): s is string => !!s);
+  const keys = [workdayKey(el), el.name, el.id, path, label, together.length ? option(el) : ""].filter((s): s is string => !!s);
   const type = el instanceof HTMLSelectElement ? "select" : el.type as FieldType;
   const required = el.required || el.getAttribute("aria-required") === "true" || group?.getAttribute("aria-required") === "true"
     || !!title?.className.includes("_required") || /[*✱＊]/.test(option(el) + title?.textContent);
-  const asked = { key: keys[0] ?? "", label, type, required, options: [], name: el.name, id: el.id, autocomplete: el.autocomplete, placeholder };
+  // A box's own name may be its answer ("LinkedIn"), which says nothing about the question.
+  const name = together.some(b => b.name !== el.name) ? "" : el.name;
+  const asked = { key: (name ? keys[0] : path) ?? "", label, type, required, options: [], name, id: el.id, autocomplete: el.autocomplete, placeholder };
+  const offered = el instanceof HTMLSelectElement ? Array.from(el.options, o => o.text)
+    : (type === "radio" ? sameName(el) : together).flatMap(b => [option(b), b.value]);
   // Where the person will work, or what they want to add, is not in their profile: Nori leaves those to them everywhere.
-  return { keys, label, meta, slot: classifySlot(asked), theirs: asksFuturePlace(asked) || onlyTheirs(asked), required, type };
+  return { keys, label, meta: meta + " " + asks, together, slot: classifySlot(asked), theirs: asksFuturePlace(asked) || onlyTheirs(asked) || isAiTrap(asks), required, type,
+    survey: !!el.closest(SURVEY) || offered.some(demographicAnswer) };
 }
 
 /** Ashby's "Autofill from resume" box above the form: with a file in it, Ashby writes its own guesses into the answers. */
@@ -116,7 +148,9 @@ function fill(el: Control, field: NonNullable<ReturnType<typeof describe>>, data
   if (!answer) return false;
   if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
     if (el.checked || (el.type === "radio" && el.name && el.form?.querySelector(`input[name="${CSS.escape(el.name)}"]:checked`))) return false;
-    if (!(el.type === "checkbox" && /^(yes|true)$/i.test(answer))
+    // "Yes" ticks a box on its own, or the one it was given for. In a group it is one of the options.
+    const its = !field.together.length || [el.id, option(el), sameName(el).length < 2 && el.name].some(key => key && data.answers["field:" + key] === answer);
+    if (!(el.type === "checkbox" && its && /^(yes|true)$/i.test(answer))
       && !answer.split(/;\s*/).some(a => matches(a, option(el)) || matches(a, el.value))) return false;
     assign(el, "checked", true);
     return el.checked;
@@ -260,7 +294,9 @@ export async function fillMenus(data: Bundle, typed: Set<EventTarget>, controls:
   return { filled, required };
 }
 
-function read(el: Control) {
+/** The answer as it stands. For boxes that belong together: the ones chosen. */
+function read(el: Control, together: HTMLInputElement[] = []): string {
+  if (together.length) return together.filter(b => b.checked).map(b => option(b) || b.value).join("; ");
   if (el instanceof HTMLSelectElement) return Array.from(el.selectedOptions, o => o.value ? o.text.trim() : "").join("; ");
   if (el instanceof HTMLInputElement && el.type === "checkbox") return el.checked ? "Yes" : "No";
   if (el instanceof HTMLInputElement && el.type === "radio") return el.checked ? option(el) || el.value : "";
@@ -277,6 +313,7 @@ async function fillWidgets(data: Bundle, changed: (change: Change) => void, sign
     const label = normalize(title?.textContent ?? "");
     const key = entry.dataset.fieldPath;
     const choices = buttons.map(b => normalize(b.innerText).toLowerCase());
+    const survey = !!entry.closest(SURVEY);
     if (!key || !label || choices.length !== 2 || !choices.includes("yes") || !choices.includes("no")) continue;
     if (data.blank?.includes(key) || data.blank?.includes(label)) continue;
     const meta = () => withoutIds(key) + " " + entry.textContent + " " + buttons.map(b => b.getAttribute("aria-label")).join(" ");
@@ -296,7 +333,7 @@ async function fillWidgets(data: Bundle, changed: (change: Change) => void, sign
     }
     const before = (selected || target)?.innerText.trim();
     for (const b of buttons) b.addEventListener("click", event => {
-      if (!event.isTrusted || login() || privateField.test(meta()) || blocked(meta()) || !/^(yes|no)$/i.test(b.innerText.trim())) return;
+      if (!event.isTrusted || survey || login() || privateField.test(meta()) || blocked(meta()) || !/^(yes|no)$/i.test(b.innerText.trim())) return;
       entry.style.outline = "";
       changed({ label, kind: "radio", value: b.innerText.trim() === before ? "" : b.innerText.trim() });
     }, { signal });
@@ -355,14 +392,14 @@ export async function fillForm(data: Bundle, changed: (change: Change) => void, 
     }
     // What is typed in a menu is a search, not an answer to learn.
     if (el.matches(`${MENU}, ${LIST}`) || !label || label.length > 500 || privateField.test(meta) || /licen[cs]e/i.test(meta)
-      || !["custom", "work_auth", "sponsorship"].includes(slot)
+      || field.survey || !["custom", "work_auth", "sponsorship", "relocation"].includes(slot)
       || !["text", "textarea", "number", "select", "checkbox", "radio"].includes(type)) continue;
     const originalType = el.type;
-    const before = read(el);
+    const before = read(el, field.together);
     if (!safeCorrection(label, before)) continue;
     el.addEventListener("change", event => {
       if (!event.isTrusted || login() || describe(el)?.meta !== meta || el.type !== originalType) return;
-      const value = read(el);
+      const value = read(el, field.together);
       const kind = type === "number" ? "text" : type as Change["kind"];
       changed({ label, kind, value: value !== before && value.length <= 2000 && safeCorrection(label, value) ? value : "" });
     }, { signal });
