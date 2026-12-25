@@ -256,7 +256,7 @@ export async function handleDevPreview<T>(path: string, method = "GET", body?: u
     if (second === "batches") {
       if (fourth === "stop") { if (store.batch) Object.assign(store.batch, { status: "stopped", finishedAt: iso(), waitingFor: null }); return ok({ ok: true }); }
       if (method === "POST") {
-        const chosen = picks().filter((x) => !x.applicationStatus).slice(0, Number(b.limit ?? 5));
+        const chosen = picks().filter((x) => !x.applicationStatus && (b.jobIds as string[]).includes(x.job.id));
         chosen.forEach((x) => start(x.job.id));
         store.batch = { id: "batch-1", status: "running", createdAt: iso(), finishedAt: null, lastStartedAt: iso(), counts: { total: chosen.length, sent: 0, working: 0, preparing: chosen.length, ready: 0, needsYou: 0, cancelled: 0, failed: 0 }, waitingFor: "preparing", nextAt: null };
         return ok({ batch: store.batch, added: chosen.length, skipped: [] });

@@ -151,7 +151,7 @@ async function matrix(name, browser) {
           docW: document.documentElement.scrollWidth,
           h1s: document.querySelectorAll("h1").length,
           text: document.querySelector("main")?.innerText ?? "",
-          bg: getComputedStyle(document.querySelector(".app-theme") ?? document.body).backgroundColor,
+          bg: getComputedStyle(document.querySelector(".desk") ?? document.body).backgroundColor,
           nori: box(nori),
           tucked: !!nori?.classList.contains("is-tucked"),
           size: nori ? nori.getBoundingClientRect().width : 0,
@@ -164,12 +164,12 @@ async function matrix(name, browser) {
       check(where, `one h1: ${p.h1}`, L.h1s === 1 && L.text.includes(p.h1), { h1s: L.h1s, text: L.text.slice(0, 120) });
       if (L.h1) check(where, "the heading in the first screen", L.h1.y + L.h1.h <= L.vh, L.h1);
       check(where, "no error text on the page", !LEAKS.test(L.text), L.text.slice(0, 300));
-      if (p.shell) check(where, `the ${scheme} theme`, scheme === "dark" ? L.bg === "rgb(11, 13, 17)" : L.bg === "rgb(250, 250, 250)", L.bg);
+      if (p.shell) check(where, `the ${scheme} theme`, scheme === "dark" ? L.bg === "rgb(22, 22, 21)" : L.bg === "rgb(255, 255, 255)", L.bg);
       if (!L.tucked && L.nori) {
         const covered = L.fixed.filter((c) => c.x < L.nori.x + L.nori.w - 6 && L.nori.x < c.x + c.w - 6 && c.y < L.nori.y + L.nori.h - 6 && L.nori.y < c.y + c.h - 6).map((c) => c.name);
         check(where, "Nori clear of the heading, buttons and navigation", covered.length === 0, covered);
         if (L.seat) {
-          const want = p.shell ? (w >= 1024 ? "rail" : "head") : "error";
+          const want = p.shell ? "strip" : "error";
           const dx = Math.abs(L.nori.x + L.nori.w / 2 - L.seat.x);
           const dy = Math.abs(L.nori.y + L.nori.h - (L.seat.y + L.size * 0.04));
           check(where, `Nori sits on its seat (${want})`, dx < 8 && dy < 8 && L.seat.name === want, { dx: Math.round(dx), dy: Math.round(dy), seat: L.seat.name });
@@ -238,12 +238,12 @@ async function flows(browser) {
   }
   {
     const { context, page, fixed } = await open(browser, "/inbox", { badInbox: true });
-    check(W, "something broke in the shell: the rail stays", (await h1(page)) === BROKE && (await page.locator("#desk-nav a", { hasText: "Tracker" }).first().isVisible()), await h1(page));
+    check(W, "something broke in the shell: the menu stays", (await h1(page)) === BROKE && (await page.locator("#desk-nav a", { hasText: "Tracker" }).first().isVisible()), await h1(page));
     const links = await page.locator("main a").evaluateAll((as) => as.map((a) => `${a.textContent?.trim()} → ${a.getAttribute("href")}`));
     check(W, "in the shell: Go to the Dashboard", links.includes("Go to the Dashboard → /dashboard"), links);
     fixed();
     await page.getByRole("button", { name: "Try again" }).click();
-    const back = await page.locator("main", { hasText: "Nothing here yet" }).waitFor({ timeout: 8000 }).then(() => true, () => false);
+    const back = await page.locator("main", { hasText: "No mail yet" }).waitFor({ timeout: 8000 }).then(() => true, () => false);
     check(W, "in the shell, Try again recovers", back, await page.locator("main").innerText().catch(() => ""));
     await context.close();
   }

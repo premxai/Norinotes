@@ -17,6 +17,7 @@ import { Empty, ErrorState, Loading } from "../ui/States";
 import { useToast } from "../ui/Toast";
 import { useJobActions } from "./actions";
 import { AddJob } from "./AddJob";
+import { GetReady } from "./GetReady";
 import { FilterChips, filterCount, JobFilters, NO_FILTERS } from "./JobFilters";
 import { JOB_GRID, JobCard, JobCardSkeleton } from "./JobCard";
 import { JobPanel } from "./JobPanel";
@@ -159,6 +160,7 @@ export function JobsPage() {
               {view.within ? "Search every job" : "Only my roles and places"}
             </button>
           )}
+          {view.tab === "picks" && <GetReady items={rows.filter((x) => !x.applicationStatus && !actions.applicationFor(x.job.id))} />}
           <button type="button" aria-haspopup="dialog" onClick={() => setAdding(true)} className="link text-sm tablet:hidden">
             Add a job by link
           </button>

@@ -852,7 +852,6 @@ export const api = {
   noriSchedule: () => call<{ schedule: NoriSchedule }>("/nori/schedule"),
   /** Turning it on needs a confirmed email. */
   saveNoriSchedule: (patch: Partial<Pick<NoriSchedule, "enabled" | "days" | "time" | "timezone">>) => call<{ schedule: NoriSchedule }>("/nori/schedule", { method: "PUT", json: patch }),
-  applyRecommended: (limit?: number) => call<{ reused?: boolean; batch: Batch; added: number; skipped: BatchSkip[] }>("/nori/batches", { json: { recommended: true, ...(limit ? { limit } : {}) } }),
   /** Recommended: matches in the person's roles at or above the threshold (GET /jobs?view=best&minScore=). */
   recommended: (minScore: number) => call<JobListItem[]>(`/jobs?view=best&lanes=true&limit=200&minScore=${minScore}`),
   saveTelegram: (settings: Partial<TelegramSettings>) => call<TelegramState>("/channels/telegram", { method: "PUT", json: settings }),

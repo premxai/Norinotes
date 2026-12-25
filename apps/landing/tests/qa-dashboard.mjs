@@ -196,6 +196,7 @@ const flows = {
   async "tracker: Start opens the ready ones, at most five"({ page, ok }) {
     await go(page, "/tracker", "states");
     const ids = await page.locator("main button[data-nori-fill]").first().getAttribute("data-nori-fill");
+    ok("the one for several says Start", (await page.locator('main button[data-nori-fill*=","]').first().innerText()).trim() === "Start");
     ok("it hands over ids joined by commas", !!ids && ids.split(",").every((x) => /^[\w-]{36}$/.test(x)), ids);
   },
   async "first day: one place for the email, one main button"({ page, ok }) {
@@ -211,6 +212,28 @@ const flows = {
     const cards = page.locator("#column-talks li");
     ok("the offer is first", /Offer/.test(await cards.first().innerText()), await cards.first().innerText());
     ok("each has a button", (await cards.locator("a:text-matches('^(See it|Read it)$')").count()) === (await cards.count()));
+  },
+  async "jobs: several ready at once"({ page, ok }) {
+    await go(page, "/jobs");
+    const start = page.getByRole("button", { name: "Get several ready" });
+    await start.click();
+    const box = page.getByRole("dialog", { name: "Get several ready" });
+    await box.getByLabel("How many").selectOption("3");
+    await box.getByRole("button", { name: "Get them ready" }).dblclick();
+    const now = page.getByRole("dialog", { name: "Nori is getting them ready" });
+    await now.getByText("0 of 3 done.").waitFor();
+    ok("it says how far Nori is", true);
+    await page.keyboard.press("Escape");
+    await now.waitFor({ state: "hidden" });
+    ok("the page says so too", await page.getByRole("button", { name: "Getting ready: 0 of 3" }).isVisible());
+    await page.locator("#desk-nav").getByRole("link", { name: "Settings" }).click();
+    await page.getByRole("link", { name: "Nori", exact: true }).click();
+    await page.getByRole("button", { name: "Stop", exact: true }).click();
+    await page.getByRole("link", { name: "See your Best Picks" }).click();
+    ok("stopping it brings the button back", await start.waitFor().then(() => true));
+    await page.getByRole("tab", { name: /All Jobs/ }).or(page.getByRole("button", { name: /^All Jobs/ })).or(page.getByRole("link", { name: /^All Jobs/ })).first().click();
+    await start.waitFor({ state: "hidden" });
+    ok("only over Best Picks", true);
   },
   async "jobs: a full list of picks says it is the best 50"({ page, ok }) {
     await go(page, "/jobs", "many");

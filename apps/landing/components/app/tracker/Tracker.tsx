@@ -188,7 +188,7 @@ function StartAll({ rows, look, onNews }: { rows: Row[]; look: Look; onNews: () 
         <strong className="font-semibold">{rows.length} are ready to send.</strong> Nori opens {rows.length > 5 ? "five at a time" : "them"} in new tabs and fills them in. You press Submit on each.
       </p>
       <ChromeButton id={rows.map((r) => r.application.id).join(",")} look={look} onNews={onNews} onSay={setSaid} className="w-full px-2">
-        Send from my Chrome
+        Start
       </ChromeButton>
       {said && (
         <p role="status" className="text-sm text-ink">
