@@ -9,7 +9,8 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createBrowserPool, type BrowserPool, type DriverContext } from "./index.js";
 import { discoverFields } from "./form.js";
-import { bareNumber, fillFields, parseDateValue } from "./fill.js";
+import { fillFields, parseDateValue } from "./fill.js";
+import { bareNumber } from "./number.js";
 import { chromiumInstalled, startFixtureServer, type FixtureServer } from "./test-helpers.js";
 
 const run = chromiumInstalled();

@@ -12,6 +12,7 @@
  * condition (a listbox, a chip, a suggestion) with a short cap.
  */
 import { ControlStopped, fieldIdentity } from "./corrections.js";
+import { bareNumber } from "./number.js";
 import { asksFuturePlace, classifySlot, disabilityOption, EEO_SLOTS, isNoticeToTick, LEAVE_BLANK, onlyTheirs, STILL_THERE } from "@norinote/answers";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
@@ -505,18 +506,6 @@ async function typePhone(page: Page, f: DiscoveredField, value: string): Promise
   await loc.blur().catch(() => {});
   const now = (await loc.inputValue().catch(() => "")).trim();
   return now && now.replace(/\D/g, "").length >= 7 ? now : null;
-}
-
-/**
- * What a box that takes only digits holds for an answer: "165,000 USD per year" is 165000, a phone number is its digits
- * without the country code. Null when the answer holds no number, or more than one ("5 to 7").
- */
-export function bareNumber(value: string, phone: boolean): string | null {
-  if (phone) return value.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "") || null;
-  const found = [...value.replace(/(\d),(?=\d{3}\b)/g, "$1").matchAll(/(\d+(?:\.\d+)?)\s*([km]\b)?/gi)];
-  if (found.length !== 1) return null;
-  const [, n, scale] = found[0]!;
-  return String(Number(n) * (/k/i.test(scale ?? "") ? 1000 : scale ? 1_000_000 : 1));
 }
 
 const US_STATES: Record<string, string> = {

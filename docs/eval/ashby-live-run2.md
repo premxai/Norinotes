@@ -111,8 +111,9 @@ seen.
 ## Not verified and to decide
 
 - A real submit, a real receipt and the employer's side.
-- **How often Ashby's hidden check says no.** It scores the browser at Submit, with nothing for the person to solve. A dry run
-  cannot see it. This is the biggest unknown for Ashby, and a no means the person applies in their own browser.
+- **How often Ashby's check after Submit shows a puzzle or says no.** A dry run cannot see it. A real application showed a
+  picture puzzle 2 seconds after Submit (24 Dec 2026, not part of this run). Applications are to be sent from the person's own
+  Chrome.
 - Questions that come up only after an answer: tested on a local copy, not seen live, because saves were answered here.
 - Whether employers can see an unfinished form. Ashby stores answers before Submit, so a try that stops halfway leaves one.
 - To decide: is it fine that the page itself calls `/api/`, which robots.txt disallows, when Nori opens it?

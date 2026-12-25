@@ -38,12 +38,21 @@ Nori never uses Ashby's "Autofill from resume" button: it would let Ashby write 
 
 Ashby's page code has no step that asks for an emailed code. If one ever appears, Nori reads it as it does for Greenhouse.
 
-## The hidden check
+## The check after Submit
 
-Ashby does not show a puzzle. When Submit is pressed, Google's hidden check (reCAPTCHA) scores the visit, and Ashby also
-reads technical details of the browser. A low score means "flagged as possible spam". There is nothing for you to solve in
-the live view, so the only way on is your own browser. Nori does nothing to raise the score or to look like a person. How
-often this happens to Nori is not known: it only shows at a real Submit.
+When Submit is pressed, Google's check (reCAPTCHA) looks at the visit, and Ashby also reads technical details of the browser.
+**It can show a picture puzzle**: a real application did, 2 seconds after Submit (24 Dec 2026). An earlier version of this page
+said that Ashby never shows one. That came from reading its page code, and it was wrong. It can also say no without a puzzle:
+"flagged as possible spam". The puzzle is always yours. Nori never solves it, and does nothing to look like a person.
+
+Passing the check in Nori's browser may not be enough. On Lever a person did that, and Lever still refused ("There was an
+error verifying your application"). How often Ashby shows the puzzle or says no is not known.
+
+## Who presses Submit
+
+Decided on 24 Dec 2026: you do, in your own Chrome. Nori prepares the answers and its extension fills the form. The steps from
+5 on, and the endings above, describe Nori filling and sending in its own browser, which this replaces. What stays true either
+way: how the questions are read, which answers are yours, that Ashby stores answers as they are typed, and its receipt box.
 
 ## What Nori leaves to you on purpose
 

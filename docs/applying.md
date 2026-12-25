@@ -367,7 +367,11 @@ yes/no button is never pressed again (that takes the answer back). Number boxes 
 (`bareNumber`: "165,000 USD per year" is 165000), and an answer with no number in it is asked again as "(numbers only)".
 
 **What counts as proof that it was sent.** Ashby's own box, `.ashby-application-form-success-container`. Its words can be the
-company's own, so the box counts, not the words.
+company's own, so the box counts, not the words. The boxes and the words of a refusal are in dom.ts (`ASHBY_RECEIPT_BOX`,
+`ASHBY_REFUSAL_BOX`, `ASHBY_REJECTION`), where the Chrome extension can use them too.
+
+**After Submit** Google's check can show a picture puzzle: a real application did, 2 seconds after the click (24 Dec 2026). It
+is the person's to do.
 
 **Every way it can stop**, beyond the shared ones in the Greenhouse table:
 
@@ -468,8 +472,8 @@ it, and otherwise by what the driver is built to do):
   above); factual ones still go to the person.
 - **A start date the profile states as a sentence** ("two weeks after an offer") cannot be typed into Ashby's date
   picker, which takes a date: the question goes to the person rather than a value the site rejects at submit.
-- **"How did you hear about us"** is never answered from the profile's links. It is the person's own account of a
-  channel, so it goes to them unless the answer bank already holds an answer they gave.
+- **"How did you hear about us"** is answered only with the source the person gave Nori, or an earlier answer of theirs. It is
+  never guessed from the profile's links.
 - **A choice question that only mentions the person's city** ("comfortable commuting to this job's location?") is the
   person's to answer: the profile's city is not an answer to a yes/no question about it.
 - **Bot checks are never solved.** A check that stays up (Cloudflare "Performing security verification", Turnstile, a

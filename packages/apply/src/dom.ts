@@ -469,6 +469,12 @@ export const CONFIRM_RE = /thank you|thanks for (applying|your application)|appl
 /** A message that thanks the person but says it did not work, or that a step is left: never a receipt. */
 export const NOT_A_RECEIPT_RE = /patience|maintenance|unavailable|try again|could(n[’']t| not)|cannot|unable to|not (been )?(submitted|received|sent|complete)|incomplete|went wrong|\berrors?\b|enter (the|your) [^.]{0,30}code|verify your (email|identity)|to (finish|complete) your application/i;
 
+/** Ashby's own words when it turns a submission away. The last one is a small notice: its own check never ran, so nothing was sent. */
+export const ASHBY_REJECTION = /flagged\s+as\s+possible\s+spam|we\s+couldn['’]t\s+submit\s+your\s+application|problem\s+verifying\s+this\s+submission\s+with\s+captcha/i;
+/** Where Ashby says yes or no. The words inside can be the company's own, so the box counts, not the words. */
+export const ASHBY_RECEIPT_BOX = ".ashby-application-form-success-container";
+export const ASHBY_REFUSAL_BOX = ".ashby-application-form-failure-container, .ashby-application-form-blocked-application-container";
+
 /**
  * Every visible message that reads like a receipt, shortest first (at most 500 characters each). Only the innermost
  * element counts, and never one that holds form fields: a page section around the form changes its text whenever a field

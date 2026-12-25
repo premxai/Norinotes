@@ -1,6 +1,6 @@
 import type { Page, Request, Response } from "playwright";
 import type { Driver, FillResult, PendingQuestion } from "../types.js";
-import { runScript } from "../dom.js";
+import { ASHBY_RECEIPT_BOX, ASHBY_REFUSAL_BOX, ASHBY_REJECTION, runScript } from "../dom.js";
 import { fillFlow, submitFlow, type FlowOptions } from "../flow.js";
 import { classifyField, discoverFields, pendingFromField, type DiscoveredField } from "../form.js";
 import { parseJobUrl } from "../schema.js";
@@ -15,9 +15,6 @@ export function ashbyFormUrl(url: string): string | null {
   u.hash = "";
   return u.toString();
 }
-
-/** What Ashby says when it did not take the application. The last one is a small notice: its own check never ran, so nothing was sent. */
-export const ASHBY_REJECTION = /flagged\s+as\s+possible\s+spam|we\s+couldn['’]t\s+submit\s+your\s+application|problem\s+verifying\s+this\s+submission\s+with\s+captcha/i;
 
 const FORM = [".ashby-application-form-container", "form[class*='application' i]", "form:has(input[name='_systemfield_email'])"];
 
@@ -50,8 +47,8 @@ async function ashbyFields(page: Page, fields: DiscoveredField[]): Promise<Disco
 
 const flow: FlowOptions = {
   submitRejection: ASHBY_REJECTION,
-  receiptBox: ".ashby-application-form-success-container",
-  refusalBox: ".ashby-application-form-failure-container, .ashby-application-form-blocked-application-container",
+  receiptBox: ASHBY_RECEIPT_BOX,
+  refusalBox: ASHBY_REFUSAL_BOX,
   submitRequest: /[?&]op=ApiSubmit/,
   name: "ashby",
   preferredForms: FORM,
