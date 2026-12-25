@@ -152,9 +152,10 @@ async function auto() {
   // What the page says after Nori's press comes first. Whatever is left after a no is the person's.
   let nori = start.auto, before = "";
   if (nori && start.clicked) {
-    await after(page, start.clicked.seen, true);
+    await after(page, { seen: start.clicked.seen, no: null, errors: [] }, true);
     if (over || !hasForm()) return;
     nori = false;
+    await ask({ form: true }); // that press is used up
     start.clicked = null;
     before = (box?.textContent ?? "").replace(/^Nori: /, "") + " ";
   }

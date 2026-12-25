@@ -142,6 +142,7 @@ export async function send(page: SendPage): Promise<void> {
       continue;
     }
     if (storing()) { await wait(500); continue; }
+    if (touched) continue;
     const pressed = await press(page);
     if (pressed === "wait") continue;
     if (pressed) await after(page, pressed);
@@ -149,9 +150,12 @@ export async function send(page: SendPage): Promise<void> {
   }
 }
 
-/** Presses Submit when the server has stored the press and said yes. The messages already on the page then, or why not. */
-async function press(page: SendPage): Promise<string[] | "wait" | null> {
-  const seen = page.receipts();
+/** What the page said before the press: none of it is an answer to it. */
+type Before = { seen: string[]; no: string | null; errors: string[] };
+
+/** Presses Submit when the server has stored the press and said yes. */
+async function press(page: SendPage): Promise<Before | "wait" | null> {
+  const seen = page.receipts(), before = { seen, no: page.refusal(), errors: noriPage.refusedFields() };
   const answer: { press: boolean; why?: string } | null = await ask({ press: { seen } });
   if (!answer) {
     page.note("Nori can't be reached. Keep Nori open and signed in in another tab. Nothing was sent.");
@@ -163,7 +167,7 @@ async function press(page: SendPage): Promise<string[] | "wait" | null> {
     const button = document.querySelector<HTMLElement>("[data-norinote-submit]");
     page.note("Sending your application…");
     button?.click();
-    return seen;
+    return before;
   }
   if (["paused", "daily_limit", "system_paused", "limit_off", "questions"].includes(answer.why ?? "")) {
     page.note({ paused: "Sending is paused.", daily_limit: "Your limit for today is used up. This one goes out tomorrow." }[answer.why!] ?? "Nori does not send this one right now.");
@@ -177,8 +181,7 @@ async function press(page: SendPage): Promise<string[] | "wait" | null> {
 }
 
 /** What became of the press. `fresh`: it loaded this page, so whatever the page says is the answer. */
-export async function after(page: SendPage, seen: string[], fresh = false): Promise<void> {
-  const no = fresh ? null : page.refusal(), errors = new Set(fresh ? [] : noriPage.refusedFields());
+export async function after(page: SendPage, { seen, no, errors }: Before, fresh = false): Promise<void> {
   let since = Date.now(), wrong = 0, coded = false;
   const done = async (result: "refused" | "unsure", message: string) => {
     page.note(result === "refused" ? `The site did not take your application: “${message}”. It is not marked as sent.` : message);
@@ -204,7 +207,7 @@ export async function after(page: SendPage, seen: string[], fresh = false): Prom
       continue;
     }
     if (page.askedForCode()) continue;
-    const now = noriPage.refusedFields().filter(e => !errors.has(e));
+    const now = noriPage.refusedFields().filter(e => !errors.includes(e));
     wrong = now.length ? wrong || Date.now() : 0;
     if (wrong && Date.now() - wrong > 3000) return done("refused", now.join("; "));
     if (Date.now() - since > 60_000) {
@@ -223,13 +226,22 @@ async function enterCode(page: SendPage): Promise<boolean> {
     const answer: { code: string | null; waiting?: boolean } | null = await ask({ code: true });
     if (stopped || touched) return false;
     if (answer?.code) {
+      const type = (box: HTMLInputElement, value: string) => {
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, value);
+        for (const event of ["input", "change"]) box.dispatchEvent(new Event(event, { bubbles: true }));
+      };
+      // A code that was wrong is still in the boxes, and only empty ones are looked for.
+      for (const box of document.querySelectorAll<HTMLInputElement>("[data-norinote-code]")) type(box, "");
       const n = noriPage.codeInputs();
+      if (!n) {
+        page.note("Nori has the code but found no box for it. Copy it from Nori, type it here and press Submit.");
+        await tell("needs_page", "Nori could not type the emailed code. Type it on the page and press Submit there.");
+        return false;
+      }
       const chars = n > 1 ? answer.code.replace(/\s+/g, "").split("") : [answer.code];
-      chars.slice(0, Math.max(1, n)).forEach((char, i) => {
+      chars.slice(0, n).forEach((char, i) => {
         const box = document.querySelector<HTMLInputElement>(`[data-norinote-code="${i}"]`);
-        if (!box) return;
-        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, char);
-        for (const type of ["input", "change"]) box.dispatchEvent(new Event(type, { bubbles: true }));
+        if (box) type(box, char);
       });
       await wait(500);
       for (;;) {

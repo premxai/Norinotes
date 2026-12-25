@@ -2,8 +2,8 @@
  * Automatic sending, whole: the built extension in a real Chromium, Nori's real API on a database in memory, and made-up job sites
  * answered from this file. The browser can reach nothing else. Tabs Nori opens stay in the background unless a test says otherwise.
  */
-import { execFileSync } from "node:child_process";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -17,6 +17,8 @@ import { chromiumInstalled } from "../../../packages/apply/src/test-helpers.js";
 
 type Lever = { captcha?: boolean; refuse?: boolean; more?: string; dead?: boolean };
 type Item = { applicationId: string; state: string; reason: string | null; message: string | null; tab: boolean; questions: { id: string; text: string; type: string; options: string[] }[] };
+
+type Chrome = { chrome: { tabs: { query(q: object): Promise<{ url?: string; active: boolean }[]> } } };
 
 const SLOW = 60_000, LONG = 240_000;
 const cors = { "access-control-allow-origin": "https://norinote.xyz", "access-control-allow-credentials": "true", "access-control-allow-headers": "content-type" };
@@ -57,12 +59,33 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
 
   const count = (company: string, what: string) => void (got[company] ??= []).push(what);
 
-  async function launch() {
+  let closeBrowser = async () => {};
+  /**
+   * Playwright tells every tab that it is being looked at, and switches off Chrome's slowing down of the others. `hidden`: a Chromium
+   * started without that, as on the person's computer.
+   */
+  async function launch({ hidden = false } = {}) {
     const dist = path.resolve("apps/extension/dist");
-    context = await chromium.launchPersistentContext(dir, {
-      channel: "chromium", viewport: { width: 1280, height: 900 },
-      args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, "--host-resolver-rules=MAP * ~NOTFOUND"],
-    });
+    const args = [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, "--host-resolver-rules=MAP * ~NOTFOUND"];
+    if (hidden) {
+      const profile = await mkdtemp(path.join(os.tmpdir(), "norinote-hidden-"));
+      const browser = spawn(chromium.executablePath(), [...args, "--headless=new", "--no-first-run", "--window-size=1280,900", `--user-data-dir=${profile}`, "--remote-debugging-port=0",
+        ...(process.platform === "linux" ? ["--no-sandbox"] : []), "about:blank"], { stdio: "ignore" });
+      const port = path.join(profile, "DevToolsActivePort");
+      await expect.poll(() => existsSync(port) && readFileSync(port, "utf8").includes("\n"), { timeout: SLOW }).toBe(true);
+      const connected = await chromium.connectOverCDP(`http://127.0.0.1:${readFileSync(port, "utf8").split("\n")[0]}`, { noDefaults: true });
+      context = connected.contexts()[0]!;
+      closeBrowser = async () => {
+        const gone = new Promise((r) => browser.once("exit", r));
+        browser.kill();
+        await gone;
+        await connected.close().catch(() => {});
+        await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }).catch(() => {});
+      };
+    } else {
+      const launched = context = await chromium.launchPersistentContext(dir, { channel: "chromium", viewport: { width: 1280, height: 900 }, args });
+      closeBrowser = () => launched.close();
+    }
     context.setDefaultTimeout(SLOW);
     // A tab opened behind the others can ask for its page before this file can answer it: load it again.
     context.on("page", (page) => void (async () => {
@@ -99,7 +122,7 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
         const corrections = site.missing(v.form);
         return route.fulfill({ json: corrections.length ? { corrections } : own.says?.error ? { error: own.says.error } : own.says?.blocked ? { blocked: own.says.blocked } : { sent: "Your application was successfully submitted." } });
       }
-      if (url.host === "boards.greenhouse.io") {
+      if (/^(job-)?boards\.greenhouse\.io$/.test(url.host)) {
         if (req.method() === "POST") { count("greenhouse", "pressed"); return route.fulfill({ json: {} }); }
         return html(route, url.pathname.endsWith("/confirmation") ? "<h1>All done</h1>" : greenhousePage(greenhouse[company] ?? {}));
       }
@@ -125,12 +148,13 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     await launch();
   }, 120_000);
   afterAll(async () => {
-    await context?.close();
+    await closeBrowser();
     await api?.close();
     await rm(dir, { recursive: true, force: true }).catch(() => {});
   });
   beforeEach(async () => {
     for (const page of context.pages().slice(1)) await page.close();
+    await context.clearCookies(); // a passed check is remembered in one
     [lever, ashby, greenhouse, got, site, apiDown] = [{}, {}, {}, {}, new AshbyServer(), false];
     const person = await api.signup(`send-e2e-${++n}@example.com`);
     cookie = person.cookie;
@@ -171,7 +195,8 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     expect((await call("POST", "/api/sending/start", { applicationIds: ids })).status).toBe(200);
     await look(nori);
   }
-  const tabs = () => context.pages().filter((p) => /^https:\/\/(jobs|boards)\./.test(p.url()));
+  const worker = () => context.serviceWorkers()[0]!;
+  const tabs = () => context.pages().filter((p) => /^https:\/\/(jobs|job-boards|boards)\./.test(p.url()));
   const tab = async (company: string): Promise<Page> => {
     await expect.poll(() => tabs().filter((p) => p.url().includes(`/${company}/`)).length, { timeout: SLOW }).toBe(1);
     return tabs().find((p) => p.url().includes(`/${company}/`))!;
@@ -231,6 +256,8 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     expect(qa).toMatchObject([{ text: "What is your favourite tool?", type: "textarea" }, { text: "Which shift suits you?", type: "select", options: ["Day", "Night"] }]);
     expect(qb).toMatchObject([{ text: "Favourite colour?", type: "select", options: ["Red", "Blue"] }]);
     expect(got).toEqual({});
+    const behind = await worker().evaluate(async () => (await (globalThis as unknown as Chrome).chrome.tabs.query({ url: ["https://jobs.lever.co/*", "https://job-boards.greenhouse.io/*"] })).map((t) => t.active));
+    expect(behind).toEqual([false, false]);
     expect((await call("POST", `/api/applications/${a}/answer`, { answers: { [qa[0]!.id]: "A pencil.", [qa[1]!.id]: "Night" } })).status).toBe(200);
     expect((await call("POST", `/api/applications/${b}/answer`, { answers: { [qb[0]!.id]: "Blue" } })).status).toBe(200);
     await look(nori);
@@ -393,30 +420,34 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
   }, LONG);
 
   it("five tabs wait for the person: nothing more opens until one is done, and the board brings a tab to the front", async () => {
-    const names = ["a1", "a2", "a3", "a4", "a5", "a6"];
+    const names = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => `a${i}`);
     for (const name of names) lever[name] = { more: asks("cards[2][field0]", "What is your favourite tool?") };
-    const ids = [];
+    const ids: string[] = [];
     for (const name of names) ids.push(await ready(name));
     const nori = await board(ids[1]);
     await send(nori, ...ids);
-    for (const id of ids.slice(0, 5)) await state(id, "needs_answers", 120_000);
+    const states = async () => Promise.all(ids.map(async (id) => (await item(id)).state));
+    await expect.poll(async () => { const all = await states(); return all.filter((s) => s === "needs_answers").length >= 5 && !all.includes("filling"); }, { timeout: 120_000 }).toBe(true);
+    const open = tabs().length;
+    expect(open).toBeLessThanOrEqual(7); // five wait, and the two that were being filled beside the fifth
     await look(nori);
     await nori.waitForTimeout(3000);
-    expect(tabs()).toHaveLength(5);
-    expect(await item(ids[5]!)).toMatchObject({ state: "waiting", reason: "tabs_waiting" });
+    expect(tabs()).toHaveLength(open);
+    expect(await item(ids[8]!)).toMatchObject({ state: "waiting", reason: "tabs_waiting" });
 
     await nori.bringToFront();
     await nori.click("[data-nori-tab]");
-    const worker = context.serviceWorkers()[0]!;
-    const front = () => worker.evaluate(async () => (await (globalThis as unknown as { chrome: { tabs: { query(q: object): Promise<{ url?: string }[]> } } }).chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.url);
+    const front = () => worker().evaluate(async () => (await (globalThis as unknown as Chrome).chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.url);
     await expect.poll(front, { timeout: SLOW }).toContain("/a2/");
 
-    const [q] = (await item(ids[0]!)).questions;
-    await call("POST", `/api/applications/${ids[0]}/answer`, { answers: { [q!.id]: "A pencil." } });
+    for (const id of ids.slice(0, 5)) {
+      const [q] = (await item(id)).questions;
+      await call("POST", `/api/applications/${id}/answer`, { answers: { [q!.id]: "A pencil." } });
+    }
     await look(nori);
-    await state(ids[0]!, "sent");
-    await state(ids[5]!, "needs_answers");
-    expect(Object.keys(got)).toEqual(["a1"]);
+    for (const id of ids.slice(0, 5)) await state(id, "sent");
+    await state(ids[8]!, "needs_answers", 120_000);
+    expect(Object.keys(got).sort()).toEqual(names.slice(0, 5));
   }, LONG);
 
   it("Nori cannot be reached at the moment of the press: nothing is pressed until it can", async () => {
@@ -444,7 +475,7 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     await send(await board(), a, b);
     await state(a, "needs_answers");
     await state(b, "needs_captcha");
-    await context.close();
+    await closeBrowser();
     shift = 200_000; // the computer's hold on them has run out
     try {
       const [q] = (await item(a)).questions;
@@ -458,4 +489,31 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
       expect([got.one!.length, got.two]).toEqual([1, undefined]);
     } finally { shift = 0; }
   }, LONG);
+
+  it("tabs Chrome really hides and slows down are filled, asked for, and sent all the same", async () => {
+    await closeBrowser();
+    await launch({ hidden: true });
+    lever.one = { more: asks("cards[2][field0]", "What is your favourite tool?") };
+    greenhouse.three = { code: "2342" };
+    ashby.two = { slow: 1500 };
+    const [a, b, c] = [await ready("one"), await ready("two", "ashby"), await ready("three", "greenhouse")];
+    const nori = await board();
+    await send(nori, a, b, c);
+    await state(b, "sent", 120_000);
+    await state(a, "needs_answers", 120_000);
+    await state(c, "awaiting_code", 120_000);
+    const [page, other] = [await tab("one"), await tab("three")];
+    expect(await Promise.all([nori, page, other].map((p) => p.evaluate("document.visibilityState")))).toEqual(["visible", "hidden", "hidden"]);
+    // Once a second is all a timer gets there. After five minutes it is once a minute: NORI_HIDDEN_MS=330000 waits for that.
+    const long = Number(process.env.NORI_HIDDEN_MS ?? 0);
+    await nori.waitForTimeout(long);
+    expect(await page.evaluate("new Promise(r => { let n = 0; const t = setInterval(() => n++, 500); const c = new MessageChannel(), end = Date.now() + 8000; c.port1.onmessage = () => Date.now() < end ? c.port2.postMessage(0) : (clearInterval(t), r(n)); c.port2.postMessage(0); })")).toBeLessThan(long ? 4 : 12);
+    const [q] = (await item(a)).questions;
+    await call("POST", `/api/applications/${a}/answer`, { answers: { [q!.id]: "A pencil." } });
+    await call("POST", `/api/applications/${c}/code`, { code: "2342" });
+    await look(nori);
+    await state(a, "sent", 120_000);
+    await state(c, "sent", 120_000);
+    expect([got.one!.length, got.two!.length, got.greenhouse!.length]).toEqual([1, 1, 2]);
+  }, 900_000);
 });
