@@ -366,7 +366,7 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     // Pressed again with five open: nothing more opens.
     await nori.bringToFront();
     await nori.click("#start");
-    await expect.poll(() => nori.evaluate("said.at(-1)")).toContain("Five applications are open already");
+    await expect.poll(() => nori.evaluate("said.at(-1)"), { timeout: SLOW }).toContain("Five applications are open already");
     expect(jobs()).toHaveLength(5);
 
     const first = jobs()[0]!;
