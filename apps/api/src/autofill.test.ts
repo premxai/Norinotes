@@ -137,6 +137,17 @@ it("Lever: approving waits for the person's Chrome, the form gets what they revi
   expect(row?.receipt?.markedSent).toBeUndefined();
 });
 
+it("Greenhouse: a confirmation from the same posting's older host counts, another site's does not", async () => {
+  const { job } = await seedJob(api.db);
+  await api.db.update(jobs).set({ atsType: "greenhouse", applyUrl: "https://boards.greenhouse.io/acme/jobs/7" }).where(eq(jobs.id, job.id));
+  const app = await seedApplication(api.db, userId, job.id, { status: "ready_to_finish" });
+  const base = "/api/applications/" + app.id;
+  expect((await api.call("GET", base + "/autofill-bundle", { cookie })).json.applyUrl).toBe("https://job-boards.greenhouse.io/acme/jobs/7");
+  const done = (confirmationUrl: string) => api.call("POST", base + "/extension-complete", { cookie, body: { submitted: true, detected: true, confirmationText: "Thank you for applying.", confirmationUrl } });
+  expect((await done("https://boards.greenhouse.io.evil.test/acme/jobs/7/confirmation")).status).toBe(400);
+  expect((await done("https://boards.greenhouse.io/acme/jobs/7/confirmation")).status).toBe(200);
+});
+
 it("a refusal Lever wrote on its form may be sent from the person's Chrome; an unclear send may not", async () => {
   for (const [reason, status] of [["The site did not accept the form (There was an error verifying your application. Please try again.).", 200], ["Nori pressed submit, but the site did not confirm", 409]] as const) {
     const { job } = await seedJob(api.db);

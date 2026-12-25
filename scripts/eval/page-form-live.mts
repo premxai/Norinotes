@@ -21,7 +21,7 @@ import type { Page } from "playwright";
 import { getProvider, setProvider } from "@norinote/ai";
 import { BOARD_REGISTRY, htmlToText, parseOpenAtsFeed } from "@norinote/ingest";
 import { isUsPlace } from "@norinote/shared";
-import { approveAndSubmit, checkStillOpen, CompanyGate, createApplication, createBrowserPool, detectDriver, driveApplication, retryApplication, saveAnswers, type BrowserPool, type Driver } from "@norinote/apply";
+import { approveAndSubmit, checkStillOpen, CompanyGate, createApplication, createBrowserPool, detectDriver, driveApplication, saveAnswers, SERVER_SENDS, type BrowserPool, type Driver } from "@norinote/apply";
 import { applications, companies, connect, eq, evidenceState, jobs, migrate, resumes, runEvents, type Db } from "@norinote/db";
 import { autoAnswerPending } from "../../apps/worker/src/consumers.js";
 import { createPreparer } from "../../apps/worker/src/preparer.js";
@@ -30,6 +30,8 @@ import { seedMadeUpPerson } from "./lib/made-up-person.js";
 import { instrumentProvider, Ledger } from "./lib/spend.js";
 
 if (process.env.ALLOW_REAL_SUBMIT) { console.error("Refusing to run: ALLOW_REAL_SUBMIT is set, and this script never submits."); process.exit(2); }
+// The person sends (person-sends.ts); this measures the form itself, which nothing here can send.
+SERVER_SENDS.add("lever").add("ashby");
 process.env.AI_DAILY_TOKEN_BUDGET = "0"; // the ledger is the budget
 const realFetch = globalThis.fetch;
 globalThis.fetch = ((input: Parameters<typeof fetch>[0], init?: RequestInit) => {
@@ -148,7 +150,7 @@ async function check(db: Db, inner: BrowserPool, stub: string, p: Posting, i: nu
     return {};
   };
   const deps = {
-    pool, drivers: [driver], personSends: new Set<string>(), companyGate: new CompanyGate(0), stillOpen: (d: Db, jobId: string) => checkStillOpen(d, jobId),
+    pool, drivers: [driver], companyGate: new CompanyGate(0), stillOpen: (d: Db, jobId: string) => checkStillOpen(d, jobId),
     preparer: createPreparer(db, { pool, artifactsDir: path.join(dir, "files"), inbox: { domain: "in.example.com" }, tailor: tailor as never }),
   };
   const before = ledger.totalUsd();
@@ -164,8 +166,7 @@ async function check(db: Db, inner: BrowserPool, stub: string, p: Posting, i: nu
     let step = await driveApplication(db, id, deps);
     ms.prepare ??= Date.now() - t;
     if (step.status === "prepared") {
-      // The product leaves Lever and Ashby to the person (PERSON_SENDS); this measures the form itself, which nothing here can send.
-      if ((await approveAndSubmit(db, id)).ok && (await read()).status === "ready_to_finish") await retryApplication(db, id);
+      await approveAndSubmit(db, id);
       t = Date.now();
       step = await driveApplication(db, id, deps);
       ms.browser ??= Date.now() - t;

@@ -8,6 +8,9 @@ import type { FileStore } from "@norinote/shared/files";
 import { createLiveFrameSink, liveFrameKey, startLiveFrames } from "./live.js";
 import { createBrowserPool } from "./pool.js";
 import { chromiumInstalled } from "./test-helpers.js";
+import { letServerSend } from "./let-server-send.js";
+
+letServerSend();
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 

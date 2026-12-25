@@ -1557,6 +1557,7 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
       calibration: { used: 6, target: 5, unlocked: true },
       autopilot: { enabled: true, paused: previewSettings.paused },
       dailyCap: { used: 6, limit: previewSettings.dailyLimit },
+      ready: [{ id: "app-notion", title: "Product Engineer, Workspace", companyName: "Notion" }],
       laneA: entries.filter((e) => e.lane === "auto"), laneB: entries.filter((e) => e.lane === "review"),
     });
   }

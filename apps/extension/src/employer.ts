@@ -9,6 +9,9 @@ const state = globalThis as typeof globalThis & { nori?: AbortController; noriAu
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each question has its own answer
 const ask = (msg: Ask): Promise<any> => chrome.runtime.sendMessage(msg).catch(() => null);
 
+/** This page is on the site Nori opened, or is the same posting at another address. */
+const mine = (applyUrl: string) => new URL(applyUrl).origin === location.origin || samePosting(location.href, applyUrl);
+
 // Re-filling a wizard step replaces the previous listeners, not the user's values.
 function fresh() {
   state.nori?.abort();
@@ -17,7 +20,7 @@ function fresh() {
 const learn = (change: Extract<Ask, { change: unknown }>["change"]) => void ask({ change });
 
 chrome.runtime.onMessage.addListener(function receive(msg, sender, reply) {
-  if (sender.url !== chrome.runtime.getURL("popup.html") || new URL(msg.bundle.applyUrl).origin !== location.origin) return;
+  if (sender.url !== chrome.runtime.getURL("popup.html") || !mine(msg.bundle.applyUrl)) return;
   chrome.runtime.onMessage.removeListener(receive);
   void fillAll(msg.bundle, new Set(), fresh()).then(reply);
   return true;
@@ -63,7 +66,7 @@ function confirmation(applyUrl: string, seen: string[]): string | null {
   const text = receipts().find(t => !seen.includes(t));
   // Lever's and Greenhouse's own receipt pages are proof whatever a company wrote on them.
   if ((/lever\.co$/.test(location.hostname) && /^\/[^/]+\/[^/]+\/thanks\/?$/.test(location.pathname))
-    || (/greenhouse\.io$/.test(location.hostname) && /\/jobs\/\d+\/confirmation\/?$/.test(location.pathname))) return text ?? "The site opened its confirmation page";
+    || (/greenhouse\.io$/.test(location.hostname) && /^\/([^/]+\/jobs\/\d+|embed\/job_app)\/confirmation\/?$/.test(location.pathname))) return text ?? "The site opened its confirmation page";
   return text ?? null;
 }
 
@@ -91,7 +94,7 @@ async function auto() {
   if (start.clicked) await ask({ form: true });
 
   const bundle: Bundle | null = await ask({ need: true });
-  if (!bundle || new URL(bundle.applyUrl).origin !== location.origin) return note("I couldn't reach Nori. Keep Nori open and signed in in another tab, then reload this page.");
+  if (!bundle || !mine(bundle.applyUrl)) return note("I couldn't reach Nori. Keep Nori open and signed in in another tab, then reload this page.");
   note("Filling your application…");
   const signal = fresh();
   const typed = new Set<EventTarget>();
@@ -111,7 +114,7 @@ async function auto() {
     watch = setInterval(() => {
       if (!told && askedForCode()) {
         told = true;
-        note("The employer emailed you a code. If the form has your Nori address, it is in your Inbox in Nori. Type it here, then press Submit again.");
+        note("The employer emailed you a code. If the form has your Nori address, the code shows on this application's page in Nori. Type it here, then press Submit again.");
       }
       const text = confirmation(start.applyUrl, seen);
       if (!text) return;

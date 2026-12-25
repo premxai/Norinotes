@@ -8,6 +8,7 @@
  */
 import path from "node:path";
 import type { Page, Request, Response } from "playwright";
+import { SERVER_SENDS } from "./person-sends.js";
 import type { DriverContext, FillResult, PendingQuestion, SubmitResult } from "./types.js";
 import { confirmUpload, appendReceipts, fillFields, uploadBlocked, uploadsConfirmed, type FillOutcome } from "./fill.js";
 import { detectCaptcha, discoverFields, findSubmitButton, manualUploadReason, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "./form.js";
@@ -74,9 +75,9 @@ export function throwIfBusy(status: number | undefined): void {
   if (status === 429) throw new Error(SITE_BUSY_REASON);
 }
 
-/** The one and only place the submit gate is decided: not a dry run, and ALLOW_REAL_SUBMIT is exactly "true". */
+/** The one and only place the submit gate is decided: not a dry run, ALLOW_REAL_SUBMIT is exactly "true", and Nori sends anything itself (SERVER_SENDS). */
 export function submitAllowed(ctx: Pick<DriverContext, "dryRun">): boolean {
-  return ctx.dryRun === false && process.env.ALLOW_REAL_SUBMIT === "true";
+  return ctx.dryRun === false && process.env.ALLOW_REAL_SUBMIT === "true" && SERVER_SENDS.size > 0;
 }
 
 async function bodyText(page: Page): Promise<string> {

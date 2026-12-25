@@ -149,9 +149,11 @@ fly deploy -c fly.worker.toml  # Dockerfile target worker, after the API is up
   `RESEND_API_KEY`, `INBOUND_WEBHOOK_SECRET`, `BRANDFETCH_CLIENT_ID`.
 - Engine scope lives in the toml `[env]`: `ENGINE_ATS` and `BATCH_ATS` are
   `greenhouse,lever,ashby,workable,rippling,workday` on both apps. Workday Autopilot
-  parks at the employer sign-in for the person's own Chrome; the other five can send end to end.
+  parks at the employer sign-in. Since 24 Dec 2026 the server sends nothing on any of them (`SERVER_SENDS` in
+  packages/apply/src/person-sends.ts is empty): the person sends from their own Chrome with the extension.
 - `ALLOW_REAL_SUBMIT = "true"` is set on the worker in production deliberately (since 2026-11-07) —
-  an application is only sent after the person approves it. See the safety rules below.
+  an application is only sent after the person approves it. See the safety rules below. With `SERVER_SENDS` empty it
+  has no effect; both are needed for the server to send again.
 - The production `OPENAI_API_KEY` was rotated 2026-12-03 and is current (job understanding runs on
   the real model). Standing caveat: `GET /api/health/ai` reports over a trailing one-hour window, so
   it can read `ok: false` for up to an hour after a key change without being broken. A key fix is

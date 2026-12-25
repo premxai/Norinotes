@@ -2,14 +2,18 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import type { Page } from "playwright";
 import { applications, companies, eq, jobs, profiles, resumes, runEvents, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
+import { ATS_TYPES } from "@norinote/shared";
 import {
-  approveAndSubmit, approveBeforePrepared, createApplication, driveApplication, retryApplication, runApplication, saveAnswers, normalizeTitle,
+  approveAndSubmit, approveBeforePrepared, createApplication, createApplyHandler, driveApplication, personSends, SERVER_SENDS, retryApplication, runApplication, saveAnswers, normalizeTitle,
   MAX_ATTEMPTS, PoolRunError, STALE_RUN_MS, staleRuns, failAbandonedRun, runLastSeen, setNoriPaused, submitMayHaveHappened, type ApplyDeps, type BrowserPool, type Driver, type DriverContext, type FillResult, type SubmitResult,
 } from "./index.js";
 import { checkStillOpen, JOB_CLOSED_REASON, STILL_OPEN_STEP } from "./index.js";
 import type { ApplyInputs } from "./inputs.js";
-import { FINISH_ACCOUNT_REASON, FINISH_CAPTCHA_REASON } from "./flow.js";
+import { FINISH_ACCOUNT_REASON, FINISH_CAPTCHA_REASON, submitAllowed } from "./flow.js";
 import { CompanyGate } from "./gate.js";
+import { letServerSend } from "./let-server-send.js";
+
+letServerSend();
 
 let t: TestDb;
 beforeAll(async () => { t = await createTestDb(); });
@@ -335,11 +339,13 @@ describe("approveAndSubmit", () => {
   });
 });
 
-describe("systems the person sends from their own Chrome", () => {
+describe("with the switch off, the person sends from their own Chrome", () => {
+  beforeEach(() => { SERVER_SENDS.clear(); });
+  afterAll(letServerSend);
   const lever = "https://jobs.lever.co/acme/11111111-2222-4333-8444-555555555555";
   const allowed = () => { process.env.ALLOW_REAL_SUBMIT = "true"; };
 
-  it.each(["lever", "ashby"] as const)("an approval of a %s job waits for them and starts no run, whoever approved it", async (atsType) => {
+  it.each(ATS_TYPES)("an approval of a %s job waits for them and starts no run, whoever approved it", async (atsType) => {
     allowed();
     const { driver, calls } = fakeDriver({});
     const { app, job } = await prepared(deps({ driver }));
@@ -357,8 +363,22 @@ describe("systems the person sends from their own Chrome", () => {
     expect(calls.submit).toHaveLength(0);
   });
 
-  it("a Greenhouse job whose form turns out to be Lever's is filled and never sent", async () => {
+  it("a run already queued, or cut short, when the switch goes off opens no browser", async () => {
     allowed();
+    const { driver, calls } = fakeDriver({});
+    const { app } = await prepared(deps({ driver }));
+    letServerSend();
+    expect(await approveAndSubmit(t.db, app.id)).toMatchObject({ status: "applying", started: true });
+    SERVER_SENDS.clear();
+    await createApplyHandler(t.db, deps({ driver }))({ applicationId: app.id, trigger: "click" });
+    expect((await getApp(app.id)).status).toBe("ready_to_finish");
+    expect(calls.fill).toHaveLength(0);
+    expect(calls.submit).toHaveLength(0);
+  });
+
+  it("back on for Greenhouse alone, a job whose form turns out to be Lever's is filled and never sent", async () => {
+    allowed();
+    SERVER_SENDS.add("greenhouse");
     const { driver, calls } = fakeDriver({ fill: () => ({ ...filled(), formUrl: `${lever}/apply` }) });
     const { app } = await prepared(deps({ driver }));
     expect(await approveAndSubmit(t.db, app.id)).toMatchObject({ status: "applying", started: true });
@@ -367,17 +387,24 @@ describe("systems the person sends from their own Chrome", () => {
     expect((await getApp(app.id)).receipt).toMatchObject({ needsUser: { kind: "own_chrome" }, formUrl: `${lever}/apply` });
   });
 
-  it("Greenhouse is still sent by Nori, and a system taken off the list is too", async () => {
+  it("the gate every click on Submit passes is shut, whatever ALLOW_REAL_SUBMIT says", () => {
     allowed();
+    expect(submitAllowed({ dryRun: false })).toBe(false);
+    letServerSend();
+    expect(submitAllowed({ dryRun: false })).toBe(true);
+  });
+
+  it("naming a system turns its sending back on, and only its own", async () => {
+    allowed();
+    SERVER_SENDS.add("greenhouse");
     const { driver, calls } = fakeDriver({});
     const one = await prepared(deps({ driver }));
     await approveAndSubmit(t.db, one.app.id);
     expect((await runApplication(t.db, one.app.id, deps({ driver }))).status).toBe("submitted");
-    const two = await prepared(deps({ driver }));
-    await approveAndSubmit(t.db, two.app.id);
-    const d = deps({ driver, personSends: new Set(), loadInputs: async () => inputs({ applyUrl: lever, atsType: "lever" }) });
-    expect((await runApplication(t.db, two.app.id, d)).status).toBe("submitted");
-    expect(calls.submit).toHaveLength(2);
+    expect(calls.submit).toHaveLength(1);
+    expect(personSends({ atsType: "greenhouse", applyUrl: lever })).toBe(true);
+    expect(personSends({ atsType: "workday", applyUrl: "https://acme.test/careers/1" })).toBe(true);
+    expect(personSends({ atsType: "greenhouse", applyUrl: "https://acme.test/careers/1" })).toBe(false);
   });
 });
 
@@ -386,7 +413,7 @@ describe("applying", () => {
     const { driver, calls } = fakeDriver({ detect: (u) => /ashbyhq\.com/.test(u) });
     const ashby: Driver = { ...driver, name: "ashby", followsCompanySite: () => true };
     const { app } = await prepared(deps({ driver: ashby }));
-    const d = deps({ driver: ashby, personSends: new Set(), loadInputs: async () => inputs({ applyUrl: "https://acme.test/careers/engineer-1", atsType: "ashby" }) });
+    const d = deps({ driver: ashby, loadInputs: async () => inputs({ applyUrl: "https://acme.test/careers/engineer-1", atsType: "ashby" }) });
     await approveAndSubmit(t.db, app.id);
     expect(await runApplication(t.db, app.id, d)).toMatchObject({ status: "prepared", advanced: true });
     expect(calls.fill).toHaveLength(1);
@@ -397,7 +424,7 @@ describe("applying", () => {
     const { driver, calls } = fakeDriver({ detect: (u) => /ashbyhq\.com/.test(u) });
     const ashby: Driver = { ...driver, name: "ashby" };
     const { app } = await prepared(deps({ driver: ashby }));
-    const d = deps({ driver: ashby, personSends: new Set(), loadInputs: async () => inputs({ applyUrl: "https://acme.test/careers/engineer-1", atsType: "ashby" }) });
+    const d = deps({ driver: ashby, loadInputs: async () => inputs({ applyUrl: "https://acme.test/careers/engineer-1", atsType: "ashby" }) });
     await approveAndSubmit(t.db, app.id);
     // No driver recognises the address and the job's ATS driver cannot walk a company page: the unknown-form handler parks it.
     expect((await runApplication(t.db, app.id, d)).status).not.toBe("failed");
@@ -499,7 +526,7 @@ describe("applying", () => {
     expect(pool.state.kept).toBe(1); // screenshot and trace kept for the person to look at
     // Nothing the worker can do on its own: it waits for the person.
     expect(await runApplication(t.db, app.id, d)).toMatchObject({ status: "ready_to_finish", advanced: false, waiting: "user" });
-    expect(await approveAndSubmit(t.db, app.id)).toMatchObject({ ok: false });
+    expect(await approveAndSubmit(t.db, app.id)).toMatchObject({ ok: true, started: false, status: "ready_to_finish" });
     // The person's Finish (or Retry) resumes it.
     expect(await retryApplication(t.db, app.id)).toMatchObject({ ok: true });
     expect(await getApp(app.id)).toMatchObject({ status: "applying", attempts: 1 });

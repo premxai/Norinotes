@@ -72,6 +72,11 @@ export function queueRoutes(ctx: Ctx): Hono<AppEnv> {
     const rows = await db.select().from(counts).leftJoin(settings, sql`true`).leftJoin(candidates, sql`true`)
       // Return duplicate history only once, not once per match.
       .leftJoin(history, eq(candidates.position, 1)).orderBy(candidates.position);
+    // The person sends these from their own Chrome. One they already pressed Submit on is not opened again by itself.
+    const ready = await db.select({ id: applications.id, title: jobs.title, companyName: companies.name }).from(applications)
+      .innerJoin(jobs, eq(jobs.id, applications.jobId)).innerJoin(companies, eq(companies.id, jobs.companyId))
+      .where(and(eq(applications.userId, userId), eq(applications.status, "ready_to_finish"), isNull(jobs.closedAt), sql`${applications.receipt}->>'chromeClickedAt' is null`))
+      .orderBy(applications.approvedAt, applications.createdAt).limit(50);
     const { counts: { submitted, approvals, firstRun }, settings: profile } = rows[0]!;
     if (firstRun) await enqueueSoft(ctx, JOBS.matchUser, { userId, reason: "manual" }, { dedupeKey: `first-shortlist:${userId}`, dedupeSeconds: 300 });
     const preferences = profile?.preferences;
@@ -119,7 +124,7 @@ export function queueRoutes(ctx: Ctx): Hono<AppEnv> {
     }
     const laneA = entries.filter((e) => e.lane === "auto");
     const laneB = entries.filter((e) => e.lane === "review");
-    return c.json({ calibration, dailyCap, autopilot: { enabled: autopilotOn(schedule), paused }, laneA, laneB });
+    return c.json({ calibration, dailyCap, autopilot: { enabled: autopilotOn(schedule), paused }, ready, laneA, laneB });
   });
   return r;
 }

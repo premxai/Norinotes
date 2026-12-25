@@ -172,6 +172,8 @@ export type QueueFeed = {
   calibration: { used: number; target: number; unlocked: boolean };
   dailyCap: { used: number; limit: number };
   autopilot: { enabled: boolean; paused: boolean };
+  /** Applications waiting for the person to send them from their own Chrome, oldest first (Start opens them). */
+  ready: { id: string; title: string; companyName: string }[];
   laneA: QueueEntry[];
   laneB: QueueEntry[];
 };
@@ -228,7 +230,11 @@ export type ResumeView = { id?: string; content?: ResumeContent; changes: { befo
   /** The AI service was down, so every line is the person's own wording. */
   aiUnavailable?: boolean;
 };
-export type ApplicationDetail = { application: Application; job: Job; resume: ResumeView | null; events: RunEvent[] };
+export type ApplicationDetail = {
+  application: Application; job: Job; resume: ResumeView | null; events: RunEvent[];
+  /** The code the employer emailed after the person pressed Submit in their Chrome, for them to type there. */
+  emailedCode?: string;
+};
 export type AgentStatus = { dailyCap: number; usedToday: number; liveSubmit: boolean };
 
 // Part 4b: outcomes, the numbers and the inbox (4b spec sections 3 to 5).

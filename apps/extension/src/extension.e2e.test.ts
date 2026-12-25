@@ -14,6 +14,8 @@ import { chromiumInstalled } from "../../../packages/apply/src/test-helpers.js";
 const ID = "11111111-2222-4333-8444-555555555555";
 const LEVER = "https://jobs.lever.co/acme/abc/apply";
 const ASHBY = "https://jobs.ashbyhq.com/acme/abc/application";
+/** Six applications for Start: more than it opens at once. */
+const SIX = [1, 2, 3, 4, 5, 6].map((n) => `${ID.slice(0, -1)}${"abcdef"[n - 1]}`);
 const cors = { "access-control-allow-origin": "https://norinote.xyz", "access-control-allow-credentials": "true", "access-control-allow-headers": "content-type" };
 const html = (route: Route, body: string, status = 200) => route.fulfill({ status, contentType: "text/html; charset=utf-8", body });
 
@@ -66,6 +68,7 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
   let ashby: string;
   let greenhouse: string;
   let bundleStatus: number;
+  let embedHost: string;
 
   beforeAll(async () => {
     execFileSync(process.execPath, ["build.mjs"], { cwd: "apps/extension" });
@@ -80,18 +83,25 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
       const url = new URL(req.url());
       if (url.host === "norinote.xyz") {
         return html(route, `<button id="go" data-nori-fill="${ID}">Send from my Chrome</button><button id="saved" data-nori-fill="${ID}" data-nori-wait>Save and send</button>
+          <button id="start" data-nori-fill="${SIX.join(",")}">Start</button>
           <script>window.said = []; for (const b of document.querySelectorAll("button")) { b.addEventListener("nori-status", e => said.push(e.detail)); b.addEventListener("nori-news", () => said.push("news")); }</script>`);
       }
       if (url.host === "api.norinote.xyz") {
         if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
         if (url.pathname.endsWith(".pdf")) return route.fulfill({ headers: cors, contentType: "application/pdf", body: "%PDF-fixture" });
-        if (url.pathname.endsWith("/autofill-bundle")) return route.fulfill({ status: bundleStatus, headers: cors, json: bundle });
+        const six = SIX.indexOf(url.pathname.split("/")[3]!) + 1;
+        if (url.pathname.endsWith("/autofill-bundle")) return route.fulfill({ status: bundleStatus, headers: cors, json: six ? { ...bundle, applyUrl: `https://jobs.ashbyhq.com/acme/job${six}/application`, answers: {} } : bundle });
         calls.push({ path: url.pathname.split("/").pop()!, body: req.postDataJSON() });
         return route.fulfill({ headers: cors, json: { ok: true } });
       }
       if (url.host === "jobs.ashbyhq.com") return html(route, ashby);
-      if (url.host === "careers.acme.test") return html(route, "<h1>Careers</h1>");
-      if (url.host === "job-boards.greenhouse.io") {
+      // The company's own site, with Greenhouse's form in a frame. The second frame is another job's.
+      if (url.host === "careers.acme.test") return html(route, `<h1>Careers</h1><iframe id="grnhse_iframe" width="900" height="1200" src="https://${embedHost}/embed/job_app?for=acme&token=2"></iframe>
+        <iframe id="other" width="900" height="600" src="https://job-boards.greenhouse.io/embed/job_app?for=acme&token=3"></iframe>`);
+      if (/^(job-)?boards\.greenhouse\.io$/.test(url.host)) {
+        if (url.pathname === "/embed/job_app") return html(route, greenhouse.replace("/acme/jobs/1/confirmation", `/embed/job_app/confirmation?for=acme&token=${url.searchParams.get("token")}`));
+        if (url.pathname === "/acme/jobs/9") return html(route, `<script>location.replace("https://boards.greenhouse.io/acme/jobs/10")</script>`);
+        if (url.pathname === "/acme/jobs/4") return html(route, url.host === "boards.greenhouse.io" ? greenhouse.replace("/jobs/1/", "/jobs/4/") : `<script>location.replace("https://boards.greenhouse.io/acme/jobs/4")</script>`);
         if (url.pathname === "/acme/jobs/2") return html(route, `<script>location.replace("https://careers.acme.test/jobs/2")</script>`);
         return html(route, url.pathname.endsWith("/confirmation") ? "<h1>All done</h1>" : greenhouse);
       }
@@ -118,6 +128,7 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     ashby = ashbyPage();
     greenhouse = greenhousePage;
     bundleStatus = 200;
+    embedHost = "job-boards.greenhouse.io";
     bundle = {
       applyUrl: LEVER, title: "Engineer", hints: [], blank: ["urls[LinkedIn]"],
       answers: { "field:cards[1][field0]": "I like the work.", "field:location": "Portland, Maine, United States" },
@@ -255,14 +266,86 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     expect(calls.at(-1)).toMatchObject({ path: "extension-complete", body: { detected: true, confirmationUrl: "https://job-boards.greenhouse.io/acme/jobs/1/confirmation" } });
   }, 60_000);
 
-  it("Greenhouse: a job that moves on to the company's own site is said so in Nori", async () => {
-    bundle = { ...bundle, applyUrl: "https://job-boards.greenhouse.io/acme/jobs/2" };
-    const nori = await context.newPage();
-    await nori.goto("https://norinote.xyz/applications");
-    await nori.waitForTimeout(300);
-    await nori.click("#go");
-    await expect.poll(() => nori.evaluate(() => (window as unknown as { said: string[] }).said.at(-1)), { timeout: 10_000 }).toContain("company’s own site");
+  const forGreenhouse = (applyUrl: string) => ({
+    ...bundle, applyUrl, blank: [], answers: { "field:question_1": "Yes" },
+    slots: { first_name: "Ada", last_name: "Lovelace", email: "ada@in.norinote.test", country: "United States", location: "San Francisco, California, United States" },
+  });
+
+  it.each(["job-boards.greenhouse.io", "boards.greenhouse.io"])("Greenhouse in a frame (%s) on the company's own site: only this job's form is filled, and its receipt counts", async (host) => {
+    embedHost = host;
+    bundle = forGreenhouse("https://job-boards.greenhouse.io/acme/jobs/2");
+    const { nori, job } = await open();
+    await job.waitForURL(/careers\.acme\.test/);
+    const frame = job.frameLocator("#grnhse_iframe");
+    await frame.getByText(/Nori: I filled/).waitFor({ timeout: 25_000 });
+    expect(await frame.locator("#first_name").inputValue()).toBe("Ada");
+    expect(await frame.locator("#resume").evaluate((e: HTMLInputElement) => e.files![0]!.name)).toBe("Ada_Lovelace_Resume.pdf");
+    expect(await frame.locator(".select__single-value").allInnerTexts()).toEqual(["United States +1", "San Francisco, California, United States", "Yes"]);
+    expect(await job.frameLocator("#other").locator("#first_name").inputValue()).toBe("");
+    expect(await job.frameLocator("#other").getByText(/^Nori:/).count()).toBe(0);
+    expect(await nori.evaluate("said.at(-1)")).toContain("company’s own site");
+    expect(calls).toEqual([]);
+
+    await frame.locator("button[type=submit]").click();
+    await frame.locator("#security-input-0").fill("4");
+    await frame.locator("button[type=submit]").click();
+    await frame.getByText(/Nori: Sent/).waitFor();
+    expect(calls.map((c) => c.path)).toEqual(["extension-clicked", "extension-clicked", "extension-complete"]);
+    expect(calls.at(-1)!.body).toMatchObject({ detected: true, confirmationUrl: `https://${host}/embed/job_app/confirmation` });
   }, 60_000);
+
+  it("Greenhouse's older address of the same job is filled, another job it leads to is not", async () => {
+    bundle = forGreenhouse("https://job-boards.greenhouse.io/acme/jobs/4");
+    const { job } = await open();
+    await filled(job);
+    expect(new URL(job.url()).host).toBe("boards.greenhouse.io");
+    expect(await job.inputValue("#first_name")).toBe("Ada");
+    bundle = forGreenhouse("https://job-boards.greenhouse.io/acme/jobs/9");
+    const other = await open();
+    await other.job.waitForURL(/jobs\/10/);
+    await other.job.waitForTimeout(1500);
+    expect(await other.job.inputValue("#first_name")).toBe("");
+    // Nor does a frame on a company's site the person opened by themselves.
+    const own = await context.newPage();
+    await own.goto("https://careers.acme.test/jobs/2");
+    await own.waitForTimeout(1500);
+    expect(await own.frameLocator("#grnhse_iframe").locator("#first_name").inputValue()).toBe("");
+  }, 60_000);
+
+  it("Start opens five at once, filled, and the next one when one of them is sent", async () => {
+    const nori = await context.newPage();
+    await nori.goto("https://norinote.xyz/queue");
+    await nori.waitForTimeout(300);
+    const jobs = () => context.pages().filter((p) => p.url().startsWith("https://jobs.ashbyhq.com/"));
+    // A tab opened behind the others asks for its page before this test can answer it: load it again.
+    const opened = async (n: number) => {
+      await expect.poll(() => context.pages().filter((p) => /^(https:\/\/jobs|chrome-error)/.test(p.url())).length, { timeout: 15_000 }).toBe(n);
+      for (const page of context.pages()) if (page.url().startsWith("chrome-error")) await page.reload();
+      expect(jobs()).toHaveLength(n);
+    };
+    await nori.click("#start");
+    await opened(5);
+    for (const page of jobs()) await filled(page);
+    await nori.waitForTimeout(500);
+    expect(jobs()).toHaveLength(5);
+    expect(await nori.evaluate("said.at(-1)")).toContain("Opened 5");
+    expect(calls).toEqual([]);
+
+    // Pressed again with five open: nothing more opens.
+    await nori.bringToFront();
+    await nori.click("#start");
+    await expect.poll(() => nori.evaluate("said.at(-1)")).toContain("Five applications are open already");
+    expect(jobs()).toHaveLength(5);
+
+    const first = jobs()[0]!;
+    await first.bringToFront();
+    await first.click("button:has-text('Submit Application')");
+    await first.getByText(/Nori: Sent/).waitFor();
+    await opened(6);
+    await filled(jobs().find((p) => p.url().includes("/job6/"))!);
+    expect(calls.map((c) => c.path)).toEqual(["extension-clicked", "extension-complete"]);
+    expect(await Promise.all(jobs().slice(1).map((p) => p.evaluate("pressed")))).toEqual([0, 0, 0, 0, 0]);
+  }, 90_000);
 
   it("the answers are saved before the job page opens, and nothing opens when saving fails", async () => {
     const nori = await context.newPage();

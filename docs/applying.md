@@ -3,6 +3,10 @@
 Goal: from the click to submitted in 12 to 30 seconds, under 2 cents per application, with no invented answers. Real
 submission only when `ALLOW_REAL_SUBMIT=true`; otherwise the form is filled and the run stops before submit.
 
+**Since 24 Dec 2026 Nori's server sends nothing.** It prepares, and the person sends from their own Chrome ("Send from my
+Chrome" below). Everything on this page about a run that presses Submit is code that is kept and tested behind one switch:
+`SERVER_SENDS` in packages/apply/src/person-sends.ts, which is empty.
+
 ## Why a browser
 
 No job system offers a keyless submit API (checked on live pages, 2 Nov 2026): Greenhouse's application POST needs the
@@ -314,15 +318,16 @@ verified: [eval/greenhouse-live-run1.md](eval/greenhouse-live-run1.md).
 
 ## Send from my Chrome
 
-Every application waiting for its last step (`ready_to_finish`) is sent this way: a bot check on Greenhouse, a sign-in on
-Workday or a company's own site, and all of Lever and Ashby. Those two refused applications sent from Nori's browser, also after the person passed the bot check in it (real
-applications, 24 Dec 2026). So Nori only prepares them.
+Every application is sent this way, whatever the job system. Lever and Ashby refused applications sent from Nori's browser,
+also after the person passed the bot check in it (real applications, 24 Dec 2026), so the owner moved all sending to the
+person's own Chrome. Nothing goes out while their computer is off, and on a phone they can only review.
 
-- **The rule for Lever and Ashby is one list**, `PERSON_SENDS` in packages/apply/src/person-sends.ts (the web app's copy is `CHROME_SYSTEMS`, kept
-  equal by a test). Take a name out of both and Nori sends that system again. An approval, whoever gives it (a click, the
-  queue, a batch, autopilot, Telegram), goes straight to `ready_to_finish` with `needsUser.kind = "own_chrome"` and starts no
-  run. The runner checks again before it opens a browser, and again before Submit for a posting that led to a Lever or Ashby
-  form. The send code of both drivers stays, with its tests.
+- **The switch is one list**, `SERVER_SENDS` in packages/apply/src/person-sends.ts (the web app has a copy in
+  lib/app-state.ts, kept equal by a test). Empty: nothing in Nori presses Submit. Name a system in both and Nori sends that one
+  again (with `ALLOW_REAL_SUBMIT`). An approval, whoever gives it (a click, the queue, a batch, autopilot, Telegram, a retry), goes
+  straight to `ready_to_finish` with `needsUser.kind = "own_chrome"` and starts no run. A run that was already queued parks before
+  it opens a browser, one whose posting led to another system parks before Submit, and `submitAllowed` (flow.ts), which every
+  driver asks before the click, says no. Tests: runner.test.ts and apps/worker/src/worker.test.ts ("server sending off").
 - **What happens.** "Send from my Chrome" saves the answers on screen, then the extension (apps/extension) opens the
   employer's page in a new tab, asks Nori for the answers the person saw (`formAnswers`, the same as a run gets) and the
   resume under its proper name, and fills the form. A box shown as left blank stays blank. It says what it filled and what is
@@ -335,11 +340,18 @@ applications, 24 Dec 2026). So Nori only prepares them.
 - **Without the extension** the application page says so, and has the job page, the resume, the answers and "Mark as sent".
 - **Menus.** Greenhouse's menus and place search, and Lever's place list, take a choice only: the option that means the
   answer is chosen, never a guess, and what has no match is outlined for the person.
-- **Other sites** (Workday, Workable, Rippling, a company's own page, a Greenhouse job the company shows only on its own
-  site): the same button opens the page, and the person presses the extension's icon on each step, then says it was sent.
-  A form inside a frame of another site (Greenhouse on a company's page) cannot be filled: the answers and resume are on the
-  application's page to copy.
-- **Access.** Only the job hosts in apps/extension/manifest.json, only in tabs opened from Nori, only on that posting.
+- **Start** on the Queue page opens the ready applications, oldest first, at most five open at once, each filled in its own
+  tab. The person reviews and submits each. When one is sent the next opens. The Nori tab has to stay open.
+- **The emailed code** goes to the address Nori gave the employer. For 15 minutes after the person's press, the application's
+  page in Nori shows it, to copy into the form (`emailedCode`, found like a run finds it).
+- **Greenhouse in a frame on a company's own site** is filled when the frame is Greenhouse's own embed page
+  (`boards` or `job-boards.greenhouse.io/embed/job_app`) for that very job, in a tab opened from Nori. Not covered: a form the
+  company draws itself through Greenhouse's API, a frame with no job in its address, and a confirmation page whose address names
+  no job (it stays unclear, never called sent).
+- **Other sites** (Workday, Workable, Rippling, a company's own form): the same button opens the page, and the person presses
+  the extension's icon on each step, then says it was sent. Rippling's resume box is filled by hand.
+- **Access.** Only the job hosts in apps/extension/manifest.json, only in tabs opened from Nori, only on that posting. A small
+  script on Greenhouse's embed pages tells the extension the frame is there; it reads nothing.
 
 ## Lever
 

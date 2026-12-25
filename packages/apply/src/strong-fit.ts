@@ -148,6 +148,6 @@ export async function autopilotStrongFit(db: Db, applicationId: string, opts: { 
 
   const res = await approveAndSubmit(db, app.id, { now: opts.now, limit: settings.dailyLimit });
   if (!res.ok) return { started: false, reason: res.cap ? "daily_limit" : res.reason };
-  if (res.started) await logEvent(db, app.id, "autopilot", "Autopilot sent this strong fit as soon as it was prepared", { data: { fit: d!.fit, group: d!.group } });
+  if (res.started) await logEvent(db, app.id, "autopilot", "Autopilot started this strong fit as soon as it was prepared", { data: { fit: d!.fit, group: d!.group } });
   return { started: res.started, group: d!.group };
 }

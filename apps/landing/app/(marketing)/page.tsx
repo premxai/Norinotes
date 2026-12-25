@@ -5,7 +5,7 @@ import { FilmEnd } from "@/components/film/FilmEnd";
 export const metadata: Metadata = {
   title: { absolute: "Nori — Close your laptop. Nori keeps applying." },
   description:
-    "Set your preferences once, close your laptop, and Nori finds jobs, tailors your resume, and applies while you sleep.",
+    "Set your preferences once. Nori finds jobs, tailors your resume and gets each application ready; you check it and send it from your own Chrome.",
 };
 
 export default function Home() {

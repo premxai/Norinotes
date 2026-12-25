@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { PERSON_SENDS } from "../../../packages/apply/src/person-sends";
-import { CHROME_SYSTEMS, inputRequest, rejectedSubmission, sendsFromChrome } from "./app-state";
+import { SERVER_SENDS as SWITCH } from "../../../packages/apply/src/person-sends";
+import { inputRequest, rejectedSubmission, sendsFromChrome, SERVER_SENDS } from "./app-state";
 
 describe("applications needing input", () => {
   it("counts approvals, not automatically sending or already approved jobs", () => {
@@ -30,17 +30,17 @@ it("tells a refused submission from one the site stopped before it was sent", ()
 });
 
 describe("applications the person sends from their own Chrome", () => {
-  it("covers the same job systems as the server", () => {
-    expect([...CHROME_SYSTEMS].sort()).toEqual([...PERSON_SENDS].sort());
+  it("are all of them while the server's switch is off", () => {
+    expect([...SERVER_SENDS].sort()).toEqual([...SWITCH].sort());
+    expect(sendsFromChrome({ receipt: null }, { atsType: "workday" })).toBe(true);
   });
 
-  it("is a step for them, and a refusal written on the form counts only there", () => {
+  it("are a step for them, and a refusal written on the form counts", () => {
     const parked = { status: "ready_to_finish", receipt: { needsUser: { kind: "own_chrome", reason: "" } } } as const;
     expect(sendsFromChrome(parked, { atsType: "greenhouse" })).toBe(true);
     expect(inputRequest(parked)).toBe("Send from your Chrome");
     const refused = { status: "needs_user", receipt: { submitClicked: true, needsUser: { kind: "other", reason: "The site did not accept the form (Please try again.)." } } } as const;
     expect(rejectedSubmission(refused, { atsType: "lever" })).toBe(true);
-    expect(rejectedSubmission(refused, { atsType: "greenhouse" })).toBe(false);
     expect(rejectedSubmission(refused)).toBe(false);
   });
 });

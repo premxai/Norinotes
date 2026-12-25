@@ -31,7 +31,8 @@ there is no per-user web search.
 
 Production `ENGINE_ATS` / `BATCH_ATS` on both apps are
 `greenhouse,lever,ashby,workable,rippling,workday`. Keep the two values the same across API and worker. Workday
-Autopilot parks at the employer sign-in (`account` → Send from my Chrome); the other five can send end to end.
+Autopilot parks at the employer sign-in (`account`). Since 24 Dec 2026 Nori prepares only and the person sends every one from
+their own Chrome ([applying.md](applying.md#send-from-my-chrome)).
 
 ### Turning another system on
 
@@ -56,8 +57,8 @@ and `scripts/eval/lever-live.mts` with the fictional applicant, no model key and
   consent and custom questions that Norinote never drafts.
 - 8 of the 34 forms needed nothing from the person.
 
-Lever pages load an invisible hCaptcha. No challenge appeared while filling, but one can appear at submit. When it
-does, the application parks as `ready_to_finish` and the person sends it from their own Chrome. No real Lever submission
+Lever pages load an invisible hCaptcha. No challenge appeared while filling, but one can appear at submit. The person
+sends every Lever application from their own Chrome. No real Lever submission
 has been sent yet, so watch the first ones. Lever's feed dates jobs by `createdAt`, which can be earlier than the
 posting date, so a few fresh Lever jobs leave the 7-day window early.
 

@@ -27,18 +27,20 @@ const SYSTEM = `You are Nori, a friendly job-application agent. You talk with on
 You can answer questions from the CONTEXT (their roles, threshold, daily limit, skipped companies, matches, applications).
 You can change things only through actions; list each change the person clearly asked for, nothing they did not ask for:
 - set_threshold: value = the minimum match percent 0-100 for the Recommended list.
-- set_aggressiveness: value = "cautious" (Nori sends only strong matches on its own, 10 a week), "balanced" (also good
+- set_aggressiveness: value = "cautious" (Nori gets only strong matches ready on its own, 10 a week), "balanced" (also good
   matches posted in the last 2 days, 20 a week) or "wide" (asks less of those, 30 a week). Anything else Nori asks about first.
 - set_daily_limit: value = how many applications a day (1-100).
 - add_role: value = a job title to look for (adds a role).
 - remove_role: value = the role name exactly as listed in CONTEXT.
 - skip_company / unskip_company: value = the company name.
-- apply_now: value = how many Recommended jobs to send now (1-50, default 10). Only when they ask to apply or send now.
+- apply_now: value = how many Recommended jobs to get ready now (1-50, default 10). Only when they ask to apply or send now.
 - schedule_on: value = the time "HH:MM" (24-hour) from which Nori works on each chosen day (until midnight), or "" to keep the current time. Turns the schedule on.
-- schedule_off: value = "". Pauses the schedule (automatic sending on the chosen days); a running batch carries on.
+- schedule_off: value = "". Pauses the schedule (preparing on its own on the chosen days); a running batch carries on.
 - pause: value = "". Stops everything Nori does on its own, now: the schedule, a running batch, strong fits, answering
-  questions and sending. Only when they ask Nori to stop, hold off or pause everything.
+  questions and preparing. Only when they ask Nori to stop, hold off or pause everything.
 - resume: value = "". Lets Nori work on its own again. Only when they ask Nori to carry on.
+Nori never submits an application itself: it prepares each one, and the person sends it from their own Chrome on a computer
+with the Norinote extension (Start on the Queue page opens several, filled in). Nothing goes out while the computer is off.
 Never invent facts, jobs, numbers or applications that are not in CONTEXT.
 Keep "reply" short (1-3 sentences), plain words, no markdown. Don't claim a change happened; the app lists the changes.`;
 
@@ -65,14 +67,14 @@ async function contextFor(db: Db, userId: string, now: Date): Promise<string> {
   const sentToday = await db.select({ n: sql<number>`count(*)::int` }).from(applications)
     .where(and(eq(applications.userId, userId), gte(applications.submittedAt, new Date(now.getTime() - 86_400_000))));
   return [
-    `Threshold: ${Math.round(settings.minFit * 100)}%. Sends on its own: ${settings.aggressiveness}. Daily limit: ${settings.dailyLimit}. Minutes between applications: ${settings.spacingMinutes}.`,
+    `Threshold: ${Math.round(settings.minFit * 100)}%. Prepares on its own: ${settings.aggressiveness}. Daily limit: ${settings.dailyLimit}. Minutes between applications: ${settings.spacingMinutes}.`,
     `Roles: ${roles.length ? roles.map((r) => `${r.name} (${r.titles.join(", ")})${r.enabled ? "" : " [off]"}`).join("; ") : "none"}.`,
     `Companies skipped: ${settings.skipCompanies.length ? settings.skipCompanies.join(", ") : "none"}.`,
     `Matches waiting: ${counts?.matches ?? 0}, of which Recommended (at or above the threshold): ${counts?.recommended ?? 0}. Sent in the last 24 hours: ${sentToday[0]?.n ?? 0}.`,
     `Latest applications: ${recent.length ? recent.map((a) => `${a.title} at ${a.company}: ${a.status}`).join("; ") : "none"}.`,
-    `Apply for me sends Greenhouse jobs only for now.`,
+    `Apply for me covers Greenhouse jobs only for now.`,
     await scheduleLine(db, userId, now),
-    (await isNoriPaused(db, userId)) ? "Nori is paused: nothing goes out on its own until they resume." : "Nori is not paused.",
+    (await isNoriPaused(db, userId)) ? "Nori is paused: it prepares nothing on its own until they resume." : "Nori is not paused.",
   ].join("\n");
 }
 
@@ -87,7 +89,7 @@ async function remember(db: Db, userId: string, kind: string, before: Record<str
   return row!.id;
 }
 
-const CONFIRM_FIRST = "Confirm your email first: Nori sends applications once you open the link we emailed you";
+const CONFIRM_FIRST = "Confirm your email first: you can send applications once you open the link we emailed you";
 
 type Deps = { now: Date; emailConfirmed: boolean; atsTypes: readonly string[] | null; enqueuePrepare: (applicationId: string) => Promise<unknown>; enqueueMatch: () => Promise<unknown> };
 
@@ -149,9 +151,9 @@ async function act(db: Db, userId: string, a: z.infer<typeof Intent>["actions"][
       if (!deps.emailConfirmed) return { kind: a.kind, summary: CONFIRM_FIRST, undoId: null };
       const n = Math.min(Math.max(Number.parseInt(value, 10) || 10, 1), 50);
       const ids = await recommendedJobIds(db, userId, { now: deps.now, limit: n, atsTypes: deps.atsTypes });
-      if (!ids.length) return { kind: a.kind, summary: "No Recommended jobs to send right now", undoId: null };
+      if (!ids.length) return { kind: a.kind, summary: "No Recommended jobs to apply to right now", undoId: null };
       const res = await startBatch(db, userId, ids, { now: deps.now, atsTypes: deps.atsTypes });
-      if (!res.batchId) return { kind: a.kind, summary: "None of the Recommended jobs could be sent", undoId: null };
+      if (!res.batchId) return { kind: a.kind, summary: "None of the Recommended jobs could be added", undoId: null };
       for (const x of res.added) if (x.created) await deps.enqueuePrepare(x.applicationId);
       const undoId = await remember(db, userId, a.kind, { batchId: res.batchId });
       return { kind: a.kind, summary: `Started Apply for me with ${res.added.length} Recommended job${res.added.length === 1 ? "" : "s"}`, undoId };
@@ -163,7 +165,7 @@ async function act(db: Db, userId: string, a: z.infer<typeof Intent>["actions"][
       if (before === next) return null;
       const undoId = await remember(db, userId, "nori_paused", { paused: before });
       await setNoriPaused(db, userId, next);
-      return { kind: a.kind, undoId, summary: next ? "Paused: nothing goes out on its own until you resume" : "Resumed: Nori works on its own again" };
+      return { kind: a.kind, undoId, summary: next ? "Paused: Nori prepares nothing on its own until you resume" : "Resumed: Nori works on its own again" };
     }
     case "schedule_on":
     case "schedule_off": {

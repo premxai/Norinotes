@@ -20,7 +20,7 @@ export { leftBlank, reviewAnswers, storedCorrections } from "./review.js";
 export type { PreparedQuestion, ReviewAnswer, ReviewLock } from "./review.js";
 export { buildReceipt, formatReceipt, groupFields, sectionFor, RECEIPT_SECTIONS } from "./receipt.js";
 export type { ApplicationReceipt, DraftedAnswer, ReceiptField, ReceiptSection, ReceiptSectionName } from "./receipt.js";
-export { markChromeClick, OWN_CHROME_REASON, parkForChrome, PERSON_SENDS, personSends } from "./person-sends.js";
+export { markChromeClick, OWN_CHROME_REASON, parkForChrome, personSends, SERVER_SENDS } from "./person-sends.js";
 export { formAnswers, loadApplicant, loadApplyInputs, resumeFileName, profileFromRows, MissingInputError } from "./inputs.js";
 export type { ApplyInputs } from "./inputs.js";
 export { questionId, classifyField, cleanLabel, foreignWorkCountry, phoneCountryValue } from "./form.js";

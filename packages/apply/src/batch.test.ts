@@ -4,6 +4,9 @@ import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { placeInGroup, unlockAutopilot } from "@norinote/match/testing";
 import { countBatch, drainBatches, readNoriSettings, saveNoriSettings, startBatch, stopBatch, batchView } from "./batch.js";
 import { createApplication, retryApplication } from "./store.js";
+import { letServerSend } from "./let-server-send.js";
+
+letServerSend();
 
 let t: TestDb;
 beforeAll(async () => { t = await createTestDb(); });

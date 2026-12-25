@@ -23,7 +23,7 @@ export const Completion = z.object({
   }).strict()).max(50).default([]),
 }).strict();
 
-/** Lever and Ashby, by the job or by where the run found the form. */
+/** By the job (person-sends.ts), or by where a run found the form. */
 export const sentFromChrome = (receipt: ApplicationRow["receipt"], job: { atsType: string; applyUrl: string }): boolean =>
   personSends(job) || (receipt?.needsUser as { kind?: string } | undefined)?.kind === "own_chrome";
 
@@ -85,7 +85,9 @@ export async function complete(ctx: Ctx, app: ApplicationRow, body: z.output<typ
   if (app.status === "submitted" && app.receipt?.extensionConfirmed) return;
   const job = await target(ctx, app);
   const url = new URL(body.confirmationUrl);
-  if (url.origin !== new URL(job.applyUrl).origin || url.username || url.password) throw new HttpError(400, "Wrong confirmation site");
+  // Greenhouse answers for one posting on two hosts.
+  const site = (u: URL) => u.origin.replace(/^https:\/\/boards\.((eu\.)?greenhouse\.io)$/, "https://job-boards.$1");
+  if (site(url) !== site(new URL(job.applyUrl)) || url.username || url.password) throw new HttpError(400, "Wrong confirmation site");
   const now = ctx.now();
   const receipt = { ...app.receipt };
   delete receipt.needsUser;

@@ -139,12 +139,12 @@ describe("daily shortlist buttons", () => {
     expect(sl!.status).toBe("dismissed");
     expect(lastEdit().reply_markup.inline_keyboard).toEqual([]);
 
-    // Apply on a job whose application is already prepared approves it and starts the browser step, as the web click does.
+    // Apply on a job whose application is already prepared approves it for the person's own Chrome, as the web click does.
     const c = await seedJob(api.db, { title: "Platform Engineer", company: "Gamma" });
     await api.db.insert(applications).values({ userId: s.user.id, jobId: c.job.id, status: "prepared" });
     await hook(callbackUpdate(5001, 1, signCallback(api.config.sessionSecret!, s.user.id, "a", [packId(c.job.id)])));
-    expect(lastAnswer().text).toMatch(/Applying to Platform Engineer/);
-    expect(api.queuedOf("apply.run").length).toBeGreaterThan(0);
+    expect(lastAnswer().text).toMatch(/Platform Engineer at Gamma is ready.*your own Chrome/);
+    expect(api.queuedOf("apply.run")).toEqual([]);
   });
 });
 
@@ -219,8 +219,8 @@ describe("strong fit alert", () => {
     expect((await api.db.select().from(applications).where(eq(applications.id, skipped.appId)))[0]).toMatchObject({ status: "failed", error: "Cancelled by you" });
 
     await hook(callbackUpdate(5101, 2, signCallback(api.config.sessionSecret!, s.user.id, "a", [packId(sent.jobId)])));
-    expect(lastAnswer().text).toMatch(/Applying to Infra Engineer at Lambda/);
-    expect(api.queuedOf("apply.run").some((q) => q.payload.applicationId === sent.appId)).toBe(true);
+    expect(lastAnswer().text).toMatch(/Infra Engineer at Lambda is ready/);
+    expect((await api.db.select().from(applications).where(eq(applications.id, sent.appId)))[0]).toMatchObject({ status: "ready_to_finish" });
   });
 
   it("asks about a job autopilot's apply decision left to the person, and stays quiet about a hard no", async () => {
@@ -312,8 +312,7 @@ describe("pending questions", () => {
     await hook(textUpdate(6001, "Your data platform work is exactly what I have built for five years.", { replyTo: promptRow.telegramMessageId! }));
     [after] = await api.db.select().from(applications).where(eq(applications.id, app!.id));
     expect(after!.answers.q_why).toMatch(/data platform work/);
-    expect(after!.status).toBe("applying");
-    expect(api.queuedOf("apply.run").some((x) => x.payload.applicationId === app!.id)).toBe(true);
+    expect(after!.status).toBe("ready_to_finish");
     expect(fake.lastSent()!.text).toContain(`Saved answer ${w}. An application carried on`);
 
     // A second set: replying to the questions message itself answers its first text question.

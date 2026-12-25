@@ -6,7 +6,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { FormError } from "@/components/auth/fields";
 import { API_URL, api, type Application, type ApplicationDetail, type ApplicationRow, type Job, type OutcomeKind, type Outcomes, type ResumeView } from "@/lib/api";
-import { inputRequest, isCancelled, sendsFromChrome, shortDate } from "@/lib/app-state";
+import { inputRequest, isCancelled, rejectedSubmission, shortDate } from "@/lib/app-state";
 import { usePanel } from "./AppShell";
 import { noriReact } from "@/lib/auth-flow";
 import { usePolling } from "@/lib/use-polling";
@@ -52,8 +52,8 @@ export function stageOf(a: Application): Stage {
     case "preparing":
       return { label: "Optimizing resume", tone: "working", busy: true, tab: "in_progress" };
     case "prepared":
-      // A batch application the worker sends by itself isn't waiting for anyone's OK.
-      return { label: a.approvedAt ? "Queued" : "Sending soon", tone: "waiting", tab: "in_progress" };
+      // Approved already (Apply now, a batch): it isn't waiting for anyone's OK.
+      return { label: "Up next", tone: "waiting", tab: "in_progress" };
     case "applying":
       return { label: "Applying", tone: "working", busy: true, tab: "in_progress" };
     case "submitted":
@@ -464,7 +464,7 @@ function Detail({ id, row, heading, onAction }: { id: string; row: ApplicationRo
         </StatusChip>
       </div>
       {/* The Application tab has it with everything else for that step. */}
-      {!(a.status === "ready_to_finish" || (sendsFromChrome(a, job) && a.status !== "failed")) && <ChromeFill key={a.id} application={a} job={job} onNews={() => void refresh()} />}
+      {a.status !== "ready_to_finish" && !rejectedSubmission(a, job) && !a.pendingQuestions.length && !isCancelled(a) && <ChromeFill key={a.id} application={a} job={job} onNews={() => void refresh()} />}
       <div role="tablist" aria-label="About this application" className="mt-3 flex gap-1 overflow-x-auto border-b border-line px-3 [scrollbar-width:none] tablet:px-5">
         {tabs.map(([t, label, enabled]) => (
           <button

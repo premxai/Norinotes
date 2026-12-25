@@ -47,6 +47,24 @@ it("projects persisted matches without rescoring, isolating users and counting a
   });
 });
 
+it("lists what is ready for the person to send from their Chrome, oldest first, without one they already pressed Submit on", async () => {
+  const { cookie, user } = await api.signup("ready@example.com");
+  const other = await api.signup("otherready@example.com");
+  const add = async (company: string, minutesAgo: number, to = {}, opts = {}) => {
+    const { job } = await seedJob(api.db, { company, ...opts });
+    return (await seedApplication(api.db, user.id, job.id, { status: "ready_to_finish", approvedAt: new Date(now.getTime() - minutesAgo * 60_000), ...to })).id;
+  };
+  const newer = await add("Newer Co", 5);
+  const older = await add("Older Co", 50);
+  await add("Pressed Co", 60, { receipt: { chromeClickedAt: now.toISOString() } });
+  await add("Closed Co", 70, {}, { closed: true });
+  await add("Waiting Co", 80, { status: "prepared" });
+  const { ready } = (await api.call("GET", "/api/queue", { cookie })).json;
+  expect(ready.map((r: { id: string }) => r.id)).toEqual([older, newer]);
+  expect(ready[0]).toEqual({ id: older, title: expect.any(String), companyName: "Older Co" });
+  expect((await api.call("GET", "/api/queue", { cookie: other.cookie })).json.ready).toEqual([]);
+});
+
 it("groups locations and suppresses alternate postings after applying", async () => {
   const { cookie, user } = await api.signup("locations@example.com");
   const get = async () => (await api.call("GET", "/api/queue", { cookie })).json;

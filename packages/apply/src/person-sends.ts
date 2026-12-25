@@ -1,22 +1,27 @@
 /**
- * Job systems that turn away a form sent from a server's browser, even when the person passed the bot check themselves
- * (seen on real Lever and Ashby applications, 24 Dec 2026). Nori prepares these; the person sends them from their own
- * Chrome, where the extension fills the form and they press Submit (docs/applying.md).
+ * The switch for sending from the server. Nori prepares every application; the person sends it from their own Chrome,
+ * where the extension fills the form and they press Submit (docs/applying.md). Employers' bot checks turn away forms sent
+ * from a server's browser, even when the person passed the check themselves (Lever and Ashby, 24 Dec 2026).
  *
- * This list is the whole rule: take a name out and Nori sends that system's applications again.
+ * Empty: nothing in Nori presses Submit, whichever way an application was started. Name a job system here (as in
+ * ATS_TYPES, for example "greenhouse") and Nori sends that system's applications again. The web app keeps a copy
+ * (SERVER_SENDS in apps/landing/lib/app-state.ts; a test holds the two together).
  */
 import { and, applications, eq, sql } from "@norinote/db";
 import type { Db } from "@norinote/db";
 import { parseJobUrl } from "./schema.js";
 import { loadApplication, transitionApplication, type TransitionResult } from "./store.js";
 
-export const PERSON_SENDS: ReadonlySet<string> = new Set(["lever", "ashby"]);
+export const SERVER_SENDS = new Set<string>();
 
-export const OWN_CHROME_REASON = "One step left: send it from your own Chrome. This job site refuses applications that Nori's browser sends.";
+export const OWN_CHROME_REASON = "One step left: send it from your own Chrome. Nori fills in the form, you check it and press Submit.";
 
-/** By the job's stored system, or by the address (a job added by link, or a posting that led to another system's form). */
-export const personSends = (job: { atsType?: string | null; applyUrl?: string | null }, systems = PERSON_SENDS): boolean =>
-  systems.has(job.atsType ?? "") || (!!job.applyUrl && systems.has(parseJobUrl(job.applyUrl)?.ats ?? ""));
+/**
+ * By the job's stored system and by the address (a job added by link, a posting that led on to another system's form):
+ * one that is not on the list makes it the person's.
+ */
+export const personSends = ({ atsType, applyUrl }: { atsType?: string | null; applyUrl?: string | null }): boolean =>
+  !SERVER_SENDS.size || [atsType, applyUrl ? parseJobUrl(applyUrl)?.ats : null].some((system) => !!system && !SERVER_SENDS.has(system));
 
 /** An approved application waits for the person's own Chrome. Nothing was opened or sent. */
 export async function parkForChrome(db: Db, applicationId: string, receipt?: Record<string, unknown>): Promise<TransitionResult> {

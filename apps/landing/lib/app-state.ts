@@ -14,14 +14,15 @@ export const isMoving = (a: Pick<Application, "status">) => MOVING.includes(a.st
 
 type ReceiptState = Pick<Application, "status" | "receipt">;
 
-/** Job systems the person sends from their own Chrome: PERSON_SENDS in @norinote/apply (application-input.test.ts keeps them the same). */
-export const CHROME_SYSTEMS = ["lever", "ashby"];
+/** Job systems Nori sends itself, none today; the rest go from the person's own Chrome. The switch is SERVER_SENDS in
+ *  @norinote/apply (person-sends.ts); application-input.test.ts keeps this copy the same. */
+export const SERVER_SENDS: readonly string[] = [];
 /** Job hosts the extension fills by itself (its manifest); on any other site the person presses its icon. */
-export const extensionFills = (job: Pick<Job, "atsType">) => [...CHROME_SYSTEMS, "greenhouse"].includes(job.atsType ?? "");
+export const extensionFills = (job: Pick<Job, "atsType">) => ["greenhouse", "lever", "ashby"].includes(job.atsType ?? "");
 export const sendsFromChrome = (a: Pick<ReceiptState, "receipt">, job: Pick<Job, "atsType">) =>
-  CHROME_SYSTEMS.includes(job.atsType ?? "") || a.receipt?.needsUser?.kind === "own_chrome";
+  !SERVER_SENDS.includes(job.atsType ?? "") || a.receipt?.needsUser?.kind === "own_chrome";
 
-/** The employer's site said no after Submit. With the job, also a refusal Lever or Ashby only wrote on the form itself. */
+/** The employer's site said no after Submit. With the job, also a refusal the site only wrote on the form itself. */
 export function rejectedSubmission(a: ReceiptState, job?: Pick<Job, "atsType">) {
   const said = a.receipt?.needsUser;
   const refused = said?.kind === "blocked" || (!!job && sendsFromChrome(a, job) && !!said?.reason.startsWith("The site did not accept the form"));

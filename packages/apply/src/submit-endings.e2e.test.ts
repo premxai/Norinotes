@@ -11,6 +11,9 @@ import type { Page } from "playwright";
 import { ashbyDriver, createBrowserPool, discoverFields, greenhouseDriver, leverDriver, ripplingDriver, workableDriver, workdayDriver, type BrowserPool, type Driver, type DriverContext, type SubmitResult } from "./index.js";
 import { WRONG_CODE_REASON } from "./flow.js";
 import { chromiumInstalled, startFormServer, type FormServer } from "./test-helpers.js";
+import { letServerSend } from "./let-server-send.js";
+
+letServerSend();
 
 /** Workday's last step is a review page behind a sign-in; this stands in for it. */
 const WORKDAY_REVIEW = `<form><label>Email<input name="email" value="a@example.com"></label><button type="button" data-automation-id="pageFooterNextButton">Submit</button></form>`;

@@ -89,13 +89,13 @@ describe("Apply means send", () => {
     expect(api.queuedOf("prepare.application").some((q) => (q.payload as { applicationId: string }).applicationId === res.json.id)).toBe(true);
   });
 
-  it("sends a prepared one at once, and stops at the daily limit", async () => {
+  it("hands a prepared one to the person's Chrome at once, and stops at the daily limit", async () => {
     const { cookie, user } = await api.signup("send2@example.com");
     const { job } = await seedJob(api.db, { company: "Ready Co" });
     const app = await seedApplication(api.db, user.id, job.id, { status: "prepared", preparedAt: new Date() });
     const res = await api.call("POST", "/api/applications", { cookie, body: { jobId: job.id, send: true } });
-    expect(res.json.status).toBe("applying");
-    expect(api.queuedOf("apply.run").some((q) => (q.payload as { applicationId: string }).applicationId === app.id)).toBe(true);
+    expect(res.json).toMatchObject({ id: app.id, status: "ready_to_finish" });
+    expect(api.queuedOf("apply.run").some((q) => (q.payload as { applicationId: string }).applicationId === app.id)).toBe(false);
 
     await api.call("PUT", "/api/profile", { cookie, body: { autoApplyDailyCap: 1 } });
     const { job: next } = await seedJob(api.db, { company: "Later Co" });

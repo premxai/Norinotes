@@ -4,10 +4,13 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { createBrowserPool, detectDriver, profileFromRows, workdayApplyUrl, workdayDriver, workdaySite, WORKDAY_REASON, WORKDAY_SIGN_IN_REASON, type BrowserPool, type DriverContext } from "./index.js";
 import { chromiumInstalled, startFixtureServer, type FixtureServer } from "./test-helpers.js";
+import { letServerSend } from "./let-server-send.js";
 import { matchesTenant } from "./account-wall.js";
 import { detectCaptcha } from "./form.js";
 import { readWorkdayForm } from "./drivers/workday.js";
 import * as flow from "./flow.js";
+
+letServerSend();
 
 const run = chromiumInstalled();
 

@@ -1,4 +1,4 @@
-import { editsOf, handoff, type Bundle } from "./types.js";
+import { editsOf, handoff, samePosting, type Bundle } from "./types.js";
 
 const status = document.querySelector("#status")!;
 async function start() {
@@ -9,7 +9,7 @@ async function start() {
   if (!session) return;
   const { id, dashboard, origin, title } = session;
   const current = new URL(tab.url);
-  if (current.origin !== origin) {
+  if (current.origin !== origin && !samePosting(tab.url, session.applyUrl)) {
     status.textContent = "This isn’t the page Nori opened. Go back to it, or use the resume and answers on the application’s page in Nori.";
     return;
   }

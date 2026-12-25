@@ -5,6 +5,9 @@ import { placeInGroup, type DECISION_FIT_MAPS } from "@norinote/match/testing";
 import { saveNoriSettings } from "./batch.js";
 import { DEFAULT_SCHEDULE, saveSchedule } from "./schedule.js";
 import { APPLY_DECISION_STEP, autoApplyPick, autopilotOn, autopilotStrongFit, newStrongFits, prepareStrongFitsAhead, STRONG_FIT_STEP } from "./strong-fit.js";
+import { letServerSend } from "./let-server-send.js";
+
+letServerSend();
 
 let t: TestDb;
 beforeAll(async () => { t = await createTestDb(); });

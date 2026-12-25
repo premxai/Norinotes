@@ -11,7 +11,7 @@ const BTN_OUTLINE = "inline-flex h-8 items-center justify-center rounded-[7px] b
 import { FormError } from "@/components/auth/fields";
 import { API_URL, api, type ApplicationRow, type AppStatus, type Application, type ApplicationDetail, type Question } from "@/lib/api";
 import { CANCELLABLE, extensionFills, isCancelled, rejectedSubmission, sendsFromChrome } from "@/lib/app-state";
-import { ChromeButton, ChromeUnsure } from "./ChromeFill";
+import { ChromeButton, ChromeUnsure, SENDING_NEEDS } from "./ChromeFill";
 import { noriReact } from "@/lib/auth-flow";
 import { usePolling } from "@/lib/use-polling";
 import { usePanel } from "./AppShell";
@@ -33,10 +33,13 @@ export const STATUS_LABEL: Record<AppStatus, string> = {
   submitted: "Sent",
   failed: "Didn't go through",
 };
-/** Ready, but part of a batch the worker sends by itself: it isn't waiting for the person. */
+/** Prepared and approved already (Apply now, a batch): it goes on by itself, so it isn't waiting for an OK. */
 export const sendsByItself = (a: Application) => a.status === "prepared" && a.sendsOnItsOwn === true;
 /** The status chip's words; a cancelled application isn't a failure. */
-export const statusLabel = (a: Application) => isCancelled(a) ? "Cancelled" : sendsByItself(a) ? "Sending soon" : STATUS_LABEL[a.status];
+export const statusLabel = (a: Application) => isCancelled(a) ? "Cancelled" : sendsByItself(a) ? "Up next" : STATUS_LABEL[a.status];
+/** The person pressed Submit in their Chrome minutes ago: the employer's code or confirmation may arrive any second. */
+export const sendingNow = (a: Application) =>
+  a.status === "ready_to_finish" && Date.now() - Date.parse(String(a.receipt?.chromeClickedAt ?? "")) < 15 * 60_000;
 const MOVING: AppStatus[] = ["queued", "preparing", "applying", "awaiting_code"];
 /** Nori's event for each status (section 10); needs_user without questions is a wall. */
 const NORI: Record<AppStatus, string> = {
@@ -233,7 +236,7 @@ export function CancelAction({ busy, onCancel }: { busy: boolean; onCancel: () =
 
 /** Every 2 s while the application moves, every 30 s once it waits on you or is done. */
 export const useApplication = (id: string | null) =>
-  usePolling(id ? `app:${id}` : null, () => api.application(id ?? ""), (d: ApplicationDetail | null) => (!d || MOVING.includes(d.application.status) ? 2000 : 30_000));
+  usePolling(id ? `app:${id}` : null, () => api.application(id ?? ""), (d: ApplicationDetail | null) => (!d || MOVING.includes(d.application.status) ? 2000 : sendingNow(d.application) ? 5000 : 30_000));
 
 function ApplicationView({ id }: { id: string }) {
   const poll = useApplication(id);
@@ -337,7 +340,7 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
           </button>
         </div>
       )}
-      {(rejected || a.status === "ready_to_finish") && <LocalFinish row={detail} onNews={() => void refresh()} />}
+      {(rejected || a.status === "ready_to_finish") && <LocalFinish row={detail} code={detail.emailedCode} onNews={() => void refresh()} />}
       <WatchNori key={`live:${a.id}`} application={a} events={detail.events} wide={onPage}>
         {lines.length > 0 && (
           <ol aria-label="What Nori has done, newest first" className="flex flex-col gap-2.5">
@@ -359,8 +362,8 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
 
       {sendsByItself(a) && (
         <div className={`${box} bg-surface-2`}>
-          <p className="mb-1.5 font-semibold text-ink">Sending soon</p>
-          <p className="text-ink-2">It&rsquo;s part of your Apply now batch: Nori sends it by itself when its turn comes, spaced out from the others. Stop the batch on the Nori page to keep it from going out.</p>
+          <p className="mb-1.5 font-semibold text-ink">Up next</p>
+          <p className="text-ink-2">You already said yes to this one. In a moment it waits here for you to send it from your own Chrome. Nothing goes out before that.</p>
         </div>
       )}
 
@@ -369,7 +372,7 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
           <div className={`${box} bg-surface-2`}>
             <p className="mb-1.5 font-semibold text-ink">Ready to send</p>
             <p className="text-ink-2">
-              {chrome ? "Check the resume and answers, then send it from your own Chrome: this job site refuses applications Nori’s browser sends. The extension fills the form there, and you press Submit." : "Check the resume and answers, then send it. Nothing goes out until you do."}
+              {chrome ? "Check the resume and answers, then send it from Chrome on your computer. The extension fills the form there, and you press Submit. Nothing goes out until you do." : "Check the resume and answers, then send it. Nothing goes out until you do."}
             </p>
           </div>
           {detail.resume && (
@@ -419,7 +422,7 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
 
       {codeLate && (
         <div className={`${box} flex flex-col items-start gap-2 border border-warning bg-warning-tint/30 text-ink`}>
-          <p>No code reached Nori in time, so the application isn&rsquo;t finished. Try again and Nori fills the form once more; the employer emails a new code, and you type it here.</p>
+          <p>No code reached Nori in time, so the application isn&rsquo;t finished. Try again and send it from your own Chrome; the employer emails a new code, and you type it on their page.</p>
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => void act(() => api.retry(a.id))} aria-disabled={busy || undefined} className={BTN_PRIMARY}>
               {busy ? "Trying…" : "Try again"}
@@ -627,7 +630,7 @@ export function LivePanel() {
 }
 
 /** The person sends it in their own Chrome: the extension fills the form, or everything it needs is here to copy. */
-export function LocalFinish({ row, onNews }: { row: ApplicationRow; onNews?: () => void }) {
+export function LocalFinish({ row, code, onNews }: { row: ApplicationRow; code?: string; onNews?: () => void }) {
   const { application, job, resume } = row;
   const href = safeHref(job.applyUrl);
   const filled = application.receipt?.sections?.flatMap((section) => section.fields) ?? [];
@@ -638,13 +641,18 @@ export function LocalFinish({ row, onNews }: { row: ApplicationRow; onNews?: () 
     <section className={`${box} flex flex-col gap-3 border border-warning bg-warning-tint/30 text-ink`}>
       <h3 className="font-semibold">{job.companyName} · {job.title}</h3>
       <p>{application.receipt?.captchaHeld === true ? "The site stopped Nori’s browser at a check for humans, and nothing was sent. Send this one from your own Chrome." : application.error}</p>
-      <ChromeUnsure application={application} />
+      {code ? (
+        <p role="status">
+          The employer emailed a code: <strong className="font-mono text-[1.125rem] tracking-[0.08em] select-all">{code}</strong>. Type it on their page, then press Submit again.
+        </p>
+      ) : <ChromeUnsure application={application} />}
       {chrome && (
         <>
           <ChromeButton id={application.id} onNews={onNews} className={BTN_PRIMARY}>Send from my Chrome</ChromeButton>
           <p className="text-ink-2">{extensionFills(job)
               ? "The Norinote extension opens the job page and fills it. You check it and press Submit. Nori marks it as sent once the employer’s page confirms it."
               : "The Norinote extension opens the job page. Sign in if it asks, press the Norinote icon in Chrome’s toolbar to fill each step, then press Submit yourself and tell the extension it was sent."} No extension? Open the page, use the resume and answers below, and mark it as sent.</p>
+          <p className="text-ink-2">{SENDING_NEEDS}</p>
         </>
       )}
       <div className="flex flex-wrap gap-2">

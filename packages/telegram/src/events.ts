@@ -62,8 +62,8 @@ export async function needsUserEvents(db: Db, userId: string, since: Date, webUr
 }
 
 /**
- * Applications with one step left (status ready_to_finish): ready, and the person sends them from their own Chrome. One message for all of them, "3 applications need one tap", sent again only when a new one joins the set. Urgent
- * when any of them was approved, like the other walls.
+ * Applications with one step left (status ready_to_finish): the person sends them from their own Chrome. One message for
+ * all of them, sent again only when a new one joins the set. Urgent when any of them was approved, like the other walls.
  */
 export async function finishEvents(db: Db, userId: string, since: Date, webUrl: string): Promise<EventMessage[]> {
   const rows = await db.select({ app: applications, title: jobs.title, company: companies.name })
@@ -74,8 +74,8 @@ export async function finishEvents(db: Db, userId: string, since: Date, webUrl: 
   const list = rows.slice(0, 5).map(({ title, company }) => `• ${esc(clip(title, 70))} at ${esc(clip(company, 50))}`);
   if (n > 5) list.push(`and ${n - 5} more`);
   const text = [
-    `<b>${plural(n, "application")} need${n === 1 ? "s" : ""} one tap</b>`,
-    `Nori got ${n === 1 ? "it" : "them"} ready, and the last step is yours. Open Nori in Chrome on your computer and send ${n === 1 ? "it" : "them"} from there: the form is filled for you.`,
+    `<b>${plural(n, "application")} ready to send</b>`,
+    `Nori got ${n === 1 ? "it" : "them"} ready, and the last step is yours. Open Nori in Chrome on your computer and send ${n === 1 ? "it" : "them"} from there: the form is filled for you, and you press Submit. Nothing goes out while your computer is off; on a phone you can review.`,
     ...list,
   ].join("\n");
   const ids = rows.map(({ app }) => app.id).sort().join(",");
@@ -161,8 +161,8 @@ export async function strongFitEvents(db: Db, userId: string, since: Date, o: { 
       `<b>${ask ? "Your call" : "Strong fit"}</b>: ${esc(clip(title, 90))} at ${esc(clip(company, 60))}`,
       [where ? esc(clip(where, 80)) : null, fit != null ? `${Math.round(fit * 100)}% fit` : null].filter(Boolean).join(" · "),
       ...(why ? [`<i>${esc(clip(why, 160))}</i>`] : []),
-      applicationId ? "Nori has your resume and answers ready. Apply sends it now; early applicants hear back more often."
-        : "Tap Apply to tailor your resume and start the application.",
+      applicationId ? "Nori has your resume and answers ready. Apply puts it in line for you to send from Chrome on your computer; early applicants hear back more often."
+        : "Tap Apply to tailor your resume and get the application ready to send.",
     ].filter((l) => l !== "").join("\n");
     const id = packId(jobId);
     const keyboard: InlineKeyboard = { inline_keyboard: [[

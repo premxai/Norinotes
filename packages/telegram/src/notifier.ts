@@ -173,10 +173,10 @@ async function batchSummaries(db: Db, userId: string, webUrl: string) {
   const out = [];
   for (const b of await takeFinishedBatches(db, userId)) {
     const c = b.counts;
-    const lines = [`<b>${b.status === "stopped" ? "Batch stopped" : "Batch finished"}</b>: sent ${c.sent} of ${c.total}.`];
-    if (c.needsYou) lines.push(`${c.needsYou} need${c.needsYou === 1 ? "s" : ""} you (a question, a code or a captcha).`);
+    const lines = [`<b>${b.status === "stopped" ? "Batch stopped" : "Batch finished"}</b>: ${c.sent ? `sent ${c.sent}` : `prepared ${c.needsYou}`} of ${c.total}.`];
+    if (c.needsYou) lines.push(`${c.needsYou} need${c.needsYou === 1 ? "s" : ""} you: answer what is asked, or send ${c.needsYou === 1 ? "it" : "them"} from Chrome on your computer.`);
     if (c.cancelled) lines.push(`${c.cancelled} cancelled.`);
-    if (c.failed) lines.push(`${c.failed} could not be sent.`);
+    if (c.failed) lines.push(`${c.failed} did not work out.`);
     out.push({
       kind: "notice" as const, dedupeKey: `batch:${b.id}`, applicationId: null, urgent: c.needsYou > 0,
       payload: { text: lines.join("\n"), keyboard: { inline_keyboard: [[{ text: "Open Nori", url: `${webUrl}/nori` }]] } },

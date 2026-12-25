@@ -123,7 +123,7 @@ export function ReviewAnswers({ questions, children }: {
           </>
         ) : (
           <p className="text-ink-2">
-            Nori couldn&rsquo;t read this employer&rsquo;s form ahead of time, so there are no answers to check here. If you send it, Nori fills the form from your profile and stops to ask you about anything it doesn&rsquo;t know.
+            Nori couldn&rsquo;t read this employer&rsquo;s form ahead of time, so there are no answers to check here. When you send it from your own Chrome, the extension fills what your profile answers and outlines the rest for you.
           </p>
         )}
       </section>

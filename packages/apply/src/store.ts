@@ -303,6 +303,8 @@ async function approveLocked(db: Db, applicationId: string, opts: { now?: Date; 
   const row = await loadApplication(db, applicationId);
   if (!row) return { ok: false, status: null, reason: "application not found" };
   if (row.status === "applying" || row.status === "awaiting_code" || row.status === "submitted") return { ok: true, status: row.status, started: false };
+  // Approved already and waiting for the person's own Chrome: a double click changes nothing.
+  if (row.status === "ready_to_finish" && row.approvedAt) return { ok: true, status: row.status, started: false };
   if (row.status !== "prepared" && row.status !== "needs_user") return { ok: false, status: row.status, reason: `not ready to submit (${row.status})` };
   // Parked with no question to answer (a captcha, an unsupported form, a code that never came): approving again would
   // only run into the same thing. Retry is the way back once the person has sorted it out.

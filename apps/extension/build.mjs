@@ -3,7 +3,7 @@ import { Buffer } from "node:buffer";
 import { build } from "esbuild";
 
 await build({
-  entryPoints: ["dashboard", "worker", "popup", "employer"].map(name => `src/${name}.ts`),
+  entryPoints: ["dashboard", "worker", "popup", "employer", "frame"].map(name => `src/${name}.ts`),
   bundle: true, minify: true, outdir: "dist", target: "chrome116", format: "iife",
 });
 // The apply engine's own reading of "the employer has it" is kept as page script text. Extensions may not evaluate text,

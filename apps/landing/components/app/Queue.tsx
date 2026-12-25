@@ -1,6 +1,6 @@
 "use client";
 
-import { ChromeFill } from "./ChromeFill";
+import { ChromeButton, ChromeFill, SENDING_NEEDS } from "./ChromeFill";
 import Link from "next/link";
 import { useState } from "react";
 import { api, type QueueEntry, type QueueFeed } from "@/lib/api";
@@ -34,10 +34,10 @@ function Autopilot({ feed, refresh }: { feed: QueueFeed; refresh: () => Promise<
         {!calibration.unlocked && (
           <>
             <progress aria-label="Submitted applications" value={calibration.used} max={calibration.target} className="mt-2 block h-1.5 w-full max-w-sm accent-info" />
-            <p className="mt-2 text-[13px] text-ink-2">Approve each application until {calibration.target} have been submitted. Auto Apply also needs an active schedule.</p>
+            <p className="mt-2 text-[13px] text-ink-2">Approve each application until {calibration.target} have been submitted. Then Auto Apply can get strong matches ready by itself, on an active schedule. You still send each one.</p>
           </>
         )}
-        {autopilot.paused && <p className="mt-2 text-[13px] text-ink-2">While paused, prepare for review and send manually from Applications.</p>}
+        {autopilot.paused && <p className="mt-2 text-[13px] text-ink-2">While paused, Nori prepares only what you ask for.</p>}
         {error && <p role="alert" className="mt-2 text-danger">{error}</p>}
       </div>
       <span className="text-[13px] text-ink-2">Daily cap <strong className="ml-1 font-mono text-ink">{dailyCap.used}/{dailyCap.limit}</strong></span>
@@ -45,6 +45,21 @@ function Autopilot({ feed, refresh }: { feed: QueueFeed; refresh: () => Promise<
         <Link href="/nori" className={button}>Schedule &amp; limits</Link>
         <button className={button} disabled={busy} onClick={() => void toggle()}>{autopilot.paused ? "Resume" : "Pause"}</button>
       </div>
+    </section>
+  );
+}
+
+/** Applications ready to go: Start opens them as filled tabs in this Chrome, and the person sends each one. */
+function Ready({ ready, refresh }: { ready: QueueFeed["ready"]; refresh: () => Promise<void> }) {
+  if (!ready.length) return null;
+  const names = ready.slice(0, 3).map((r) => `${r.title} at ${r.companyName}`).join(", ");
+  return (
+    <section aria-label="Ready to send" className="flex flex-col gap-2 rounded-xl border border-line bg-surface p-5 text-[13px] text-ink-2">
+      <h2 className="text-lg font-semibold tracking-tight text-ink">Ready to send <span className="font-mono text-sm font-normal text-ink-2">{ready.length}</span></h2>
+      <p>{names}{ready.length > 3 && ` and ${ready.length - 3} more`}</p>
+      <p>Start opens up to 5 of them in this browser with the form filled in. Check each one and press Submit yourself; the next ones open as you send them.</p>
+      <ChromeButton id={ready.map((r) => r.id).join(",")} onNews={() => void refresh()} className={primary}>Start</ChromeButton>
+      <p>{SENDING_NEEDS}</p>
     </section>
   );
 }
@@ -127,7 +142,7 @@ function MatchCard({ entry, refresh, capped, paused }: { paused: boolean; entry:
           </div>
           {expanded && (
             <div className="mt-3 space-y-3 border-t border-line pt-3 text-[13px] text-ink-2">
-              <p>Prepare a tailored PDF for review in Applications. Nothing is sent until you approve.</p>
+              <p>Prepare a tailored PDF for review in Applications. Nothing is sent until you press Submit yourself.</p>
               {!paused && <button className={button} disabled={busy} onClick={() => void act("review")}>Prepare for review</button>}
               <Answers jobId={jobId} />
             </div>
@@ -152,9 +167,10 @@ export function Queue() {
       {data && (
         <>
           <Autopilot feed={data} refresh={refresh} />
+          <Ready ready={data.ready} refresh={refresh} />
           {([
             ["A", "Auto Apply", data.laneA, "Eligible matches (80%+), work in progress and today’s submissions."],
-            ["B", "Quick Review", data.laneB, data.autopilot.paused ? "Prepare a draft without approving a send." : "Apply approves sending. Review first to check your PDF and answers."],
+            ["B", "Quick Review", data.laneB, data.autopilot.paused ? "Prepare a draft without approving a send." : "Apply gets it ready for you to send from your own Chrome. Review first to check your PDF and answers."],
           ] as const).map(([key, title, entries, hint]) => (
             <section key={key} aria-label={title}>
               <div className="flex items-center gap-2">

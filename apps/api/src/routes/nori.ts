@@ -55,7 +55,7 @@ const BATCH_SKIP_WHY: Record<string, string> = {
   same_company: "at a company another job in the batch is at",
   already_applied: "already sent",
   duplicate_recent: "applied to recently",
-  not_a_fit: "not ones Nori would send for you",
+  not_a_fit: "not ones Nori would pick for you",
 };
 
 export function noriRoutes(ctx: Ctx): Hono<AppEnv> {
@@ -109,7 +109,7 @@ export function noriRoutes(ctx: Ctx): Hono<AppEnv> {
       if (room <= 0) throw new HttpError(429, `Today's limit of ${settings.dailyLimit} applications is used up`, "Raise the daily limit in Nori's settings, or try again tomorrow.");
       jobIds = await recommendedJobIds(db, user.id, { now, limit: Math.min(body.limit ?? 10, room), atsTypes: ctx.config.batchAts });
     }
-    if (jobIds.length === 0) throw new HttpError(409, "No jobs for Nori to send right now", "Nori sends new matches it would apply to on its own, within this week's pace. Pick jobs yourself to send others.");
+    if (jobIds.length === 0) throw new HttpError(409, "No jobs for Nori to get ready right now", "Nori picks new matches it would apply to on its own, within this week's pace. Pick jobs yourself for others.");
     const res = await startBatch(db, user.id, jobIds, { now, atsTypes: ctx.config.batchAts, explicitlySelected: "jobIds" in body });
     for (const a of res.added) if (a.created) await enqueueSoft(ctx, JOBS.prepareApplication, { applicationId: a.applicationId });
     if (!res.batchId) {

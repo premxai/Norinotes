@@ -11,10 +11,13 @@ import path from "node:path";
 import { applications, companies, eq, inboxAddresses, jobs, profiles, resumes, runEvents, users } from "@norinote/db";
 import { createTestDb } from "@norinote/db/testing";
 import {
-  CompanyGate, createApplication, createBrowserPool, createMemoryInputBus, driveApplication, finishApplications, type ApplyDeps, type Driver, type FinishDeps,
+  CompanyGate, createApplication, createBrowserPool, createMemoryInputBus, driveApplication, finishApplications, SERVER_SENDS, type ApplyDeps, type Driver, type FinishDeps,
 } from "@norinote/apply";
 import { createVerificationWaiter } from "@norinote/inbox";
 import type { Page } from "playwright";
+
+// The sending itself is tested, while the switch is off for real applications.
+SERVER_SENDS.add("lever").add("ashby");
 
 export type Reply = "ok" | "captcha" | "refused" | "dropped" | "silent";
 export type Employer = {
@@ -69,8 +72,7 @@ export async function startSendKit(site: Site) {
     submit: (page, ctx) => site.driver.submit(page, Object.assign(ctx, { answerWaitMs: 5000 })),
   };
   const deps = (over: Partial<ApplyDeps> = {}): ApplyDeps => ({
-    // The sending itself is tested, whoever sends that system today (PERSON_SENDS).
-    pool, drivers: [driver], personSends: new Set(), companyGate: new CompanyGate(0), verification: createVerificationWaiter(t.db), codeTimeoutMs: 15_000,
+    pool, drivers: [driver], companyGate: new CompanyGate(0), verification: createVerificationWaiter(t.db), codeTimeoutMs: 15_000,
     preparer: { prepare: async () => ({ outcome: "prepared" }) }, ...over,
   });
   const row = async (id: string) => (await t.db.select().from(applications).where(eq(applications.id, id)))[0]!;

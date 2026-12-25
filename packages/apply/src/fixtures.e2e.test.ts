@@ -10,7 +10,10 @@ import path from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ashbyDriver, createBrowserPool, greenhouseDriver, leverDriver, type BrowserPool, type DriverContext } from "./index.js";
 import { chromiumInstalled, startFormServer, type FormServer } from "./test-helpers.js";
+import { letServerSend } from "./let-server-send.js";
 import { fillFields } from "./fill.js";
+
+letServerSend();
 
 const run = chromiumInstalled();
 const TIMEOUT = 90_000;

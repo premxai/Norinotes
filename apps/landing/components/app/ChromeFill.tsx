@@ -6,9 +6,11 @@ import type { AppStatus, Application, Job } from "@/lib/api";
 
 const plain = "rounded-md border border-line px-3 py-1.5 font-medium text-info hover:bg-tint disabled:opacity-50";
 
+export const SENDING_NEEDS = "Sending needs Chrome on a computer: on a phone you can only review, and nothing goes out while your computer is off.";
+
 /**
  * Hands an application to the Norinote extension in this Chrome (apps/extension), which listens for the person's own
- * click on it. `before` saves what they see first; the extension opens the employer's page only when it returns true.
+ * click on it. `id` may hold several, joined by commas: it opens five and the next ones as those are sent. `before` saves what they see first; the extension opens the employer's page only when it returns true.
  */
 export function ChromeButton({ id, children, before, onNews, disabled, className = plain }: {
   id: string; children: ReactNode; before?: () => Promise<boolean>; onNews?: () => void; disabled?: boolean; className?: string;
