@@ -22,8 +22,8 @@ const STORE = process.env.NEXT_PUBLIC_EXTENSION_URL;
  *
  * The button must stay on the page while they are on the employer's, or it hears none of it.
  */
-export function ChromeButton({ id, children, before, onNews, onSay, look = "main", busy, disabled, className = "" }: {
-  id: string; children: ReactNode; before?: () => Promise<boolean>; onNews?: () => void; onSay?: (message: string) => void; look?: Look; busy?: boolean; disabled?: boolean; className?: string;
+export function ChromeButton({ id, children, before, onNews, onSay, look = "main", busy, disabled, className = "", label }: {
+  id: string; label?: string; children: ReactNode; before?: () => Promise<boolean>; onNews?: () => void; onSay?: (message: string) => void; look?: Look; busy?: boolean; disabled?: boolean; className?: string;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [missing, setMissing] = useState(false);
@@ -53,7 +53,7 @@ export function ChromeButton({ id, children, before, onNews, onSay, look = "main
   }
   return (
     <>
-      <button type="button" ref={ref} data-nori-fill={id} data-nori-wait={before ? "" : undefined} disabled={disabled || busy} onClick={(e) => void press(e.currentTarget)} className={buttonLook(look, className)}>
+      <button type="button" ref={ref} aria-label={label} data-nori-fill={id} data-nori-wait={before ? "" : undefined} disabled={disabled || busy} onClick={(e) => void press(e.currentTarget)} className={buttonLook(look, className)}>
         {children}
       </button>
       {missing && <NoExtension onClose={() => setMissing(false)} />}

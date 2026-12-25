@@ -5,14 +5,16 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { api, type ApplicationRow, type FollowUpItem } from "@/lib/api";
 import { useDesk } from "@/lib/desk";
+import { FROM_PEOPLE } from "@/lib/mail-read";
 import { useScrollMemory } from "@/lib/scroll-memory";
 import { byUrgency, COLUMNS, stageOf, type Column, type Stage } from "@/lib/stage";
 import { usePolling } from "@/lib/use-polling";
 import { count, daysSince, on } from "@/lib/words";
 import { ChevronDownIcon, MoreIcon } from "../Icons";
 import { ChromeButton, usePlace } from "../send/ChromeSend";
+import { SendButton } from "../send/SendButton";
 import { Chip, Search, Segmented, Tile } from "../ui/Bits";
-import { Button, ButtonLink } from "../ui/Button";
+import { Button, ButtonLink, type Look } from "../ui/Button";
 import { Menu, menuItem } from "../ui/Menu";
 import { Page } from "../ui/Page";
 import { Empty, ErrorState, Loading, Skeleton } from "../ui/States";
@@ -40,7 +42,7 @@ function readView(p: URLSearchParams) {
 export function Tracker() {
   const params = useSearchParams();
   const v = readView(params);
-  const { applications, outcomes, outcomesLoaded } = useDesk();
+  const { applications, outcomes, outcomesLoaded, unreadMail } = useDesk();
   const [text, setText] = useState(v.search);
   const [writing, setWriting] = useState<FollowUpItem | null>(null);
   const quiet = usePolling("followups", api.followups, 600_000);
@@ -63,9 +65,13 @@ export function Tracker() {
     return { ...r, stage: stageOf(r.application, r.job, o), at: o?.outcomes.at(-1)?.at ?? r.application.submittedAt ?? r.application.updatedAt };
   });
   const found = words.length ? all.filter((r) => words.every((w) => `${r.job.title} ${r.job.companyName}`.toLowerCase().includes(w))) : all;
-  found.sort((a, b) => Number(b.stage.needs) - Number(a.stage.needs) || (a.stage.needs ? byUrgency(a.stage, b.stage) : 0) || b.at.localeCompare(a.at));
+  const isOffer = (r: Row) => Number(r.stage.step === "offer");
+  found.sort((a, b) => Number(b.stage.needs) - Number(a.stage.needs) || (a.stage.needs ? byUrgency(a.stage, b.stage) : 0) || isOffer(b) - isOffer(a) || b.at.localeCompare(a.at));
   const drafts = new Map((quiet.data?.followUps ?? []).map((f) => [f.applicationId, f]));
-  const act = { drafts, write: setWriting };
+  // The one black button on the board: an offer before anything else, then news they have not read.
+  const talks = found.filter((r) => r.stage.column === "talks");
+  const lead = found.find(isOffer)?.application.id ?? unreadMail.map((m) => m.applicationId).find((id) => talks.some((r) => r.application.id === id)) ?? null;
+  const act = { drafts, write: setWriting, lead };
 
   const { data, error, refresh } = applications;
   return (
@@ -110,7 +116,7 @@ export function Tracker() {
   );
 }
 
-type Act = { drafts: Map<string, FollowUpItem>; write: (item: FollowUpItem) => void };
+type Act = { drafts: Map<string, FollowUpItem>; write: (item: FollowUpItem) => void; /** The application whose button is the main one. */ lead: string | null };
 
 // ---- the board --------------------------------------------------------------------------------------------------------
 
@@ -151,7 +157,7 @@ function BoardColumn({ column, rows, act, searching }: { column: (typeof COLUMNS
         <span className="hidden min-h-10 items-center justify-between px-2 pb-1 tablet:flex">{heading}</span>
       </h2>
       <div id={body} className={`flex flex-col gap-2.5 ${isOpen ? "max-tablet:pt-1" : "max-tablet:hidden"}`}>
-        {ready.length > 1 && <StartAll rows={ready} onNews={() => void refresh()} />}
+        {ready.length > 1 && <StartAll rows={ready} look={act.lead ? "outline" : "main"} onNews={() => void refresh()} />}
         {!rows.length && <p className="px-2 py-3 text-sm text-ink-2">{searching ? "Nothing here matches." : column.empty}</p>}
         <ul className="flex flex-col gap-2.5">
           {rows.slice(0, shown).map((r) => (
@@ -169,7 +175,7 @@ function BoardColumn({ column, rows, act, searching }: { column: (typeof COLUMNS
 }
 
 /** Opens the ready ones in this Chrome, five at a time, each filled in its own tab. They press Submit on each. */
-export function StartAll({ rows, onNews }: { rows: Row[]; onNews: () => void }) {
+function StartAll({ rows, look, onNews }: { rows: Row[]; look: Look; onNews: () => void }) {
   const place = usePlace();
   const [said, setSaid] = useState("");
   if (place !== "chrome")
@@ -179,8 +185,8 @@ export function StartAll({ rows, onNews }: { rows: Row[]; onNews: () => void }) 
       <p className="text-sm text-ink">
         <strong className="font-semibold">{rows.length} are ready to send.</strong> Nori opens {rows.length > 5 ? "five at a time" : "them"} in new tabs and fills them in. You press Submit on each.
       </p>
-      <ChromeButton id={rows.map((r) => r.application.id).join(",")} onNews={onNews} onSay={setSaid} className="w-full">
-        Start
+      <ChromeButton id={rows.map((r) => r.application.id).join(",")} look={look} onNews={onNews} onSay={setSaid} className="w-full px-2">
+        Send from my Chrome
       </ChromeButton>
       {said && (
         <p role="status" className="text-sm text-ink">
@@ -193,14 +199,23 @@ export function StartAll({ rows, onNews }: { rows: Row[]; onNews: () => void }) 
 
 /** The one thing to do about it, or null. */
 function useAction(row: Row, act: Act) {
-  const { unreadMail } = useDesk();
+  const { inbox } = useDesk();
   const { application, job, stage } = row;
   const about = `${job.title} at ${job.companyName}`;
-  const mail = stage.column === "talks" ? unreadMail.find((m) => m.applicationId === application.id) : undefined;
-  if (mail) return <ButtonLink look={mail === unreadMail[0] ? "main" : "outline"} href={`/inbox/${mail.id}`} aria-label={`Read their message: ${about}`} className="relative z-10 w-full">Read it</ButtonLink>;
+  if (stage.column === "talks") {
+    // Their newest message, read or not; without one (they marked it by hand) the application itself.
+    const mail = (Array.isArray(inbox.data) ? inbox.data : []).filter((m) => m.applicationId === application.id && FROM_PEOPLE.includes(m.kind)).sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))[0];
+    const look = act.lead === application.id ? "main" : "outline";
+    return mail ? (
+      <ButtonLink look={look} href={`/inbox/${mail.id}`} aria-label={`Read their message: ${about}`} className="relative z-10 w-full">Read it</ButtonLink>
+    ) : (
+      <ButtonLink look={look} href={`/applications/${application.id}`} aria-label={`${stage.action}: ${about}`} className="relative z-10 w-full">{stage.action}</ButtonLink>
+    );
+  }
   const draft = stage.step === "quiet" ? act.drafts.get(application.id) : undefined;
   if (draft) return <Button onClick={() => act.write(draft)} aria-label={`Write a follow-up: ${about}`} className="relative z-10 w-full">Write a follow-up</Button>;
-  if (stage.needs) return <ButtonLink href={`/applications/${application.id}`} aria-label={`${stage.action}: ${about}`} className="relative z-10 w-full">{stage.step === "send" ? "Open" : stage.action}</ButtonLink>;
+  if (stage.step === "send") return <SendButton row={row} className="relative z-10 w-full px-3" />;
+  if (stage.needs) return <ButtonLink href={`/applications/${application.id}`} aria-label={`${stage.action}: ${about}`} className="relative z-10 w-full">{stage.action}</ButtonLink>;
   return null;
 }
 

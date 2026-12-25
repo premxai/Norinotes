@@ -6,6 +6,7 @@ import { stageOf } from "@/lib/stage";
 import { useDesk } from "@/lib/desk";
 import { ago, listed, shortPay } from "@/lib/words";
 import { BookmarkIcon, CheckIcon, ChevronRightIcon } from "../Icons";
+import { SendButton } from "../send/SendButton";
 import { Tile } from "../ui/Bits";
 import { Button, ButtonLink } from "../ui/Button";
 import { Skeleton } from "../ui/States";
@@ -62,13 +63,13 @@ export function JobCard({ item, actions, onOpen, heading: Heading = "h2" }: { it
       </p>
       <div className="mt-auto pt-3">
         {(stage || application || reason) && (
-          <p className="flex min-h-9.5 items-center gap-2 rounded-input bg-soft px-3 py-2 text-sm text-ink">
+          <p className="flex min-h-9.5 items-center gap-2 rounded-input bg-soft px-3 py-2 text-sm text-ink tablet:min-h-15">
             {stage || application ? (
-              <span className="min-w-0 truncate font-medium">{stage?.line ?? "Nori is getting it ready"}</span>
+              <span className="line-clamp-2 min-w-0 font-medium">{stage?.line ?? "Nori is getting it ready"}</span>
             ) : (
               <>
                 <CheckIcon size={18} strokeWidth={2.2} className="flex-none text-grass" />
-                <span className="min-w-0 truncate">{reason}</span>
+                <span className="line-clamp-2 min-w-0">{reason}</span>
               </>
             )}
           </p>
@@ -78,9 +79,11 @@ export function JobCard({ item, actions, onOpen, heading: Heading = "h2" }: { it
             Details
             <ChevronRightIcon size={16} />
           </span>
-          {application ? (
-            <ButtonLink href={`/applications/${application}`} className="relative z-10 min-w-23" aria-label={`${stage?.action ?? "Open"}: your application for ${job.title} at ${job.companyName}`}>
-              {stage?.action === "Send" ? "Open" : (stage?.action ?? "Open")}
+          {application && stage?.step === "send" ? (
+            <SendButton row={row!} className="relative z-10" />
+          ) : application ? (
+            <ButtonLink href={`/applications/${application}`} className="relative z-10 min-w-23" aria-label={`${stage?.action ?? "See it"}: your application for ${job.title} at ${job.companyName}`}>
+              {stage?.action ?? "See it"}
             </ButtonLink>
           ) : (
             !closed && (
@@ -97,7 +100,7 @@ export function JobCard({ item, actions, onOpen, heading: Heading = "h2" }: { it
 
 /** The same size as a card, so nothing moves when the jobs arrive. */
 export const JobCardSkeleton = () => (
-  <div aria-hidden="true" className="flex h-[242px] flex-col rounded-card border border-line p-4.5">
+  <div aria-hidden="true" className="flex h-[242px] flex-col tablet:h-[264px] rounded-card border border-line p-4.5">
     <div className="flex gap-3">
       <Skeleton className="size-10" />
       <div className="flex flex-1 flex-col gap-2 pt-1">
@@ -107,7 +110,7 @@ export const JobCardSkeleton = () => (
     </div>
     <Skeleton className="mt-5 h-5 w-3/4" />
     <Skeleton className="mt-3 h-3.5 w-1/2" />
-    <Skeleton className="mt-auto h-9.5 w-full" />
+    <Skeleton className="mt-auto h-9.5 w-full tablet:h-15" />
     <div className="mt-3 flex justify-between">
       <Skeleton className="mt-3 h-4 w-16" />
       <Skeleton className="h-11 w-23" />

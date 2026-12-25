@@ -300,7 +300,7 @@ async function flows(browser) {
       const body = path.endsWith("/auth/session") ? { user: { id: "u1", email: "qa@example.test" } } : path.endsWith("/onboarding") ? { step: "done" } : null;
       return route.fulfill({ status: body ? 200 : 401, headers: { "access-control-allow-origin": BASE, "access-control-allow-credentials": "true", "content-type": "application/json" }, body: JSON.stringify(body ?? { error: "Not signed in" }) });
     });
-    await page.goto(`${BASE}/you`, { waitUntil: "load" });
+    await page.goto(`${BASE}/graph`, { waitUntil: "load" });
     const link = page.locator('[role=alert] a[href^="/signin?next=%2F"]');
     check(W, "a session that ends while a page is open says so", await link.waitFor({ timeout: 6000 }).then(() => true, () => false), page.url());
     await context.close();
@@ -312,7 +312,7 @@ async function flows(browser) {
   }
   for (const [label, path, step, dest] of [
     ["onboarding not finished", "/signin", "resume", "/onboarding"],
-    ["onboarding done", "/signin", "done", "/queue"],
+    ["onboarding done", "/signin", "done", "/dashboard"],
     ["a safe ?next=", "/signin?next=/privacy", "resume", "/privacy"],
     ["an unsafe ?next=", "/signin?next=//evil.example", "resume", "/onboarding"],
   ]) {
@@ -325,7 +325,7 @@ async function flows(browser) {
   }
   {
     const { context, page } = await open(browser, "/signup", { "GET /auth/session": { status: 200, body: { user: { id: "u1" } } }, "GET /onboarding": { status: 200, body: { step: "done" } } });
-    check(W, "signed in already: /signup moves on to the dashboard", await landsOn(page, "/queue"), page.url());
+    check(W, "signed in already: /signup moves on to the dashboard", await landsOn(page, "/dashboard"), page.url());
     await context.close();
   }
   // The email carries over between sign-in, sign-up and forgot (client-side navigation).

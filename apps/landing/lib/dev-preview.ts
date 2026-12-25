@@ -10,9 +10,9 @@
  * ?demo=error   every answer after signing in fails
  * ?demo=0       off
  */
-export type Demo = "1" | "states" | "many" | "new" | "slow" | "error";
+export type Demo = "1" | "states" | "many" | "new" | "empty" | "slow" | "error";
 const DEMO_KEY = "norinote-local-demo";
-const KINDS: readonly string[] = ["1", "states", "many", "new", "slow", "error"];
+const KINDS: readonly string[] = ["1", "states", "many", "new", "empty", "slow", "error"];
 
 export function demoKind(): Demo | null {
   if (process.env.NODE_ENV !== "development" || typeof window === "undefined") return null;

@@ -14,7 +14,7 @@ import { setTheme, useTheme, type Theme } from "@/lib/theme";
 import { useOutcomes } from "@/lib/use-outcomes";
 import { usePolling } from "@/lib/use-polling";
 import {
-  BoardIcon, BriefcaseFilledIcon, BriefcaseIcon, FileTextIcon, HomeFilledIcon, HomeIcon, InboxFilledIcon, InboxIcon, MonitorIcon, MoonIcon, NetworkFilledIcon, NetworkIcon, PanelLeftIcon, SettingsIcon, SlidersIcon, SunIcon,
+  BoardIcon, BriefcaseFilledIcon, BriefcaseIcon, FileTextIcon, HomeFilledIcon, HomeIcon, InboxFilledIcon, InboxIcon, MenuIcon, MonitorIcon, MoonIcon, NetworkFilledIcon, NetworkIcon, PanelLeftIcon, SettingsIcon, SlidersIcon, SunIcon,
 } from "./Icons";
 import { SignOutButton } from "./SignOutButton";
 import { Menu, menuItem } from "./ui/Menu";
@@ -83,6 +83,8 @@ export function AppShell({ children, fonts }: { children: ReactNode; fonts: stri
   const waiting = applications.data ? applications.data.filter((r) => stageOf(r.application, r.job).needs).length : (activity.data ?? []).filter(inputRequest).length;
   const signedOut = [me, applications, activity, inbox].some((x) => x.status === 401);
   const unverified = !!me.data && !me.data.user.emailVerifiedAt;
+  // On the first day the Dashboard's first step asks for it, so the line over the page does not ask again.
+  const startsHere = path === "/dashboard" && !applications.data?.length;
   const name = me.data?.profile.fullName || me.data?.user.name || "";
   const email = me.data?.user.email ?? "";
   const badge = (href: string) => (href === "/tracker" ? { n: waiting, says: "waiting for you" } : href === "/inbox" ? { n: unreadMail.length, says: "unread" } : { n: 0, says: "" });
@@ -110,7 +112,7 @@ export function AppShell({ children, fonts }: { children: ReactNode; fonts: stri
           <Sidebar path={path} badge={badge} name={name} email={email} />
           <PhoneTop name={name} email={email} path={path} />
           <div className="flex min-h-[calc(100dvh-3.75rem)] flex-col pb-(--tabs) transition-[padding] duration-200 tablet:min-h-dvh tablet:pl-(--rail)">
-            <Messages signedOut={signedOut} unverified={unverified && open} email={email} path={path} />
+            <Messages signedOut={signedOut} unverified={unverified && open && !startsHere} email={email} path={path} />
             {open ? children : <Opening />}
           </div>
           <PhoneTabs path={path} badge={badge} />
@@ -138,7 +140,7 @@ function Sidebar({ path, badge, name, email }: { path: string; badge: Badge; nam
         <Link
           href={it.href}
           aria-current={on ? "page" : undefined}
-          aria-label={n ? `${it.label}, ${n} ${says}` : it.label}
+          aria-label={n ? `${it.label} ${n} ${says}` : it.label}
           title={it.label}
           className={`relative flex h-11 items-center gap-3 rounded-input px-[13px] text-md no-underline transition-colors ${on ? "bg-surface font-semibold text-ink shadow-[0_0_0_1px_var(--color-line)]" : "text-ink-2 hover:bg-soft-2 hover:text-ink"}`}
         >
@@ -189,8 +191,8 @@ function Sidebar({ path, badge, name, email }: { path: string; badge: Badge; nam
   );
 }
 
-const Initial = ({ name, soft = false }: { name: string; soft?: boolean }) => (
-  <span aria-hidden="true" className={`grid flex-none place-items-center rounded-full text-sm font-semibold ${soft ? "size-11 bg-soft-2 text-ink" : "size-9 bg-accent text-on-accent"}`}>
+const Initial = ({ name }: { name: string }) => (
+  <span aria-hidden="true" className={`grid flex-none place-items-center rounded-full text-sm font-semibold size-9 bg-accent text-on-accent`}>
     {(name.trim().match(/[\p{L}\p{N}]/u)?.[0] ?? "N").toUpperCase()}
   </span>
 );
@@ -202,7 +204,7 @@ function PhoneTop({ name, email, path }: { name: string; email: string; path: st
         <Mark />
         Nori
       </Link>
-      <AccountMenu name={name} email={email} pages={[GRAPH, RESUME, SETTINGS]} path={path} align="right" className="rounded-full" button={<Initial name={name || email} soft />} />
+      <AccountMenu name={name} email={email} pages={[GRAPH, RESUME, SETTINGS]} path={path} align="right" className="flex h-11 items-center gap-2 rounded-full bg-soft-2 pr-1 pl-3.5 text-sm font-semibold text-ink" button={<><MenuIcon size={20} />Menu<Initial name={name || email} /></>} />
     </header>
   );
 }
@@ -217,7 +219,7 @@ function PhoneTabs({ path, badge }: { path: string; badge: Badge }) {
           const Icon = on ? it.On : it.Icon;
           return (
             <li key={it.href}>
-              <Link href={it.href} aria-current={on ? "page" : undefined} aria-label={n ? `${it.label}, ${n} ${says}` : undefined} className={`flex h-full flex-col items-center justify-center gap-1 text-xs no-underline focus-visible:-outline-offset-3 ${on ? "font-semibold text-ink" : "font-medium text-ink-2"}`}>
+              <Link href={it.href} aria-current={on ? "page" : undefined} aria-label={n ? `${it.label} ${n} ${says}` : undefined} className={`flex h-full flex-col items-center justify-center gap-1 text-xs no-underline focus-visible:-outline-offset-3 ${on ? "font-semibold text-ink" : "font-medium text-ink-2"}`}>
                 <span className="relative">
                   <Icon size={22} className={on ? "text-grass" : ""} />
                   {n > 0 && <span className="absolute -top-1.5 left-3.5 grid h-4.5 min-w-4.5 place-items-center rounded-full bg-accent px-1 text-[0.6875rem] leading-none font-semibold text-on-accent tabular-nums">{n > 99 ? "99+" : n}</span>}
@@ -241,7 +243,7 @@ const THEMES: { id: Theme; label: string; Icon: typeof SunIcon }[] = [
 function AccountMenu({ name, email, button, className, pages, path = "", align, up }: { name: string; email: string; button: ReactNode; className: string; pages?: Item[]; path?: string; align?: "right"; up?: boolean }) {
   const theme = useTheme();
   return (
-    <Menu label="Your account" button={button} buttonClass={className} align={align} up={up} width="w-72">
+    <Menu label={pages ? "Menu and your account" : name ? `${name}, your account` : "Your account"} button={button} buttonClass={className} align={align} up={up} width="w-72">
       {(close) => (
         <>
           <div className="px-3 pt-2 pb-2.5">

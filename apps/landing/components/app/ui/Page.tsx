@@ -26,7 +26,7 @@ export function Page({ title, titleNote, back, actions, narrow = false, grass = 
       <div className={`mx-auto flex w-full flex-1 flex-col gap-(--gap) px-(--gutter) pt-4 ${grass ? "pb-4" : "pb-10"} tablet:pt-7 ${narrow ? "max-w-[calc(880px+2*var(--gutter))]" : "max-w-[calc(1536px+2*var(--gutter))]"}`}>
         <header className={`flex flex-col gap-1 ${onPhone ? "max-laptop:sr-only" : ""}`}>
           {back && (
-            <Link href={back.href} className="-ml-1.5 inline-flex min-h-8 items-center gap-1 self-start rounded-input pr-2 text-sm font-medium text-ink-2 no-underline hover:text-ink">
+            <Link href={back.href} className="-ml-1.5 relative inline-flex min-h-8 items-center gap-1 self-start after:absolute after:-inset-x-1 after:-inset-y-1.5 rounded-input pr-2 text-sm font-medium text-ink-2 no-underline hover:text-ink">
               <ChevronLeftIcon size={18} />
               {back.label}
             </Link>

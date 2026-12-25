@@ -692,7 +692,8 @@ export const GraphCanvas = forwardRef<GraphHandle, Props>(function GraphCanvas(
 
       // 3. Names: more of them as you zoom in, and never two on top of each other
       {
-        const fontSize = Math.max(9.5, Math.min(13, 11.5 / Math.pow(cam.k, 0.22)));
+        // Never under 11 px on the screen, however far out the picture is; names without room are left out below.
+        const fontSize = Math.max(11 / cam.k, Math.min(13, 11.5 / Math.pow(cam.k, 0.22)));
         ctx.font = `500 ${fontSize}px ${fontRef.current}`;
         ctx.textAlign = "center";
         ctx.textBaseline = "top";

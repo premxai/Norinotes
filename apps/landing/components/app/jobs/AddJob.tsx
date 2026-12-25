@@ -6,7 +6,7 @@ import { api, type Job } from "@/lib/api";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Over";
 
-/** "Found a job somewhere else?": paste its link, and Nori reads it from the employer's own site. */
+/** "Add a job by link": paste it, and Nori reads it from the employer's own site. */
 export function AddJob({ onAdded, onClose }: { onAdded: (job: Job) => void; onClose: () => void }) {
   const [url, setUrl] = useState("");
   const [error, setError] = useState<string | null>(null);
@@ -23,7 +23,7 @@ export function AddJob({ onAdded, onClose }: { onAdded: (job: Job) => void; onCl
     else setError([r.error, r.detail].filter(Boolean).join(" "));
   }
   return (
-    <Dialog title="Found a job somewhere else?" onClose={onClose}>
+    <Dialog title="Add a job by link" onClose={onClose}>
       <form
         noValidate
         className="flex flex-col gap-5"

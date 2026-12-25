@@ -100,7 +100,7 @@ const LOST = "This page isn’t here";
 const BROKE = "Something went wrong on this page";
 const PAGES = [
   { name: "not found", path: "/nowhere-at-all", h1: LOST, shell: false },
-  { name: "not found, dashboard", path: "/overview/old", h1: LOST, shell: true },
+  { name: "not found, dashboard", path: "/dashboard/old", h1: LOST, shell: true },
   { name: "something broke", path: "/onboarding/done", o: { badLanes: true }, h1: BROKE, shell: false },
   { name: "something broke, dashboard", path: "/inbox", o: { badInbox: true }, h1: BROKE, shell: true },
 ];
@@ -112,8 +112,8 @@ const realErrors = (errors, p) => errors.filter((e) => !/favicon/i.test(e) && !(
 async function statuses() {
   const where = "http";
   const codes = {};
-  const missing = ["/nowhere-at-all", "/overview/old", "/you/settings", "/applications/a1/extra", "/inbox/m1/extra", "/queue/old", "/profile/old", "/nori/old", "/resume/old/extra"];
-  const pages = ["/overview", "/settings/search", "/applications/a1", "/queue", "/profile", "/nori", "/nori/nori.json", "/nori/rows/idle.webp", "/resume"];
+  const missing = ["/nowhere-at-all", "/dashboard/old", "/you/settings", "/applications/a1/extra", "/inbox/m1/extra", "/tracker/old", "/settings/old", "/graph/old", "/resume/old/extra"];
+  const pages = ["/dashboard", "/settings/search", "/settings/nori", "/applications/a1", "/tracker", "/tracker/results", "/graph", "/nori/nori.json", "/nori/rows/idle.webp", "/resume"];
   for (const path of [...missing, ...pages]) {
     const r = await fetch(BASE + path, { redirect: "manual" });
     codes[path] = r.status;
@@ -187,34 +187,19 @@ async function matrix(name, browser) {
 
 async function mobile(browser) {
   const where = "mobile dashboard";
-  const { context, page } = await open(browser, "/queue/old", {}, { viewport: { width: 360, height: 640 } });
-  const menu = page.getByRole("button", { name: "Open navigation menu" });
-  const drawer = page.getByRole("dialog", { name: "Mobile navigation" });
+  const { context, page } = await open(browser, "/tracker/old", {}, { viewport: { width: 360, height: 640 } });
+  const tabs = page.locator('nav[aria-label="Pages"]:visible');
   page.setDefaultTimeout(6000);
-  check(where, "missing Queue page stays in the workspace", await page.locator('main a[href="/queue"]').isVisible() && await menu.isVisible(), page.url());
-  await menu.click();
-  await drawer.waitFor();
-  check(where, "focus inside drawer", await drawer.evaluate((el) => el.contains(document.activeElement)));
-  await page.keyboard.press("Escape");
-  await drawer.waitFor({ state: "hidden" });
-  check(where, "Escape returns focus to menu", await menu.evaluate((el) => el === document.activeElement));
-  for (const path of ["/queue", "/applications", "/inbox", "/profile"]) {
-    await menu.click();
-    await drawer.locator(`nav a[href="${path}"]`).click();
-    await drawer.waitFor({ state: "hidden" });
+  check(where, "a missing page stays in the workspace", (await page.locator('main a[href="/dashboard"]').isVisible()) && (await tabs.isVisible()), page.url());
+  for (const path of ["/tracker", "/inbox", "/jobs", "/dashboard"]) {
+    await tabs.locator(`a[href="${path}"]`).click();
     await page.waitForURL(BASE + path);
     await wait(700);
     const layout = await page.evaluate(() => ({ width: document.documentElement.scrollWidth, title: document.title, heading: document.querySelector("h1")?.textContent }));
     check(where, path + " fits the phone", layout.width <= 360 && layout.heading !== BROKE, layout);
-    await menu.click();
-    await drawer.locator('a[aria-current="page"]').click();
-    await drawer.waitFor({ state: "hidden" });
   }
-  await menu.click();
-  await drawer.waitFor();
   await page.setViewportSize({ width: 1024, height: 768 });
-  await drawer.waitFor({ state: "hidden" });
-  check(where, "desktop navigation after rotation", await page.getByRole("navigation", { name: "Dashboard" }).isVisible());
+  check(where, "desktop navigation after rotation", await page.locator("#desk-nav").isVisible());
   await context.close();
 }
 
@@ -223,7 +208,7 @@ async function flows(browser) {
   {
     const { context, page } = await open(browser, "/nowhere-at-all");
     const links = await page.locator("main a").evaluateAll((as) => as.map((a) => `${a.textContent?.trim()} → ${a.getAttribute("href")}`));
-    check(W, "not found: Go to the home page and Open your dashboard", JSON.stringify(links) === JSON.stringify(["Go to the home page → /", "Open your dashboard → /queue"]), links);
+    check(W, "not found: Go to the home page and Open your dashboard", JSON.stringify(links) === JSON.stringify(["Go to the home page → /", "Open your dashboard → /dashboard"]), links);
     check(W, "a fresh 404 doesn't move focus", (await page.evaluate(() => document.activeElement?.tagName)) !== "H1", null);
     await page.waitForFunction(() => window.__rows.includes("look"), null, { timeout: 5000 }).catch(() => {});
     check(W, "Nori looks around", (await played(page)).includes("look"), await played(page));
@@ -253,9 +238,9 @@ async function flows(browser) {
   }
   {
     const { context, page, fixed } = await open(browser, "/inbox", { badInbox: true });
-    check(W, "something broke in the shell: the rail stays", (await h1(page)) === BROKE && (await page.locator("nav[aria-label=Dashboard] a", { hasText: "Queue" }).first().isVisible()), await h1(page));
+    check(W, "something broke in the shell: the rail stays", (await h1(page)) === BROKE && (await page.locator("#desk-nav a", { hasText: "Tracker" }).first().isVisible()), await h1(page));
     const links = await page.locator("main a").evaluateAll((as) => as.map((a) => `${a.textContent?.trim()} → ${a.getAttribute("href")}`));
-    check(W, "in the shell: Go to Queue", links.includes("Go to Queue → /queue"), links);
+    check(W, "in the shell: Go to the Dashboard", links.includes("Go to the Dashboard → /dashboard"), links);
     fixed();
     await page.getByRole("button", { name: "Try again" }).click();
     const back = await page.locator("main", { hasText: "Nothing here yet" }).waitFor({ timeout: 8000 }).then(() => true, () => false);
@@ -264,9 +249,9 @@ async function flows(browser) {
   }
   {
     const { context, page } = await open(browser, "/you/settings");
-    check(W, "an unknown You address: the in-shell 404", (await h1(page)) === LOST && (await page.locator("main a", { hasText: "Go to Queue" }).count()) === 1, await h1(page));
-    await page.locator("main a", { hasText: "Go to Queue" }).click();
-    check(W, "Go to Queue works", await page.waitForURL((u) => u.pathname === "/queue", { timeout: 6000 }).then(() => true, () => false), page.url());
+    check(W, "an unknown You address: the in-shell 404", (await h1(page)) === LOST && (await page.locator("main a", { hasText: "Go to the Dashboard" }).count()) === 1, await h1(page));
+    await page.locator("main a", { hasText: "Go to the Dashboard" }).click();
+    check(W, "Go to the Dashboard works", await page.waitForURL((u) => u.pathname === "/dashboard", { timeout: 6000 }).then(() => true, () => false), page.url());
     await context.close();
   }
 }
@@ -336,7 +321,7 @@ async function weighed(browser, path, o, [w, h, mobile]) {
 }
 
 async function performance(browser) {
-  for (const [path, o] of [["/nowhere-at-all", {}], ["/onboarding/done", { badLanes: true }], ["/overview/old", {}]]) {
+  for (const [path, o] of [["/nowhere-at-all", {}], ["/onboarding/done", { badLanes: true }], ["/dashboard/old", {}]]) {
     for (const [w, h, mobile] of [[390, 844, true], [1440, 900, false]]) {
       const where = `chromium ${path} ${w}x${h} 4G, 4x CPU`;
       const context = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: mobile ? 3 : 1, isMobile: mobile, hasTouch: mobile });

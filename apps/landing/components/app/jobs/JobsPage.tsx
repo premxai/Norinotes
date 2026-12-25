@@ -69,7 +69,7 @@ export function JobsPage() {
   // A typed search covers every open job unless they keep it to their own roles and places.
   const scoped = all && (!view.search || view.within);
   const limit = Math.min(JOBS_MAX, Math.max(CHUNK, Math.ceil((view.show + JOBS_STEP) / CHUNK) * CHUNK));
-  const picks = useJobFeed(view.tab === "picks" ? "discover" : null, 50);
+  const picks = useJobFeed(view.tab === "picks" ? "discover" : null, PICKS_MOST);
   const every = useJobFeed(all ? "new" : null, limit, {
     sort: view.sort === "fit" ? "best" : "new",
     q: view.search || undefined,
@@ -145,7 +145,7 @@ export function JobsPage() {
         ]}
       >
         <button type="button" aria-haspopup="dialog" onClick={() => setAdding(true)} className="link text-sm max-tablet:hidden">
-          Found a job somewhere else?
+          Add a job by link
         </button>
       </Tabs>
 
@@ -225,6 +225,8 @@ export function JobsPage() {
   );
 }
 
+/** The server stops here (`PICKS_LIMIT`), so a full list is the best ones and not all there are. */
+const PICKS_MOST = 50;
 const posted = ({ job }: JobListItem) => Date.parse(job.postedAt ?? job.firstSeenAt ?? "") || 0;
 
 function within({ job, locationNames }: JobListItem, view: JobsView): boolean {
@@ -267,7 +269,7 @@ function Line({ view, found, capped, loading, prefs, status, close }: { view: Jo
   if (view.search || filterCount(view)) return <>{found} of your Best Picks.</>;
   return (
     <>
-      {count(found, "new job")} from the last 7 days that {found === 1 ? "fits" : "fit"} your roles, skills and places.
+      {found >= PICKS_MOST ? `The ${PICKS_MOST} best jobs from the last 7 days. More are under All Jobs.` : `${count(found, "new job")} from the last 7 days that ${found === 1 ? "fits" : "fit"} your roles, skills and places.`}
       {found < 10 && " It is short because Nori leaves out jobs that do not fit."}
       {status?.rolesFrom === "resume" && (
         <>

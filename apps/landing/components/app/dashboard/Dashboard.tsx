@@ -7,7 +7,7 @@ import { api, type ApplicationRow, type InboxMessage, type JobListItem } from "@
 import { mondayOf } from "@/lib/app-state";
 import { useDesk } from "@/lib/desk";
 import { useScrollMemory } from "@/lib/scroll-memory";
-import { byUrgency, stageOf, type Stage } from "@/lib/stage";
+import { byUrgency, offersFirst, stageOf, type Stage } from "@/lib/stage";
 import { useJobFeed } from "@/lib/use-job-feed";
 import { usePolling } from "@/lib/use-polling";
 import { ago, count, on } from "@/lib/words";
@@ -15,6 +15,7 @@ import { CheckIcon } from "../Icons";
 import { useJobActions } from "../jobs/actions";
 import { placeOf, reasonOf } from "../jobs/JobCard";
 import { NoriChat } from "../nori/NoriChat";
+import { SendButton } from "../send/SendButton";
 import { Reason, Search, Tile } from "../ui/Bits";
 import { Button, ButtonLink } from "../ui/Button";
 import { Card, Page } from "../ui/Page";
@@ -48,7 +49,7 @@ export function Dashboard() {
       actions={
         <form
           role="search"
-          className="w-full tablet:w-80"
+          className="w-full tablet:w-60 laptop:w-80"
           onSubmit={(e) => {
             e.preventDefault();
             router.push(text.trim() ? `/jobs?tab=all&q=${encodeURIComponent(text.trim())}` : "/jobs");
@@ -80,7 +81,7 @@ export function Dashboard() {
 
 // ---- what waits for them ------------------------------------------------------------------------------------------------
 
-type Need = { key: string; title: string; sub: string; action: string; href: string };
+type Need = { key: string; title: string; sub: string; action: string; href: string; /** Ready: the button hands it to Chrome. */ send?: Pick<ApplicationRow, "application" | "job"> };
 
 function mailNeed(m: InboxMessage): Need {
   const who = m.application?.companyName ?? m.fromName ?? m.fromAddress;
@@ -88,7 +89,7 @@ function mailNeed(m: InboxMessage): Need {
 }
 function applicationNeed({ application, job }: ApplicationRow, s: Stage): Need {
   const title = s.step === "questions" ? `Answer ${count(application.pendingQuestions.length, "question")}` : s.step === "check" ? "Check it before you send it" : s.line;
-  return { key: application.id, title, sub: `${job.title} at ${job.companyName}`, action: s.step === "send" ? "Open" : (s.action ?? "Open"), href: `/applications/${application.id}` };
+  return { key: application.id, title, sub: `${job.title} at ${job.companyName}`, action: s.action ?? "See it", href: `/applications/${application.id}`, ...(s.step === "send" ? { send: { application, job } } : {}) };
 }
 
 function NeedsYou() {
@@ -114,7 +115,7 @@ function NeedsYou() {
       </Card>
     );
   const waiting = data.map((row) => ({ row, s: stageOf(row.application, row.job) })).filter(({ s }) => s.needs).sort((a, b) => byUrgency(a.s, b.s));
-  const needs = [...unreadMail.map(mailNeed), ...waiting.map(({ row, s }) => applicationNeed(row, s))];
+  const needs = [...offersFirst(unreadMail).map(mailNeed), ...waiting.map(({ row, s }) => applicationNeed(row, s))];
   if (!needs.length)
     return (
       <Card soft className="order-1" title="Needs you" id="needs-you">
@@ -129,14 +130,18 @@ function NeedsYou() {
     <Card soft className="order-1" title="Needs you" id="needs-you" action={left > 0 && <Link href="/tracker" className="link text-sm">See all {needs.length}</Link>}>
       <ul className="-mb-2 divide-y divide-line">
         {needs.slice(0, MOST).map((n, i) => (
-          <li key={n.key} className="flex items-center justify-between gap-4 py-3">
-            <div className="min-w-0">
+          <li key={n.key} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 py-3">
+            <div className="min-w-0 flex-1 basis-40">
               <h3 className="text-md font-semibold text-ink [overflow-wrap:anywhere]">{n.title}</h3>
               <p className="line-clamp-2 text-sm text-ink-2 [overflow-wrap:anywhere]">{n.sub}</p>
             </div>
-            <ButtonLink look={i === 0 ? "main" : "outline"} href={n.href} className="min-w-23 flex-none" aria-label={`${n.action}: ${n.title}, ${n.sub}`}>
-              {n.action}
-            </ButtonLink>
+            {n.send ? (
+              <SendButton row={n.send} look={i === 0 ? "main" : "outline"} className="flex-none" />
+            ) : (
+              <ButtonLink look={i === 0 ? "main" : "outline"} href={n.href} className="min-w-23 flex-none" aria-label={`${n.action}: ${n.title}, ${n.sub}`}>
+                {n.action}
+              </ButtonLink>
+            )}
           </li>
         ))}
       </ul>
@@ -155,6 +160,7 @@ function Start() {
       done: !unverified,
       action: (
         <Button
+          look="main"
           busyText="Sending…"
           onClick={async () => {
             const r = await api.resendVerification();
@@ -165,7 +171,7 @@ function Start() {
         </Button>
       ),
     },
-    { title: "Pick your first job", sub: "Press Apply on one you like. Nori gets your resume and answers ready.", done: false, action: <ButtonLink look="main" href="/jobs">See jobs</ButtonLink> },
+    { title: "Pick your first job", sub: "Press Apply on one you like. Nori gets your resume and answers ready.", done: false, action: <ButtonLink look={unverified ? "outline" : "main"} href="/jobs">See jobs</ButtonLink> },
     { title: "Check it and send it", sub: "You read it first, then send it from your own Chrome on a computer.", done: false, action: null },
   ];
   return (
@@ -243,11 +249,11 @@ function Pick({ item, actions }: { item: JobListItem; actions: ReturnType<typeof
   const reason = reasonOf(item);
   const age = ago(job.postedAt ?? job.firstSeenAt);
   return (
-    <li className="flex items-start gap-3.5 py-3 tablet:items-center tablet:gap-4">
+    <li className="relative flex items-start gap-3.5 py-3 tablet:items-center tablet:gap-4">
       <Tile name={job.companyName} url={job.companyLogoUrl} />
       <div className="min-w-0 flex-1">
         <h3 className="text-md font-semibold">
-          <Link href={`/jobs?job=${job.id}`} className="line-clamp-2 text-ink no-underline [overflow-wrap:anywhere] hover:underline hover:underline-offset-[3px]">
+          <Link href={`/jobs?job=${job.id}`} className="line-clamp-2 text-ink no-underline [overflow-wrap:anywhere] after:absolute after:inset-0 hover:underline hover:underline-offset-[3px]">
             {job.title}
           </Link>
         </h3>
@@ -255,7 +261,7 @@ function Pick({ item, actions }: { item: JobListItem; actions: ReturnType<typeof
         {reason && <Reason clamp>{reason}</Reason>}
       </div>
       {age && <p className="flex-none text-sm text-ink-2 max-desktop:hidden">{age}</p>}
-      <Button busy={actions.isApplying(job.id)} busyText="Starting…" onClick={() => actions.apply(job)} aria-label={`Apply to ${job.title} at ${job.companyName}`} className="min-w-20 flex-none tablet:min-w-23">
+      <Button busy={actions.isApplying(job.id)} busyText="Starting…" onClick={() => actions.apply(job)} aria-label={`Apply to ${job.title} at ${job.companyName}`} className="relative z-10 min-w-20 flex-none tablet:min-w-23">
         Apply
       </Button>
     </li>
@@ -372,6 +378,7 @@ function NoriCard() {
   const schedule = usePolling("nori-schedule", api.noriSchedule, 300_000);
   const status = usePolling("agent-status", api.agentStatus, 60_000);
   const [chatting, setChatting] = useState(false);
+  const { unverified } = useDesk();
   const say = useToast();
   const s = settings.data?.settings;
   const plan = schedule.data?.schedule;
@@ -381,7 +388,7 @@ function NoriCard() {
     await Promise.all([settings.refresh(), schedule.refresh()]);
     say(paused ? "Nori is paused. It only gets ready what you ask for." : "Nori is on again.", { action: { label: "Undo", run: () => pause(!paused) } });
   }
-  const next = plan?.enabled && !s?.paused && plan.nextRunOn ? new Date(`${plan.nextRunOn}T12:00`) : null;
+  const next = plan?.enabled && !s?.paused && !unverified && plan.nextRunOn ? new Date(`${plan.nextRunOn}T12:00`) : null;
   const today = next && next.toDateString() === new Date().toDateString();
   const { usedToday = 0, dailyCap = 0 } = status.data ?? {};
   return (
@@ -393,7 +400,7 @@ function NoriCard() {
       ) : (
         <>
           <p className="text-sm text-ink-2">
-            {s.paused ? "It only gets ready what you ask for." : next ? `Gets new jobs ready ${today ? "today" : `on ${next.toLocaleDateString("en-US", { weekday: "long" })}`}, from ${hour(plan!.time)}.` : "It looks for jobs that fit you, all day."}
+            {s.paused ? "It only gets ready what you ask for." : next ? `Gets new jobs ready ${today ? "today" : `on ${next.toLocaleDateString("en-US", { weekday: "long" })}`}, from ${hour(plan!.time)}.` : unverified ? "It looks for jobs that fit you, all day. It can get them ready by itself after you confirm your email." : "It looks for jobs that fit you, all day."}
           </p>
           <div className="mt-4 flex items-end justify-between gap-5">
             <div className="min-w-0 flex-1">

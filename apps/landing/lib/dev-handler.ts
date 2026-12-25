@@ -5,7 +5,10 @@ import { mondayOf } from "./app-state";
 
 /** Answers every API call from the sample data (lib/dev-sample.ts), and remembers what was pressed until the page reloads. */
 
-const kind = demoKind() ?? "1";
+const asked = demoKind() ?? "1";
+/** "empty" is the first day without a resume: nothing on the Career Graph either. */
+const bare = asked === "empty";
+const kind = bare ? "new" : asked;
 const iso = () => new Date().toISOString();
 const store = {
   apps: S.applications(kind) as S.SampleApplication[],
@@ -16,9 +19,12 @@ const store = {
   lanes: structuredClone(S.LANES),
   settings: { ...S.SETTINGS },
   answers: kind === "new" ? [] : structuredClone(S.ANSWERS),
-  graph: S.graph(),
+  graph: bare ? { nodes: [], edges: [] } : S.graph(kind === "many"),
+  review: kind === "states" ? structuredClone(S.TO_REVIEW) : [],
   inboxSettings: { useInboxEmail: true, forwardTo: "alex@example.com", forwardEnabled: true, retentionDays: 90 } as InboxSettings,
   chat: kind === "new" ? [] : structuredClone(S.CHAT),
+  // Nori works by itself only after the email is confirmed.
+  schedule: { ...S.SCHEDULE, enabled: kind !== "new" },
   telegram: structuredClone(S.TELEGRAM),
   sessions: structuredClone(S.SESSIONS),
   batch: null as Batch | null,
@@ -125,7 +131,7 @@ export async function handleDevPreview<T>(path: string, method = "GET", body?: u
       return ok(row);
     }
     if (second === "answers") return ok(store.answers);
-    if (second === "originals") return ok([{ id: "orig-1", version: 1, filename: "alex-rivera-resume.pdf", byteSize: 84_000, createdAt: S.USER.createdAt }]);
+    if (second === "originals") return ok(bare ? [] : [{ id: "orig-1", version: 1, filename: "alex-rivera-resume.pdf", byteSize: 84_000, createdAt: S.USER.createdAt }]);
     if (second) return ok({ note: null, profilePatch: {}, nodes: [] });
     if (method === "PUT") store.profile = { ...store.profile, ...(b as Partial<Profile>), preferences: { ...store.profile.preferences, ...((b.preferences as object) ?? {}) } };
     return ok(store.profile);
@@ -220,7 +226,12 @@ export async function handleDevPreview<T>(path: string, method = "GET", body?: u
   if (area === "graph") {
     const g = store.graph;
     if (!second) return ok(g);
-    if (second === "review") return ok({ points: [] });
+    if (second === "review") {
+      if (method === "GET") return ok({ points: store.review });
+      const done = (b.decisions as { id: string; action: string }[]) ?? [];
+      store.review = store.review.filter((p) => !done.some((d) => d.id === p.id));
+      return ok({ verified: done.filter((d) => d.action !== "reject").length });
+    }
     if (second === "sources") return ok({ sources: [] });
     if (second === "facts") {
       const text = String(b.text);
@@ -239,7 +250,7 @@ export async function handleDevPreview<T>(path: string, method = "GET", body?: u
 
   if (area === "nori") {
     if (second === "settings") { if (method === "PUT") store.settings = { ...store.settings, ...(b as Partial<NoriSettings>) }; return ok({ settings: store.settings }); }
-    if (second === "schedule") { if (method === "PUT") Object.assign(S.SCHEDULE, b); return ok({ schedule: { ...S.SCHEDULE, nextRunOn: S.SCHEDULE.enabled ? S.SCHEDULE.nextRunOn : null, paused: store.settings.paused } }); }
+    if (second === "schedule") { if (method === "PUT") { if (b.enabled && !store.user.emailVerifiedAt) return no(403, "Confirm your email first"); Object.assign(store.schedule, b); } return ok({ schedule: { ...store.schedule, nextRunOn: store.schedule.enabled ? S.SCHEDULE.nextRunOn : null, paused: store.settings.paused } }); }
     if (second === "needs-you") return ok({ items: [] });
     if (second === "decisions") return ok({ aggressiveness: store.settings.aggressiveness, weekUsed: 4, weekLeft: 96, decisions: picks().slice(4, 6).map((x) => ({ jobId: x.job.id, title: x.job.title, company: x.job.companyName, group: "worth_a_shot", action: "ask", reasons: x.pick?.reasons ?? [], fit: 0.7 })) });
     if (second === "batches") {

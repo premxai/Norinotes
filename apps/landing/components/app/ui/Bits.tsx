@@ -16,7 +16,7 @@ export function Reason({ children, className = "", clamp = false }: { children: 
   return (
     <p className={`flex gap-2 text-sm text-ink ${className}`}>
       <CheckIcon size={18} strokeWidth={2.2} className="mt-0.5 text-grass" />
-      <span className={clamp ? "line-clamp-2 min-w-0 tablet:line-clamp-1" : "min-w-0"}>{children}</span>
+      <span className={clamp ? "line-clamp-2 min-w-0" : "min-w-0"}>{children}</span>
     </p>
   );
 }
@@ -41,7 +41,7 @@ export function Tabs<T extends string>({ label, tabs, current, onChange, classNa
         {tabs.map((t) => {
           const on = t.id === current;
           return (
-            <button key={t.id} type="button" aria-pressed={on} onClick={() => onChange(t.id)} className={`flex min-h-11 flex-none items-center gap-2 border-b-[3px] text-sm whitespace-nowrap focus-visible:-outline-offset-3 ${on ? "border-grass font-semibold text-ink" : "border-transparent font-medium text-ink-2 hover:text-ink"}`}>
+            <button key={t.id} type="button" aria-pressed={on} onClick={() => onChange(t.id)} className={`flex min-h-11 min-w-11 flex-none items-center justify-center gap-2 border-b-[3px] text-sm whitespace-nowrap focus-visible:-outline-offset-3 ${on ? "border-grass font-semibold text-ink" : "border-transparent font-medium text-ink-2 hover:text-ink"}`}>
               {t.label}
               {t.count != null && <span className="font-normal text-ink-2 tabular-nums">{t.count.toLocaleString("en-US")}</span>}
             </button>

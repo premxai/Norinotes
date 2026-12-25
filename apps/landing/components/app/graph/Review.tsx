@@ -9,7 +9,7 @@ import { Card } from "../ui/Page";
 import { Note } from "../ui/States";
 import { TextArea } from "../ui/TextArea";
 
-const MOST = 3;
+const MOST = 1;
 
 /** Things Nori read somewhere new. It uses none of them until the person says yes. */
 export function Review({ points, onChanged }: { points: ReviewPoint[]; onChanged: () => Promise<unknown> }) {

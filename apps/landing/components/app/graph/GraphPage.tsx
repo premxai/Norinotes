@@ -228,9 +228,9 @@ export function GraphPage() {
 
 /** The kinds, with their colour and how many. Also the key to the colours. */
 function Kinds({ nodes, kind, onChange }: { nodes: GraphNode[]; kind: GraphKind | null; onChange: (k: GraphKind | null) => void }) {
-  const chip = (on: boolean) => `flex min-h-11 flex-none items-center gap-2 rounded-full border px-3.5 text-sm ${on ? "border-ink bg-soft-2 font-semibold text-ink" : "border-line text-ink hover:border-line-strong"}`;
+  const chip = (on: boolean) => `flex min-h-11 flex-none items-center gap-2 rounded-full border px-3.5 text-sm laptop:max-[90rem]:px-2.5 ${on ? "border-ink bg-soft-2 font-semibold text-ink" : "border-line text-ink hover:border-line-strong"}`;
   return (
-    <div role="group" aria-label="Kinds" className="-mx-(--gutter) flex min-w-0 gap-2 overflow-x-auto px-(--gutter) py-1 [scrollbar-width:none] laptop:mx-0 laptop:flex-wrap laptop:px-0">
+    <div role="group" aria-label="Kinds" className="-mx-(--gutter) flex min-w-0 gap-2 overflow-x-auto px-(--gutter) py-1 [scrollbar-width:none] laptop:mx-0 laptop:max-[90rem]:gap-1.5 laptop:flex-wrap laptop:px-0">
       <button type="button" aria-pressed={!kind} onClick={() => onChange(null)} className={chip(!kind)}>
         All
         <span className="font-normal text-ink-2 tabular-nums">{nodes.length}</span>
@@ -242,7 +242,7 @@ function Kinds({ nodes, kind, onChange }: { nodes: GraphNode[]; kind: GraphKind 
             <button key={k.kind} type="button" aria-pressed={kind === k.kind} onClick={() => onChange(kind === k.kind ? null : k.kind)} className={chip(kind === k.kind)}>
               <Dot kind={k.kind} />
               {k.label}
-              <span className="font-normal text-ink-2 tabular-nums">{n}</span>
+              <span className="font-normal text-ink-2 tabular-nums laptop:max-[90rem]:sr-only">{n}</span>
             </button>
           )
         );

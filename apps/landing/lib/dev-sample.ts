@@ -1,7 +1,6 @@
 import type {
   Application, ApplicationRow, BankAnswer, FollowUpItem, GraphEdge, GraphNode, InboxMessage, InterviewStory, Job, JobListItem, JobPreview, Lane,
-  NoriMessage, NoriSchedule, NoriSettings, Outcomes, OutcomeKind, Profile, ResumeContent, ResumeView, ReviewAnswer, Session, TelegramState, User,
-} from "./api";
+  NoriMessage, NoriSchedule, NoriSettings, Outcomes, OutcomeKind, Profile, ResumeContent, ResumeView, ReviewAnswer, Session, TelegramState, User, ReviewPoint } from "./api";
 
 /*
  * The sample person and everything around them, for `?demo=…` (lib/dev-preview.ts). Everyone and every company here is
@@ -60,10 +59,20 @@ const SEEDS: Seed[] = [
 const ABOUT = (s: Seed) =>
   `${s.company} makes booking tools for small clinics. You will lead design for the patient side: talking to patients, testing early ideas, and working with two engineers to ship them. You will also look after the parts every team shares, and help one junior designer grow.\n\nWhat you will do\n- Talk to patients every week and turn what you hear into clear problems\n- Sketch, prototype and test, then stay with it until it ships\n- Keep the shared parts simple and easy to use\n\nWhat we look for\n- You have designed products people use every day\n- You can show how research changed what you made\n- You write clearly`;
 
+/** Made-up logos: a square one, a wide one, a white one on nothing, and one whose picture is gone. The rest have none. */
+const svg = (size: string, inside: string) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" ${size}>${inside}</svg>`)}`;
+const LOGOS: Record<string, string> = {
+  "Larkfield Studio": svg('viewBox="0 0 64 64" width="64" height="64"', '<rect width="64" height="64" rx="14" fill="#7a3ff2"/><path d="M20 14v36h26" fill="none" stroke="#fff" stroke-width="8"/>'),
+  "Marlow Health": svg('viewBox="0 0 200 48" width="200" height="48"', '<circle cx="24" cy="24" r="20" fill="#0a7d8c"/><rect x="56" y="14" width="140" height="20" rx="10" fill="#0a7d8c"/>'),
+  "Alder Transit": svg('viewBox="0 0 64 64" width="64" height="64"', '<path d="M32 6 58 56H6Z" fill="#fff"/>'),
+  "Pinebrook Travel": "/app/sample-logo-that-is-gone.png",
+  "Copperline Bank": svg('viewBox="0 0 64 64" width="64" height="64"', '<circle cx="32" cy="32" r="28" fill="#b4541a"/><circle cx="32" cy="32" r="12" fill="#fff"/>'),
+};
+
 const toJob = (s: Seed, n: number): Job => {
   const ats = s.ats ?? "greenhouse";
   return {
-    id: id(2, n + 1), companyName: s.company, companyLogoUrl: null, title: s.title, location: s.place, remote: /remote/i.test(s.place), atsType: ats,
+    id: id(2, n + 1), companyName: s.company, companyLogoUrl: LOGOS[s.company] ?? null, title: s.title, location: s.place, remote: /remote/i.test(s.place), atsType: ats,
     applyUrl: `https://jobs.example.com/${ats}/${n + 1}`, postedAt: hoursAgo(s.age), firstSeenAt: hoursAgo(s.age), closedAt: null,
     pay: s.pay ? { min: s.pay[0], max: s.pay[1], currency: "USD", period: s.pay[0] < 500 ? "hour" : "year" } : null,
     employmentType: s.type ?? "full_time", workplace: s.workplace ?? null, descriptionText: ABOUT(s),
@@ -166,7 +175,7 @@ function application(company: string, title: string, place: string, status: Appl
       preparedAt: status === "queued" || status === "preparing" ? null : hoursAgo(hours + 0.5), approvedAt: sent, submittedAt: sent,
       createdAt: hoursAgo(hours + 1), updatedAt: hoursAgo(hours), sendsOnItsOwn: false, ...more,
     },
-    job: { id: id(2, 1000 + n), companyName: company, companyLogoUrl: null, title, location: place, remote: /remote/i.test(place), atsType: ats, applyUrl: `https://jobs.example.com/${ats}/a${n}`, postedAt: hoursAgo(hours + 40), firstSeenAt: hoursAgo(hours + 40), closedAt: null, pay: null, employmentType: "full_time", workplace: null, descriptionText: ABOUT(SEEDS[n % SEEDS.length]!) },
+    job: { id: id(2, 1000 + n), companyName: company, companyLogoUrl: LOGOS[company] ?? null, title, location: place, remote: /remote/i.test(place), atsType: ats, applyUrl: `https://jobs.example.com/${ats}/a${n}`, postedAt: hoursAgo(hours + 40), firstSeenAt: hoursAgo(hours + 40), closedAt: null, pay: null, employmentType: "full_time", workplace: null, descriptionText: ABOUT(SEEDS[n % SEEDS.length]!) },
     resume: status === "queued" || status === "preparing" ? null : resume(n, hours + 0.5),
     ...rest,
   };
@@ -275,10 +284,21 @@ const POINTS: GraphNode[] = [
 ];
 const SKILLS: [string, number, boolean][] = [["Figma", 7, true], ["Design systems", 4, true], ["User research", 6, true], ["Prototyping", 7, true], ["Accessibility", 5, true], ["Usability testing", 5, false], ["Journey maps", 3, false]];
 const skillId = (s: string) => `skill:${s.toLowerCase().replace(/\s+/g, "-")}`;
-export const graph = (): { nodes: GraphNode[]; edges: GraphEdge[] } => ({
+const smallGraph = (): { nodes: GraphNode[]; edges: GraphEdge[] } => ({
   nodes: [...structuredClone(POINTS), ...SKILLS.map(([s, years, current]): GraphNode => ({ id: skillId(s), type: "skill", label: s, props: { title: s, years, current, ...(current ? {} : { lastUsed: "2022" }) }, startDate: null, endDate: null, origin: null }))],
   edges: POINTS.flatMap((p, i) => (p.props.skills ?? []).map((s, k): GraphEdge => ({ id: `e${i}-${k}`, src: p.id, dst: skillId(s), type: "uses" }))),
 });
+/** `many`: a long career, about 150 points, to see how the graph and the list hold up. */
+export function graph(many = false): ReturnType<typeof smallGraph> {
+  const g = smallGraph();
+  if (!many) return g;
+  const kinds = ["role", "project", "project", "metric", "education", "certification"];
+  const add = Array.from({ length: 84 }, (_, i): GraphNode => ({ ...structuredClone(POINTS[i % POINTS.length]!), id: `more-${i}`, type: kinds[i % kinds.length]!, label: `Sample work ${i + 1}`, props: { title: i === 7 ? "A very long title for a project that went on for years and had many people, places and names in it" : `Sample work ${i + 1}`, org: `Sample company ${(i % 9) + 1}`, statement: `Did a piece of sample work, number ${i + 1}.` } }));
+  const skills = Array.from({ length: 55 }, (_, i): GraphNode => ({ ...g.nodes.find((n) => n.type === "skill")!, id: `more-skill-${i}`, label: `Skill ${i + 1}`, props: { title: `Skill ${i + 1}`, years: (i % 9) + 1 } }));
+  const edges = add.flatMap((n, i) => [0, 1, 2].map((k): GraphEdge => ({ id: `more-${i}-${k}`, src: n.id, dst: skills[(i * 7 + k * 13) % skills.length]!.id, type: "uses" })));
+  return { nodes: [...g.nodes, ...add, ...skills], edges: [...g.edges, ...edges] };
+}
+export const TO_REVIEW: ReviewPoint[] = ["Ran a workshop on accessible forms", "Led hiring for two designers", "Redrew the sign-up", "Wrote the design guide"].map((title, i) => ({ id: `review-${i}`, source: "resume", sourceRef: null, title, text: `${title} at Northfield Travel.`, skills: i ? [] : ["Accessibility"], sourceQuote: i === 1 ? "Hired and led two designers in my last year." : null, replaces: i === 2 ? "old" : null, org: "Northfield Travel", startDate: "2023-02", endDate: null }));
 
 // ---- the rest -----------------------------------------------------------------------------------------------------------------------------
 

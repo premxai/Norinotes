@@ -25,7 +25,7 @@ export type Stage = {
   step: Step;
   column: Column;
   line: string;
-  /** The word on its one button; the button opens the application (or, for "send", hands it to Chrome). */
+  /** The words on its one button. It opens the application, or for "send" hands it to Chrome (`SendButton`). */
   action: string | null;
   /** It waits for the person. */
   needs: boolean;
@@ -66,13 +66,13 @@ export function stageOf(a: Application, job: Pick<Job, "atsType">, outcomes?: Ou
         const fresh = now - Date.parse(receipt.chromeClickedAt) < 15 * 60_000;
         return stage("unsure", "ready", fresh ? "Waiting for their site" : "Did it go through?", fresh ? "See it" : "Tell Nori", true);
       }
-      return stage("send", "ready", "Ready to send", "Send", true);
+      return stage("send", "ready", "Ready to send", "Send from my Chrome", true);
     case "needs_user":
       if (a.pendingQuestions.length) return stage("questions", "ready", `${count(a.pendingQuestions.length, "question")} for you`, "Answer", true);
       if (rejectedSubmission(a, job)) return stage("refused", "ready", "Their site said no", "See why", true);
       if (receipt?.codeMissing) return stage("code", "ready", "They emailed you a code", "See it", true);
       if (receipt?.submitClicked === true) return stage("unsure", "ready", "Did it go through?", "Tell Nori", true);
-      return stage("help", "ready", "Finish it on their site", "Open", true);
+      return stage("help", "ready", "Finish it on their site", "Finish it", true);
     case "failed":
       if (isCancelled(a)) return stage("cancelled", "closed", "You cancelled it");
       // A fresh failure waits for a decision; an old one is history.
@@ -80,6 +80,9 @@ export function stageOf(a: Application, job: Pick<Job, "atsType">, outcomes?: Ou
     default: return stage("sent", "waiting", "Sent");
   }
 }
+
+/** An offer comes before other news. */
+export const offersFirst = <T extends { kind: string }>(mail: T[]) => [...mail].sort((a, b) => Number(b.kind === "offer") - Number(a.kind === "offer"));
 
 /** What waits longest or ends soonest comes first: a code runs out in minutes, an unclear send blocks a second try. */
 const URGENT: Step[] = ["code", "unsure", "questions", "refused", "help", "check", "send", "failed"];

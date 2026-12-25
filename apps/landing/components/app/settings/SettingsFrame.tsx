@@ -33,7 +33,7 @@ export function SettingsFrame({ children }: { children: ReactNode }) {
                   <Link
                     href={s.href}
                     aria-current={on ? "page" : undefined}
-                    className={`flex min-h-11 items-center border-b-[3px] text-sm no-underline focus-visible:-outline-offset-3 laptop:rounded-input laptop:border-b-0 laptop:px-3 laptop:text-md ${on ? "border-grass font-semibold text-ink laptop:bg-soft-2" : "border-transparent font-medium text-ink-2 hover:text-ink laptop:hover:bg-soft"}`}
+                    className={`flex min-h-11 min-w-11 items-center justify-center border-b-[3px] laptop:justify-start text-sm no-underline focus-visible:-outline-offset-3 laptop:rounded-input laptop:border-b-0 laptop:px-3 laptop:text-md ${on ? "border-grass font-semibold text-ink laptop:bg-soft-2" : "border-transparent font-medium text-ink-2 hover:text-ink laptop:hover:bg-soft"}`}
                   >
                     {s.label}
                   </Link>

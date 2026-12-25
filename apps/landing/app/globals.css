@@ -610,6 +610,8 @@ dialog.sheet[open] > * {
 /* The page behind the dashboard (over-scroll, and before it draws). */
 html:has(.desk) {
   background: #ffffff;
+  /* Always room for the scrollbar, so nothing moves sideways between a short page, a long one and an open panel. */
+  scrollbar-gutter: stable;
   scroll-padding-top: 5rem;
   scroll-padding-bottom: 7rem;
 }
@@ -659,7 +661,16 @@ html[data-app-theme="dark"]:has(.desk) {
 .desk .link::after {
   content: "";
   position: absolute;
-  inset: -11px -6px;
+  inset: -12px -6px;
+}
+/* Logos are drawn for light backgrounds, so their tile stays light in both themes. The thin shadow shows a white one. */
+.desk .logo-tile {
+  color: transparent;
+  background: #ffffff;
+  box-shadow: inset 0 0 0 1px var(--color-line);
+}
+.desk .logo-tile img {
+  filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.6));
 }
 .desk .link:hover {
   text-decoration-thickness: 2px;
@@ -722,7 +733,18 @@ html[data-app-theme="dark"]:has(.desk) {
 }
 html:has(.desk dialog.over[open]) {
   overflow: hidden;
-  scrollbar-gutter: stable;
+}
+/* The room kept for the scrollbar is as dark as the page behind the panel (the backdrop does not reach it). */
+html:has(.desk dialog.over[open]) {
+  background: #b5b5b5;
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-app-theme="light"]):has(.desk dialog.over[open]) {
+    background: #141414;
+  }
+}
+html[data-app-theme="dark"]:has(.desk dialog.over[open]) {
+  background: #141414;
 }
 @keyframes side-in {
   from {
