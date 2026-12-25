@@ -1,11 +1,11 @@
 # Privacy policy
 
-Last updated: 2026-12-18
+Last updated: 2026-12-24
 
 > **In short.** Nori keeps what it needs to find jobs for you and apply with your OK: your account, your resume and
 > the career graph built from it, your profile and preferences, and a record of every application. A few services run
-> it for us, and employers see an application only after you've approved it, individually, in a batch,
-> or through an Auto Apply schedule you enable. There's no tracking, no advertising, and we
+> it for us, and employers get an application only when you open its form and send it
+> from your own browser. There's no tracking, no advertising, and we
 > don't sell your data. You can change or delete it in the app, and deleting your account deletes all of it.
 
 ## 1. Who we are
@@ -34,7 +34,7 @@ elsewhere.
 | **Your job search:** your lanes, places, salary floor and other preferences | Finding jobs that fit | Until you change them or delete the account |
 | **Answers Nori remembered:** your answers to application questions | Reusing them on later forms, so you're not asked twice | Until you edit or delete them, or delete the account |
 | **Applications:** each job, what was sent, the tailored resume, screenshots of the filled-in form, and a log of what Nori did | Your record of what was sent in your name | Until you delete the account |
-| **Nori's private inbox:** a dedicated `@in.norinote.xyz` address used on your applications by default (so we never ask for access to your personal Gmail or mailbox). We keep the sender, subject and text; for attachments, only their names and sizes (never the files) | Auto-entering application verification codes, tracking employer replies, and forwarding recruiter messages to your personal email | 90 days by default; you can choose 1 to 365 |
+| **Nori's private inbox:** a dedicated `@in.norinote.xyz` address used on your applications by default (so we never ask for access to your personal Gmail or mailbox). We keep the sender, subject and text; for attachments, only their names and sizes (never the files) | Showing you the codes employers email, tracking employer replies, and forwarding recruiter messages to your personal email | 90 days by default; you can choose 1 to 365 |
 | **Telegram, if you connect it:** your Telegram chat id | Sending you the messages you chose (the daily list, questions, updates) | Until you disconnect |
 
 Voluntary self-identification, using your private Nori inbox on applications, and Telegram are up to you: you can leave
@@ -46,6 +46,12 @@ sessions list and limits on sign-in attempts.
 messages you've seen. They stay on your device and aren't sent to us. We use the session cookie above and a temporary cookie for Google sign-in:
 there are no analytics, advertising or tracking cookies, so there's nothing to accept. Because we don't track you
 across other sites, there's nothing for a browser's Do Not Track signal to change.
+
+**In Nori's Chrome extension.** If you install it, it fills in application forms in tabs you open from Nori. It takes your
+answers and tailored resume from Nori when it fills a form, and keeps notes about the open tabs in the browser only until
+it is closed. It works on the forms of Greenhouse, Lever and Ashby, and on another page only when you press its button
+there. It tells Nori when you press Submit, what the confirmation page says, and answers you changed on the form so Nori
+can remember them. It doesn't read your other tabs or your browsing history.
 
 ## 3. Who else handles it
 
@@ -65,10 +71,10 @@ data processing terms.
 **Company logos** on job cards load from Brandfetch's image server, which sees your IP address and that the request
 came from Nori, as any website you visit would.
 
-**Employers.** When you approve an application (individually, in a batch, or through an enabled Auto Apply schedule), what it sends (your answers, your tailored resume, and the profile
+**Employers.** When you open an application form from Nori and send it, what the form holds (your answers, your tailored resume, and the profile
 details the form asks for) goes to that employer through its own application system (such as Greenhouse, Lever or
-Ashby). From then on the employer handles it under its own privacy policy. Nothing goes to an employer without your
-OK. Nori does not use your details to create an employer portal account. Sharing data for that purpose would require a separate opt-in.
+Ashby). From then on the employer handles it under its own privacy policy. Some forms save
+answers and files as they are filled in, before you press Submit. Nori does not use your details to create an employer portal account. Sharing data for that purpose would require a separate opt-in.
 
 We don't sell your personal information, share it for advertising, or give it to anyone else, except where the law
 requires us to.

@@ -53,7 +53,7 @@ export function FilmEnd() {
               <Image src="/icon-32.png" width={30} height={30} alt="" />
               nori
             </Link>
-            <p>Your AI job agent. It finds jobs that fit, tailors your resume and applies, within limits you set.</p>
+            <p>Your AI job agent. It finds jobs that fit, tailors your resume and gets each application ready for you to send.</p>
             <Link className={styles.cta} href="/signup">
               Start free <span aria-hidden="true">→</span>
             </Link>
