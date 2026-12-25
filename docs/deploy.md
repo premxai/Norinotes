@@ -161,4 +161,4 @@ $w = 'DATABASE_URL','SESSION_SECRET','OPENAI_API_KEY','TELEGRAM_BOT_TOKEN','TELE
 
 7. Once it works, delete the old Fly app and Vercel project. The old Neon databases go when deliberately deleted.
 
-Real submission is on (`ALLOW_REAL_SUBMIT = "true"` in fly.worker.toml, since 2026-11-07): an application is sent only after the user approves it. Applications carry the person's Nori address unless they chose their own email; Nori reads codes sent to the Nori address (docs/inbox.md). The first real send: docs/greenhouse.md. Set it to "false" and redeploy the worker to make every run a dry run.
+Real submission is on (`ALLOW_REAL_SUBMIT = "true"` in fly.worker.toml, since 2026-11-07): an application is sent only after the user approves it. Since 24 Dec 2026 the server still sends nothing, because `SERVER_SENDS` (packages/apply/src/person-sends.ts) is empty: people send from their own Chrome. Applications carry the person's Nori address unless they chose their own email; Nori reads codes sent to the Nori address (docs/inbox.md). The first real send: docs/greenhouse.md. Set it to "false" and redeploy the worker to make every run a dry run.

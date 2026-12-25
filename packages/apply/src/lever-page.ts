@@ -29,8 +29,7 @@ export const leverPage = (o: LeverPage = {}) => `<!doctype html><html><head><tit
 ${o.error ? `<div class="message-banner error">${o.error}</div>` : ""}
 <form id="application-form" enctype="multipart/form-data" method="POST"><h4>Submit your application</h4><ul>
   <li class="application-question resume"><label><div class="application-label">Resume/CV</div><div class="application-field">
-    <span class="filename"></span><input id="resume-upload-input" name="resume" type="file">
-    <span class="resume-upload-failure">Couldn't auto-read resume.</span><span class="resume-upload-working">Analyzing resume...</span><span class="resume-upload-success">Success!</span></div></label></li>
+    <span class="filename"></span><span class="default-label">ATTACH RESUME/CV</span><input id="resume-upload-input" name="resume" type="file"><span class="resume-upload-failure">Couldn't auto-read resume.</span><span class="resume-upload-working">Analyzing resume...</span><span class="resume-upload-success">Success!</span></div></label></li>
   ${box("Full name", '<input type="text" name="name" required>', true)}
   ${box("Email", '<input type="email" name="email" required>', true)}
   ${box("Phone", '<input type="text" name="phone">')}

@@ -9,7 +9,7 @@
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { approveAndSubmit, CompanyGate, createApplication, createApplyHandler, createBrowserPool, greenhouseDriver } from "@norinote/apply";
+import { approveAndSubmit, CompanyGate, createApplication, createApplyHandler, createBrowserPool, greenhouseDriver, SERVER_SENDS } from "@norinote/apply";
 import { applications, companies, connect, eq, jobs, migrate, resumes, users } from "@norinote/db";
 import { startFixtureServer } from "../../packages/apply/src/test-helpers.js";
 
@@ -22,6 +22,7 @@ await writeFile(resumePdfPath, "%PDF-1.4\n% test resume\n%%EOF\n");
 const server = await startFixtureServer();
 const applyUrl = `${server.origin}/greenhouse-form.html`;
 if (new URL(applyUrl).hostname !== "127.0.0.1") throw new Error("This measurement only runs against this machine.");
+SERVER_SENDS.add("greenhouse"); // the switch is off for real applications (person-sends.ts)
 process.env.ALLOW_REAL_SUBMIT = "true"; // this process only, and the only address it opens is the one above
 const pool = createBrowserPool({ size: slots, artifactsDir: path.join(tmp, "artifacts") });
 const handle = await connect({ pgliteDir: path.join(tmp, "db") });

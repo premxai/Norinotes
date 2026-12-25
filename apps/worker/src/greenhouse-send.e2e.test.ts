@@ -15,12 +15,15 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applications, companies, eq, inboxAddresses, inboxMessages, jobs, outcomes, profiles, resumes, runEvents, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import {
-  CompanyGate, createApplication, createBrowserPool, createMemoryInputBus, driveApplication, finishApplications, greenhouseDriver, markSent, retryApplication, runApplication,
+  CompanyGate, createApplication, createBrowserPool, createMemoryInputBus, driveApplication, finishApplications, greenhouseDriver, markSent, retryApplication, runApplication, SERVER_SENDS,
   type ApplyDeps, type BrowserPool, type Driver, type FinishDeps,
 } from "@norinote/apply";
 import { createStubForwarder, createVerificationWaiter, handleInboxReceive, receiveInbound } from "@norinote/inbox";
 import type { Page } from "playwright";
 import { chromiumInstalled } from "../../../packages/apply/src/test-helpers.js";
+
+// The sending itself is tested, while the switch is off for real applications.
+SERVER_SENDS.add("greenhouse");
 
 const TIMEOUT = 90_000;
 const SITES = ["hosted", "embedded"] as const;

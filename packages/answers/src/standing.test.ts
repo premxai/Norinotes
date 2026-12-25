@@ -70,6 +70,43 @@ describe("office attendance", () => {
   });
 });
 
+describe("wordings met on Ashby forms", () => {
+  it("leaves a box for what was not listed above to the person, and keeps an amount an amount", () => {
+    for (const label of ["School Name(s) - If not indicated above", "Please indicate how you heard about us if it was not listed in the previous question. Otherwise, please type N/A."]) expect(classifySlot(f(label, []))).toBe("custom");
+    expect(ask(f("What is your expected annual salary (please provide dollar amount only)?", []))).toMatchObject({ value: "150000" });
+    expect(classifySlot(f("Home Address", []))).toBe("address");
+  });
+  it("gives the whole name when a box asks for first and last", () => {
+    const name = (label: string) => ask({ ...f(label, []), key: "_systemfield_name" });
+    expect(name("First Name and Last Name")).toMatchObject({ value: "Ada Lovelace" });
+    expect(name("First Name")).toMatchObject({ value: "Ada" });
+  });
+});
+
+describe("moving for the job", () => {
+  const MOVE = { willingToRelocate: true };
+  it("says yes, and never that the move is already planned", () => {
+    const label = "If you are not currently located in the San Francisco Bay Area, would you be willing to relocate?";
+    expect(ask(f(label, ["Yes, I'm already planning to relocate", "Yes", "Unsure", "No"]), MOVE)).toMatchObject({ value: "Yes" });
+    expect(ask(f(label, ["Yes, I'm already planning to relocate", "Yes, with assistance", "No"]), MOVE)).toMatchObject(PENDING);
+  });
+  it("does not agree to a move with dates in it", () => {
+    expect(classifySlot(f("Are you able to work in Austin TX until March 2027 and then relocate to work on-site in Stockton, CA until June 2027?"))).toBe("custom");
+  });
+  it("does not give a bare yes to two questions at once", () => {
+    expect(ask(f("Do you live in NYC? If not, are you open to relocate?"), MOVE)).toMatchObject(PENDING);
+    expect(ask(f("Are you located in the San Francisco-area and/or willing to relocate?"), MOVE)).toMatchObject({ value: "Yes" });
+  });
+  it("does not say where they will live once they would move", () => {
+    for (const label of ["What will your working location be?", "Please tell us where you'll be located", "What city and country will you be working from if you join our team?"]) {
+      expect(classifySlot(f(label, []))).toBe("location");
+      expect(slotValue("location", f(label, []), factsFrom({ ...base, preferences: MOVE }), careerFacts([]), { jobCountry: "US" })).toMatchObject(PENDING);
+      expect(slotValue("location", f(label, []), factsFrom({ ...base, preferences: {} }), careerFacts([]), { jobCountry: "US" })).toMatchObject({ value: "Austin, TX" });
+    }
+    expect(ask(f("Where are you currently located?", []), MOVE)).toMatchObject({ value: "Austin, TX" });
+  });
+});
+
 describe("worked here before", () => {
   const all = { listsAllEmployers: true };
   const label = "Have you ever worked for Initech before, as an employee or a contractor/consultant?";
@@ -141,6 +178,9 @@ describe("legal answers stay exact", () => {
     const agreed = { attestations: { background_check: true, accuracy: true, recording: true, privacy: true } };
     expect(ask(f("Are you willing to submit to a drug test and a background check upon an offer?"), agreed).status).not.toBe("ready");
     expect(attestationType({ key: "q", label: "I consent to a drug screen" })).toBeNull();
+    // Reference checks and a look at what they post are more than a background check too.
+    expect(attestationType({ key: "q", label: "You consent to a background screening, which may include online screening, criminal background checks, and reference or recommendation checks." })).toBeNull();
+    expect(attestationType({ key: "q", label: "I consent to a background check with employment verification" })).toBe("background_check");
     expect(ask(f("Are you willing to undergo a background check?"), agreed)).toMatchObject({ value: "Yes" });
     expect(ask(f("I confirm that the information I provide is true, complete, and reflects my own experience", ["Yes"], "checkbox"), agreed)).toMatchObject({ value: "Yes" });
     expect(ask(f("An AI notetaker records interviews with your approval. Can it transcribe all your interviews?"), agreed)).toMatchObject({ value: "Yes" });
@@ -251,6 +291,14 @@ describe("consent, other countries and the job's country", () => {
   });
   it("does not answer a work question about another country from the US facts", () => {
     for (const l of ["Are you legally authorized to work in Turkey?", "Are you authorized to work in the European Union?", "Will you require sponsorship to work in the Philippines?"]) expect(ask(f(l))).toMatchObject(PENDING);
+  });
+  it("does not say yes to a right to work when the job is in two countries", () => {
+    expect(jobCountry(null, "London, NYC")).toBe("ZZ");
+    expect(jobCountry(null, "San Francisco, New York")).not.toBe("ZZ");
+    expect(jobCountry(null, "Remote")).toBeNull();
+    const label = "Are you legally authorized to work in the country in which the job you are applying for is located?";
+    expect(ask(f(label), {}, { jobCountry: jobCountry(null, "London, NYC") })).toMatchObject(PENDING);
+    expect(ask(f(label), {}, { jobCountry: jobCountry(null, "New York") })).toMatchObject({ value: "Yes" });
   });
   it("does not read a US state as a country", () => {
     const of = (location: string) => factsFrom({ contact: { name: "Ada Lovelace" }, location }).country;

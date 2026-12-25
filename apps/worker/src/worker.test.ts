@@ -3,7 +3,7 @@ import type { Page } from "playwright";
 import { createFakeProvider, setProvider } from "@norinote/ai";
 import { DISCOVERY_AGE_HOURS, applications, applyBatches, careerPoints, companies, eq, inboxMessages, jobSpecs, jobs, lanes, missedJobChecks, profiles, resumes, runEvents, shortlist, users, type Db } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
-import { setNoriPaused, type BrowserPool, type Driver, type FillResult, type Preparer } from "@norinote/apply";
+import { drainBatches, retryApplication, SERVER_SENDS, setNoriPaused, type BrowserPool, type Driver, type FillResult, type Preparer } from "@norinote/apply";
 import { saveAnswer } from "@norinote/answers";
 import { embedCareerPoints } from "@norinote/graph";
 import { assignInboxAddress, receiveInbound } from "@norinote/inbox";
@@ -157,11 +157,12 @@ describe("worker: poll, understand, match", () => {
 // ---------------------------------------------------------------------------------------------------------------------
 
 function stubPool() {
-  const state = { runs: 0 };
+  const state = { runs: 0, labels: [] as string[] };
   const pool: BrowserPool = {
     artifactsDir: "/tmp/artifacts",
-    async run(_label, fn) {
+    async run(label, fn) {
       state.runs++;
+      state.labels.push(label);
       const value = await fn({} as Page, { context: {} as never, keepArtifacts: () => {}, screenshot: async (tag) => `/tmp/artifacts/${tag}.png` });
       return { value, artifacts: {} };
     },
@@ -216,9 +217,95 @@ async function seedApplication(db: Db, userId: string, title = "Backend Engineer
 
 const statusOf = async (db: Db, id: string) => (await db.select().from(applications).where(eq(applications.id, id)))[0]!;
 
+/**
+ * The one promise of the switch (packages/apply/src/person-sends.ts): while it is off, no way of starting an application
+ * opens an employer's page here, let alone presses Submit, even with ALLOW_REAL_SUBMIT=true as in production.
+ */
+describe("worker: with server sending off, nothing presses Submit", () => {
+  const env = process.env.ALLOW_REAL_SUBMIT;
+  beforeAll(() => { process.env.ALLOW_REAL_SUBMIT = "true"; });
+  afterAll(() => { if (env === undefined) delete process.env.ALLOW_REAL_SUBMIT; else process.env.ALLOW_REAL_SUBMIT = env; });
+
+  it("whichever way it was started", async () => {
+    expect([...SERVER_SENDS]).toEqual([]); // as shipped
+    const queue = new MemoryQueue();
+    const pool = stubPool();
+    const touched: string[] = [];
+    const driver: Driver = {
+      name: "greenhouse", detect: () => true, formUrl: () => null,
+      async fill() { touched.push("fill"); return filled(); },
+      async submit() { touched.push("submit"); return { status: "submitted", submitClicked: true, durationMs: 1 } as never; },
+    };
+    const worker = await startWorker({
+      db: t.db, queue, config: config(), log: silentLogger, now: () => NOW, scheduler: false, seed: false, pool: pool.pool, preparer: stubPreparer(t.db),
+      fetch: (async () => new Response("not found", { status: 404 })) as typeof globalThis.fetch, applyOverrides: { drivers: [driver], stillOpen: undefined },
+    });
+    const change = (id: string, to: Partial<typeof applications.$inferInsert>) => t.db.update(applications).set(to).where(eq(applications.id, id));
+    const lost = new Date(NOW.getTime() - 30 * 60_000);
+    const started: Record<string, string> = {};
+    const app = async (name: string, to: Partial<typeof applications.$inferInsert> = {}) => {
+      const userId = await seedUser(t.db);
+      const id = started[name] = await seedApplication(t.db, userId, name);
+      if (Object.keys(to).length) await change(id, to);
+      return { id, userId };
+    };
+    const prepare = async (id: string) => { await queue.enqueue(JOBS.prepareApplication, { applicationId: id }); await queue.drain(); };
+    try {
+      // Apply on Jobs, on Queue, in Telegram or Apply now: approved, then prepared.
+      await prepare((await app("approved before it was prepared", { approvedAt: NOW })).id);
+
+      // A click on a prepared one, and runs autopilot or a batch queued before the switch went off.
+      for (const trigger of ["click", "autopilot"] as const) {
+        const { id } = await app(`a queued ${trigger} run`);
+        await prepare(id);
+        await queue.enqueue(JOBS.applyRun, { applicationId: id, trigger });
+        await queue.drain();
+      }
+
+      // A batch, by the drain.
+      const batched = await app("a batch");
+      const [batch] = await t.db.insert(applyBatches).values({ userId: batched.userId, status: "running", total: 1, explicitlySelected: true }).returning();
+      await change(batched.id, { batchId: batch!.id });
+      await prepare(batched.id);
+      expect(await drainBatches(t.db, { now: NOW })).toEqual([]);
+
+      // A run a deploy cut short on the employer's page.
+      const cut = await app("a lost run");
+      await prepare(cut.id);
+      await change(cut.id, { status: "applying", approvedAt: lost, attempts: 1, updatedAt: lost });
+      await worker.consumers.recoverStaleRuns();
+      await queue.drain();
+
+      // Try again, and an old Finish request.
+      const again = await app("a retry");
+      await prepare(again.id);
+      await change(again.id, { status: "ready_to_finish", approvedAt: lost });
+      expect(await retryApplication(t.db, again.id)).toMatchObject({ ok: true });
+      await queue.enqueue(JOBS.applyRun, { applicationId: again.id, trigger: "click" });
+      const finish = await app("an old Finish");
+      await prepare(finish.id);
+      await change(finish.id, { status: "ready_to_finish", approvedAt: lost });
+      await queue.enqueue(JOBS.applyFinish, { userId: finish.userId, applicationIds: [finish.id] });
+      await queue.drain();
+
+      expect(queue.failures()).toEqual([]);
+      const statuses: Record<string, string> = {};
+      for (const [name, id] of Object.entries(started)) statuses[name] = (await statusOf(t.db, id)).status;
+      expect(statuses).toEqual(Object.fromEntries(Object.keys(started).map((name) => [name, "ready_to_finish"])));
+      expect(touched).toEqual([]);
+      expect(pool.state.labels).toEqual([]);
+    } finally {
+      await worker.stop();
+    }
+  });
+});
+
 describe("worker: prepare and apply", () => {
   let worker: Worker;
   let queue: MemoryQueue;
+  // The run itself, which stays in the code while the switch is off.
+  beforeAll(() => { SERVER_SENDS.add("greenhouse"); });
+  afterAll(() => { SERVER_SENDS.clear(); });
   afterEach(async () => { await worker?.stop(); });
 
   /** No network: the seeded jobs have no text, so preparing reads their postings; every posting is gone unless `fetch` says otherwise. */

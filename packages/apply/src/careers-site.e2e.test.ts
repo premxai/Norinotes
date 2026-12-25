@@ -17,6 +17,9 @@ import { trackEdits } from "./corrections.js";
 import { discoverFields } from "./form.js";
 import { createBrowserPool, type BrowserPool, type DriverContext } from "./index.js";
 import { chromiumInstalled, startFixtureServer, type FixtureServer } from "./test-helpers.js";
+import { letServerSend } from "./let-server-send.js";
+
+letServerSend();
 
 const run = chromiumInstalled();
 const TIMEOUT = 90_000;

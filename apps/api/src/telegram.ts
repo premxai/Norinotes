@@ -49,12 +49,13 @@ export function telegramActions(ctx: Ctx): TelegramActions {
             if (!res.ok) return { ok: false, message: `Today's limit of ${res.cap.cap} applications is used up. Raise it in Settings, or apply in the app.` };
             await recordApplyIntent(ctx.db, userId, app.id, now);
             notifyApplyObserver(ctx, userId, app.id);
-            return { ok: true, message: `Preparing ${label}. It will be sent when ready.` };
+            return { ok: true, message: `Preparing ${label}. You will hear when it is ready to send.` };
           }
           case "prepared":
           case "needs_user": {
             const res = await approveApplication(ctx, app);
             if (res.ok || !res.cap) notifyApplyObserver(ctx, userId, app.id);
+            if (res.ok && res.status === "ready_to_finish") return { ok: true, message: `${label} is ready. Open it in Nori on your computer and send it from your own Chrome.` };
             if (res.ok) return { ok: true, message: `Applying to ${label}.` };
             if (res.cap) return { ok: false, message: `Today's limit of ${res.cap.cap} applications is used up. Raise it in Settings, or apply in the app.` };
             return { ok: true, message: `Approved ${label}. It needs your answers first; they come in a separate message.` };
@@ -63,7 +64,7 @@ export function telegramActions(ctx: Ctx): TelegramActions {
           case "awaiting_code":
             return { ok: true, message: `Already applying to ${label}.` };
           case "ready_to_finish":
-            return { ok: true, message: `${label} has one step left: press Finish in the app and do it in Nori's live view.` };
+            return { ok: true, message: `${label} is ready. Open it in Nori on your computer and send it from your own Chrome.` };
           case "submitted":
             return { ok: true, message: `Already submitted ${label}.` };
           case "failed":

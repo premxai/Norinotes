@@ -45,6 +45,8 @@ export type DriverContext = {
   checkpoint?: () => Promise<"resume" | "cancel" | undefined>;
   preserved?: Set<string>;
   formRoot?: Page;
+  /** Resolves once the site has stored the answers given so far, on a site that stores each one. Text then goes in one field at a time. */
+  saved?: () => Promise<void>;
   /** Recheck the current step's uploads after screenshots or a pause, before submission. */
   uploadChecks?: Map<string, { path: string; confirmed: (previousStep?: boolean) => Promise<boolean> }>;
   managedForm?: UnknownFormHandler;
@@ -88,7 +90,7 @@ export type DriverContext = {
 export type FilledField = { identity?: string; label: string; value: string; kind: FormField["kind"] };
 
 /** Why an application needs the person rather than the agent. */
-export type NeedsUserKind = "questions" | "captcha" | "blocked" | "account" | "unsupported" | "verification_code" | "other";
+export type NeedsUserKind = "questions" | "captcha" | "blocked" | "account" | "unsupported" | "verification_code" | "own_chrome" | "other";
 
 export type FillResult = {
   /** `filled`: every required field has a value and the page is ready for submit. */

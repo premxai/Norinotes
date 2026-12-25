@@ -230,20 +230,31 @@ export const DISCOVER_SCRIPT = String.raw`function (preferred) {
   function entryTitle(el) { var t = entryTitleEl(el); return t ? textOf(t) : ''; }
   function keyOf(el) {
     var n = el.getAttribute('name');
-    if (n) return n;
+    var entry = entryOf(el), path = entry && entry.getAttribute('data-field-path');
+    // Ashby names choices "<id of this page load>_<question>": only the question's own part is the same next time.
+    if (n) return path && n.slice(-path.length) === path ? path : n;
     if (el.id && !generatedId(el.id)) return el.id;
-    var entry = entryOf(el);
-    return entry ? entry.getAttribute('data-field-path') : null;
+    return path;
+  }
+  // The text Ashby shows under a question. What "I agree" signs stands there, so the person must see it with the question.
+  function addUnder(out, entry) {
+    var under = entry && entry.querySelector('.ashby-application-form-question-description');
+    var text = under ? clean(under.textContent).slice(0, 3000) : '';
+    if (!text) return;
+    out.description = text;
+    if ((out.options || []).some(function (o) { return /\b(agree|consent|acknowledge|accept|certify|attest|understand)\b/i.test(o); })) out.label += ': ' + text;
   }
   function finish(raw, required, kind, options, selector, el) {
     var req = !!required || /[*✱]/.test(raw) || (el ? entryRequired(el) : false);
     var out = { label: clean(String(raw || '').replace(/[*✱]/g, '')), kind: kind, required: req, selector: selector };
     if (options) out.options = options;
     if (el) {
+      addUnder(out, entryOf(el));
       out.key = keyOf(el);
       if (el.getAttribute('name')) out.name = el.getAttribute('name');
       if (el.id && !generatedId(el.id)) out.id = el.id;
       var ac = el.getAttribute('autocomplete'); if (ac && ac !== 'off' && ac !== 'on') out.autocomplete = ac;
+      if (el.type === 'number') out.numeric = true;
       var ph = el.getAttribute('placeholder'); if (ph) out.placeholder = clean(ph).slice(0, 120);
     }
     return out;
@@ -260,8 +271,10 @@ export const DISCOVER_SCRIPT = String.raw`function (preferred) {
     var path = entry.getAttribute('data-field-path');
     var title = entry.querySelector('.ashby-application-form-question-title, label');
     var req = !!(title && /_required/.test(typeof title.className === 'string' ? title.className : ''));
-    fields.push({ label: clean((title ? textOf(title) : '').replace(/[*✱]/g, '')), kind: 'radio', required: req, options: ['Yes', 'No'],
-      selector: '[data-field-path=' + cssStr(path) + ']', key: path, widget: 'yesno' });
+    var yn = { label: clean((title ? textOf(title) : '').replace(/[*✱]/g, '')), kind: 'radio', required: req, options: ['Yes', 'No'],
+      selector: '[data-field-path=' + cssStr(path) + ']', key: path, widget: 'yesno' };
+    addUnder(yn, entry);
+    fields.push(yn);
     handled.push(entry);
   });
   Array.prototype.slice.call(root.querySelectorAll(FIELD_SEL)).forEach(function (el) {
@@ -347,6 +360,11 @@ export const DISCOVER_SCRIPT = String.raw`function (preferred) {
     if (greenhouseDial || (kind === 'select' && isPhoneCountry(el, rawLabel))) { f.group = 'phone_country'; f.label = 'Phone country code'; f.widget = 'phone-country'; }
     fields.push(f);
   });
+  // In the page's order: yes/no pairs were read first, and "If yes to the previous question" means the one above it.
+  var at = fields.map(function (f, i) { var el = null; try { el = document.querySelector(f.selector); } catch (e) {} return { f: f, i: i, el: el }; });
+  if (at.every(function (x) { return x.el; })) {
+    fields = at.sort(function (a, b) { return a.el === b.el ? a.i - b.i : a.el.compareDocumentPosition(b.el) & 4 ? -1 : 1; }).map(function (x) { return x.f; });
+  }
   return fields;
 }`;
 
@@ -451,6 +469,14 @@ export const CONFIRM_RE = /thank you|thanks for (applying|your application)|appl
 /** A message that thanks the person but says it did not work, or that a step is left: never a receipt. */
 export const NOT_A_RECEIPT_RE = /patience|maintenance|unavailable|try again|could(n[’']t| not)|cannot|unable to|not (been )?(submitted|received|sent|complete)|incomplete|went wrong|\berrors?\b|enter (the|your) [^.]{0,30}code|verify your (email|identity)|to (finish|complete) your application/i;
 
+/** Ashby's own words when it turns a submission away. The last one is a small notice: its own check never ran, so nothing was sent. */
+export const ASHBY_REJECTION = /flagged\s+as\s+possible\s+spam|we\s+couldn['’]t\s+submit\s+your\s+application|problem\s+verifying\s+this\s+submission\s+with\s+captcha/i;
+/** Where Ashby says yes or no. The words inside can be the company's own, so the box counts, not the words. */
+export const ASHBY_RECEIPT_BOX = ".ashby-application-form-success-container";
+export const ASHBY_REFUSAL_BOX = ".ashby-application-form-failure-container, .ashby-application-form-blocked-application-container";
+/** The site could not say what became of the form. That is not a refusal. */
+export const UNSURE_RE = /network connection|something went wrong/i;
+
 /**
  * Every visible message that reads like a receipt, shortest first (at most 500 characters each). Only the innermost
  * element counts, and never one that holds form fields: a page section around the form changes its text whenever a field
@@ -481,7 +507,10 @@ export const REFUSED_FIELDS_SCRIPT = String.raw`function () {
     label = clean((said ? label.replace(said, '') : label).replace(/[*✱]/g, ''));
     if (label || said) add(label && said ? label + ': ' + said : label || said);
   });
-  if (!out.length) Array.prototype.slice.call(root.querySelectorAll('.error, .field-error, [role=alert], .invalid-feedback')).filter(visible).forEach(function (e) { add(e.textContent); });
+  if (!out.length) Array.prototype.slice.call(root.querySelectorAll('.error, .field-error, [role=alert], .invalid-feedback')).filter(visible).forEach(function (e) {
+    var list = e.querySelectorAll('li');
+    if (list.length) Array.prototype.slice.call(list).forEach(function (li) { add(li.textContent); }); else add(e.textContent);
+  });
   return out.slice(0, 5);
 }`;
 

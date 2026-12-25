@@ -298,7 +298,7 @@ describe("events and quiet hours", () => {
     expect(fake.sent().length).toBe(count);
   });
 
-  it("tells the person how many applications need one tap, once per set", async () => {
+  it("tells the person how many applications are ready to send, once per set", async () => {
     const u = await user();
     await link(u.id, "7401");
     await saveTelegramSettings(db, u.id, { quietHours: { enabled: false }, events: { digest: false, summary: false } });
@@ -307,22 +307,22 @@ describe("events and quiet hours", () => {
     await db.insert(applications).values({ userId: u.id, jobId: b.id, status: "ready_to_finish", error: "One step left: the site asks you to sign in." });
     const fake = fakeBotApi();
     await runTelegramTick(deps(fake, () => new Date()));
-    const sent = fake.sent().filter((m) => m.text.includes("one tap"));
+    const sent = fake.sent().filter((m) => m.text.includes("ready to send"));
     expect(sent).toHaveLength(1);
-    expect(sent[0]!.text).toContain("2 applications need one tap");
+    expect(sent[0]!.text).toContain("2 applications ready to send");
     expect(sent[0]!.text).toContain("Data Engineer");
     expect(sent[0]!.text).toContain("ML Engineer");
-    expect(sent[0]!.reply_markup!.inline_keyboard![0]![0]!).toMatchObject({ text: "Finish in Nori", url: "https://app.test/applications?show=in-progress" });
+    expect(sent[0]!.reply_markup!.inline_keyboard![0]![0]!).toMatchObject({ text: "Open in Nori", url: "https://app.test/applications?show=in-progress" });
     // Nothing new joined the set: no second message.
     await runTelegramTick(deps(fake, () => new Date()));
-    expect(fake.sent().filter((m) => m.text.includes("one tap"))).toHaveLength(1);
+    expect(fake.sent().filter((m) => m.text.includes("ready to send"))).toHaveLength(1);
     // A third one joins: one fresh message for all three.
     const c = await job({ title: "SRE", company: "Hotel" });
     await db.insert(applications).values({ userId: u.id, jobId: c.id, status: "ready_to_finish", error: "One step left: the site shows a captcha." });
     await runTelegramTick(deps(fake, () => new Date()));
-    const all = fake.sent().filter((m) => m.text.includes("one tap"));
+    const all = fake.sent().filter((m) => m.text.includes("ready to send"));
     expect(all).toHaveLength(2);
-    expect(all[1]!.text).toContain("3 applications need one tap");
+    expect(all[1]!.text).toContain("3 applications ready to send");
   });
 
   it("pauses a chat that blocked/deleted the bot and remembers it when the user taps /start again", async () => {
@@ -362,7 +362,7 @@ describe("events and quiet hours", () => {
 });
 
 describe("apply intents", () => {
-  it("starts an application approved from Telegram once it is prepared", async () => {
+  it("hands an application approved from Telegram to the person's Chrome once it is prepared", async () => {
     const u = await user();
     const j = await job();
     const [app] = await db.insert(applications).values({ userId: u.id, jobId: j.id, status: "preparing", approvedAt: new Date() }).returning();
@@ -374,11 +374,10 @@ describe("apply intents", () => {
     expect(started).toEqual([]);
     await db.update(applications).set({ status: "prepared" }).where(eq(applications.id, app!.id));
     await runTelegramTick(d);
-    expect(started).toEqual([app!.id]);
     const [after] = await db.select().from(applications).where(eq(applications.id, app!.id));
-    expect(after!.status).toBe("applying");
+    expect(after!.status).toBe("ready_to_finish");
     await runTelegramTick(d);
-    expect(started).toHaveLength(1);
+    expect(started).toEqual([]);
   });
 });
 

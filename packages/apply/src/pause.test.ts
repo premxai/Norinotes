@@ -6,6 +6,9 @@ import { batchView, drainBatches, getNoriSettings, saveNoriSettings, startBatch 
 import { isNoriPaused, readNoriPaused, setNoriPaused } from "./pause.js";
 import { DEFAULT_SCHEDULE, getSchedule, runSchedules, saveSchedule } from "./schedule.js";
 import { autopilotStrongFit, newStrongFits, prepareStrongFitsAhead } from "./strong-fit.js";
+import { letServerSend } from "./let-server-send.js";
+
+letServerSend();
 
 let t: TestDb;
 beforeAll(async () => { t = await createTestDb(); });

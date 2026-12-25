@@ -106,6 +106,12 @@ function livesInAsked(label: string): string | null {
   return code === "EU" ? null : code;
 }
 
+const NOT_ABOVE = /\bif (it (was|is) |they (were|are) )?not (already )?(indicated|listed|mentioned|included|shown|given)\b/;
+const FUTURE_PLACE = /what will your (work(ing)? )?location be|where (you will|you['’]ll) be (located|based|living|working)|(city|country|state|where) will you be (working|based|located|living)/;
+export const asksFuturePlace = (f: SlotField) => isText(f) && FUTURE_PLACE.test(lc(f.label));
+const DATED_MOVE = /\buntil\b.{0,80}\breloca|\breloca.{0,80}\buntil\b/;
+/** Theirs to say, whatever a model reads in the facts: a box for what stood in no list above, and a move with dates. */
+export const onlyTheirs = (f: SlotField) => (isText(f) && NOT_ABOVE.test(lc(f.label))) || DATED_MOVE.test(lc(f.label));
 const WHOLE_ADDRESS = /\bcity\b.{0,12}\bstate\b.{0,12}\b(zip|postal)\b/;
 const VISA_HEADING = /^visa status\W+are you (currently |legally )*(authori[sz]ed|eligible) to work\b/;
 
@@ -113,6 +119,10 @@ const VISA_HEADING = /^visa status\W+are you (currently |legally )*(authori[sz]e
 const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   // A free-text follow-up ("If yes, what type of sponsorship?", "If other, please explain") is its own question.
   [/^(if ["“”']?(yes|so|not|other|applicable|you (answered|selected|chose|checked))|please (explain|elaborate|specify|provide (more|further|additional)))\b/, "custom", isText],
+  // "School names, if not indicated above" only matters when the box above did not take the answer.
+  [NOT_ABOVE, "custom", isText],
+  // "Can you work in Austin until March and then relocate until June?" is a plan with dates, not a willingness.
+  [DATED_MOVE, "custom"],
   [/cover letter/, "cover_letter", (f) => f.type === "file" || f.type === "textarea"],
   [/\b(resume|cv|résumé|curriculum vitae)(?!\p{L}|\p{N}|_)/u, "resume", (f) => f.type === "file"],
   [/^(resume|cv)\b.*\b(text|paste)|paste (your )?(resume|cv)/, "resume_text"],
@@ -165,7 +175,7 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   [/address( line)? ?2|\bline ?2\b|apartment|\bapt\b|\bsuite\b/, "custom", (f) => !WHOLE_ADDRESS.test(lc(f.label))],
   [WHOLE_ADDRESS, "address", isText],
   [/^what is your (current |full |complete |home |mailing |physical |street )*address\??$/, "address", isText],
-  [/street address|address( line)? ?1|^address$|^mailing address/, "address"],
+  [/street address|address( line)? ?1|^address$|^(mailing|home|residential) address/, "address"],
   [/\b(zip|postal)( code)?\b/, "zip"],
   [/^(current |home )?city ?(and|&|\/|,) ?(state|province)\b/, "location", isText],
   [/^city\b|^current address \(city\)/, "city"],
@@ -177,6 +187,7 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   // "Are you located in Canada or the US?" over a menu of countries asks which one.
   [/^are you (currently |presently )?(located|based|living|residing) in\b.*\bor\b/, "country", (f) => f.options.length > 1 && !f.options.some((o) => isYes(o) || isNo(o)) && f.options.every((o) => /^other\b/i.test(o) || countryCode(o) !== null)],
   [/^country\b|country of residence|which country|^what is your country\b|country (do you|where you) (live|reside)|country (in which|where) you are (located|based)|what country are you (based|located)|country are you applying from/, "country", (f) => !asksJobCountry(f.label) && !/work|citizen|authori/.test(lc(f.label))],
+  [FUTURE_PLACE, "location", isText],
   [/^(current )?location\b|location \(city\)|where are you (currently )?(based|located)|where (do you|will you) (currently )?(live|plan on working|plan to work)|from where do you (intend|plan) to work|address from which you plan|what is your (current )?location|current (city|address)|city and state/, "location", notProse],
 ];
 
@@ -221,6 +232,7 @@ export function classifySlot(f: SlotField): Slot {
   // label says which, so "First name" never gets "Ada Lovelace" and "Last name" never gets the whole name.
   if (keys.includes("_systemfield_name")) {
     const l = lc(f.label).replace(/\*/g, "").trim();
+    if (/\b(first|given) name\b.*\b(last|family) name\b/.test(l)) return "full_name";
     if (/^(first|given) name\b|^forename\b/.test(l)) return "first_name";
     if (/^(last|family) name\b|^surname\b/.test(l)) return "last_name";
   }
@@ -278,7 +290,7 @@ const PAY_PERIODS: [string, RegExp][] = [
   ["monthly", /^month|\bmonthly\b|\bper month\b/], ["yearly", /^year|\b(annual(ly)?|yearly)\b|\b(per|a) year\b/],
 ];
 
-const GOES_FURTHER = /\b(employment|personnel) records?\b|(previous|former|past|prior) employers?|\breferences\b|\bdrugs?\b|\bjury\b|class action|\brelease\b.{0,200}\bliab|\bat[- ]will\b|no (fixed|definite) (period|term)/;
+const GOES_FURTHER = /\b(employment|personnel) records?\b|(previous|former|past|prior) employers?|\breferences\b|\b(reference|recommendation) (or \w+ )?checks?\b|\bsocial media\b|\bonline screening\b|\bdrugs?\b|\bjury\b|class action|\brelease\b.{0,200}\bliab|\bat[- ]will\b|no (fixed|definite) (period|term)/;
 
 /** The kind of attestation a consent field asks for, or null when it cannot tell. */
 export function attestationType(f: Pick<SlotField, "key" | "label" | "description">): Attestation | null {
@@ -452,8 +464,11 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
     case "github": return ready(fit(f, facts.github), "GitHub URL");
     case "website": return ready(fit(f, facts.website || facts.github || facts.linkedin), "website");
     case "social": return missing(f, "social profile");
-    case "location": return ready(fit(f, facts.location), "location");
-    case "city": return ready(fit(f, facts.city || facts.location.split(",")[0]?.trim()), "city");
+    case "location": case "city":
+      // "What will your working location be?": someone who would move has not said where they will be.
+      if (facts.preferences.willingToRelocate === true && /\bwill (you|your)\b|\byou(['’]ll| will)\b|\bplan(ning)? (on|to)\b|\bintend\b/.test(lc(f.label))) return missing(f, "answer about where you will be");
+      if (slot === "location") return ready(fit(f, facts.location), "location");
+      return ready(fit(f, facts.city || facts.location.split(",")[0]?.trim()), "city");
     case "state": return ready(stateOption(f, facts.state), "state");
     case "zip": return ready(fit(f, facts.zip), "postal code");
     case "address": {
@@ -573,6 +588,8 @@ export function slotValue(slot: Slot, f: SlotField, facts: Facts, career: Career
       if (v && slot === "relocation" && /\b(based|located|live|living|reside)\b.{0,40}\bor\b|\bor\b.{0,40}\b(based|located|live|living|reside)\b|\blocal to\b/.test(lc(f.label)) && isNo(v)) {
         return f.required ? { status: "pending", reason: "It depends on where you live now" } : { status: "skip", reason: "depends on where the person lives" };
       }
+      // "Do you live in NYC? If not, are you open to relocate?": a bare yes does not say which of the two it answers.
+      if (v && slot === "relocation" && /\b(live|reside|based|located)\b[^?]*\?\s*if (not|no)\b/.test(lower) && /^\W*(yes|no)\W*$/i.test(v)) return missing(f, "answer that covers both where you live and moving");
       return v ? { status: "ready", value: v, source: "profile" } : missing(f, LEGAL_WHAT[slot] ?? "answer");
     }
     case "criminal": {

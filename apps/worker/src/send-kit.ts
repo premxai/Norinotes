@@ -11,10 +11,13 @@ import path from "node:path";
 import { applications, companies, eq, inboxAddresses, jobs, profiles, resumes, runEvents, users } from "@norinote/db";
 import { createTestDb } from "@norinote/db/testing";
 import {
-  CompanyGate, createApplication, createBrowserPool, createMemoryInputBus, driveApplication, finishApplications, type ApplyDeps, type Driver, type FinishDeps,
+  CompanyGate, createApplication, createBrowserPool, createMemoryInputBus, driveApplication, finishApplications, SERVER_SENDS, type ApplyDeps, type Driver, type FinishDeps,
 } from "@norinote/apply";
 import { createVerificationWaiter } from "@norinote/inbox";
 import type { Page } from "playwright";
+
+// The sending itself is tested, while the switch is off for real applications.
+SERVER_SENDS.add("lever").add("ashby");
 
 export type Reply = "ok" | "captcha" | "refused" | "dropped" | "silent";
 export type Employer = {
@@ -66,7 +69,7 @@ export async function startSendKit(site: Site) {
   const driver: Driver = {
     ...site.driver, detect: () => true,
     fill: (page, ctx) => { pages.set(ctx.applicationId, page); return site.driver.fill(page, ctx); },
-    submit: (page, ctx) => site.driver.submit(page, Object.assign(ctx, { answerWaitMs: 5000 })),
+    submit: (page, ctx) => site.driver.submit(page, Object.assign(ctx, { answerWaitMs: 15_000 })),
   };
   const deps = (over: Partial<ApplyDeps> = {}): ApplyDeps => ({
     pool, drivers: [driver], companyGate: new CompanyGate(0), verification: createVerificationWaiter(t.db), codeTimeoutMs: 15_000,
@@ -76,8 +79,12 @@ export async function startSendKit(site: Site) {
   const said = async (id: string) => (await t.db.select().from(runEvents).where(eq(runEvents.applicationId, id))).map((e) => `${e.step}: ${e.message}`).join("\n");
 
   const pass = async (app: { id: string }, inputs: ReturnType<typeof createMemoryInputBus>, frame: RegExp, selector: string) => {
-    const until = Date.now() + 40_000;
-    while (!(await row(app.id)).receipt?.handoff && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+    // The run may wait for a free browser first. A click before the live view is open reaches nobody.
+    const until = Date.now() + 120_000;
+    while (!(await row(app.id)).receipt?.handoff) {
+      if (Date.now() > until) throw new Error("the page was never handed to the person");
+      await new Promise((r) => setTimeout(r, 50));
+    }
     const page = pages.get(app.id)!;
     const b = (await page.frames().find((f) => frame.test(f.url()))!.locator(selector).boundingBox())!;
     const v = page.viewportSize()!;
@@ -106,7 +113,7 @@ export async function startSendKit(site: Site) {
     /** The person presses Finish and, once the live view is theirs, clicks the middle of `selector` in the bot check. */
     async finish(app: { id: string; userId: string }, frame: RegExp, selector: string) {
       const inputs = createMemoryInputBus();
-      const running = finishApplications(t.db, app.userId, [app.id], { ...deps(), inputs, handoffPollMs: 200, handoffTimeoutMs: 8000 } as FinishDeps);
+      const running = finishApplications(t.db, app.userId, [app.id], { ...deps(), inputs, handoffPollMs: 200, handoffTimeoutMs: 25_000 } as FinishDeps);
       await pass(app, inputs, frame, selector);
       return (await running)[0]!;
     },

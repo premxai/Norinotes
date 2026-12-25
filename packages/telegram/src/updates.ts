@@ -23,7 +23,7 @@ export type UpdateDeps = TelegramDeps & { actions: TelegramActions };
 
 export const CONNECT_HINT = "This chat is not connected to Nori. Open Nori, go to Settings, and tap Connect Telegram.";
 const HELP = [
-  "Nori sends your daily shortlist here, asks the questions an application needs, and tells you when something is sent or needs you.",
+  "Nori sends your daily shortlist here, asks the questions an application needs, and tells you when something is ready to send, sent or needs you.",
   "Use the buttons on each message. Reply to a question message to type an answer.",
   "/stop disconnects this chat.",
 ].join("\n\n");

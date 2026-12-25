@@ -1,10 +1,10 @@
 import { z } from "zod";
-import { and, eq, evidenceState, jobs, resumes } from "@norinote/db";
-import { LEAVE_BLANK, rememberCorrection } from "@norinote/answers";
-import { isAiTrap, safeCorrection, unsafeControl } from "@norinote/shared/autofill";
+import { and, companies, eq, evidenceState, jobs, resumes } from "@norinote/db";
+import { asAsked, LEAVE_BLANK, rememberCorrection } from "@norinote/answers";
+import { isAiTrap, safeCorrection, unsafeControl, withoutIds } from "@norinote/shared/autofill";
 import {
-  ashbyFormUrl, greenhouseFormUrl, learnable, leverFormUrl, loadApplicant, loadRecipe,
-  submitMayHaveHappened, transitionApplication, workdayApplyUrl, type ApplicationRow,
+  ashbyFormUrl, formAnswers, greenhouseFormUrl, learnable, leverFormUrl, loadApplicant, loadRecipe,
+  personSends, REFUSED_BY_SITE, resumeFileName, submitMayHaveHappened, transitionApplication, workdayApplyUrl, type ApplicationRow,
 } from "@norinote/apply";
 import { HttpError, notFound } from "../http.js";
 import type { Ctx } from "../types.js";
@@ -12,6 +12,8 @@ import { signedResume } from "./files.js";
 
 export const Completion = z.object({
   submitted: z.literal(true),
+  /** The extension saw the employer's own confirmation after the person's click; else it is the person's word. */
+  detected: z.literal(true).optional(),
   confirmationText: z.string().trim().min(1).max(500),
   confirmationUrl: z.url({ protocol: /^https$/ }).max(2048),
   changes: z.array(z.object({
@@ -21,17 +23,32 @@ export const Completion = z.object({
   }).strict()).max(50).default([]),
 }).strict();
 
+/** By the job (person-sends.ts), or by where a run found the form. */
+export const sentFromChrome = (receipt: ApplicationRow["receipt"], job: { atsType: string; applyUrl: string }): boolean =>
+  personSends(job) || (receipt?.needsUser as { kind?: string } | undefined)?.kind === "own_chrome";
+
+/** The address of the form itself, when it can be told from the posting's. */
+const formUrl = (url: string) => ashbyFormUrl(url) ?? leverFormUrl(url);
+
 async function target({ db }: Ctx, app: ApplicationRow) {
   // A positive rejection keeps the click marker to prevent automated retries, but permits manual local completion.
-  const rejected = app.status === "needs_user" && (app.receipt?.needsUser as { kind?: string })?.kind === "blocked";
+  const [job] = await db.select({ url: jobs.applyUrl, title: jobs.title, atsType: jobs.atsType, externalId: jobs.externalId, token: companies.atsToken })
+    .from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, app.jobId));
+  if (!job) throw notFound("Job not found");
+  const { kind, reason } = (app.receipt?.needsUser ?? {}) as { kind?: string; reason?: string };
+  const rejected = app.status === "needs_user" && (kind === "blocked" || (!!reason?.startsWith(REFUSED_BY_SITE) && personSends({ atsType: job.atsType, applyUrl: job.url })));
   if (!["ready_to_finish", "needs_user", "failed"].includes(app.status) || (!rejected && submitMayHaveHappened(app))) {
     throw new HttpError(409, "Check the application status before filling again");
   }
-  const [job] = await db.select({ url: jobs.applyUrl, title: jobs.title }).from(jobs).where(eq(jobs.id, app.jobId));
-  if (!job) throw notFound("Job not found");
   const { url } = job;
   if (!URL.canParse(url)) throw new HttpError(409, "Invalid application URL");
-  const applyUrl = ashbyFormUrl(url) ?? leverFormUrl(url) ?? greenhouseFormUrl(url) ?? workdayApplyUrl(url) ?? url;
+  // Where the run found the form, when the posting led elsewhere; an Ashby posting kept on the company's site has its form
+  // on Ashby's own board.
+  const found = typeof app.receipt?.formUrl === "string" && URL.canParse(app.receipt.formUrl) ? formUrl(app.receipt.formUrl) : null;
+  const hosted = job.atsType === "ashby" ? formUrl(`https://jobs.ashbyhq.com/${encodeURIComponent(job.token)}/${job.externalId}`) : null;
+  // Greenhouse has its own page for every job a company shows on its site; it leads back there when the company wants that.
+  const board = job.atsType === "greenhouse" ? greenhouseFormUrl(`https://job-boards.greenhouse.io/${encodeURIComponent(job.token)}/jobs/${job.externalId}`) : null;
+  const applyUrl = formUrl(url) ?? found ?? hosted ?? greenhouseFormUrl(url) ?? board ?? workdayApplyUrl(url) ?? url;
   const parsed = new URL(applyUrl);
   if (parsed.protocol !== "https:" || parsed.username || parsed.password) throw new HttpError(409, "This job needs a secure application URL");
   return { applyUrl, title: job.title };
@@ -44,16 +61,23 @@ export async function bundle(ctx: Ctx, app: ApplicationRow) {
     .where(and(eq(resumes.id, app.resumeId), eq(resumes.evidenceVersion, (await evidenceState(ctx.db, app.userId)).version), eq(resumes.applicationId, app.id))) : [];
   const fingerprint = (app.receipt?.prepared as { fingerprint?: unknown })?.fingerprint;
   const recipe = typeof fingerprint === "string" ? await loadRecipe(ctx.db, fingerprint) : null;
+  // An answer kept under its question's text too (forms that rename their fields on every load) is found by the label.
+  const texts = new Set(((app.receipt?.prepared as { questions?: { text: string }[] } | undefined)?.questions ?? []).map((q) => asAsked(q.text)));
+  const answers = Object.entries(formAnswers(app, p))
+    // Ashby names a choice "<id of one page load>_<question>": only the question's part is the same on the person's page.
+    .flatMap(([key, value]): [string, string][] => key.startsWith("field:") ? [[key.replace(/^field:[0-9a-f]{8}-[0-9a-f-]{27}_/, "field:"), value]] : texts.has(key) ? [["field:" + key, value]] : [])
+    .filter(([key]) => !unsafeControl.test(withoutIds(key)) && !isAiTrap(key));
   return {
     ...job,
-    answers: Object.fromEntries(Object.entries(app.answers).filter(([key, value]) =>
-      value !== LEAVE_BLANK && key.startsWith("field:") && !unsafeControl.test(key) && !isAiTrap(key))),
+    answers: Object.fromEntries(answers.filter(([, value]) => value !== LEAVE_BLANK)),
+    /** Shown to the person as left blank: the profile does not fill these either. */
+    blank: answers.filter(([, value]) => value === LEAVE_BLANK).map(([key]) => key.slice("field:".length)),
     slots: {
       first_name: p.firstName, last_name: p.lastName, full_name: p.fullName, email: p.email,
       phone: p.phone, linkedin: p.linkedin, github: p.github, website: p.website, location: p.location,
       country: p.country, address: p.address?.line1, city: p.address?.city, state: p.address?.state, zip: p.address?.zip,
     },
-    resume: resume?.pdfPath ? { url: signedResume(ctx, app.userId, resume.id), filename: "Resume.pdf" } : null,
+    resume: resume?.pdfPath ? { url: signedResume(ctx, app.userId, resume.id), filename: resumeFileName(p.fullName) } : null,
     hints: recipe?.fields.map(({ label, slot, strategy }) => ({ label, slot, strategy })) ?? [],
   };
 }
@@ -62,16 +86,19 @@ export async function complete(ctx: Ctx, app: ApplicationRow, body: z.output<typ
   if (app.status === "submitted" && app.receipt?.extensionConfirmed) return;
   const job = await target(ctx, app);
   const url = new URL(body.confirmationUrl);
-  if (url.origin !== new URL(job.applyUrl).origin || url.username || url.password) throw new HttpError(400, "Wrong confirmation site");
+  // Greenhouse answers for one posting on two hosts.
+  const site = (u: URL) => u.origin.replace(/^https:\/\/boards\.((eu\.)?greenhouse\.io)$/, "https://job-boards.$1");
+  if (site(url) !== site(new URL(job.applyUrl)) || url.username || url.password) throw new HttpError(400, "Wrong confirmation site");
   const now = ctx.now();
   const receipt = { ...app.receipt };
   delete receipt.needsUser;
   delete receipt.handoff;
   delete receipt.captchaHeld;
+  const said = body.detected ? "Sent from your Chrome: the employer's page confirmed it" : "You confirmed submission in Chrome";
   const result = await transitionApplication(ctx.db, app.id, "submitted", {
-    from: app.status, by: "user", now, message: "You confirmed submission in Chrome",
-    receipt: { ...receipt, dryRun: false, submitted: true, summary: "You confirmed submission in Chrome", finishedAt: now.toISOString(),
-      markedSent: true, markedSentAt: now.toISOString(), extensionConfirmed: true,
+    from: app.status, by: "user", now, message: said, data: { confirmed: true },
+    receipt: { ...receipt, dryRun: false, submitted: true, summary: said, finishedAt: now.toISOString(),
+      ...(body.detected ? {} : { markedSent: true, markedSentAt: now.toISOString() }), extensionConfirmed: true,
       confirmationText: body.confirmationText, formUrl: url.origin + url.pathname },
   });
   if (!result.ok) throw new HttpError(409, "Application status changed", result.reason);

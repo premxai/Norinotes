@@ -518,8 +518,8 @@ async function controls(browser) {
   const apps = APPS();
   const needs = NEEDS();
   needs[0].status = "needs_user";
-  needs[1].status = "ready_to_finish";
-  needs.push({ ...needs[1], applicationId: "a9", jobId: "j-a9", title: "Second handoff" });
+  Object.assign(needs[1], { status: "ready_to_finish", needs: "chrome" });
+  needs.push({ ...needs[1], applicationId: "a9", jobId: "j-a9", title: "Second one" });
   apps[8].app.status = "ready_to_finish";
   apps[7].app.status = "ready_to_finish";
   apps.push({ app: base("draft", "prepared"), job: job("draft", "Designer", "Paper", null) });
@@ -554,13 +554,7 @@ async function controls(browser) {
     await page.getByText("Batch stopped.").waitFor();
     await button("Apply for me").click();
     await page.getByText(/Started batch with 3/).waitFor();
-    check(W, "Only the ready handoff offers Finish", await button("Finish in Live Browser").count() === 2, null);
-    await button("Finish in Live Browser").first().click();
-    await page.getByText("Starting a fresh browser…").waitFor();
-    check(W, "Finish opens the selected job in Side Browser", JSON.parse(calls.find((c) => c.key.endsWith("/finish")).body).ids.join() === "a8", null);
-    await button("Collapse Side Browser").click();
-    await button("Resume other application first").waitFor();
-    check(W, "Only the active handoff still offers Finish", await button("Finish in Live Browser").count() === 1, null);
+    check(W, "Both waiting applications offer Send from my Chrome", await page.getByRole("link", { name: "Send from my Chrome" }).count() === 2, null);
     await page.getByRole("link", { name: "Review & answer questions" }).click();
     await page.getByLabel("Yes", { exact: true }).check();
     await button("Send answers").click();
@@ -572,8 +566,8 @@ async function controls(browser) {
     const answers = JSON.parse(calls.find((c) => c.key.endsWith("/answer")).body).answers;
     check(W, "Sends both answers by question ID", answers.q1 === "Yes" && answers.q2 === "https://example.test", answers);
     await page.goto(BASE + "/applications/a8");
-    await button("Fill in Chrome Extension").first().click();
-    await page.getByText(/Install or enable Norinote/).waitFor();
+    await button("Send from my Chrome").first().click();
+    await page.getByText(/extension isn’t on in this browser/).waitFor();
     await page.getByRole("tab", { name: "Resume" }).click();
     await button("Make my resume").click();
     await page.getByText(/This application is underway/).waitFor();

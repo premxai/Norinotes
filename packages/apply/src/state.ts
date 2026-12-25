@@ -173,7 +173,7 @@ export function transitionPatch(app: AppSnapshot, to: ApplicationStatus, opts: T
       patch.submittedAt = now;
       break;
     case "ready_to_finish":
-      patch.error = opts.error ?? app.error ?? "One step left: finish it in Nori's live view";
+      patch.error = opts.error ?? app.error ?? "One step left: send it from your own Chrome";
       patch.pendingQuestions = [];
       break;
     case "needs_user":

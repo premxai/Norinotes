@@ -29,7 +29,7 @@ describe("the daily limit", () => {
     expect((await api.call("GET", "/api/agent/status", { cookie: s.cookie })).json).toMatchObject({ dailyCap: 1, usedToday: 1 });
 
     // A double click on the one already approved is still fine.
-    expect((await api.call("POST", `/api/applications/${first}/approve`, { cookie: s.cookie, body: {} })).status).toBe(200);
+    expect((await api.call("POST", `/api/applications/${first}/approve`, { cookie: s.cookie, body: {} })).json).toMatchObject({ status: "ready_to_finish" });
 
     // Raising the limit lets it through.
     await api.call("PUT", "/api/profile", { cookie: s.cookie, body: { autoApplyDailyCap: 2 } });

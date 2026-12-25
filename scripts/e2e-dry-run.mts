@@ -34,7 +34,7 @@ import {
   outcomes, queryRows, resumes, sql, type Db,
 } from "@norinote/db";
 import {
-  CompanyGate, DRIVERS, ashbyDriver, createBrowserPool, detectDriver, greenhouseDriver, leverDriver, loadApplyInputs, type BrowserPool, type Driver,
+  CompanyGate, DRIVERS, ashbyDriver, createBrowserPool, detectDriver, greenhouseDriver, leverDriver, loadApplyInputs, SERVER_SENDS, type BrowserPool, type Driver,
 } from "@norinote/apply";
 import { awaitVerification, signWebhook } from "@norinote/inbox";
 import { getJson, fetchWithRetry, USER_AGENT } from "@norinote/ingest";
@@ -54,6 +54,8 @@ import { comboOptionsFromGreenhouse, FORMS_DIR } from "../packages/apply/src/tes
 const here = path.dirname(fileURLToPath(import.meta.url));
 const root = path.resolve(here, "..");
 loadDotEnv(path.join(root, ".env"));
+// This replays the server's own sending, which is switched off for real applications (person-sends.ts).
+for (const ats of ["greenhouse", "lever", "ashby"]) SERVER_SENDS.add(ats);
 delete process.env.ALLOW_REAL_SUBMIT; // only run B sets it, and only while the replay and the network block are in place
 process.env.AI_DAILY_TOKEN_BUDGET = "0"; // the ledger below is the budget
 

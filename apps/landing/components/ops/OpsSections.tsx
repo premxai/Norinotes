@@ -334,7 +334,7 @@ export function ApplyAtsSection({ data, p }: { data: OpsOverview; p: Palette }) 
                 ["Applying", applications.statusCounts.applying ?? 0, p.blue],
                 ["2FA Code", applications.statusCounts.awaiting_code ?? 0, p.ochre],
                 ["Needs User", applications.statusCounts.needs_user ?? 0, p.ochre],
-                ["Finish", applications.statusCounts.ready_to_finish ?? 0, p.stone],
+                ["Send from Chrome", applications.statusCounts.ready_to_finish ?? 0, p.stone],
                 ["Submitted", applications.statusCounts.submitted ?? 0, p.sage],
                 ["Failed", applications.statusCounts.failed ?? 0, p.terracotta],
                 ["Preparing", applications.statusCounts.preparing ?? 0, p.secondary],

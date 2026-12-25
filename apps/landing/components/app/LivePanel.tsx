@@ -10,7 +10,8 @@ const BTN_PRIMARY = "inline-flex h-8 items-center justify-center rounded-[7px] b
 const BTN_OUTLINE = "inline-flex h-8 items-center justify-center rounded-[7px] border border-line bg-surface px-3 text-[13px] font-medium text-ink no-underline transition-colors hover:bg-tint disabled:opacity-50";
 import { FormError } from "@/components/auth/fields";
 import { API_URL, api, type ApplicationRow, type AppStatus, type Application, type ApplicationDetail, type Question } from "@/lib/api";
-import { CANCELLABLE, captchaPrompt, isCancelled, rejectedSubmission } from "@/lib/app-state";
+import { CANCELLABLE, extensionFills, isCancelled, rejectedSubmission, sendsFromChrome } from "@/lib/app-state";
+import { ChromeButton, ChromeUnsure, SENDING_NEEDS } from "./ChromeFill";
 import { noriReact } from "@/lib/auth-flow";
 import { usePolling } from "@/lib/use-polling";
 import { usePanel } from "./AppShell";
@@ -28,14 +29,17 @@ export const STATUS_LABEL: Record<AppStatus, string> = {
   applying: "Applying",
   awaiting_code: "Waiting for a code",
   needs_user: "Needs you",
-  ready_to_finish: "One step left",
+  ready_to_finish: "Send from your Chrome",
   submitted: "Sent",
   failed: "Didn't go through",
 };
-/** Ready, but part of a batch the worker sends by itself: it isn't waiting for the person. */
+/** Prepared and approved already (Apply now, a batch): it goes on by itself, so it isn't waiting for an OK. */
 export const sendsByItself = (a: Application) => a.status === "prepared" && a.sendsOnItsOwn === true;
 /** The status chip's words; a cancelled application isn't a failure. */
-export const statusLabel = (a: Application) => captchaPrompt(a) ?? (isCancelled(a) ? "Cancelled" : sendsByItself(a) ? "Sending soon" : STATUS_LABEL[a.status]);
+export const statusLabel = (a: Application) => isCancelled(a) ? "Cancelled" : sendsByItself(a) ? "Up next" : STATUS_LABEL[a.status];
+/** The person pressed Submit in their Chrome minutes ago: the employer's code or confirmation may arrive any second. */
+export const sendingNow = (a: Application) =>
+  a.status === "ready_to_finish" && Date.now() - Date.parse(String(a.receipt?.chromeClickedAt ?? "")) < 15 * 60_000;
 const MOVING: AppStatus[] = ["queued", "preparing", "applying", "awaiting_code"];
 /** Nori's event for each status (section 10); needs_user without questions is a wall. */
 const NORI: Record<AppStatus, string> = {
@@ -232,7 +236,7 @@ export function CancelAction({ busy, onCancel }: { busy: boolean; onCancel: () =
 
 /** Every 2 s while the application moves, every 30 s once it waits on you or is done. */
 export const useApplication = (id: string | null) =>
-  usePolling(id ? `app:${id}` : null, () => api.application(id ?? ""), (d: ApplicationDetail | null) => (!d || MOVING.includes(d.application.status) ? 2000 : 30_000));
+  usePolling(id ? `app:${id}` : null, () => api.application(id ?? ""), (d: ApplicationDetail | null) => (!d || MOVING.includes(d.application.status) ? 2000 : sendingNow(d.application) ? 5000 : 30_000));
 
 function ApplicationView({ id }: { id: string }) {
   const poll = useApplication(id);
@@ -248,7 +252,7 @@ function ApplicationView({ id }: { id: string }) {
 export function ApplicationBody({ detail, refresh, onPage = false }: { detail: ApplicationDetail; refresh: () => Promise<void>; onPage?: boolean }) {
   const id = detail.application.id;
   const status = detail.application.status;
-  const { unverified, browser } = usePanel();
+  const { unverified } = usePanel();
   const [resent, setResent] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -278,7 +282,7 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
   // again or Send it used to send twice and show the second one's 409.
   const acting = useRef(false);
   async function act(fn: () => Promise<{ ok: boolean; status: number; error?: string; detail?: string }>) {
-    if (acting.current) return;
+    if (acting.current) return false;
     acting.current = true;
     setBusy(true);
     setFailure(null);
@@ -292,9 +296,12 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
       if (r.status === 429 && r.detail) void noriReact({ event: "cap-reached" });
     }
     void refresh();
+    return r.ok;
   }
 
   const a = detail.application;
+  const chrome = sendsFromChrome(a, detail.job);
+  const rejected = rejectedSubmission(a, detail.job);
   const wall = a.status === "needs_user" && a.pendingQuestions.length === 0;
   // The wait for a typed code ran out (the receipt says codeMissing): unlike a captcha, Try again can get past it.
   const codeLate = wall && a.receipt?.codeMissing === true;
@@ -333,8 +340,8 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
           </button>
         </div>
       )}
-      {rejectedSubmission(a) && <LocalFinish row={detail} />}
-      <WatchNori key={`live:${a.id}`} application={a} events={detail.events} openBrowser={() => browser.watch(a.id)} wide={onPage}>
+      {(rejected || a.status === "ready_to_finish") && <LocalFinish row={detail} code={detail.emailedCode} onNews={() => void refresh()} />}
+      <WatchNori key={`live:${a.id}`} application={a} events={detail.events} wide={onPage}>
         {lines.length > 0 && (
           <ol aria-label="What Nori has done, newest first" className="flex flex-col gap-2.5">
             {lines.map((e, i) => {
@@ -355,8 +362,8 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
 
       {sendsByItself(a) && (
         <div className={`${box} bg-surface-2`}>
-          <p className="mb-1.5 font-semibold text-ink">Sending soon</p>
-          <p className="text-ink-2">It&rsquo;s part of your Apply now batch: Nori sends it by itself when its turn comes, spaced out from the others. Stop the batch on the Nori page to keep it from going out.</p>
+          <p className="mb-1.5 font-semibold text-ink">Up next</p>
+          <p className="text-ink-2">You already said yes to this one. In a moment it waits here for you to send it from your own Chrome. Nothing goes out before that.</p>
         </div>
       )}
 
@@ -364,7 +371,9 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
         <>
           <div className={`${box} bg-surface-2`}>
             <p className="mb-1.5 font-semibold text-ink">Ready to send</p>
-            <p className="text-ink-2">Check the resume and answers, then send it. Nothing goes out until you do.</p>
+            <p className="text-ink-2">
+              {chrome ? "Check the resume and answers, then send it from Chrome on your computer. The extension fills the form there, and you press Submit. Nothing goes out until you do." : "Check the resume and answers, then send it. Nothing goes out until you do."}
+            </p>
           </div>
           {detail.resume && (
             <div className={`${box} flex flex-col gap-2.5 border-[1.5px] border-line`}>
@@ -376,7 +385,12 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
             </div>
           )}
           <ReviewAnswers key={a.id} questions={a.review ?? null}>
-            {({ corrections, ready }) => (
+            {({ corrections, ready }) => chrome ? (
+              <ChromeButton id={a.id} disabled={busy || unverified} className={`${BTN_PRIMARY} self-start ${unverified ? "opacity-50" : ""}`}
+                before={async () => ready() && (await act(() => api.approve(a.id, corrections)))}>
+                {busy ? "Opening…" : "Send from my Chrome"}
+              </ChromeButton>
+            ) : (
               <button type="button" onClick={() => ready() && void act(() => api.approve(a.id, corrections))} disabled={busy || unverified} aria-disabled={busy || unverified || undefined} className={`${BTN_PRIMARY} self-start ${unverified ? "opacity-50" : ""}`}>
                 {busy ? "Sending…" : "Send it"}
               </button>
@@ -385,14 +399,14 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
         </>
       )}
 
-      {(clickMarked || rejectedSubmission(a)) && (
+      {(clickMarked || rejected || a.status === "ready_to_finish") && (
         <div className={`${box} flex flex-col items-start gap-2 border border-warning bg-warning-tint/30 text-ink`}>
           <p>
-            {rejectedSubmission(a) ? "If you sent it yourself, mark it as sent here." :
+            {rejected || a.status === "ready_to_finish" ? "If you sent it yourself, mark it as sent here." :
               "Nori clicked submit, then lost the page before the employer answered. It may already have this application. Tell Nori which it is, and it stops asking."}
           </p>
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => void act(() => api.markedSent(a.id))} aria-disabled={busy || undefined} className={BTN_PRIMARY}>
+            <button type="button" onClick={() => void act(() => api.markedSent(a.id))} aria-disabled={busy || undefined} className={clickMarked && !rejected ? BTN_PRIMARY : BTN_OUTLINE}>
               Marked as sent
             </button>
             {clickMarked && (
@@ -406,41 +420,23 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
 
       {a.status === "needs_user" && !wall && <Answers questions={a.pendingQuestions} busy={busy} onSend={(answers) => void act(() => api.answer(a.id, answers))} />}
 
-      {a.status === "ready_to_finish" && (
-        <div className={`${box} flex flex-col items-start gap-2 border border-warning bg-warning-tint/30 text-ink`}>
-          <p>
-            {a.error ?? "This site asked for a captcha or a sign-in."} Press Finish and do that one step yourself in Nori&rsquo;s live view; Nori fills in the rest. Nori never solves captchas or stores passwords.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => void browser.finish([a.id])} disabled={busy || browser.busy} className={BTN_PRIMARY}>
-              {browser.busy ? "Opening…" : browser.activeFinish && browser.activeFinish !== a.id ? "Resume other application first" : "Finish"}
-            </button>
-            {safeHref(detail.job.applyUrl) && (
-              <a href={safeHref(detail.job.applyUrl)!} target="_blank" rel="noopener noreferrer" className={BTN_OUTLINE}>
-                Finish on the employer&rsquo;s page<span className="sr-only"> (opens in a new tab)</span>
-              </a>
-            )}
-          </div>
-        </div>
-      )}
-
       {codeLate && (
         <div className={`${box} flex flex-col items-start gap-2 border border-warning bg-warning-tint/30 text-ink`}>
-          <p>No code reached Nori in time, so the application isn&rsquo;t finished. Try again and Nori fills the form once more; the employer emails a new code, and you type it here.</p>
+          <p>No code reached Nori in time, so the application isn&rsquo;t finished. Try again and send it from your own Chrome; the employer emails a new code, and you type it on their page.</p>
           <div className="flex flex-wrap gap-2">
             <button type="button" onClick={() => void act(() => api.retry(a.id))} aria-disabled={busy || undefined} className={BTN_PRIMARY}>
               {busy ? "Trying…" : "Try again"}
             </button>
             {safeHref(detail.job.applyUrl) && (
               <a href={safeHref(detail.job.applyUrl)!} target="_blank" rel="noopener noreferrer" className={BTN_OUTLINE}>
-                Finish on the employer&rsquo;s page
+                Open the employer&rsquo;s page
               </a>
             )}
           </div>
         </div>
       )}
 
-      {wall && !codeLate && !rejectedSubmission(a) && (
+      {wall && !codeLate && !rejected && (
         <div className={`${box} flex flex-col items-start gap-2 border border-warning bg-warning-tint/30 text-ink`}>
           <p>{a.error ?? "This site asked for something only you can do."} Nori never gets around those; finish it yourself and Nori will pick up the reply.</p>
           {/* A refusal can pass (the site was busy): trying again is the person's choice, never Nori's own. */}
@@ -633,16 +629,34 @@ export function LivePanel() {
   );
 }
 
-export function LocalFinish({ row }: { row: ApplicationRow }) {
+/** The person sends it in their own Chrome: the extension fills the form, or everything it needs is here to copy. */
+export function LocalFinish({ row, code, onNews }: { row: ApplicationRow; code?: string; onNews?: () => void }) {
   const { application, job, resume } = row;
   const href = safeHref(job.applyUrl);
-  const fields = application.receipt?.sections?.flatMap((section) => section.fields) ?? [];
+  const filled = application.receipt?.sections?.flatMap((section) => section.fields) ?? [];
+  const fields = filled.length ? filled : (application.review ?? []).filter((q) => q.value).map((q) => ({ label: q.text, value: q.value }));
+  // Every application waiting for its last step, and a refusal on a site that takes only the person's own browser.
+  const chrome = application.status === "ready_to_finish" || sendsFromChrome(application, job);
   return (
     <section className={`${box} flex flex-col gap-3 border border-warning bg-warning-tint/30 text-ink`}>
       <h3 className="font-semibold">{job.companyName} · {job.title}</h3>
-      <p>{application.error}</p>
+      <p>{application.receipt?.captchaHeld === true ? "The site stopped Nori’s browser at a check for humans, and nothing was sent. Send this one from your own Chrome." : application.error}</p>
+      {code ? (
+        <p role="status">
+          The employer emailed a code: <strong className="font-mono text-[1.125rem] tracking-[0.08em] select-all">{code}</strong>. Type it on their page, then press Submit again.
+        </p>
+      ) : <ChromeUnsure application={application} />}
+      {chrome && (
+        <>
+          <ChromeButton id={application.id} onNews={onNews} className={BTN_PRIMARY}>Send from my Chrome</ChromeButton>
+          <p className="text-ink-2">{extensionFills(job)
+              ? "The Norinote extension opens the job page and fills it. You check it and press Submit. Nori marks it as sent once the employer’s page confirms it."
+              : "The Norinote extension opens the job page. Sign in if it asks, press the Norinote icon in Chrome’s toolbar to fill each step, then press Submit yourself and tell the extension it was sent."} No extension? Open the page, use the resume and answers below, and mark it as sent.</p>
+          <p className="text-ink-2">{SENDING_NEEDS}</p>
+        </>
+      )}
       <div className="flex flex-wrap gap-2">
-        {href && <a href={href} target="_blank" rel="noopener noreferrer" className={BTN_PRIMARY}>Open in your own browser</a>}
+        {href && <a href={href} target="_blank" rel="noopener noreferrer" className={chrome ? BTN_OUTLINE : BTN_PRIMARY}>{chrome ? "Open the job page" : "Open in your own browser"}</a>}
         {resume?.id && (
           <a href={`${API_URL}/api/resumes/${encodeURIComponent(resume.id)}.pdf`} target="_blank" rel="noreferrer" className={BTN_OUTLINE}>
             Download tailored PDF

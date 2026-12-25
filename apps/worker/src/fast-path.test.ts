@@ -63,7 +63,7 @@ async function strongFit(userId: string, fit = 0.9, group: keyof typeof DECISION
   return j!.id;
 }
 
-describe("fast path: strong fits are prepared right after matching, and autopilot sends them", () => {
+describe("fast path: strong fits are prepared right after matching, and autopilot approves them", () => {
   it("offers both jobs even when autopilot would hold a second send at the same company", async () => {
     const userId = await person("telegram");
     const first = await strongFit(userId);
@@ -90,11 +90,11 @@ describe("fast path: strong fits are prepared right after matching, and autopilo
 
       const apps = await t.db.select().from(applications);
       const forJob = (jobId: string) => apps.find((a) => a.jobId === jobId);
-      // Schedule on: autopilot sends it as soon as it is prepared. Telegram alone never starts preparation.
-      // (A dry run here: the form is filled and the run stops before submit, back at prepared with a dry-run receipt.)
+      // Schedule on: autopilot approves it as soon as it is prepared, and it waits for the person's own Chrome: no run is
+      // queued. Telegram alone never starts preparation.
       expect(forJob(strong.schedule)!.approvedAt).toEqual(NOW);
-      expect(forJob(strong.schedule)!.receipt).toMatchObject({ dryRun: true });
-      expect(queue.stats(JOBS.applyRun)).toMatchObject({ completed: 1, failed: 0 });
+      expect(forJob(strong.schedule)).toMatchObject({ status: "ready_to_finish", receipt: { needsUser: { kind: "own_chrome" } } });
+      expect(queue.stats(JOBS.applyRun)).toMatchObject({ completed: 0, failed: 0 });
       expect(forJob(strong.telegram)).toBeUndefined();
       const alerts = await strongFitEvents(t.db, people.telegram, new Date(0), { webUrl: "https://app.test", secret: "s" });
       expect(alerts).toMatchObject([{ applicationId: null, dedupeKey: `strong_fit:job:${strong.telegram}` }]);

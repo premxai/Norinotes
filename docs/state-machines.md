@@ -61,8 +61,10 @@ Change a machine here first, then in code.
   are fractions of all attempted tenants. `proxyMB` and mean `proxyMBPerRun` estimate completed HTTP
   request/response bytes in decimal MB, not billed proxy usage. Missing samples are null and excluded
   from the mean. No account access or submission.
-- **Chrome handoff:** opening or filling in Chrome does not change state. Only a person's explicit confirmation
-  moves `ready_to_finish`, `needs_user` or `failed` directly to `submitted`. The extension refuses an unresolved
+- **Chrome handoff:** opening or filling in Chrome does not change state. Only a person's explicit confirmation,
+  or the employer's own confirmation after the person's click in their Chrome, moves `ready_to_finish`, `needs_user` or
+  `failed` directly to `submitted`. With server sending off (`SERVER_SENDS` empty) every application goes `applying → ready_to_finish` at the approval itself
+  (docs/applying.md, "Send from my Chrome"). The extension refuses an unresolved
   submit click. The transition stores the confirmation text and site path, clears pending questions, and stamps
   `submittedAt` and `replyAddresses`. Replaying confirmation does not learn answers twice.
 - **One step left (`ready_to_finish`):** `applying → ready_to_finish` when the form is filled (every question answered) and
@@ -71,12 +73,12 @@ Change a machine here first, then in code.
   Account/Sign In page, is kind `account`), or when the submit click met a captcha challenge (receipt `captchaHeld`: the
   challenge held the form, so it was not sent). A careers-site application's sign-in page parks the same way: the
   company's own site asks for an account before its form, so the application is one step left with kind `account`. `ready_to_finish → applying` only for the person
-  (`by: "user"`, approved), with a fresh set of attempts: Finish in the live view, or Retry. `ready_to_finish → failed` on
-  Cancel. The worker never moves it on its own; Telegram groups these into "N applications need one tap". A site that
+  (`by: "user"`, approved), with a fresh set of attempts: Retry (or the unused Finish session below). `ready_to_finish → failed` on
+  Cancel. The worker never moves it on its own; Telegram groups these into "N applications ready to send". A site that
   refuses the browser outright (Access Denied, 403) is `needs_user` with kind `blocked`, not `failed` and not one step left.
   An explicit Ashby rejection after submit also parks as `blocked`, even after a human CAPTCHA handoff.
   Keep the click recorded; never automatically retry or treat this as a held challenge.
-- **Finish session** (`apply.finish`, `finishApplications`): up to 5 applications in order. Consecutive local runs share
+- **Finish session, not used by the app since 24 Dec 2026** (`apply.finish`, `finishApplications`): up to 5 applications in order. Consecutive local runs share
   one fresh context; managed runs get one session each. Each moves `ready_to_finish → applying` when its turn comes, never earlier. While the person is at the wall the
   receipt holds `handoff`; afterwards the usual `applying` exits apply. A wall the person did not get past, or a run that
   broke, goes back to `ready_to_finish` (never a background retry: nobody would be there to take the step). The handoff

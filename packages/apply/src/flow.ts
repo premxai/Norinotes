@@ -8,11 +8,12 @@
  */
 import path from "node:path";
 import type { Page, Request, Response } from "playwright";
+import { SERVER_SENDS } from "./person-sends.js";
 import type { DriverContext, FillResult, PendingQuestion, SubmitResult } from "./types.js";
 import { confirmUpload, appendReceipts, fillFields, uploadBlocked, uploadsConfirmed, type FillOutcome } from "./fill.js";
 import { detectCaptcha, discoverFields, findSubmitButton, manualUploadReason, PREFERRED_FORM_SELECTORS, type DiscoveredField } from "./form.js";
 import {
-  runScript, CONFIRM_RE, RECEIPTS_SCRIPT, REFUSED_FIELDS_SCRIPT, CODE_INPUTS_SCRIPT, ERRORS_SCRIPT, PASSWORD_SCRIPT, FORM_VISIBLE_SCRIPT, EMAIL_CODE_SCRIPT,
+  runScript, CONFIRM_RE, RECEIPTS_SCRIPT, REFUSED_FIELDS_SCRIPT, CODE_INPUTS_SCRIPT, ERRORS_SCRIPT, PASSWORD_SCRIPT, FORM_VISIBLE_SCRIPT, EMAIL_CODE_SCRIPT, UNSURE_RE,
 } from "./dom.js";
 
 export type FlowOptions = {
@@ -20,6 +21,12 @@ export type FlowOptions = {
   submitRejection?: RegExp;
   /** The address of the system's own receipt page ("/confirmation"): proof on its own, whatever text a company put there. */
   receiptUrl?: RegExp;
+  /** The system's own box for "we have it", whatever words the company put in it. Proof on its own. */
+  receiptBox?: string;
+  /** The system's own box for "we did not take it", read out to the person. */
+  refusalBox?: string;
+  /** The address of the request that sends the application, on a site that also posts every answer as it is given. */
+  submitRequest?: RegExp;
   /** The form's selector on a site that answers a refused form by loading the form page again (no script marks the errors). */
   returnedForm?: string;
   /** Never click submit again after a solved captcha, even when the form is still there. */
@@ -59,8 +66,12 @@ export const CAPTCHA_REASON = "The site showed a captcha. Nori never solves or b
 export const BLOCKED_REASON = "The employer's site refused to open its form for Nori just now. Nothing was sent. Try again later, or open the posting and apply yourself.";
 export const ACCOUNT_REASON = "The site asks you to sign in or create an account. Nori never does that: open the posting and apply yourself.";
 /** The same two walls when the application parks as ready_to_finish: everything else is done, the person does this one step. */
-export const FINISH_CAPTCHA_REASON = "One step left: the site shows a captcha. Press Finish, solve it in Nori's live view, and Nori sends the application.";
-export const FINISH_ACCOUNT_REASON = "One step left: the site asks you to sign in. Press Finish and sign in yourself in Nori's live view; Nori fills the form and sends it. Nori never stores your password.";
+export const FINISH_CAPTCHA_REASON = "One step left: the site shows a captcha. Nori never solves those: send it from your own Chrome, where the form is filled for you and you press Submit.";
+export const FINISH_ACCOUNT_REASON = "One step left: the site asks you to sign in. Send it from your own Chrome: sign in there yourself, and the form is filled for you. Nori never sees your password.";
+/** How a site's refusal after the click starts: its own page said no, so the person may send it themselves. */
+export const REFUSED_BY_SITE = "The site did not accept the form";
+/** The site itself does not know: the form may have arrived, so this is never read as a refusal. */
+const UNSURE_BY_SITE = "The site could not say whether it took the form";
 /** Clicked, and neither a receipt nor a refusal: only the employer or the person's inbox can tell. */
 export const UNCONFIRMED_REASON = "Nori clicked submit, but the site never confirmed it. Check your email or the employer’s site, then tell Nori whether it went through.";
 export const WRONG_CODE_REASON = "The site did not accept the emailed code. Try again and type the newest code when Nori asks, or finish on the employer's page.";
@@ -72,9 +83,9 @@ export function throwIfBusy(status: number | undefined): void {
   if (status === 429) throw new Error(SITE_BUSY_REASON);
 }
 
-/** The one and only place the submit gate is decided: not a dry run, and ALLOW_REAL_SUBMIT is exactly "true". */
+/** The one and only place the submit gate is decided: not a dry run, ALLOW_REAL_SUBMIT is exactly "true", and Nori sends anything itself (SERVER_SENDS). */
 export function submitAllowed(ctx: Pick<DriverContext, "dryRun">): boolean {
-  return ctx.dryRun === false && process.env.ALLOW_REAL_SUBMIT === "true";
+  return ctx.dryRun === false && process.env.ALLOW_REAL_SUBMIT === "true" && SERVER_SENDS.size > 0;
 }
 
 async function bodyText(page: Page): Promise<string> {
@@ -397,7 +408,7 @@ function dedupePending(list: PendingQuestion[]): PendingQuestion[] {
 type Outcome = "blocked" | "confirmed" | "verify" | "errors" | "captcha" | "timeout";
 
 /** Proof the employer's site took the application: its own words, or the address of its receipt page. */
-type Receipt = { text?: string; url?: string };
+type Receipt = { text?: string; url?: string; box?: boolean };
 
 export type AfterSubmit = {
   startUrl: string;
@@ -407,6 +418,8 @@ export type AfterSubmit = {
   /** Receipt-like messages that were on the page before the click ("Thank you for your interest"): never proof. */
   seen: readonly string[];
   receiptUrl?: RegExp;
+  receiptBox?: string;
+  refusalBox?: string;
   rejection?: RegExp;
   returnedForm?: string;
   frame?: FlowOptions["frame"];
@@ -427,9 +440,17 @@ async function receiptsAround(page: Page, form: Page): Promise<string[]> {
   return form === page ? receiptsOn(page) : [...await receiptsOn(page).catch(() => []), ...await receiptsOn(form).catch(() => [])];
 }
 
+/** The words in one of the system's own boxes when it shows, or null. */
+async function boxText(form: Page, selector: string | undefined): Promise<string | null> {
+  const box = selector ? form.locator(selector).first() : null;
+  if (!box || !(await box.isVisible().catch(() => false))) return null;
+  return (await box.innerText().catch(() => "")).replace(/\s+/g, " ").trim().slice(0, 500) || "The site shows its own message";
+}
 /** A receipt that was not there before the click, or null. */
-async function freshReceipt(page: Page, after: Pick<AfterSubmit, "startUrl" | "seen" | "receiptUrl" | "frame">): Promise<Receipt | null> {
+async function freshReceipt(page: Page, after: Pick<AfterSubmit, "startUrl" | "seen" | "receiptUrl" | "receiptBox" | "frame">): Promise<Receipt | null> {
   const form = await formOf(page, after.frame);
+  const own = await boxText(form, after.receiptBox);
+  if (own) return { text: own, box: true };
   const text = (await receiptsAround(page, form)).find((t) => !after.seen.includes(t));
   const url = form.url();
   const onReceiptPage = !!after.receiptUrl && after.receiptUrl.test(pathOf(url)) && !after.receiptUrl.test(pathOf(after.startUrl));
@@ -465,10 +486,12 @@ export async function raceAfterSubmit(page: Page, after: AfterSubmit): Promise<O
     try {
       const form = await formOf(page, after.frame);
       const text = await bodyText(form);
-      if (after.rejection?.test(text)) return "blocked";
+      const no = await boxText(form, after.refusalBox);
+      if (no ? !UNSURE_RE.test(no) : after.rejection?.test(text)) return "blocked";
+      if (no) return "errors";
       if (await detectCaptcha(page)) return "captcha";
       const receipt = await freshReceipt(page, after);
-      if (receipt?.url) return "confirmed";
+      if (receipt?.url || receipt?.box) return "confirmed";
       if (await runScript<string | null>(form, EMAIL_CODE_SCRIPT)) {
         if (!after.codeEntered || refused()) return "verify";
       } else {
@@ -548,15 +571,15 @@ export function isSubmitRequest(req: Pick<Request, "method" | "url">, formUrl: s
   }
 }
 
-const waitForSubmitResponse = (page: Page, formUrl: string, ms: number): Promise<Response | null> =>
-  page.waitForResponse((r) => isSubmitRequest(r.request(), formUrl), { timeout: ms }).catch(() => null);
+const waitForSubmitResponse = (page: Page, isSubmit: (r: Request) => boolean, ms: number): Promise<Response | null> =>
+  page.waitForResponse((r) => isSubmit(r.request()), { timeout: ms }).catch(() => null);
 
 /**
  * Send the filled form that `fillFlow` left on this page. `submitted` is returned only with proof: a receipt message that
  * was not there before the click, or the system's own receipt page. Every other ending after the click keeps the click
  * mark and goes to the person, with what the site said when it said anything.
  */
-export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<FlowOptions, "name" | "submitRejection" | "receiptUrl" | "singleClick" | "frame" | "returnedForm">): Promise<SubmitResult> {
+export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<FlowOptions, "name" | "submitRejection" | "receiptUrl" | "receiptBox" | "refusalBox" | "submitRequest" | "singleClick" | "frame" | "returnedForm">): Promise<SubmitResult> {
   const started = Date.now();
   if (!submitAllowed(ctx)) {
     ctx.onEvent("submit_refused", "Not submitting: dry run, or ALLOW_REAL_SUBMIT is not \"true\"", undefined, "warn");
@@ -565,21 +588,24 @@ export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<Flow
   let clicked = false;
   let usedCode = false;
   const form = () => formOf(page, opts.frame);
-  const rejected = async () => opts.submitRejection?.test(await bodyText(page));
+  const refusal = async () => boxText(await form(), opts.refusalBox);
+  const rejected = async () => { const no = await refusal(); return no ? !UNSURE_RE.test(no) : opts.submitRejection?.test(await bodyText(page)); };
   const forPerson = (kind: "captcha" | "blocked" | "verification_code" | "other", reason: string): SubmitResult =>
     ({ status: "needs_user", submitClicked: true, usedCode, finalUrl: page.url(), needsUser: { kind, reason }, ...base(started) });
-  const blocked = (): SubmitResult => {
-    const reason = "The site rejected this submission. Finish on the employer’s site in your own browser.";
+  const blocked = async (): Promise<SubmitResult> => {
+    const no = await refusal();
+    const reason = `The site rejected this submission${no ? ` (“${no}”)` : ""}. Send it from your own Chrome.`;
     ctx.onEvent("blocked", reason, undefined, "warn");
     return forPerson("blocked", reason);
   };
   try {
     const first = await form();
     const startUrl = first.url();
-    const answer = (ms: number) => waitForSubmitResponse(page, startUrl, ms);
+    const isSubmit = (r: Request) => isSubmitRequest(r, startUrl) && (opts.submitRequest?.test(r.url()) ?? true);
+    const answer = (ms: number) => waitForSubmitResponse(page, isSubmit, ms);
     const seen = await receiptsAround(page, first).catch(() => []);
     const race = (over: Partial<AfterSubmit> & Pick<AfterSubmit, "response">) =>
-      raceAfterSubmit(page, { startUrl, ms: ctx.answerWaitMs ?? 25_000, seen, receiptUrl: opts.receiptUrl, rejection: opts.submitRejection, returnedForm: opts.returnedForm, frame: opts.frame, ...over });
+      raceAfterSubmit(page, { startUrl, ms: ctx.answerWaitMs ?? 25_000, seen, receiptUrl: opts.receiptUrl, receiptBox: opts.receiptBox, refusalBox: opts.refusalBox, rejection: opts.submitRejection, returnedForm: opts.returnedForm, frame: opts.frame, ...over });
     const response = answer(25_000);
     await clickSubmit(first, ctx);
     clicked = true;
@@ -601,40 +627,41 @@ export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<Flow
       }
     }
 
-    if (state === "blocked") return blocked();
+    if (state === "blocked") return await blocked();
     if (state === "captcha" || (await detectCaptcha(page))) {
       ctx.onEvent("captcha", "Captcha challenge after submit; leaving it for the user", undefined, "warn");
       // Most sites send the form from the captcha's own callback, while the person still has the page.
       let sent = false;
-      const watch = (req: Request) => { sent ||= isSubmitRequest(req, startUrl); };
+      const watch = (req: Request) => { sent ||= isSubmit(req); };
       page.on("request", watch);
       try {
-        if (!(await handOff(ctx, "captcha"))) return await rejected() ? blocked() : forPerson("captcha", CAPTCHA_REASON);
+        if (!(await handOff(ctx, "captcha"))) return await rejected() ? await blocked() : forPerson("captcha", CAPTCHA_REASON);
         state = await race({ ms: 10_000, response: answer(10_000) });
       } finally {
         page.off("request", watch);
       }
       // Nothing went out and the form is still there: send it. Once a request has left, never a second one.
       if (!opts.singleClick && !sent && state === "timeout" && (await (await form()).locator("[data-norinote-form]").count().catch(() => 0)) > 0) {
-        if (await rejected()) return blocked();
+        if (await rejected()) return await blocked();
         const again = answer(25_000);
         await clickSubmit(await form(), ctx);
         state = await race({ response: again });
       }
-      if (state === "blocked") return blocked();
+      if (state === "blocked") return await blocked();
       if (state === "captcha" || (await detectCaptcha(page))) return forPerson("captcha", CAPTCHA_REASON);
     }
 
-    if (await rejected()) return blocked();
-    const receipt = state === "confirmed" ? await freshReceipt(page, { startUrl, seen, receiptUrl: opts.receiptUrl, frame: opts.frame }) : null;
+    if (await rejected()) return await blocked();
+    const receipt = state === "confirmed" ? await freshReceipt(page, { startUrl, seen, receiptUrl: opts.receiptUrl, receiptBox: opts.receiptBox, frame: opts.frame }) : null;
     if (receipt) {
       const confirmationText = receipt.text ?? "The site opened its confirmation page";
       ctx.onEvent("submitted", confirmationText, { submitMs: Date.now() - started, ...(receipt.url ? { receiptUrl: receipt.url } : {}) });
       return { status: "submitted", submitClicked: true, usedCode, confirmationText, finalUrl: page.url(), ...base(started) };
     }
     if (state === "errors") {
-      const said = await runScript<string[]>(await form(), REFUSED_FIELDS_SCRIPT).catch(() => []);
-      const reason = `The site did not accept the form${said.length ? ` (${said.join("; ")})` : ""}. Nothing shows that it was sent: check the employer’s site, then tell Nori whether it went through.`;
+      const no = await refusal();
+      const said = no ? [no] : await runScript<string[]>(await form(), REFUSED_FIELDS_SCRIPT).catch(() => []);
+      const reason = `${no ? UNSURE_BY_SITE : REFUSED_BY_SITE}${said.length ? ` (${said.join("; ")})` : ""}. Nothing shows that it was sent: check the employer’s site, then tell Nori whether it went through.`;
       ctx.onEvent("submit_refused_by_site", reason, { said }, "warn");
       return forPerson("other", reason);
     }

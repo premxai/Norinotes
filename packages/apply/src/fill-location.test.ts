@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pickLocation } from "./fill.js";
+import { pickLocation } from "./place.js";
 
 describe("picking a location suggestion", () => {
   it("matches the city and the spelled-out state, never a look-alike", () => {

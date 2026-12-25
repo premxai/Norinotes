@@ -14,8 +14,11 @@ import {
   approveAndSubmit, createApplication, createBrowserPool, greenhouseDriver, runApplication, type BrowserPool, type Driver, type DriverContext,
 } from "./index.js";
 import { FIXTURES_DIR, chromiumInstalled, startFixtureServer, type FixtureServer } from "./test-helpers.js";
+import { letServerSend } from "./let-server-send.js";
 import { confirmUpload } from "./fill.js";
 import { CompanyGate } from "./gate.js";
+
+letServerSend();
 
 const run = chromiumInstalled();
 const TIMEOUT = 90_000;

@@ -6,7 +6,7 @@ import { usePathname, useSearchParams } from "next/navigation";
 import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode, type RefObject } from "react";
 import { FormError } from "@/components/auth/fields";
 import { API_URL, api, type Application, type ApplicationDetail, type ApplicationRow, type Job, type OutcomeKind, type Outcomes, type ResumeView } from "@/lib/api";
-import { inputRequest, isCancelled, shortDate } from "@/lib/app-state";
+import { inputRequest, isCancelled, rejectedSubmission, shortDate } from "@/lib/app-state";
 import { usePanel } from "./AppShell";
 import { noriReact } from "@/lib/auth-flow";
 import { usePolling } from "@/lib/use-polling";
@@ -52,8 +52,8 @@ export function stageOf(a: Application): Stage {
     case "preparing":
       return { label: "Optimizing resume", tone: "working", busy: true, tab: "in_progress" };
     case "prepared":
-      // A batch application the worker sends by itself isn't waiting for anyone's OK.
-      return { label: a.approvedAt ? "Queued" : "Sending soon", tone: "waiting", tab: "in_progress" };
+      // Approved already (Apply now, a batch): it isn't waiting for anyone's OK.
+      return { label: "Up next", tone: "waiting", tab: "in_progress" };
     case "applying":
       return { label: "Applying", tone: "working", busy: true, tab: "in_progress" };
     case "submitted":
@@ -463,7 +463,8 @@ function Detail({ id, row, heading, onAction }: { id: string; row: ApplicationRo
           {s.label}
         </StatusChip>
       </div>
-      <ChromeFill key={a.id} application={a} job={job} />
+      {/* The Application tab has it with everything else for that step. */}
+      {a.status !== "ready_to_finish" && !rejectedSubmission(a, job) && !a.pendingQuestions.length && !isCancelled(a) && <ChromeFill key={a.id} application={a} job={job} onNews={() => void refresh()} />}
       <div role="tablist" aria-label="About this application" className="mt-3 flex gap-1 overflow-x-auto border-b border-line px-3 [scrollbar-width:none] tablet:px-5">
         {tabs.map(([t, label, enabled]) => (
           <button
@@ -517,8 +518,8 @@ function pathId(path: string): string | null {
 }
 
 export function Applications() {
-  const { applications: list, browser } = usePanel();
-  const wide = useWide() && !browser.open;
+  const { applications: list } = usePanel();
+  const wide = useWide();
   const show = useSearchParams().get("show") ?? "";
   const tab = TABS.find(([, , u]) => u && u === show)?.[0] ?? OLD_SHOW[show] ?? "all";
   const [query, setQuery] = useState("");
@@ -556,8 +557,6 @@ export function Applications() {
   }
 
   const rows = list.data ?? [];
-  // One Finish session takes up to 5; it opens the first one, where the live view asks for the person's step.
-  const oneStep = Math.min(rows.filter((r) => r.application.status === "ready_to_finish").length, 5);
   const matches = (r: ApplicationRow, t: Tab) => t === "all" || (t === "needs" ? !!inputRequest(r.application) : stageOf(r.application).tab === t);
   const count = (t: Tab) => rows.filter((r) => matches(r, t)).length;
   const q = query.trim().toLowerCase();
@@ -591,7 +590,6 @@ export function Applications() {
   } else {
     body = (
       <ListDetail
-        compact={browser.open}
         open={!!picked}
         listWidth="clamp(300px, 36%, 420px)"
         listLabel="Your applications"
@@ -622,14 +620,6 @@ export function Applications() {
                 placeholder="Search applications…"
                 className="h-8 w-full rounded-[7px] border border-line bg-bg px-3 text-[13px] text-ink placeholder:text-ink-2/70 focus:border-accent focus:outline-none"
               />
-              {oneStep >= 2 && (tab === "all" || tab === "needs" || tab === "in_progress") && (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                  <button type="button" onClick={() => void browser.finish()} disabled={browser.busy} className="inline-flex h-8 items-center rounded-[7px] bg-accent px-3 text-[12px] font-medium text-on-accent hover:bg-accent-hover disabled:opacity-50">
-                    {browser.busy ? "Opening…" : `Finish all (${oneStep})`}
-                  </button>
-                  <span className="text-[12px] text-ink-2">One step left on each. You do it in Nori&rsquo;s live view.</span>
-                </div>
-              )}
             </div>
             {!list.data ? (
               <ul aria-label="Loading your applications" className="flex flex-col gap-1.5 p-2">
@@ -669,7 +659,7 @@ export function Applications() {
         <div>
           <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-ink">Applications</h1>
           <p className="mt-0.5 text-[13px] text-ink-2">
-            Live run logs, tailored 1-page resumes, browser handoffs, and outcome tracking.
+            Live run logs, tailored 1-page resumes, and outcome tracking.
           </p>
         </div>
         <Link href="/tracker" className="text-sm font-medium text-info">Analytics →</Link>

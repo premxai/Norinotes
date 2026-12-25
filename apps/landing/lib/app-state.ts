@@ -1,4 +1,4 @@
-import type { Application, Outcomes, OutcomeKind } from "@/lib/api";
+import type { Application, Job, Outcomes, OutcomeKind } from "@/lib/api";
 
 /*
  * What an application's row says (4b spec section 3): one state from its status and, once it's sent, its outcomes. Kept
@@ -14,15 +14,20 @@ export const isMoving = (a: Pick<Application, "status">) => MOVING.includes(a.st
 
 type ReceiptState = Pick<Application, "status" | "receipt">;
 
-export function rejectedSubmission(a: ReceiptState) {
-  return a.status === "needs_user" && a.receipt?.needsUser?.kind === "blocked"
-    && (a.receipt.submitClicked === true || typeof a.receipt.clickClearedAt === "string");
-}
+/** Job systems Nori sends itself, none today; the rest go from the person's own Chrome. The switch is SERVER_SENDS in
+ *  @norinote/apply (person-sends.ts); application-input.test.ts keeps this copy the same. */
+export const SERVER_SENDS: readonly string[] = [];
+/** Job hosts the extension fills by itself (its manifest); on any other site the person presses its icon. */
+export const extensionFills = (job: Pick<Job, "atsType">) => ["greenhouse", "lever", "ashby"].includes(job.atsType ?? "");
+export const sendsFromChrome = (a: Pick<ReceiptState, "receipt">, job: Pick<Job, "atsType">) =>
+  !SERVER_SENDS.includes(job.atsType ?? "") || a.receipt?.needsUser?.kind === "own_chrome";
 
-export function captchaPrompt(a: ReceiptState) {
-  return (a.status === "applying" && a.receipt?.handoff?.kind === "captcha") ||
-    (a.status === "ready_to_finish" && a.receipt?.captchaHeld === true)
-    ? "Your turn: verify CAPTCHA to continue" : null;
+/** The employer's site said no after Submit. With the job, also a refusal the site only wrote on the form itself. */
+export function rejectedSubmission(a: ReceiptState, job?: Pick<Job, "atsType">) {
+  const said = a.receipt?.needsUser;
+  const refused = said?.kind === "blocked" || (!!job && sendsFromChrome(a, job) && !!said?.reason.startsWith("The site did not accept the form"));
+  return a.status === "needs_user" && refused
+    && (a.receipt?.submitClicked === true || typeof a.receipt?.clickClearedAt === "string");
 }
 
 export function inputRequest(a: Pick<Application, "status" | "sendsOnItsOwn" | "receipt"> & Partial<Pick<Application, "approvedAt" | "pendingQuestions">>) {
@@ -33,11 +38,9 @@ export function inputRequest(a: Pick<Application, "status" | "sendsOnItsOwn" | "
       if (rejectedSubmission(a)) return "Open in your own browser";
       return a.pendingQuestions?.length ? "Answer questions" : "Needs help";
     case "ready_to_finish":
-      return "One step left";
+      return "Send from your Chrome";
     case "awaiting_code":
       return "Enter code";
-    case "applying":
-      return a.receipt?.handoff ? (a.receipt.handoff.kind === "manual" ? "Your turn" : a.receipt.handoff.kind === "account" ? "Sign in" : "Solve captcha") : null;
     default:
       return null;
   }

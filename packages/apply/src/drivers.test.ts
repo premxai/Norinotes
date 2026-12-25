@@ -120,6 +120,7 @@ describe("field classification and labels", () => {
   });
 
   it("leaves follow-ups, agreements, inverted questions and job locations to the plan or the person", () => {
+    expect(c('If "YES", what is the basis of your current employment authorization? If H-1B, is there an approved I-140?')).toBe("custom");
     expect(c("If yes, what type of sponsorship will you require? If no, please type \"NA\".")).toBe("custom");
     expect(c("By providing your phone number you agree to receive text messages.")).toBe("custom");
     expect(c("I understand that next steps will be sent via email and I have marked the sender addresses above as safe.")).toBe("custom");

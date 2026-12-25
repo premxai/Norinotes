@@ -7,9 +7,9 @@ import { GeistMono } from "./fonts";
 import "./globals.css";
 
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3400";
-const TITLE = "Nori: Close your laptop. Nori keeps applying.";
+const TITLE = "Nori: Close your laptop. Nori keeps working.";
 const DESCRIPTION =
-  "Set your preferences once, close your laptop, and Nori finds jobs, tailors your resume, and applies within the limits you set.";
+  "Set your preferences once. Nori finds jobs, tailors your resume and gets each application ready; you check it and send it from your own Chrome.";
 
 const THEME_SCRIPT = `try{var t=localStorage.getItem("norinote-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-app-theme",t)}catch(e){}`;
 

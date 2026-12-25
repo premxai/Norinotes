@@ -3,6 +3,10 @@
 Goal: from the click to submitted in 12 to 30 seconds, under 2 cents per application, with no invented answers. Real
 submission only when `ALLOW_REAL_SUBMIT=true`; otherwise the form is filled and the run stops before submit.
 
+**Since 24 Dec 2026 Nori's server sends nothing.** It prepares, and the person sends from their own Chrome ("Send from my
+Chrome" below). Everything on this page about a run that presses Submit is code that is kept and tested behind one switch:
+`SERVER_SENDS` in packages/apply/src/person-sends.ts, which is empty.
+
 ## Why a browser
 
 No job system offers a keyless submit API (checked on live pages, 2 Nov 2026): Greenhouse's application POST needs the
@@ -153,7 +157,7 @@ copy later.
   only from the prepared plan, the profile and the recipe strategies — no model call per field, and a required question
   without an answer is a pending question. A page of a system Norinote has a driver for (Lever, Ashby, Workday, a
   Greenhouse page) is handed to that driver for fill and submit. A sign-in or create-account step is one step left (kind
-  `account`): the person signs in themselves in the live view and Nori fills the rest. A bot check is a captcha for the
+  `account`): the person signs in and sends it in their own Chrome. A bot check is a captcha for the
   person, a refusal is blocked, a gone posting fails, a robots.txt refusal and a page with no form park with the plain
   reason to apply there. At prepare time the form page is read ahead of the click when robots.txt allows it (schema
   fingerprint `careers-site|<host>`); a form that hides behind Apply, or a robots.txt refusal, is read at the click.
@@ -203,13 +207,17 @@ copy later.
   renders in place of the form (its interstitial text wrapped in the site's own chrome counts too), required questions
   without an answer or that could not be set. A visible captcha challenge (the invisible reCAPTCHA Enterprise badge of
   Greenhouse and Ashby and Lever's invisible hCaptcha are not challenges) or a password or account wall, with every
-  question answered, parks as `ready_to_finish` ("one step left"): the person solves it or signs in themselves in Nori's
-  live view and Nori finishes. Workday's own sign-in step counts as an account wall, whether it shows a password box or
+  question answered, parks as `ready_to_finish` at once: the person sends it from their own Chrome
+  ("Send from my Chrome" below). Workday's own sign-in step counts as an account wall, whether it shows a password box or
   only the tenant's Google, LinkedIn and email sign-in buttons. Nori never solves captchas. Tenant account consent and vault rules are in docs/state-machines.md.
 - **Questions raised at the click**: after the run, the worker answers them only from the person's own data (`planForm`
   with `ownDataOnly`: their answers, profile slots, and bank answers they typed or saved; no model call and no model draft
   from the bank). Nobody reviews these before they are sent, so when every required one is answered the run starts again;
   otherwise the application stays `needs_user` until the person answers.
+- **Not used since 24 Dec 2026: the person acting in Nori's browser.** The app's Side Browser is gone, nothing calls
+  `/applications/finish` or `/live/input`, and the worker no longer sets `handoffNowMs`, so a bot check parks straight away
+  and frees the browser. The next three points describe code that is still there and tested, and is to be deleted once real
+  sends from the person's Chrome have worked. The small read-only picture on the application's page stays.
 - **A bot check while the person is there** (`handoffNowMs`, 4 minutes): when the person pressed Apply or Send themselves
   and another browser is free, a captcha is handed to them on the page it came up on, and the app opens the side browser by
   itself. Nobody comes, or autopilot sent it: it parks as above, for Finish.
@@ -308,6 +316,49 @@ nothing asked. About one form in six had a wrong or incomplete answer, each fixe
 prepare and 14 to 17 s in the browser; $0.001 a form plus $0.01 to $0.04 for a tailored resume. Details and what is not
 verified: [eval/greenhouse-live-run1.md](eval/greenhouse-live-run1.md).
 
+## Send from my Chrome
+
+Every application is sent this way, whatever the job system. Lever and Ashby refused applications sent from Nori's browser,
+also after the person passed the bot check in it (real applications, 24 Dec 2026), so the owner moved all sending to the
+person's own Chrome. Nothing goes out while their computer is off, and on a phone they can only review.
+
+- **The switch is one list**, `SERVER_SENDS` in packages/apply/src/person-sends.ts (the web app has a copy in
+  lib/app-state.ts, kept equal by a test). Empty: nothing in Nori presses Submit. Name a system in both and Nori sends that one
+  again (with `ALLOW_REAL_SUBMIT`). An approval, whoever gives it (a click, the queue, a batch, autopilot, Telegram, a retry), goes
+  straight to `ready_to_finish` with `needsUser.kind = "own_chrome"` and starts no run. A run that was already queued parks before
+  it opens a browser, one whose posting led to another system parks before Submit, and `submitAllowed` (flow.ts), which every
+  driver asks before the click, says no. Tests: runner.test.ts and apps/worker/src/worker.test.ts ("server sending off").
+- **What happens.** "Send from my Chrome" saves the answers on screen, then the extension (apps/extension) opens the
+  employer's page in a new tab, asks Nori for the answers the person saw (`formAnswers`, the same as a run gets) and the
+  resume under its proper name, and fills the form. A box shown as left blank stays blank. It says what it filled and what is
+  left. It never presses Submit and never touches a check for humans: both are the person's.
+- **What counts as sent.** Only after the person's own press (a trusted click): a receipt message that was not on the page
+  before it, or Lever's `/thanks` or Greenhouse's `/confirmation` page, on the same posting. A page asking for an emailed code
+  is not sent yet: the note says where the code is. The words are the server's own (`RECEIPTS_SCRIPT`). A page
+  loaded again with the form is a refusal. Anything else stays open: the press is kept as `chromeClickedAt`, and Nori says to
+  check the email before sending again.
+- **Without the extension** the application page says so, and has the job page, the resume, the answers and "Mark as sent".
+- **New questions.** An answer can bring up another question, on any of these sites. Only the new one is filled; what the person
+  typed or cleared is never touched again.
+- **Ashby** stores each answer as it is given, so the extension puts them in one at a time. It uses `bareNumber`, chooses places
+  and long menus from Ashby's list, never uses "Autofill from resume", and leaves schools to the person. Ashby's receipt box
+  counts whatever the company wrote in it, and a refusal is read out on the page in Ashby's own words. A save that Ashby
+  silently lost is not noticed.
+- **Menus.** Greenhouse's menus and place search, Lever's place list and Ashby's lists take a choice only: the option that means the
+  answer is chosen, never a guess, and what has no match is outlined for the person.
+- **Start** on the Queue page opens the ready applications, oldest first, at most five open at once, each filled in its own
+  tab. The person reviews and submits each. When one is sent the next opens. The Nori tab has to stay open.
+- **The emailed code** goes to the address Nori gave the employer. For 15 minutes after the person's press, the application's
+  page in Nori shows it, to copy into the form (`emailedCode`, found like a run finds it).
+- **Greenhouse in a frame on a company's own site** is filled when the frame is Greenhouse's own embed page
+  (`boards` or `job-boards.greenhouse.io/embed/job_app`) for that very job, in a tab opened from Nori. Not covered: a form the
+  company draws itself through Greenhouse's API, a frame with no job in its address, and a confirmation page whose address names
+  no job (it stays unclear, never called sent).
+- **Other sites** (Workday, Workable, Rippling, a company's own form): the same button opens the page, and the person presses
+  the extension's icon on each step, then says it was sent. Rippling's resume box is filled by hand.
+- **Access.** Only the job hosts in apps/extension/manifest.json, only in tabs opened from Nori, only on that posting. A small
+  script on Greenhouse's embed pages tells the extension the frame is there; it reads nothing.
+
 ## Lever
 
 The plain-words version, with every ending, is [lever.md](lever.md).
@@ -345,6 +396,48 @@ form, so Nori does not click again.
 37 were filled once questions were answered, and 2 need a file only the person has. Two of the 20 companies the fixed code had
 never seen still had a wrong answer (since fixed). Median 7.6 s to prepare and 11.7 s in the browser. Details, with what still
 stops a form: docs/eval/lever-live-run1.md.
+
+## Ashby
+
+The plain-words version, with every ending, is [ashby.md](ashby.md).
+
+**How the page works** (read from Ashby's own public page code, 24 Dec 2026). Every answer is stored on Ashby's side as it is
+given (`/api/non-user-graphql?op=ApiSetFormValue`, files `ApiCreateFileUploadHandle` then `ApiSetFormValueToFile`): a text half a
+second after typing or on leaving the box. Submit (`ApiSubmit...`) sends no answers, only "send what you hold". So a value on
+the screen proves nothing. A failed save says nothing, and Submit during a save does nothing but show a message.
+
+**What the driver does about it** (drivers/ashby.ts). `Saves` follows the page's own save requests. `ctx.saved` makes the filler
+put in one answer at a time and wait. After filling, every answer Ashby did not keep is taken off the receipt, or asked when
+required. A save that failed throws before the click, so the queue starts again on a fresh page.
+
+**How the questions are read.** Choices are named `<id of this page load>_<question id>`, so the shared reader uses the question
+id (`data-field-path`) as the key; the old key changed on every load, and such a question was asked for ever. The text under a
+question is read as `description`, and joins the label where the options sign something. Questions come in the page's order.
+`ashbyFields` marks list boxes `mustPick`, other uploads `manualUpload`, and drops the "Autofill from resume" box. A pressed
+yes/no button is never pressed again (that takes the answer back). Number boxes (`numeric`) get the bare number
+(`bareNumber`: "165,000 USD per year" is 165000), and an answer with no number in it is asked again as "(numbers only)".
+
+**What counts as proof that it was sent.** Ashby's own box, `.ashby-application-form-success-container`. Its words can be the
+company's own, so the box counts, not the words. The boxes and the words of a refusal are in dom.ts (`ASHBY_RECEIPT_BOX`,
+`ASHBY_REFUSAL_BOX`, `ASHBY_REJECTION`), where the Chrome extension can use them too.
+
+**After Submit** Google's check can show a picture puzzle: a real application did, 2 seconds after the click (24 Dec 2026). It
+is the person's to do.
+
+**Every way it can stop**, beyond the shared ones in the Greenhouse table:
+
+| Stop | State | Words |
+|---|---|---|
+| A save failed | thrown before the click, tried again | "Ashby did not save every answer. Nothing was sent." |
+| `...-failure-container` with a reason (spam flag, reCAPTCHA score), `...-blocked-application-container` (company's limit) | `needs_user`, never sent again by itself | "The site rejected this submission (“...”)" |
+| "Your form needs corrections" | `needs_user`, never sent again by itself | "The site did not accept the form (...)" |
+| The refusal box with "network connection" or "Something went wrong" (`UNSURE_RE`): it may have arrived | `needs_user`, not open for another try from Chrome either | "The site could not say whether it took the form (...)" |
+
+`apps/worker/src/ashby-send.e2e.test.ts` runs each ending on a stand-in page written for these tests
+(`packages/apply/src/ashby-page.ts`); `ashby-fields.e2e.test.ts` checks how the questions are read.
+
+**robots.txt.** `jobs.ashbyhq.com` allows posting pages and disallows `/api/`. Nori's own code never calls `/api/`, but the page
+cannot show its form without calling it itself, as in any browser. Whether that is fine is a decision for the company.
 
 ## Safety
 
@@ -405,7 +498,8 @@ docs/eval/workable-run1.md and docs/eval/rippling-run1.md), and `packages/apply/
 Lever and Ashby from start to end on fresh live postings, without sending: `scripts/eval/page-form-live.mts --ats
 lever|ashby` (as for Greenhouse: the product's own preparer and runner, a page that may only read, and a submit that throws).
 Lever's resume reader is answered on this computer with wrong details on purpose, to see that none of them stays on the form.
-Results: docs/eval/lever-live-run1.md.
+Ashby's saves are answered on this computer too, so no answer of a dry run reaches Ashby.
+Results: docs/eval/lever-live-run1.md and docs/eval/ashby-live-run2.md.
 
 Older, per-system readiness on live postings, dry run only: `npx tsx scripts/eval/lever-targets.mts` then
 `scripts/eval/lever-live.mts` for Lever, and `npx tsx scripts/eval/ashby-targets.mts 36 out.json [--shuffle]` then
@@ -416,7 +510,9 @@ they count required fields found and filled, the required fields asked of the pe
 consent and custom questions are never drafted), wrong fills, and question entries on the page that no discovered field
 covers. Results: docs/eval/ashby-run1.md.
 
-## Known limits (Ashby, measured 1 Dec 2026)
+## Known limits (Ashby, first measured 1 Dec 2026)
+
+Newer numbers, with the real model: [eval/ashby-live-run2.md](eval/ashby-live-run2.md).
 
 36 fresh public Ashby postings, dry run, no model key. What the driver does not do, and why (measured where the run shows
 it, and otherwise by what the driver is built to do):
@@ -428,12 +524,12 @@ it, and otherwise by what the driver is built to do):
   above); factual ones still go to the person.
 - **A start date the profile states as a sentence** ("two weeks after an offer") cannot be typed into Ashby's date
   picker, which takes a date: the question goes to the person rather than a value the site rejects at submit.
-- **"How did you hear about us"** is never answered from the profile's links. It is the person's own account of a
-  channel, so it goes to them unless the answer bank already holds an answer they gave.
+- **"How did you hear about us"** is answered only with the source the person gave Nori, or an earlier answer of theirs. It is
+  never guessed from the profile's links.
 - **A choice question that only mentions the person's city** ("comfortable commuting to this job's location?") is the
   person's to answer: the profile's city is not an answer to a yes/no question about it.
 - **Bot checks are never solved.** A check that stays up (Cloudflare "Performing security verification", Turnstile, a
-  "verify you are human" interstitial) parks as `needs_user` captcha and the person passes it in Nori's live view, or
+  "verify you are human" interstitial) parks as `needs_user` captcha and the person sends it from their own Chrome, or
   with Finish. A site that refuses the browser outright (403, Access Denied) parks as `blocked`. Neither is a failed run.
 - **The model-drafted answers, the answer bank and the recipe cache cost nothing here**: this measurement ran with
   `AI_DAILY_TOKEN_BUDGET=0`, so it shows the worst case for long questions, not the daily one.

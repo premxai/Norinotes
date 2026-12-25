@@ -133,6 +133,7 @@ const NEEDS: [Needs, string][] = [
   ["code", "A code that didn’t arrive in time"],
   ["captcha", "A captcha"],
   ["account", "An account to sign in to"],
+  ["chrome", "Ready to send from your own Chrome"],
   ["other", "Something else"],
 ];
 
@@ -194,10 +195,10 @@ function NeedsItemRow({ item, onDone }: { item: NeedsItem; onDone: () => void })
             )}
             {(item.needs === "captcha" || item.needs === "account" || item.needs === "code") && (
               <a href={item.applyUrl} target="_blank" rel="noreferrer" className={buttonClass("outline", "min-h-11")}>
-                Finish on the employer&rsquo;s page<span className="sr-only"> (opens in a new tab)</span>
+                Open the employer&rsquo;s page<span className="sr-only"> (opens in a new tab)</span>
               </a>
             )}
-            {item.needs === "other" && (
+            {(item.needs === "other" || item.needs === "chrome") && (
               <Link href={`/applications/${item.applicationId}`} className={buttonClass("outline", "min-h-11")}>
                 Open the application
               </Link>
@@ -271,7 +272,7 @@ function ApplyForMe({ settings, pick, onStarted }: { settings: NoriSettings | nu
         <h2 id="apply-title" className={h2}>
           Apply for me
         </h2>
-        <p className="mt-1 text-small text-ink-2">Pick jobs, press once, close the laptop. Nori sends them one at a time and stops to ask when it can&rsquo;t answer something truthfully.</p>
+        <p className="mt-1 text-small text-ink-2">Pick jobs and press once. Nori gets each application ready and asks when it can&rsquo;t answer something truthfully; then you send them from your own Chrome.</p>
       </div>
       {done && (
         <div role="status" className="rounded-[14px] bg-accent-tint p-3.5 text-small text-ink">
@@ -297,7 +298,7 @@ function ApplyForMe({ settings, pick, onStarted }: { settings: NoriSettings | nu
         <>
           {hidden > 0 && (
             <p className="text-small text-ink-2">
-              Nori sends Greenhouse applications for now, so {hidden} other {hidden === 1 ? "match isn’t" : "matches aren’t"} listed here.
+              Apply for me covers Greenhouse jobs for now, so {hidden} other {hidden === 1 ? "match isn’t" : "matches aren’t"} listed here.
             </p>
           )}
           <div className="flex flex-wrap gap-2">
@@ -335,7 +336,7 @@ function ApplyForMe({ settings, pick, onStarted }: { settings: NoriSettings | nu
           {confirming ? (
             <div role="group" aria-labelledby="apply-ask" className="flex flex-col items-start gap-3 rounded-[14px] border-2 border-accent p-4">
               <p id="apply-ask" className="text-body text-ink">
-                Nori will send these {n} {n === 1 ? "application" : "applications"} in your name, one at a time, and only stops to ask when it can&rsquo;t answer something truthfully.
+                Nori will get {n === 1 ? "this application" : `these ${n} applications`} ready and ask when it can&rsquo;t answer something truthfully. Then you send {n === 1 ? "it" : "them"} from your own Chrome: press Start on the Queue page.
               </p>
               <div className="flex flex-wrap gap-2">
                 <button type="button" onClick={() => void start()} aria-disabled={busy || undefined} className={buttonClass("primary", "min-h-11")}>
@@ -395,7 +396,7 @@ function HowNoriWorks({ settings, onSaved }: { settings: NoriSettings; onSaved: 
           <label className="flex flex-col gap-1.5 text-small font-semibold text-ink">
             Daily limit
             <input type="number" min={1} max={100} value={form.dailyLimit} onChange={num("dailyLimit")} className={field} />
-            <span className="font-normal text-ink-2">Most it sends in a day.</span>
+            <span className="font-normal text-ink-2">Most it gets ready in a day.</span>
           </label>
           <label className="flex flex-col gap-1.5 text-small font-semibold text-ink">
             Minutes between applications
@@ -652,7 +653,7 @@ export function NoriPage() {
     <main id="main" className="mx-auto flex max-w-[960px] flex-col gap-4 px-4 pb-24 tablet:gap-5 tablet:px-8 tablet:pb-12 laptop:px-10 laptop:pt-7">
       <PageHead>
         <h1 className="font-serif text-[2rem] leading-[1.05] text-ink laptop:text-[2.5rem]">Nori</h1>
-        <p className="mt-1 text-small text-ink-2 tablet:text-body">Pick jobs, press Apply for me, and Nori sends them one at a time.</p>
+        <p className="mt-1 text-small text-ink-2 tablet:text-body">Pick jobs, press Apply for me, and Nori gets them ready for you to send from your own Chrome.</p>
       </PageHead>
       {offline ? (
         <div className={card}>

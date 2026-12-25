@@ -12,7 +12,8 @@
  * condition (a listbox, a chip, a suggestion) with a short cap.
  */
 import { ControlStopped, fieldIdentity } from "./corrections.js";
-import { classifySlot, disabilityOption, EEO_SLOTS, isNoticeToTick, LEAVE_BLANK, STILL_THERE } from "@norinote/answers";
+import { bareNumber } from "./number.js";
+import { asksFuturePlace, classifySlot, disabilityOption, EEO_SLOTS, isNoticeToTick, LEAVE_BLANK, onlyTheirs, STILL_THERE } from "@norinote/answers";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Locator, Page } from "playwright";
@@ -20,6 +21,7 @@ import { runScript, BATCH_SET_SCRIPT, VALIDATION_SCRIPT, UPLOAD_READY_SCRIPT, UP
 import {
   discoverFields, classifyField, comboboxOptionTexts, eeoValue, foreignWorkCountry, norm, pendingFromField, phoneCountryValue, phoneDialCode, profileValue, questionId, type DiscoveredField,
 } from "./form.js";
+import { pickLocation } from "./place.js";
 import { schemaFieldsFromDom } from "./schema.js";
 import { labelKey, type WidgetStrategy } from "./recipes.js";
 import type { DriverContext, FilledField, FillResult, PendingQuestion } from "./types.js";
@@ -193,7 +195,9 @@ function resolve(ctx: DriverContext, fields: DiscoveredField[]): { todo: Resolve
       // menu of other answers. An address part can be any picker: forms ask the state or the country in a menu.
       const fits = !TEXT_VALUED.has(cls) || TEXT_KINDS.has(field.kind) || field.widget === "location"
         || (ADDRESS_CLASSES.has(cls) && field.kind !== "file" && field.widget !== "checkbox" && field.widget !== "radio-label");
-      value = foreign || !fits ? undefined : profileValue(cls, ctx.profile, ctx.resumePdfPath);
+      // What the plan left empty on purpose stays empty: it knows the job's country, and whether the person would move.
+      const left = ((cls === "work_auth" || cls === "sponsorship") && !field.required) || asksFuturePlace(schema[i]!) || onlyTheirs(schema[i]!);
+      value = foreign || !fits || left ? undefined : profileValue(cls, ctx.profile, ctx.resumePdfPath);
       source = "profile";
     }
     if (value === undefined) { value = eeoValue(cls, ctx.profile, field.options); source = "eeo"; }
@@ -391,12 +395,15 @@ async function yesNoButtons(page: Page, f: DiscoveredField, value: string): Prom
   const yes = polarity(value) !== "no";
   const entry = page.locator(f.selector).first();
   const button = entry.getByRole("button", { name: yes ? /^\s*yes\s*$/i : /^\s*no\s*$/i }).first();
-  await button.click({ timeout: 4000 });
+  // Pressing the chosen button again takes the answer back.
+  if (await button.getAttribute("aria-pressed", { timeout: 4000 }) !== "true") await button.click({ timeout: 4000 });
   const ok = await until(async () => button.evaluate((b) => {
     const e = b as unknown as { className: unknown; textContent: string | null; getAttribute(n: string): string | null; closest(s: string): { querySelector(s: string): { checked: boolean } | null } | null };
     const cls = typeof e.className === "string" ? e.className : "";
+    const pressed = e.getAttribute("aria-pressed");
+    if (pressed !== null) return pressed === "true";
     const box = e.closest("[data-field-path]")?.querySelector("input[type=checkbox]") ?? null;
-    return /active|selected|checked/i.test(cls) || e.getAttribute("aria-pressed") === "true" || (box !== null && box.checked === (e.textContent ?? "").trim().toLowerCase().startsWith("y"));
+    return /active|selected|checked/i.test(cls) || (box !== null && box.checked === (e.textContent ?? "").trim().toLowerCase().startsWith("y"));
   }), 1500);
   if (!ok) throw new Error("the yes/no choice did not read back");
   return yes ? "Yes" : "No";
@@ -500,45 +507,6 @@ async function typePhone(page: Page, f: DiscoveredField, value: string): Promise
   await loc.blur().catch(() => {});
   const now = (await loc.inputValue().catch(() => "")).trim();
   return now && now.replace(/\D/g, "").length >= 7 ? now : null;
-}
-
-const US_STATES: Record<string, string> = {
-  AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware",
-  DC: "District of Columbia", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa",
-  KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota",
-  MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey",
-  NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon",
-  PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah",
-  VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming",
-};
-
-const STATE_NAMES = new Set(Object.values(US_STATES).map(norm));
-/** "TX" and "Texas", "USA" and "United States" are the same place. */
-const placeName = (seg: string): string =>
-  /^(us|usa|u\.s\.(a\.)?|united states( of america)?)$/.test(seg) ? "united states" : norm(US_STATES[seg.toUpperCase()] ?? seg);
-
-/**
- * The suggestion that means `value` ("San Francisco, CA, United States"): it starts with the city, and names the state
- * and the country when the value does (spelled out or short, either way round). Never one in another state than the value
- * names: "Portland, Maine" is not Portland, Oregon. -1 when none fits.
- */
-export function pickLocation(texts: string[], value: string): number {
-  const parts = (s: string) => norm(clean(s)).split(",").map((x) => x.trim()).filter(Boolean);
-  const [city, ...rest] = parts(value);
-  if (!city) return -1;
-  const extras = rest.map(placeName);
-  const state = extras.find((x) => STATE_NAMES.has(x));
-  let best = -1;
-  let bestScore = 0;
-  texts.forEach((raw, i) => {
-    const [first, ...more] = parts(raw);
-    if (first !== city) return;
-    const segs = more.map(placeName);
-    if (state && segs.length && !segs.includes(state)) return;
-    const score = 1 + segs.filter((seg) => extras.includes(seg)).length;
-    if (score > bestScore) { best = i; bestScore = score; }
-  });
-  return best;
 }
 
 /** No suggestion was the person's place: they choose from the ones the site offered. */
@@ -749,6 +717,7 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
       uploads.push({ r, upload });
     } catch (err) { fail(r, err); return uploadFailure(); }
   }
+  if (uploads.length) await ctx.saved?.();
   timings.filesMs = Date.now() - t;
 
   // 2. Plain text in one round trip; anything that did not stick is typed.
@@ -757,7 +726,17 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
   if (texts.length) {
     const next = await resume();
     if (next) return next;
-    const after = await runScript<(string | null)[]>(page, BATCH_SET_SCRIPT, texts.map((r) => [r.field.selector, r.value])).catch(() => texts.map(() => null));
+    for (const r of texts.filter((x) => x.field.numeric)) {
+      const digits = bareNumber(r.value, classifyField(r.field) === "phone");
+      if (digits !== null) { r.value = digits; continue; }
+      texts.splice(texts.indexOf(r), 1);
+      fail(r, new Error("this box takes only a number"));
+    }
+    const after: (string | null)[] = [];
+    for (const group of ctx.saved ? texts.map((r) => [r]) : [texts]) {
+      after.push(...await runScript<(string | null)[]>(page, BATCH_SET_SCRIPT, group.map((r) => [r.field.selector, r.value])).catch(() => group.map(() => null)));
+      await ctx.saved?.();
+    }
     for (const [i, r] of texts.entries()) {
       // A phone widget with a country code beside it empties a value set with the code in it: type the digits instead.
       if (after[i] === r.value && classifyField(r.field) === "phone") {
@@ -785,6 +764,7 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
     try {
       const res = await fillOne(page, r.field, r.value, hintFor(r.field));
       healed ||= res.healed;
+      await ctx.saved?.();
       record(r, res.value, res.strategy, Date.now() - t1);
     } catch (err) { fail(r, err); }
   }

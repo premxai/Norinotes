@@ -12,6 +12,7 @@ import { tenantAccount } from "./vault.js";
 import { PoolRunError, type BrowserPool, type PoolArtifacts } from "./pool.js";
 import { buildReceipt, type DraftedAnswer } from "./receipt.js";
 import { keptDrafts } from "./review.js";
+import { OWN_CHROME_REASON, parkForChrome, personSends } from "./person-sends.js";
 import { companyGateFor, type CompanyGate } from "./gate.js";
 import { recordStrategies, type WidgetStrategy } from "./recipes.js";
 import { isTerminal, MAX_ATTEMPTS, submitMayHaveHappened } from "./state.js";
@@ -117,7 +118,8 @@ const result = (applicationId: string, status: StepResult["status"], extra: Part
  *   applying        -> submitted | needs_user | failed | prepared (dry run)   (runs the browser)
  *   awaiting_code   -> applying again if the waiting page is gone
  *   needs_user      -> applying / preparing once the questions are answered
- *   ready_to_finish -> waits for the person's Finish (a captcha or a sign-in only they can do)
+ *   ready_to_finish -> waits for the person's Finish (a captcha or a sign-in only they can do), or for them to send it
+ *                      from their own Chrome (person-sends.ts)
  */
 export async function runApplication(db: Db, applicationId: string, deps: ApplyDeps): Promise<StepResult> {
   const row = await loadApplication(db, applicationId);
@@ -293,7 +295,7 @@ async function prepareStep(db: Db, row: ApplicationRow, deps: ApplyDeps): Promis
 // applying
 // ---------------------------------------------------------------------------------------------------------------------
 
-type BrowserOutcome = { fill: FillResult; submit?: SubmitResult; screenshotPath?: string; driverName: string; fallback?: boolean };
+type BrowserOutcome = { fill: FillResult; submit?: SubmitResult; screenshotPath?: string; driverName: string; fallback?: boolean; ownChrome?: boolean };
 
 /** The receipt as it is now with `patch` on top, for a move that sets the receipt: what was prepared stays. */
 async function receiptWith(db: Db, applicationId: string, patch: Record<string, unknown>): Promise<Record<string, unknown>> {
@@ -350,6 +352,9 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   // A posting kept on the company's own careers site has no ATS in its address: the job's stored ATS picks the driver,
   // which follows the page's Apply step (an Ashby job on a company page, as a Greenhouse one is followed today).
   const driver = driverForPosting(inputs.applyUrl, inputs.atsType, drivers);
+  // Every way to send ends here (a click, a batch, autopilot, Finish, Retry, a run queued before the switch went off): what
+  // the person sends never reaches a browser of ours.
+  if (personSends(inputs)) return done("ready_to_finish", await parkForChrome(db, id));
   const managed = driver && isManagedForm(driver.name);
   const eligible = !session && (!driver || managed || driver.name === "careers-site");
   const useStagehand = eligible && !deps.unknownForm && stagehandEnabled(inputs.applyUrl);
@@ -535,12 +540,15 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     outcome = run.value;
     artifacts = run.artifacts;
     async function onPage(page: Parameters<Parameters<BrowserPool["run"]>[1]>[0], handle: Parameters<Parameters<BrowserPool["run"]>[1]>[1]): Promise<BrowserOutcome> {
+      // A posting that led on to one of the systems the person sends (a Greenhouse job with a Lever form).
+      const landedOnTheirs = (fill: FillResult) => [page.url?.(), ctx.formRoot?.url?.(), fill.formUrl].some((applyUrl) => personSends({ atsType: inputs.atsType, applyUrl }));
       const recheckUploads = async (fill: FillResult) => await uploadsConfirmed(ctx) ? fill : uploadBlocked(fill);
       const runFallback = async (handler: UnknownFormHandler): Promise<BrowserOutcome> => {
         const fallbackCtx = { ...ctx, ...account };
         const fill = await recheckUploads(managed && useStagehand
           ? await driver.fill(page, { ...fallbackCtx, managedForm: handler })
           : await handler.handle(page, fallbackCtx));
+        if (fill.status === "filled" && !fill.pending.length && submitAllowed(ctx) && landedOnTheirs(fill)) return { fill, driverName, ownChrome: true };
         // Only the built-in managed handler can authorize submission, never an injected fallback.
         const submit = useStagehand && fill.status === "filled" && !fill.pending.length && submitAllowed(ctx)
           ? await submitFlow(page, ctx, { name: driverName }) : undefined;
@@ -576,6 +584,7 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
       }
       fill = await recheckUploads(fill);
       if (fill.status !== "filled" || !driver || !submitAllowed(ctx)) return { fill, screenshotPath, driverName } satisfies BrowserOutcome;
+      if (landedOnTheirs(fill)) return { fill, screenshotPath, driverName, ownChrome: true } satisfies BrowserOutcome;
       const submit = await driver.submit(page, ctx);
       if (submit.needsUser?.kind === "blocked") {
         fill = { ...fill, fields: handoffFields(fill.fields, preserved, corrections) };
@@ -641,6 +650,8 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
     const error = fill.error ?? "The form could not be filled";
     return done("failed", await transitionApplication(db, id, "failed", { from: "applying", error, receipt: receiptFor(), message: error }));
   }
+
+  if (outcome.ownChrome) return done("ready_to_finish", await parkForChrome(db, id, receiptFor()));
 
   // Filled, and not allowed (or not asked) to submit: dry run.
   if (!submit) {
@@ -785,10 +796,13 @@ async function handOffToPerson(db: Db, page: Page, applicationId: string, kind: 
  * An application the person did not get past goes back to ready_to_finish.
  */
 export async function finishApplications(db: Db, userId: string, applicationIds: string[], deps: FinishDeps): Promise<StepResult[]> {
-  const ids = [...new Set(applicationIds)].slice(0, MAX_FINISH_BATCH);
-  const rows = await db.select({ id: applications.id, ats: jobs.atsType }).from(applications)
+  let ids = [...new Set(applicationIds)].slice(0, MAX_FINISH_BATCH);
+  const rows = await db.select({ id: applications.id, ats: jobs.atsType, applyUrl: jobs.applyUrl }).from(applications)
     .innerJoin(jobs, eq(jobs.id, applications.jobId))
     .where(and(inArray(applications.id, ids), eq(applications.userId, userId), eq(applications.status, "ready_to_finish")));
+  // The person sends these from their own Chrome: no browser is opened, and they stay as they are.
+  const theirs = ids.filter((id) => rows.some((r) => r.id === id && personSends({ atsType: r.ats, applyUrl: r.applyUrl })));
+  ids = ids.filter((id) => !theirs.includes(id));
   const groups: { ats: string; ids: string[] }[] = [];
   for (const id of ids) {
     const ats = rows.find((r) => r.id === id)?.ats ?? "";
@@ -796,7 +810,7 @@ export async function finishApplications(db: Db, userId: string, applicationIds:
     if (last && browserTier(last.ats) === "local-fly" && browserTier(ats) === "local-fly") last.ids.push(id);
     else groups.push({ ats, ids: [id] });
   }
-  const results: StepResult[] = [];
+  const results: StepResult[] = theirs.map((id) => result(id, "ready_to_finish", { waiting: "user", message: OWN_CHROME_REASON }));
   for (const group of groups) results.push(...await finishGroup(db, userId, group.ids, group.ats, deps));
   return results;
 }

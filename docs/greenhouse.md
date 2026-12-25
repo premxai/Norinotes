@@ -4,6 +4,14 @@ What Nori does with one Greenhouse application, in plain words, and how to send 
 it is in [applying.md](applying.md#greenhouse). The measured results are in
 [eval/greenhouse-live-run1.md](eval/greenhouse-live-run1.md).
 
+## Who presses Submit
+
+You do, in your own Chrome (since 24 Dec 2026). Nori prepares everything, and **Send from my Chrome** opens the form and fills it
+with the Norinote extension. You check it and press Submit. If Greenhouse emails a code, the application's page in Nori shows it to
+copy. Nori marks it as sent when Greenhouse's confirmation page opens. Nothing goes out while your computer is off. Steps 5 and 6,
+the endings and "The first real application" describe Nori sending it itself, which is switched off
+([applying.md](applying.md#send-from-my-chrome)).
+
 ## The steps
 
 1. **Start.** Either you press Apply, and that press is your approval, or autopilot is on and the job passes every rule.
@@ -19,7 +27,7 @@ it is in [applying.md](applying.md#greenhouse). The measured results are in
    answers only from what you told it. Everything missing is asked at once, and your answer is kept for the next form.
    Voluntary boxes and marketing stay unticked. Legal, visa, pay and personal questions are never guessed.
 4. **Your OK.** Until five of your applications have been sent (your own count too), autopilot asks you before each one.
-   After that it sends on its own.
+   After that it lines them up for you to send.
 5. **Filling.** Nori opens the form, on Greenhouse or on the company's own site, fills it, and reads every field back. If
    something is missing it stops and asks.
 6. **Sending.** Nori presses Submit once. What happens next is one of the endings below.
@@ -33,7 +41,7 @@ it is in [applying.md](applying.md#greenhouse). The measured results are in
 | Sent | The employer's page said thank you, and Nori kept those words | Nothing |
 | Waiting for a code | The employer emailed a code. Nori reads it from your Nori inbox and types it, usually within seconds. The page stays open about 8 minutes | Nothing. If Nori has not found it after 2 minutes, Telegram asks you to look |
 | No code, or the wrong code | Nothing was sent | Press Try again: the employer mails a new code |
-| One step left | The site shows a check for humans. Nori never solves these | Press Finish and do the check in the live view. Nori fills the rest and sends it. Each check stays open 10 minutes; later, Finish opens a fresh page |
+| One step left | The site shows a check for humans. Nori never solves these | Press **Send from my Chrome**. The Norinote extension fills the page there; you do the check and press Submit. If Greenhouse then emails a code, the application's page in Nori shows it |
 | Questions for you | The form asks something only you know | Answer once; Nori goes on |
 | The site did not accept the form | The page marked some fields as wrong, and Nori shows what it said | Check the employer's site, then tell Nori whether it went through |
 | Not confirmed | Submit was pressed, and the page never answered | Same. Nori never sends it a second time by itself |
@@ -59,7 +67,7 @@ the version that is live today still has the wrong answers listed in the results
    the page says the form could not be read ahead of time, stop there: pick another job for the first one.
 6. **Send.** Set the switch back to `"true"`, then press Send on the same application. Keep its page open.
 7. **Watch.** "Sent" must come with the employer's own words and a screenshot. If a code is asked for, it should be typed
-   within a minute. If a check for humans appears, press Finish.
+   within a minute. If a check for humans stops it, press **Send from my Chrome**.
 8. **Afterwards.** Look for the employer's "thank you" email in the Nori inbox and in your own. On your own test job, compare
    what arrived with what Nori showed.
 

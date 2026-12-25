@@ -12,6 +12,9 @@ import { EMBEDDED_GREENHOUSE_FLAG, POSTING_GONE_REASON, withCareerSites } from "
 import { createBrowserPool, type BrowserPool, type Driver, type DriverContext, type DriverName, type FillResult } from "./index.js";
 import { OFFSITE_FORM_REASON } from "./schema.js";
 import { chromiumInstalled, startFixtureServer, type FixtureServer } from "./test-helpers.js";
+import { letServerSend } from "./let-server-send.js";
+
+letServerSend();
 
 const run = chromiumInstalled();
 const TIMEOUT = 90_000;

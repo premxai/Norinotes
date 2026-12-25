@@ -23,7 +23,7 @@ const steps = [
   },
   {
     id: "tracker", label: "Tracker", title: "Check other applications",
-    description: "Ramp needs help and Notion has one step left. Nothing was sent to Linear.",
+    description: "Ramp needs help and Notion is ready to send from your Chrome. Nothing was sent to Linear.",
     alt: "The Applications tracker shows existing sample applications at Ramp, Notion and Retool.",
   },
 ] as const;

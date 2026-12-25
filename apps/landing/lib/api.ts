@@ -172,6 +172,8 @@ export type QueueFeed = {
   calibration: { used: number; target: number; unlocked: boolean };
   dailyCap: { used: number; limit: number };
   autopilot: { enabled: boolean; paused: boolean };
+  /** Applications waiting for the person to send them from their own Chrome, oldest first (Start opens them). */
+  ready: { id: string; title: string; companyName: string }[];
   laneA: QueueEntry[];
   laneB: QueueEntry[];
 };
@@ -179,17 +181,6 @@ export type QueueFeed = {
 export type AppStatus = "queued" | "preparing" | "prepared" | "applying" | "awaiting_code" | "submitted" | "needs_user" | "ready_to_finish" | "failed";
 export type Question = { id: string; text: string; type: string; options: string[]; required: boolean };
 
-/** The person's turn in a Finish session: the live view takes their clicks and keys (POST /applications/:id/live/input). */
-export type Handoff = { kind: "captcha" | "account" | "manual"; since: string };
-export type LiveKey = "Enter" | "Tab" | "Backspace" | "Delete" | "Escape" | "ArrowUp" | "ArrowDown" | "ArrowLeft" | "ArrowRight" | "Home" | "End" | "Space";
-/** One input for the employer's page; click x and y are fractions (0 to 1) of the frame. */
-export type LiveInput =
-  | { kind: "mousedown" | "mousemove" | "mouseup" | "click"; x: number; y: number }
-  | { kind: "type"; text: string }
-  | { kind: "key"; key: LiveKey; shift?: boolean }
-  | { kind: "scroll"; dy: number }
-  | { kind: "done" }
-  | { kind: "cancel" };
 /**
  * One question of the prepared form and the answer it will get (`review` on a prepared application). `locked`: not changed
  * here, because it is the address Nori reads, a self-identification choice from the profile, or a file.
@@ -202,9 +193,7 @@ export type Application = {
   jobId: string;
   status: AppStatus;
   pendingQuestions: Question[];
-  /** `handoff`: Nori is waiting on the person in the live view (Finish), at a captcha or a sign-in. */
   receipt: (Record<string, unknown> & {
-    handoff?: Handoff | null;
     needsUser?: { kind: string; reason: string };
     sections?: { fields: { label: string; value: string }[] }[];
   }) | null;
@@ -241,7 +230,11 @@ export type ResumeView = { id?: string; content?: ResumeContent; changes: { befo
   /** The AI service was down, so every line is the person's own wording. */
   aiUnavailable?: boolean;
 };
-export type ApplicationDetail = { application: Application; job: Job; resume: ResumeView | null; events: RunEvent[] };
+export type ApplicationDetail = {
+  application: Application; job: Job; resume: ResumeView | null; events: RunEvent[];
+  /** The code the employer emailed after the person pressed Submit in their Chrome, for them to type there. */
+  emailedCode?: string;
+};
 export type AgentStatus = { dailyCap: number; usedToday: number; liveSubmit: boolean };
 
 // Part 4b: outcomes, the numbers and the inbox (4b spec sections 3 to 5).
@@ -492,7 +485,7 @@ export const SKIP_REASON_LABELS = {
 export type SkipReason = keyof typeof SKIP_REASON_LABELS;
 export type BatchCounts = { total: number; sent: number; working: number; preparing: number; ready: number; needsYou: number; cancelled: number; failed: number };
 export type Batch = { id: string; status: "running" | "stopped" | "done"; createdAt: string; finishedAt: string | null; lastStartedAt: string | null; counts: BatchCounts; waitingFor: "spacing" | "daily_limit" | "preparing" | "you" | "paused" | null; nextAt: string | null };
-export type Needs = "questions" | "code" | "captcha" | "account" | "offsite" | "unsupported" | "other";
+export type Needs = "questions" | "code" | "captcha" | "account" | "offsite" | "unsupported" | "chrome" | "other";
 export type BatchApplication = { id: string; jobId: string; title: string; company: string; status: AppStatus; error: string | null; submittedAt: string | null; needs?: Needs };
 export type BatchSkip = { jobId: string; reason: "not_found" | "skipped_company" | "same_company" | "already_applied" | "duplicate_recent" | string };
 /** `questions` is how many; the questions themselves come with the application (GET /applications/:id). */
@@ -786,11 +779,6 @@ export const api = {
   notSent: (id: string) => call<{ ok: true; status: AppStatus }>(`/applications/${encodeURIComponent(id)}/not-sent`, { json: {} }),
   /** The code an employer emailed the person, typed while the run waits for it (status awaiting_code). 409: not waiting any more. */
   code: (id: string, code: string) => call<{ ok: true }>(`/applications/${encodeURIComponent(id)}/code`, { json: { code } }),
-  /** Starts one Finish session for these (or the oldest 5 with one step left); the ids come back in the order Nori takes them. 409: none to finish. */
-  finish: (ids?: string[]) => call<{ ok: true; applicationIds: string[] }>("/applications/finish", { json: ids ? { ids } : {} }),
-  /** One click, key, typed text or scroll for the employer's page while Nori waits on the person. 409: it isn't waiting. */
-  takeControl: (id: string) => call<{ ok: true }>(`/applications/${encodeURIComponent(id)}/live/take`, { json: {} }),
-  liveInput: (id: string, input: LiveInput) => call<{ ok: true }>(`/applications/${encodeURIComponent(id)}/live/input`, { json: input }),
   agentStatus: () => call<AgentStatus>("/agent/status"),
   // Part 4b.
   outcomes: (id: string) => call<Outcomes>(`/applications/${encodeURIComponent(id)}/outcomes`),
