@@ -27,17 +27,17 @@ export type ExperienceAsk = {
   describe: boolean;
 };
 
-const WORK = /^(professional(ly)?|paid|industry|commercial|work|working|job|jobs)$/;
+const WORK = /^(professional(ly)?|full-?time|paid|industry|commercial|work|working|job|jobs)$/;
 const PLAIN = new Set(("experience experiences background hand hands on hands-on direct practical prior previous previously any some total overall combined approximately about year years yr " +
   "programming coding development developing building using writing language languages framework frameworks library libraries tool tools software platform platforms database databases technology technologies " +
   "similar setting environment capacity").split(" "));
 /** How much of it counts is the person's judgement. */
 const JUDGED = /^(relevant|related|applicable|significant|extensive|strong|solid|proven|deep)$/;
 /** Too short or too common to look for as a word of their own ("go", "it"). */
-const VAGUE = new Set("go r c it ai this that these those them role field area position industry company team similar following above".split(" "));
+const VAGUE = new Set("management manager managers managerial leadership lead leader director executive supervisor supervisory supervising data go r c it ai this that these those them role field area position industry company team similar following above".split(" "));
 
 /** Endings dropped, so "recruiting", "recruiter" and "recruited" are one word. */
-export const stem = (w: string): string => { const s = w.replace(/(ings?|ers?|ed|es|s)$/, ""); return w.length > 4 && s.length > 2 ? s : w; };
+export const stem = (w: string): string => { const s = w.replace(/^develop(ment|ments)$/, "develop").replace(/(ings?|ers?|ed|es|s)$/, ""); return w.length > 4 && s.length > 2 ? s : w; };
 const stems = (s: string): string[] => normalizeQuestion(s).split(" ").filter(Boolean).map(stem);
 /** Words next to each other in the text, whatever their endings. */
 export const saysPhrase = (text: string, phrase: string): boolean => ` ${stems(text).join(" ")} `.includes(` ${stems(phrase).join(" ")} `);
@@ -54,12 +54,18 @@ function skillOf(part: string): { skill: AskedSkill | null; extra: string[]; pro
   const left = contentTokens(words.filter((w) => !WORK.test(w) && !PLAIN.has(w)).join(" "));
   if (terms.length === 1) return { skill: { key: terms[0]!.key, name: terms[0]!.display, known: true }, extra: left, professional };
   if (terms.length > 1) return { skill: null, extra: terms.map((t) => t.as), professional };
+  // "Software development" is a trade, not work in general: a teacher's years are not years of it.
+  const trade = words.filter((w) => /^(software|programming|coding|development|developing|writing|building)$/.test(w));
+  if (!left.length && trade.length) return { skill: { key: stems(trade.join(" ")).join(" "), name: trade.join(" "), known: false }, extra: [], professional };
   if (!left.length || left.some((w) => JUDGED.test(w))) return { skill: null, extra: left, professional };
   const kept = new Set(words.filter((w) => !WORK.test(w) && !["a", "an", "the", "any", "years", "year", "of", "in"].includes(w)));
   const name = rest.split(/\s+/).filter((w) => kept.has(normalizeQuestion(w)) || normalizeQuestion(w).split(" ").some((x) => kept.has(x))).join(" ");
   if (left.length > 4 || left.every((w) => VAGUE.has(w)) || name.length < 3) return { skill: null, extra: left, professional };
   return { skill: { key: stems(name).join(" "), name, known: false }, extra: [], professional };
 }
+
+/** "Cloud platforms (AWS, GCP)" is about the ones named; "accounting (Excel)" is about accounting. */
+const CATEGORY = /\b(tools?|platforms?|languages?|frameworks?|libraries|databases?|software|systems?|technolog(y|ies)|providers?|services?|packages?|crms?|warehouses?|stacks?)\s*$/i;
 
 const LIST = /\s*,\s*(?:and\/or\s+|and\s+|or\s+)?|\s+(?:and\/or|and|or)\s+|\s+&\s+|\s*\/\s*/i;
 
@@ -68,11 +74,16 @@ function skillsOf(raw: string): Pick<ExperienceAsk, "skills" | "all" | "extra" |
   const inside = /^(.*?)\s*\((?:e\.?g\.?,?\s*|i\.?e\.?,?\s*|such as\s+|like\s+)?(.+?)(?:,?\s*etc\.?)?\)\s*(.*)$/i.exec(x);
   if (inside) {
     const head = skillOf(inside[1]!), list = skillOf(inside[2]!);
-    if (head.skill?.known) x = list.skill?.key === head.skill.key ? `${inside[1]} ${inside[3]}` : `${x.replace(/[()]/g, " ")}`;
-    else { x = `${inside[2]}`; any = true; }
+    const letters = inside[1]!.replace(/^(an?|the) /i, "").split(/[\s-]+/).map((w) => w[0]).join("").toLowerCase();
+    if (letters === inside[2]!.toLowerCase()) x = `${inside[1]} ${inside[3]}`;
+    else if (head.skill?.known) x = list.skill?.key === head.skill.key ? `${inside[1]} ${inside[3]}` : `${x.replace(/[()]/g, " ")}`;
+    else if (CATEGORY.test(inside[1]!)) { x = `${inside[2]}`; any = true; }
+    // "Account management (SaaS)" asks about the first, of the second kind.
+    else return { skills: head.skill ? [head.skill] : [], all: true, extra: [...head.extra, inside[2]!], professional: head.professional };
   }
-  const such = /^.{2,60}?,?\s+(?:such as|like|including)\s+(.+)$/i.exec(x);
-  if (such) x = such[1]!;
+  const such = /^(.{2,60}?),?\s+(?:such as|like|including)\s+(.+)$/i.exec(x);
+  if (such && CATEGORY.test(such[1]!)) x = such[2]!;
+  else if (such) { const head = skillOf(such[1]!); return { skills: head.skill ? [head.skill] : [], all: true, extra: [...head.extra, such[2]!], professional: head.professional }; }
   x = x.replace(/,?\s*(?:or|and)\s+(?:similar|equivalent|other)\b.*$/i, "").replace(/,?\s*etc\.?$/i, "").trim();
   const whole = skillOf(x);
   const parts = whole.skill && (whole.skill.known || !LIST.test(x)) && !whole.extra.length ? [x] : x.split(LIST).filter((p) => p.trim());
@@ -90,6 +101,7 @@ const YEARS = [
   new RegExp(String.raw`^(?:approximately |about |roughly )?how many (?:total |full )?years(?:['’])?(?: of)?(?<q>[^?]*?)\s*\bexperience\b(?: do you (?:currently )?have| have you(?: had)?| you have)?(?: ${WITH} (?<x>[^?]+?))?(?: do you (?:currently )?have| have you had)?$`, "i"),
   new RegExp(String.raw`^how (?:many years|long) have you (?:been )?(?:used|using|worked (?:with|in|on|as an?)|working (?:with|in|on|as an?)|practi[sc]ing|programming in|coding in) (?<x>[^?]+)$`, "i"),
   new RegExp(String.raw`^how much (?<q>[^?]*?)\s*\bexperience\b do you have(?: ${WITH} (?<x>[^?]+))?$`, "i"),
+  new RegExp(String.raw`^(?<x>[^?]{1,40}?)\s*(?:-|–|—|:)\s*(?:number of |total )?years(?: of)?(?<q>[^?]*?)\s*\bexperience$`, "i"),
   new RegExp(String.raw`^(?:total |number of |your )*years(?: of)?(?<q>[^?]*?)\s*\bexperience\b(?: ${WITH} (?<x>[^?]+))?$`, "i"),
 ];
 const AT_LEAST = new RegExp(String.raw`^do you (?:currently )?have (?<more>at least|a minimum of|minimum|over|more than)?\s*(?<n>\d{1,2}|one|two|three|four|five|six|seven|eight|ten)\s*(?:\+|plus|or more)?\s*\+?\s*(?:years?|yrs?)(?:['’])?(?: or more)?(?: of)?(?<q>[^?]*?)\s*\bexperience\b(?: ${WITH} (?<x>[^?]+))?$`, "i");
@@ -100,13 +112,18 @@ const HAVE = [
 ];
 const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, ten: 10 };
 /** A second sentence that only asks for more words. */
-const AND_DESCRIBE = /^(if (so|yes),? )?(please )?(briefly )?(describe|explain|elaborate|give (us )?(an? )?(brief )?examples?|tell us more|provide (details|examples?|an example)|share details)\b[\w ,']{0,40}$/i;
+const AND_DESCRIBE = /^(if (so|yes),? )?(please )?(briefly )?(describe|explain|elaborate|give (us )?(an? )?(brief )?examples?|tell us more|provide (details|examples?|an example)|share details)\b(?!.*\b(why|when|leav\w*|left|salar\w*|pay)\b)[\w ,']{0,40}$/i;
 /** Papers and permissions are never read off a résumé. */
 const PAPERS = /certif|licen[cs]|clearance|degree|diploma|visa|citizen|authori[sz]|permit/i;
 
 /** What a question about experience asks, or null when it is another kind of question. */
 export function parseExperience(label: string): ExperienceAsk | null {
-  const clean = label.replace(/[*’]/g, (c) => (c === "’" ? "'" : "")).replace(/\((?:in )?(?:years|numbers? only|whole numbers?|required|optional)[^)]*\)/gi, "").replace(/,?\s*\(?(?:excluding|not (?:including|counting)|without) internships?(?: or co-?ops)?\)?/gi, "").replace(/\s+/g, " ").trim();
+  const said = label.replace(/[*’]/g, (c) => (c === "’" ? "'" : "")).replace(/\s+/g, " ").trim();
+  // "Not counting internships", in whatever words: paid work only.
+  const noInterns = /[,(]?\s*\b(?:excluding|not (?:including|counting)|without|do not (?:count|include)|don't (?:count|include))\b[^.?()]*\b(?:internships?|boot ?camps?|co-?ops?|course ?work)\b[^.?()]*\)?|\(?[^.?()]*\binternships?\b[^.?()]*\bnot be (?:counted|included)\)?/i;
+  const paidOnly = noInterns.test(said);
+  const clean = said.replace(noInterns, "").replace(/\([^()]*\binternships?\b[^()]*\bcount(?: too)?\.?\)/i, "").replace(/\(or (?:equivalent|similar)[^)]*\)/gi, "")
+    .replace(/^([^?]+?) experience \((?:yrs?|years|in years|# of years)\)$/i, "Years of $1 experience").replace(/\bhands[- ]on\b,?\s*/gi, "").replace(/\bpaid, full[- ]time\b/gi, "professional").replace(/\((?:in |as an? )?(?:years|yrs|numbers? only|whole number|whole numbers?|required|optional)[^)]*\)/gi, "").replace(/\s+/g, " ").trim();
   if (PAPERS.test(clean)) return null;
   const [first = "", ...more] = clean.split(/(?<=\?)\s+|(?<=[a-z)])\.\s+/).map((s) => s.trim().replace(/[?.:\s]+$/, "")).filter(Boolean);
   if (more.some((s) => !AND_DESCRIBE.test(s))) return null;
@@ -122,10 +139,12 @@ export function parseExperience(label: string): ExperienceAsk | null {
   // "Software engineering experience with Python" asks two things at once.
   const extra = [...(named?.extra ?? []), ...before.extra, ...(x && before.skill && !skills.some((s) => s.key === before.skill!.key) ? [before.skill.name] : [])];
   const kind = years || least ? "years" : "have";
-  const professional = before.professional || !!named?.professional || paid.test(x);
+  const professional = paidOnly || before.professional || !!named?.professional || paid.test(x);
   const judged = extra.length > 0 && extra.every((w) => JUDGED.test(w));
   if (!skills.length && (kind === "have" || (extra.length && !judged))) return null;
   if (/\b(our|us|this|these|your)\b/i.test(x)) return null;
+  // "Recently" is a question of when, and "familiar" of how well.
+  if (/\b(recently|familiar)\b/i.test(first)) extra.push(/recently/i.test(first) ? "recently" : "familiar");
   const n = least?.groups?.n;
   return {
     kind: least ? "have" : kind, skills, all: named?.all ?? true, total: !skills.length, professional: professional || !skills.length, extra, describe: more.length > 0,
@@ -154,7 +173,7 @@ export function degreeShown(label: string, points: readonly CareerPoint[], now =
   const m = HAS_DEGREE.exec(label.trim().replace(/\s+/g, " "));
   const level = m ? DEGREES.findIndex(([asked]) => asked.test(m[1]!)) : -1;
   if (level < 0) return null;
-  const done = points.filter((p) => p.kind === "education" && p.endDate && p.endDate <= now.toISOString().slice(0, 7));
+  const done = points.filter((p) => p.kind === "education" && !/course ?work|toward|not complet|incomplete|unfinished|candidate|in progress|expected|certificat|scrum|diploma|exchange|\bminor\b|boot ?camp/i.test(`${p.title} ${p.text}`) && p.endDate && p.endDate <= now.toISOString().slice(0, 7));
   // A master's comes after a bachelor's, but only the degree they name is on the page.
   return done.find((p) => DEGREES[level]![1].test(p.title)) ?? (/higher|above/i.test(m![2] ?? "") ? done.find((p) => DEGREES.slice(level + 1).some(([, has]) => has.test(p.title))) : undefined) ?? null;
 }
@@ -171,7 +190,13 @@ export const headerOf = (p: CareerPoint): string => {
 export const basisLine = (p: CareerPoint, words = ""): string => `${headerOf(p)}${words.trim() ? `: ${words.trim()}` : ""}`;
 
 /** Named, but not as something the person did with it: only looked at, left behind, or what others were hired for. */
-const NOT_USED = /\b(no|not|never|without|plan(s|ned|ning)?|consider(ed|ing)?|evaluat(ed|ing)|compared|instead of|rather than|(currently|still|now|started|been) learning|learning to|want(ed|s)? to|hop(e|ing) to|hir(ed|ing)|recruit(ed|ing)|sourc(ed|ing)|staff(ed|ing)|interviewed|placed|sold|selling|replac(ed|ing)|(moved|migrated|migrating|switched|away) (away )?(from|off)|retired|deprecated|alongside)\b[^,]*$/i;
+const NOT_USED = /\b(no|not|never|without|plan(s|ned|ning)?|consider(ed|ing)?|evaluat(ed|ing)|compared|instead of|rather than|(currently|still|now|started|been) learning|learning to|want(ed|s)? to|hop(e|ing) to|hir(ed|ing)|recruit(ed|ing)|sourc(ed|ing)|staff(ed|ing)|interviewed|placed|sold|selling|replac(ed|ing)|shadow(ed|ing)|observed|attended|introduc(ed|tion) to|(moved|migrated|migrating|switched|away) (away )?(from|off)|retired|deprecated|alongside)\b[^,]*$/i;
+/** The same, said after the name: "Python was considered and rejected". */
+const NOT_USED_AFTER = /^\W*(was|were|is|had been) (\w+ )?(considered|rejected|evaluated|replaced|dropped|retired|not |never )/i;
+/** Names that are also plain words: "react to incidents", "go-to-market". */
+const ALSO_A_WORD = /^(go|react|swift|rust|spark|flask|express|excel|word|access|chef|puppet|ruby|julia|scala|dart|elm|ember|vue|segment|slack|snowflake|looker|tableau|airflow|salt|storm|hive|pig|sketch|figma|r|c)$/i;
+/** A field of work, not a tool: naming it ("worked with product management") is not having done it. */
+const FIELD = /(?:\b|cyber)(management|marketing|sales|finance|accounting|design|engineering|security|training|recruit\w*|operations|nursing|support|research|consulting|compliance|legal|logistics|strategy|success|resources|science|analytics|teaching|education|procurement|development)$/i;
 const PEOPLE_AFTER = /^(?:(?:,|\/| and| or|,? and) ?[\w+#.]+){0,3} (engineers?|developers?|candidates?|recruits?|hires|positions|consultants|specialists|customers|clients|users|vendors?|teams?|departments?)\b/i;
 /** "Built reports for marketing" is not marketing experience. */
 const FOR_OTHERS = /\b(for|with|by|from|to|of|helped|helping) (?:the |a |an |our |their |its )?$/i;
@@ -186,7 +211,9 @@ export function usedIn(p: CareerPoint, s: AskedSkill): string | null {
     const term = s.known ? findTerms(clause).find((t) => t.key === s.key) : null;
     const at = Math.max(0, term ? term.index : clause.toLowerCase().indexOf(stem(s.name.split(" ")[0]!.toLowerCase())));
     const before = clause.slice(0, at), after = clause.slice(at + (term ? term.as.length : s.name.length)).replace(/^\w+/, "");
-    return !NOT_USED.test(before) && !PEOPLE_AFTER.test(after) && (s.known || !FOR_OTHERS.test(before));
+    const as = term?.as ?? "";
+    if (ALSO_A_WORD.test(as) && (!/^[A-Z]/.test(as) || /^-\w/.test(clause.slice(at + as.length)))) return false;
+    return !NOT_USED.test(before) && !NOT_USED_AFTER.test(after) && !PEOPLE_AFTER.test(after) && (s.known || !FOR_OTHERS.test(before));
   });
   if (used) return used.sentence.replace(/;$/, "");
   if (hits.length) return null;
@@ -209,7 +236,7 @@ export function shownBy(points: readonly CareerPoint[], s: AskedSkill): { dated:
     const home = jobs.length === 1 ? jobs[0]! : p;
     // The dates of a repository say when it was open, not when a skill was used.
     if (!home.startDate || (home.source === "github" && home.kind !== "role")) { undated.push(home); continue; }
-    if (!dated.get(home)?.words) dated.set(home, { point: home, words, paid: home.kind === "role", intern: isIntern(home), core: s.known || naming(home.title, s) || home.skills.some((x) => naming(x, s)) });
+    if (!dated.get(home)?.words) dated.set(home, { point: home, words, paid: home.kind === "role", intern: isIntern(home), core: (s.known && !FIELD.test(s.name)) || naming(home.title, s) || home.skills.some((x) => naming(x, s)) });
   }
   return { dated: [...dated.values()].sort((a, b) => Number(b.paid) - Number(a.paid) || Number(!!b.words) - Number(!!a.words) || (b.point.endDate ?? "9999").localeCompare(a.point.endDate ?? "9999")), undated };
 }
@@ -261,13 +288,17 @@ export function countYears(points: readonly CareerPoint[], ask: ExperienceAsk, n
   }
   for (const s of ask.skills) {
     const { dated, undated } = shownBy(points, s);
-    const periodOf = (p: CareerPoint) => (s.known ? [s.name, ...aliasesOf(s.name)] : [s.name]).map((n) => skillPeriod(p, n)).find(Boolean) ?? null;
+    // Only a line that names the skill can give its dates: "JavaScript, 2021-01 to 2024-03" says nothing of Java.
+    const periodOf = (p: CareerPoint) => {
+      const text = p.text.split(/[\n;.!?]/).filter((line) => naming(line, s)).join("\n");
+      return (s.known ? [s.name, ...aliasesOf(s.name)] : [s.name]).map((n) => skillPeriod({ ...p, text }, n)).find(Boolean) ?? null;
+    };
     const own = points.filter((p) => periodOf(p));
     for (const p of own) { const period = periodOf(p)!; add(p, period.startDate, period.endDate, !ask.professional || (p.kind === "role" && !isIntern(p))); }
     for (const d of dated) if (!own.includes(d.point)) add(d.point, d.point.startDate!, d.point.endDate, d.paid && d.core && !(ask.professional && d.intern), d.words);
     missing.push(...undated.filter((p) => p.kind === "role"));
     // A trade ("sales") and not a tool: another job may well have been the same trade under another title.
-    if (!s.known && (dated.length || own.length)) for (const p of roles) if (p.startDate && !own.includes(p) && !dated.some((d) => d.point === p)) add(p, p.startDate, p.endDate, false);
+    if (!s.known && !/\b[A-Z]{3,}\b|\d/.test(s.name) && (dated.length || own.length)) for (const p of roles) if (p.startDate && !own.includes(p) && !dated.some((d) => d.point === p)) add(p, p.startDate, p.endDate, false);
   }
   return { months: spans.length ? monthsOf(spans) : null, from, words, missing };
 }
@@ -310,8 +341,10 @@ export function pickRange(options: readonly string[], months: Months): { sure: s
   const ranges = readRanges(options) ?? [];
   const holds = (r: Range, x: number) => x >= r.lo && x < r.hi;
   const sure = ranges.filter((r) => holds(r, months.low) && holds(r, months.high));
+  // "2-4" and "4-6" both hold four years: whoever is right at it chooses.
+  const shared = ranges.some((r) => ranges.some((o) => o !== r && o.from === r.to && Math.abs(o.lo - months.likely) <= 2));
   const touching = ranges.filter((r) => holds(r, months.low) || holds(r, months.high));
-  return { sure: sure.length === 1 && touching.length === 1 ? sure[0]!.option : null, likely: ranges.find((r) => holds(r, months.likely))?.option ?? null };
+  return { sure: !shared && sure.length === 1 && touching.length === 1 ? sure[0]!.option : null, likely: ranges.find((r) => holds(r, months.likely))?.option ?? null };
 }
 
 /** A number of years the person gave, as one of these ranges. Null when it is on the edge of two. */
@@ -328,6 +361,13 @@ const inWords = (months: number): string => {
 
 // ---- the answer --------------------------------------------------------------------------------------------------------
 
+/** The option that says yes and no more ("Yes, 5+ years" says more), or null. A lone box to tick is a yes. */
+export function plainYes(f: Pick<SlotField, "type" | "options">): string | null {
+  if (!f.options.length) return f.type === "boolean" || f.type === "checkbox" ? "Yes" : null;
+  const yes = f.options.filter(isYes);
+  return yes.length === 1 && /^\W*(yes|true|y)\b[\s,.:;!-]*(i (do|have|am|did|can))?\W*$/i.test(yes[0]!) ? yes[0]! : null;
+}
+
 export type ExperienceAnswer = { value?: string; basis: string[]; suggestion?: string; reason?: string };
 
 const listOf = (xs: string[], or = false) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} ${or ? "or" : "and"} ${xs.at(-1)}` : xs[0] ?? "");
@@ -337,14 +377,15 @@ const sayIt = (words: string): string => { const w = words.trim().replace(/[.;]$
 
 /** The answer the facts give to a question about experience, or what to ask with. */
 export function answerExperience(ask: ExperienceAsk, f: Pick<SlotField, "type" | "options">, points: readonly CareerPoint[], now = new Date()): ExperienceAnswer {
+  // What is asked beyond the skill: how much counts is theirs to weigh; anything else ("pediatric") may not be true at all.
+  const judged = ask.extra.every((w) => JUDGED.test(w));
   const name = listOf(ask.skills.map((s) => s.name), !ask.all) || "work";
-  const yes = f.options.length ? f.options.filter(isYes) : [];
-  const box = f.options.length === 0 && f.type !== "boolean";
-  const yesOption = f.type === "boolean" && !f.options.length ? "Yes" : yes.length === 1 ? yes[0]! : null;
+  const box = f.type === "text" || f.type === "textarea" || f.type === "number";
+  const yesOption = plainYes(f);
 
   if (ask.kind === "have" && ask.atLeast === null) {
     const shown = ask.skills.map((s) => ({ s, ...shownBy(points, s) }));
-    const counts = shown.map(({ dated }) => dated.filter((d) => !ask.professional || (d.paid && !d.intern)));
+    const counts = shown.map(({ dated }) => dated.filter((d) => d.core && (!ask.professional || (d.paid && !d.intern))));
     const enough = ask.all ? counts.every((c) => c.length) : counts.some((c) => c.length);
     const best = counts.flatMap((c) => c.slice(0, 1));
     const basis = [...new Set(best.map((d) => basisLine(d.point, d.words || `lists ${name}`)))];
@@ -353,10 +394,10 @@ export function answerExperience(ask: ExperienceAsk, f: Pick<SlotField, "type" |
       const missing = listOf(shown.filter((_, i) => !counts[i]!.length).map(({ s }) => s.name), !ask.all);
       if (!other.length || (ask.all && shown.some((x) => !x.dated.length && !x.undated.length))) return { basis: [], reason: `Your résumé does not show ${missing}` };
       // A course, a certificate or a project of their own is not the experience asked about: shown, but no yes offered.
-      const listed = !ask.professional && other.every((p) => p.kind !== "certification" && p.kind !== "education");
-      return { basis: other.slice(0, 2).map((p) => basisLine(p)), ...(listed ? { suggestion: yesOption ?? (box ? "Yes" : undefined) } : {}), reason: ask.professional && shown.some((x) => x.dated.length) ? `Your résumé shows ${missing} only in a project or an internship` : `Your résumé names ${missing}, but not in a job or project with dates` };
+      const listed = !ask.professional && !ask.extra.length && !shown.some((x) => x.dated.length) && other.every((p) => p.kind !== "certification" && p.kind !== "education");
+      return { basis: other.slice(0, 2).map((p) => basisLine(p)), ...(listed ? { suggestion: yesOption ?? (box ? "Yes" : undefined) } : {}), reason: ask.professional && shown.some((x) => x.dated.some((d) => d.core)) ? `Your résumé shows ${missing} only in a project or an internship` : shown.some((x) => x.dated.length) ? `Your résumé mentions ${missing}, but not clearly as your own work` : `Your résumé names ${missing}, but not in a job or project with dates` };
     }
-    if (ask.extra.length) return { basis, suggestion: yesOption ?? undefined, reason: `Your résumé shows ${name}, but only you can say the rest` };
+    if (ask.extra.length) return { basis, ...(judged && yesOption ? { suggestion: yesOption } : {}), reason: `Your résumé shows ${name}, but only you can say the rest` };
     if (!box) return yesOption ? { value: yesOption, basis } : { basis, reason: "None of the options is a plain yes" };
     const d = best[0]!;
     return { value: `Yes. ${headerOf(d.point)}${d.words ? `: ${sayIt(d.words)}` : "."}`, basis };
@@ -369,7 +410,7 @@ export function answerExperience(ask: ExperienceAsk, f: Pick<SlotField, "type" |
   const about = `Your résumé shows about ${inWords(months.likely)} of ${what}`;
   if (ask.atLeast !== null) {
     if (!missing.length && !ask.extra.length && months.low >= ask.atLeast * 12 && !(ask.all && ask.skills.length > 1)) return yesOption || box ? { value: yesOption ?? "Yes", basis } : { basis, reason: about };
-    return { basis, reason: about, ...(months.low >= ask.atLeast * 12 && yesOption ? { suggestion: yesOption } : {}) };
+    return { basis, reason: about, ...(judged && months.low >= ask.atLeast * 12 && yesOption ? { suggestion: yesOption } : {}) };
   }
   const whole = String(Math.floor(months.likely / 12));
   const unsure = missing.length ? `${about}, but one of the jobs has no dates`
@@ -382,12 +423,12 @@ export function answerExperience(ask: ExperienceAsk, f: Pick<SlotField, "type" |
   if (f.options.length) {
     const { sure, likely } = pickRange(f.options, months);
     if (sure && loose) return { value: sure, basis };
-    return { basis, ...(likely ? { suggestion: likely } : {}), reason: unsure ?? `${about}, which is at the edge of an option` };
+    return { basis, ...(likely && judged ? { suggestion: likely } : {}), reason: unsure ?? `${about}, which is at the edge of an option` };
   }
   if (f.type === "boolean") return { basis, reason: about };
   const long = f.type === "textarea" || ask.describe;
   if (!unsure && long && months.high - months.low <= 3 && from.length) return { value: `About ${inWords(months.likely)}: ${from.map(headerOf).join("; ")}.`, basis };
   const settled = Math.floor(months.low / 12) === Math.floor(months.high / 12) && months.low >= 12;
   if (loose && !long && settled) return { value: whole, basis };
-  return { basis, suggestion: months.likely < 12 ? (f.type === "number" ? "0" : "Less than 1") : whole, reason: unsure ?? about };
+  return { basis, ...(judged ? { suggestion: months.likely < 12 ? (f.type === "number" ? "0" : "Less than 1") : whole } : {}), reason: unsure ?? about };
 }

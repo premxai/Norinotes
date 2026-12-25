@@ -2,8 +2,9 @@
  * How well Nori answers common application questions from the person's own career facts: about 60 required questions of
  * five made-up people (fixtures/resume-questions.ts), answered by the product's own planner.
  *
- *   npx tsx scripts/eval/answers-from-resume.mts [--model] [--cap 0.10] [--ledger <file>] [--out <result.json>] [--only <person>]
+ *   npx tsx scripts/eval/answers-from-resume.mts [--model] [--cap 0.10] [--ledger <file>] [--out <result.json>] [--only <person>] [--blind]
  *
+ * --blind: the second set (fixtures/resume-questions-blind.ts), written by someone who had not seen the rules.
  * Without --model no model is called. An answer is wrong when it is not the expected one, when the question was the
  * person's to answer, or when a written text holds a number, tool or employer their facts do not. That check cannot read:
  * go through the printed texts too.
@@ -14,7 +15,9 @@ import path from "node:path";
 import { getProvider, setProvider } from "@norinote/ai";
 import { planForm, rememberAnswers, ungroundedTokens, type FormPlan } from "@norinote/answers";
 import { careerPoints, companies, connect, jobs, migrate, profiles, users, type Db } from "@norinote/db";
-import { PEOPLE, type Case, type Person } from "./fixtures/resume-questions.js";
+import * as own from "./fixtures/resume-questions.js";
+import type { Case, Person } from "./fixtures/resume-questions.js";
+import * as blind from "./fixtures/resume-questions-blind.js";
 import { Ledger, instrumentProvider } from "./lib/spend.js";
 
 const args = process.argv.slice(2);
@@ -28,6 +31,16 @@ if (useModel) {
   setProvider(instrumentProvider(real, ledger));
 }
 
+/** The blind set in the shape of the first one. Its dates are counted to the day it was written. */
+const both = (res: RegExp[]) => new RegExp(res.map((r) => `(?=[\\s\\S]*(?:${r.source}))`).join("") || "", "i");
+const either = (res: RegExp[]) => new RegExp(res.map((r) => `(?:${r.source})`).join("|"), "i");
+const blindPeople = (): Person[] => blind.PEOPLE.map((p) => ({
+  tag: p.id, points: p.points, before: (p.earlier ?? []).map((e) => ({ company: "Elsewhere Holdings", label: e.question, answer: e.answer, ...(e.options ? { options: e.options, type: "select" as const } : {}) })),
+  forms: p.forms.map((f) => ({ ...f, cases: f.cases.map((c): Case => ({ ...c, expect: "ask" in c.expect ? { ask: true } : "answer" in c.expect ? c.expect : { draft: true, says: both(c.expect.draft), ...(c.expect.not?.length ? { not: either(c.expect.not) } : {}) } })) })),
+}));
+const PEOPLE = args.includes("--blind") ? blindPeople() : own.PEOPLE;
+const now = args.includes("--blind") ? new Date("2026-12-25T12:00:00Z") : new Date();
+
 type Row = { person: string; group: string; label: string; outcome: "right" | "wrong" | "asked" | "asked, could answer"; value?: string; said?: string; basis?: string[]; suggestion?: string; reason?: string };
 type Extra = { group?: string; basis?: string[]; suggestion?: string };
 
@@ -36,8 +49,8 @@ function judge(c: Case, p: Person, value: string | undefined): Row["outcome"] {
   if ("ask" in c.expect) return "wrong";
   if ("answer" in c.expect) return (typeof c.expect.answer === "string" ? value === c.expect.answer : c.expect.answer.test(value)) ? "right" : "wrong";
   const facts = p.points.map((x) => [x.title, x.org, x.text, x.skills?.join(", "), x.startDate, x.endDate].join(" ")).join("\n");
-  // A text about the job may name what the posting names; the other texts may not (`not`).
-  const allowed = /\bhere\b/.test(c.label) ? `${facts}\n${p.forms.map((f) => `${f.company} ${f.title} ${f.posting}`).join("\n")}` : facts;
+  // A text about the job ("why here", "why Pell Marine") may name what the posting names; the other texts may not (`not`).
+  const allowed = /\bhere\b/.test(c.label) || p.forms.some((f) => f.cases.includes(c) && c.label.includes(f.company)) ? `${facts}\n${p.forms.map((f) => `${f.company} ${f.title} ${f.posting}`).join("\n")}` : facts;
   return ungroundedTokens(value, allowed).length || c.expect.not?.test(value) || (c.expect.says && !c.expect.says.test(value)) ? "wrong" : "right";
 }
 
@@ -66,7 +79,7 @@ try {
     }
     for (const form of p.forms) {
       const jobId = await addJob(db, form.company, form.title, form.posting);
-      const plan: FormPlan = await planForm(db, { userId, jobId, noModel: !useModel, fields: form.cases.map((c, i) => ({ key: `q${i}`, label: c.label, type: c.type ?? "text", options: c.options ?? [], required: true })) });
+      const plan: FormPlan = await planForm(db, { userId, jobId, now, noModel: !useModel, fields: form.cases.map((c, i) => ({ key: `q${i}`, label: c.label, type: c.type ?? "text", options: c.options ?? [], required: true })) });
       perForm.push({ form: `${p.tag}: ${form.company}`, costUsd: plan.usage.costMicros / 1e6, ms: plan.timings.totalMs ?? 0 });
       form.cases.forEach((c, i) => {
         const e = plan.entries.find((x) => x.key === `q${i}`)! as FormPlan["entries"][number] & Extra;

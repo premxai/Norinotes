@@ -159,8 +159,11 @@ const LABEL_RULES: [RegExp, Slot, ((f: SlotField) => boolean)?][] = [
   [/linkedin/, "linkedin"],
   [/github|samples of (your )?code|code samples/, "github", (f) => f.type !== "file"],
   [/^x$|twitter|\bx\.com\b|\bx (handle|profile|url)\b|mastodon|bluesky|dribbble|behance|stack ?overflow|facebook|instagram/, "social", (f) => isText(f) && (shortLabel(f) || /url|profile|handle|username|link/.test(lc(f.label)))],
+  // Somebody else's name, email and phone; and a reason is not the company's name.
+  [/\b(references?|referees?)\b/, "custom", (f) => isText(f) && /\b(names?|e-?mails?|phones?|contacts?|details|provide|list)\b/.test(lc(f.label))],
+  [/\b(reasons?|why)\b.{0,40}\b(leav\w+|left)\b/, "custom"],
   [/e-?mail/, "email", isText],
-  [/preferred (first )?name|nickname|name you go by|name you('d| would)? prefer/, "preferred_name"],
+  [/preferred (first )?name|nickname|name you go by|(like|want|wish|prefer) to be called|name you('d| would)? prefer/, "preferred_name"],
   [/^(\[?\(?optional\)?\]? )?preferred full name/, "full_name"],
   [/^(what is your |your )?(legal )?(first|given) name|^forename/, "first_name"],
   [/^(what is your |your )?(legal )?(last|family) name|^surname/, "last_name"],
@@ -269,7 +272,7 @@ const ATTESTATION_KEYS: Record<string, Attestation> = {
 
 /** "I agree not to use any forms of AI in the application": Nori is one, so only the person can say what they did. */
 export const asksForNoAi = (...texts: (string | null | undefined)[]) =>
-  texts.some((t) => /\b(not|don't|never|without|refrain(ing)? from|prohibit\w*|forbid\w*)\b[^.?!]{0,60}\b(ai|a\.i\.|artificial intelligence|chatgpt|llms?|language models?)(?!\w)/.test(lc(t)) && /\b(us(e|es|ed|ing)|generat\w+|assist\w*|written|help)\b/.test(lc(t)));
+  texts.some((t) => /\b(ai|chatgpt|llm)[- ](generated|written|assisted)\b[^.?!]{0,80}\b(not (be )?(accept|consider|review|allow|permit)\w*|reject\w*|disqualif\w*|discard\w*|prohibit\w*)/.test(lc(t)) || /\b(not|don't|never|without|refrain(ing)? from|prohibit\w*|forbid\w*)\b[^.?!]{0,60}\b(ai|a\.i\.|artificial intelligence|chatgpt|llms?|language models?)(?!\w)/.test(lc(t)) && /\b(us(e|es|ed|ing)|generat\w+|assist\w*|written|help)\b/.test(lc(t)));
 
 /** First match wins: the specific kinds before the general privacy and terms ones. */
 const ATTESTATION_RULES: [RegExp, Attestation][] = [

@@ -9,7 +9,7 @@ const lower = (s: string) => s.toLowerCase().replace(/[’`]/g, "'").replace(/\s
  * Law, money, papers, promises, other people and who the person is. Whatever box it comes in and whatever a résumé
  * seems to say, only the person answers. Their profile slots and saved answers come before this is asked.
  */
-export const ONLY_THEIRS = /\b(visas?|sponsor\w*|citizen\w*|immigra\w+|authori[sz]\w*|work permit|right to work|salar(y|ies)|compensation|pay|wages?|remunerat\w+|start date|(can|could|would) you (start|begin|join)|notice period|availab\w+|relocat\w*|commut\w*|criminal\w*|convict\w*|felon\w*|misdemean\w*|arrest\w*|background check|drug|clearances?|licen[cs]\w+|certifi\w+|gender|race|ethnic\w*|veteran|disabilit\w+|orientation|pronouns?|religio\w+|marital|pregnan\w+|age|references?|referees?|referr\w+|relatives?|friends?|non-?competes?|agreements?|agree|consent|acknowledge|gpa|(worked|interviewed|applied|employed) (here|(at|for|with) (us|our|this))|interviewed)\b/;
+export const ONLY_THEIRS = /\b(visas?|sponsor\w*|citizen\w*|immigra\w+|authori[sz]\w*|work permit|right to work|salar(y|ies)|compensation|pay|wages?|remunerat\w+|start date|(can|could|would) you (start|begin|join)|notice period|availab\w+|relocat\w*|commut\w*|criminal\w*|convict\w*|felon\w*|misdemean\w*|arrest\w*|background check|drug|clearances?|licen[cs]\w+|certifi\w+|gender|race|ethnic\w*|veteran|disabilit\w+|orientation|pronouns?|religio\w+|marital|pregnan\w+|age|references?|referees?|referr\w+|relatives?|friends?|non-?competes?|agreements?|agree|consent|acknowledge|gpa|dui|guilty|offen[cs]es?|dismiss\w*|fired|terminat\w+|misconduct|covenants?|restrictive|ts\/sci|legally|nationals?|person of colou?r|family|leaving|overtime|weekends?|(night|day) shifts?|travel\w*|contact your|(worked|interviewed|applied|employed) (here|(at|for|with) (us|our|this))|interviewed)\b/;
 export const onlyTheirsToSay = (label: string): boolean => ONLY_THEIRS.test(lower(label));
 
 /** "Tell us ..." is how a question starts, not a question about the employer. */
@@ -18,10 +18,10 @@ const withoutAsking = (l: string) => l.replace(/\b(tell|walk|give|show|let|share
 const PICKING = /,?\s*(?:(?:that|which) (?:is|are|would be|makes? you)[\w ]{0,30}|(?:most |best )?(?:relevant|related|applicable)|as it (?:relates|applies)|(?:and )?how it (?:relates|applies)) (?:to|for) (?:this|the|our) [\w ]{3,30}/g;
 
 /** True for one job only: the answer to it is not the answer to another. */
-export const aboutThisJob = (label: string): boolean => /\bthis (role|position|job|opportunity|vacancy|opening|posting)\b|\bthe (role|position) (you are|you're) applying\b/.test(lower(label));
+export const aboutThisJob = (label: string): boolean => /\bthis (role|position|job|opportunity|vacancy|opening|posting)\b|\bthe (role|position|job|opportunity|vacancy|opening|posting|(listed|posted|advertised|stated|pay|salary) (pay |salary )?(range|rate)|office|location)\b/.test(lower(label));
 /** True for one employer only: "here", "us", "our company", past dealings with it. */
 export const aboutThisEmployer = (label: string): boolean =>
-  aboutThisJob(label) || /\b(here|us|our|ours|we|this (company|team|organi[sz]ation|employer|firm)|the company|join(ing)? (the )?team)\b/.test(withoutAsking(lower(label)));
+  aboutThisJob(label) || /\b(here|us|our|ours|we|this (company|team|organi[sz]ation|employer|firm)|the (company|organi[sz]ation|employer|firm)|(current|former|existing) (or \w+ )?employees?|join(ing)? (the )?team)\b/.test(withoutAsking(lower(label)));
 
 const ABOUT_YOU = /\babout yourself\b|\bintroduce yourself\b|\b(tell|walk|talk|describe|share|summari[sz]e|outline|give|what is|what's)\b.{0,50}\byour? (?:own )?(?:professional |work |career |educational |technical |relevant |previous |past |overall )*(background|career|resume|résumé|work history|experience)\b/;
 const BUILT = /\bwhat (did|have) you (recently |personally |last )?(build|built|make|made|create|created|ship|shipped|work on|worked on|design|designed|launch|launched|achieved?|accomplish(ed)?)\b|\b(describe|tell|share|discuss|give|explain|walk|talk|provide|summari[sz]e)\b.{0,70}\b(projects?|achievements?|accomplishments?|something you(?:'ve| have)? (built|made|shipped|created)|(systems?|products?|features?|tools?|apps?|applications?|services?) (that )?you(?:'ve| have)? (built|made|shipped|created|designed|worked on))\b|\b(proudest|proud of)\b|\b(what (is|was)|what's|which)\b.{0,40}\b(biggest|greatest|largest|most (significant|important|impressive|notable))\b.{0,40}\b(project|achievement|accomplishment)\b|\bmost (impressive|significant|notable|complex|challenging|interesting) (thing|project|system|product|work)\b/;
@@ -41,9 +41,13 @@ export type General = {
   latest: boolean;
   /** What a résumé does not hold: Nori's text is a start at most, and the person finishes it. */
   beyond: boolean;
+  /** "Mentoring, coaching or training": one of them is enough. */
+  any: boolean;
+  /** "Tell us about yourself": the latest job belongs in it. */
+  intro: boolean;
 };
 
-const ASKING = new Set(("describe tell share explain outline summarize summarise walk talk discuss detail provide give elaborate them time situation instance occasion example moment brief briefly short few sentence sentences word words paragraph " +
+const ASKING = new Set(("other others various different improve improved measurable result results outcome outcomes include role part your describe tell share explain outline summarize summarise walk talk discuss detail provide give elaborate them time situation instance occasion example moment brief briefly short few sentence sentences word words paragraph " +
   "little bit more about yourself your you've you'd introduce background career resume résumé history experience experienced professional work working worked project projects achievement achievements accomplishment accomplishments something thing things " +
   "build built building make made making create created ship shipped design designed launch launched achieve achieved accomplish accomplished system systems product products feature features tool tools app apps application applications service services " +
   "proud proudest biggest greatest largest most significant important impressive notable complex challenging interesting technical relevant related previous previously past recent recently personally last current latest currently job jobs role roles position company employer team " +
@@ -57,12 +61,15 @@ export function generalQuestion(label: string): General | null {
   const l = withoutAsking(lower(label)).replace(PICKING, "");
   // A link or a file is not a text.
   if (onlyTheirsToSay(label) || /\b(links?|urls?|upload|attach|github|portfolio|work samples?)\b/.test(l)) return null;
+  // "Your experience with our company", "with our products": past dealings with the employer.
+  if (/\b(our|us|here)\b/.test(l)) return null;
+  const did = /\b(describe|tell|share|discuss|walk|explain|summari[sz]e)\b.{0,40}?\b(an?|one|the) (?:[\w/-]+ ){1,7}(?:that )?you(?:'ve| have)? (?:personally )?(built|led|improved|designed|created|launched|owned|implemented|developed|delivered|shipped|ran|managed|worked on)\b/.test(l);
   const situation = SITUATION.test(l) && /\b(tell|describe|share|give|provide|discuss|walk|explain)\b/.test(l);
   const asks = parseExperience(label);
-  if (!ABOUT_YOU.test(l) && !BUILT.test(l) && !EXPERIENCE_WITH.test(l) && !situation && !(asks?.kind === "have" && asks.describe)) return null;
+  if (!did && !ABOUT_YOU.test(l) && !BUILT.test(l) && !EXPERIENCE_WITH.test(l) && !situation && !(asks?.kind === "have" && asks.describe)) return null;
   // "Why do you want this job, and what have you built?" is about the job too.
   if (MOTIVE.test(l) && aboutThisEmployer(label)) return null;
   const terms = findTerms(label).map((t) => t.as);
   const about = contentTokens(terms.reduce((s, t) => s.replace(t.toLowerCase(), " "), l).replace(/'\w+/g, "")).filter((w) => w.length > 2 && !ASKING.has(stem(w)));
-  return { about, terms, latest: /\b(last|current|latest|most recent|present) (job|role|position|company|employer|team|project)\b/.test(l), beyond: NOT_IN_A_RESUME.test(l) };
+  return { about, terms, latest: /\b(last|current|latest|most recent|present) (job|role|position|company|employer|team|project)\b/.test(l), beyond: NOT_IN_A_RESUME.test(l), any: /,?\s\bor\b/.test(l), intro: /\b(about|introduce) yourself\b|\byour (professional |work |career )?background\b/.test(l) };
 }

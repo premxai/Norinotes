@@ -31,8 +31,8 @@ import { DEFAULT_MATCH_THRESHOLD, findSimilar, loadBank, markUsed, saveAnswer, t
 import { candidatePrefix, isAiTrap, NEVER_DRAFT, PROSE } from "./draft.js";
 import { countryCode, countryDisplay } from "./defaults.js";
 import { onlyTheirs, asksAboutAnotherPerson, asksForNoAi, asksJobCountry, careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, SLOTS, slotValue, STANDING_SLOTS, type Slot, type SlotContext, type SlotField } from "./slots.js";
-import { answerExperience, basisLine, degreeShown, parseExperience, rangeForNumber, readRanges, sameAsk, usedIn, type ExperienceAsk } from "./experience.js";
-import { SELF_RATING, choiceProblem, factBehind, generalDraft, quotedFact, sentenceProblem, ungroundedTokens } from "./from-facts.js";
+import { answerExperience, basisLine, degreeShown, parseExperience, plainYes, rangeForNumber, readRanges, sameAsk, usedIn, type ExperienceAsk } from "./experience.js";
+import { SELF_RATING, choiceProblem, factBehind, generalDraft, jobOf, quotedFact, sentenceProblem, shortTextProblem, ungroundedTokens } from "./from-facts.js";
 import { aboutThisEmployer, aboutThisJob, generalQuestion, onlyTheirsToSay, type General } from "./kinds.js";
 import { findTerms } from "@norinote/tailor/terms";
 import { contentTokens, isNo, isYes, matchOption, MULTI_SEPARATOR, normalizeQuestion, NUMBERS_ONLY } from "./text.js";
@@ -235,12 +235,12 @@ const LARGE_SYSTEM = `You draft the candidate's answers to the written questions
 
 A question with kind "motive" ("why this company", "anything else", a short cover note) has exactly three parts:
 1. need: one full sentence on what the role needs, in the posting's own words, starting with "The role" or "This role". Do not use "I", "me" or "my" here.
-2. examples: one or two sentences, each ONE real example from one of the candidate's facts, in the first person, with their actual titles, employers, tools and numbers. Pick the facts that best match what the role needs.
+2. examples: one or two sentences, each ONE real example from one of the candidate's facts, in the first person, with the fact's own verbs and their actual titles, employers, tools and numbers. Nothing the fact does not say; a job that has ended in the past tense. Pick the facts that best match what the role needs.
 3. tie: one sentence that states one thing the posting says about this team, product or mission, close to its wording. It is about the employer only: nothing about the candidate, no "experience", no "aligns with", no "which matches", no opinion of the employer. Do not use "I", "me" or "my" here.
 
 A question with kind "own_work" ("what did you build", "tell us about yourself", "your experience with X") is about the candidate only:
 - examples: two to four sentences in the first person that answer the question, best fact first. One when box is "one line". need and tie: empty text and empty support. Do not mention this employer, this role or the posting.
-- Each sentence stays with ONE fact and close to its wording: its own quote, with the title, employer and dates of that same fact. Name an employer once, in plain speech ("At Acme, where I have been a data analyst since 2022, I built ..."), never dates in brackets or as 2022-03. Do not add how it felt, why it mattered, what was learned or how good the candidate is.
+- Each sentence stays with ONE fact and close to its wording, with the fact's own verb ("helped migrate" stays "helped migrate") and nothing about why or to what end unless the fact says it. A job that has ended is told in the past tense, whatever tense the fact uses. The quote covers every part of the sentence: its own quote, with the title, employer and dates of that same fact. Name an employer once, in plain speech ("At Acme, where I have been a data analyst since 2022, I built ..."), never dates in brackets or as 2022-03. Do not add how it felt, why it mattered, what was learned or how good the candidate is.
 - "Tell us about yourself": the current or latest job first, then an earlier job or a result, then the degree if there is one.
 - "latest_job" true: only facts of the current or latest job. "about": every sentence is about that.
 - When the question also asks for something the facts do not say, still write the part they do say; the candidate adds the rest.
@@ -274,7 +274,7 @@ export function draftProblem(d: z.infer<typeof LargeReply>["answers"][number], f
   const claimed = [d.need, d.tie].find((x) => /\b(align|match|fit|resonat|connect|pair)\w*\b.{0,30}\b(experience|background|skills?|work|career)\b/i.test(x.text));
   if (claimed) return `A drafted answer said things the posting does not (${claimed.text.slice(0, 80)})`;
   // With the facts themselves, an example may also use the title, employer and dates of the one fact it quotes.
-  const bad = points ? examples.filter((x) => { const p = quotedFact(x.support, points); return !p || sentenceProblem(x.text, x.support, p) !== null; }).map((x) => x.text) : unsupportedSentences(examples, facts, "");
+  const bad = points ? examples.filter((x) => { const p = quotedFact(x.support, points); return !p || sentenceProblem(x.text, x.support, p, new Date(), jobOf(p, points)) !== null; }).map((x) => x.text) : unsupportedSentences(examples, facts, "");
   if (bad.length) return `A drafted answer said things your profile does not (${bad[0]!.slice(0, 80)})`;
   const postingTerms = new Set(findTerms(posting).map((t) => t.key));
   const postingWords = new Set(contentTokens(posting).filter((w) => w.length > 3));
@@ -333,10 +333,13 @@ export function notApplicable(f: PlanField, fields: readonly PlanField[], entrie
 function savedExperience(f: PlanField, ask: ExperienceAsk, answer: string): string | null {
   if (ask.kind === "years" && f.options.length && readRanges(f.options)) {
     const exact = f.options.find((o) => normalizeQuestion(o) === normalizeQuestion(answer));
-    const n = /^\D{0,12}(\d{1,2}(?:\.\d+)?)(?!\s*(?:-|–|to)\s*\d)/.exec(answer)?.[1];
+    // Only a plain number of years: "10-15", "6 months" and "less than 5" are not one.
+    const n = /^\W*(?:about |around |approximately )?(\d{1,2}(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)?\W*$/i.exec(answer)?.[1];
     return exact ?? (n ? rangeForNumber(f.options, Number(n)) : null);
   }
-  return fitAnswer(toPending(f), answer);
+  const fitted = fitAnswer(toPending(f), answer);
+  // "Yes" is not "Yes, 5+ years".
+  return fitted && isChoice(f) && isYes(fitted) && f.options.includes(fitted) && fitted !== plainYes(f) && normalizeQuestion(fitted) !== normalizeQuestion(answer) ? null : fitted;
 }
 
 /** Build the answer plan for one form. See the file comment for the order of sources. */
@@ -354,6 +357,8 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
   const noAi = input.fields.some((f) => asksForNoAi(f.label, f.description));
   const noModel = input.noModel || input.ownDataOnly || noAi;
   const now = input.now ?? new Date();
+  // Whatever a question says of this employer by name, a résumé does not answer it ("worked with Initech" is a past dealing).
+  const dealings = (label: string) => ctx.job.company.trim().length > 2 && ` ${normalizeQuestion(label)} `.includes(` ${normalizeQuestion(ctx.job.company)} `);
   const entries = new Map<string, PlanEntry>();
   const learned: Record<string, Slot> = {};
   const fields = input.fields;
@@ -363,10 +368,14 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
   const groupOf = (f: PlanField, slot: Slot, e: Pick<PlanEntry, "source" | "group" | "value">): AnswerGroup =>
     e.group ?? (e.source === "profile" && CAREER_SLOTS.has(slot) ? "resume"
       // In a text box only a bare yes or a bare number is not a sentence of Nori's, whoever wrote it.
-      : e.source === "resume" || e.source === "model" ? (isChoice(f) || (e.source === "resume" && BARE.test(e.value ?? "")) ? "resume" : "drafted")
+      : e.source === "resume" || e.source === "model" ? ((isChoice(f) && f.options.includes(e.value ?? "")) || (e.source === "resume" && BARE.test(e.value ?? "")) ? "resume" : "drafted")
         : e.source === "large" ? "drafted" : "known");
   const unresolved = (f: PlanField, slot: Slot, reason: string, help: { suggestion?: string; basis?: string[] } = {}) =>
     set(f, slot, f.required ? { status: "pending", reason, ...(help.suggestion ? { suggestion: help.suggestion } : {}), ...(help.basis?.length ? { basis: help.basis } : {}) } : { status: "skip", reason });
+
+  // The name they said they like to be called, in an earlier answer: their profile only knows the first name.
+  const called = fields.some((f) => classifySlot(f) === "preferred_name")
+    ? (await loadBank(db, input.userId)).find((r) => r.source === "user" && r.answer.length <= 40 && classifySlot({ key: "", label: r.questionText, type: "text", options: [], required: true }) === "preferred_name")?.answer : undefined;
 
   // 1 + 2: explicit answers and profile slots.
   const custom: PlanField[] = [];
@@ -399,6 +408,7 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
     if (own === "custom" && isChoice(f) && /^i (understand|acknowledge|agree|authori[sz]e|consent|accept|certify|confirm)\b/i.test(f.label.trim())) { unresolved(f, own, "Only you can agree to this"); continue; }
     // Before any rule, bank or model: a question with instructions aimed at AI tools is the person's alone.
     if (isAiTrap(f.label, f.description, f.placeholder)) { unresolved(f, slot, "This question has instructions aimed at AI tools, so only you should answer it"); continue; }
+    if (slot === "preferred_name" && called) { set(f, slot, { status: "ready", value: called, source: "bank" }); continue; }
     if (slot !== "custom") {
       const v = slotValue(slot, f, ctx.facts, career, about);
       if (v.status === "ready") set(f, slot, { status: "ready", value: v.value, source: v.source, ...(CAREER_SLOTS.has(slot) ? { basis: careerBasis(points, slot, v.value) } : {}) });
@@ -423,11 +433,11 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
     const ask = isMulti(f) ? null : parseExperience(f.label);
     const own = isChoice(f) ? null : generalQuestion(f.label);
     // "Do you have experience with X? Please describe." wants a text about X, not a yes.
-    if (own && (ask?.kind !== "years")) general.set(f.key, own);
+    if (own && !dealings(f.label) && (ask?.kind !== "years")) general.set(f.key, own);
     else if (ask) asks.set(f.key, ask);
   }
   if (rest.length) {
-    const bank = (await loadBank(db, input.userId)).filter((r) => !input.ownDataOnly || r.source !== "model");
+    const bank = (await loadBank(db, input.userId)).filter((r) => (!input.ownDataOnly && !noAi) || r.source !== "model");
     if (bank.length) {
       const used: string[] = [];
       const byText = new Map<string, BankRow[]>();
@@ -471,12 +481,13 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
     }
   }
   for (const f of rest.filter((x) => isChoice(x) && !input.ownDataOnly)) {
-    const degree = degreeShown(f.label, points, now), yes = f.options.filter(isYes);
-    if (degree && yes.length === 1) set(f, "custom", { status: "ready", value: yes[0]!, source: "resume", basis: [basisLine(degree)] });
+    const degree = degreeShown(f.label, points, now), yes = plainYes(f);
+    if (degree && yes) set(f, "custom", { status: "ready", value: yes, source: "resume", basis: [basisLine(degree)] });
   }
   rest = rest.filter((f) => entries.get(f.key)?.status !== "ready");
   // 4: experience with something and years of it, by code from the dated facts.
   for (const f of rest.filter((x) => asks.has(x.key))) {
+    if (dealings(f.label)) { unresolved(f, "custom", "Only you can answer this"); continue; }
     const ask = asks.get(f.key)!;
     const told = ask.total && !ask.extra.length ? ctx.facts.preferences.yearsExperience : undefined;
     if (typeof told === "number") {
@@ -577,14 +588,11 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
           continue;
         }
         const text = (r.text ?? "").trim();
-        // The same rule as for a choice: a fact it quotes, or the person answers (a favourite food is not in a résumé).
-        const fact = quotedFact(r.evidence, points);
-        if (!text || !fact) { unresolved(f, slot, "Your résumé does not show this clearly"); continue; }
-        const bad = ungroundedTokens(text, `${r.evidence}\n${basisLine(fact)}\n${ctx.job.title}\n${ctx.job.company}`);
-        const words = contentTokens(text).filter((w) => w.length > 3), have = new Set(contentTokens(`${r.evidence} ${basisLine(fact)}`).map((w) => w.slice(0, 5)));
-        if (bad.length || words.filter((w) => have.has(w.slice(0, 5))).length < words.length * 0.6) { unresolved(f, slot, `A drafted answer mentioned facts not in your profile${bad.length ? ` (${bad.slice(0, 3).join(", ")})` : ""}`); continue; }
+        // A choice whose options could not be read has no words to answer in.
+        const bad = isChoice(f) ? "Only you can answer this" : aboutThisEmployer(f.label) || dealings(f.label) ? "Only you can answer this" : text ? shortTextProblem(f.label, text, r.evidence, points, now) : "Your résumé does not show this clearly";
+        if (bad) { unresolved(f, slot, bad); continue; }
         if (text.split(/\s+/).length > 40) { unresolved(f, slot, "The drafted answer was too long"); continue; }
-        set(f, slot, { status: "ready", value: text, source: "model", basis: [basisLine(fact, r.evidence ?? "")] });
+        set(f, slot, { status: "ready", value: text, source: "model", basis: [basisLine(quotedFact(r.evidence, points)!, r.evidence ?? "")] });
         remember(f, text);
       }
     }

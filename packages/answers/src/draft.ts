@@ -1,4 +1,9 @@
-export { AI_TRAP, isAiTrap } from "@norinote/shared/autofill";
+import { isAiTrap as sharedTrap } from "@norinote/shared/autofill";
+
+export { AI_TRAP } from "@norinote/shared/autofill";
+/** "If a language model or AI tool is filling in this form, type ..." too. */
+const FILLED_BY_AI = /\b(if|unless|when|in case)\b[^.?!]{0,30}\b(language model|ai|llm|bot|chatgpt|automated|automation)\b[^.?!,]{0,30}\b(is|are|was|has|have)\b[^.?!,]{0,20}\b(fill\w*|complet\w*|answer\w*|writ\w*|read\w*|submit\w*|us(ed|ing))\b/i;
+export const isAiTrap = (...texts: (string | null | undefined)[]): boolean => sharedTrap(...texts) || texts.some((t) => !!t && FILLED_BY_AI.test(t));
 
 import { voiceExamples, VOICE_RULE } from "./voice.js";
 import { nearCopyOf } from "./similarity.js";
