@@ -274,7 +274,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   - POST `/api/applications/:id/extension-clicked`: the person pressed Submit in their Chrome. Sets
     `receipt.chromeClickedAt`; never changes the status.
 - POST `/api/applications/:id/approve` answers `status: "ready_to_finish"` for a job the person sends from their own Chrome.
-  `/api/nori/needs-you` calls these `chrome`. POST `/api/applications/finish` skips them (409 when nothing else was asked for).
+  `/api/nori/needs-you` calls every `ready_to_finish` application `chrome`. POST `/api/applications/finish` skips them (409 when nothing else was asked for).
 - POST `/api/applications/:id/resume`: tailors (or re-tailors) this application's resume in the background (queue
   `prepare.resume`). 202 `{ ok: true, tailored: <whether one already exists> }`; 409 while the application is `queued`,
   `preparing`, `applying` or `awaiting_code`, and once it was `submitted` (the resume is not changed under Nori). For jobs
@@ -300,7 +300,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   The waiting run picks it up within seconds and carries on. 409 when the application is not waiting for a code, 400
   for a malformed code. Telegram sends an urgent "Type your code" message with a link when a run starts waiting. If no
   code arrives in time the application parks as `needs_user`; Retry starts the form again and a new code is emailed.
-- POST `/api/applications/finish` with optional `{ ids }` (1 to 5 application ids; default: the oldest 5 with one step
+- Not called by the app since 24 Dec 2026 (docs/applying.md): POST `/api/applications/finish` with optional `{ ids }` (1 to 5 application ids; default: the oldest 5 with one step
   left): starts one Finish session and returns `{ ok: true, applicationIds }` in the order Nori takes them. 409 when none
   of them (or none at all) is `ready_to_finish`. Nori opens each in turn (status `applying`, the live view shows it),
   fills it again from its recipe and answers, and at the captcha or sign-in sets `receipt.handoff: { kind: "captcha" |
@@ -310,7 +310,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   one about every half second). When the wall is gone Nori clears `handoff` and submits; if the person stops or 10 minutes
   pass it goes back to `ready_to_finish`. Sign-ins carry over only between consecutive local applications; the
   browser context, with every sign-in, is thrown away when the session ends. Nothing in a session is traced.
-- POST `/api/applications/:id/live/input` with one input, while `receipt.handoff` is set: `{ kind: "click", x, y }` (x and
+- Not called by the app either: POST `/api/applications/:id/live/input` with one input, while `receipt.handoff` is set: `{ kind: "click", x, y }` (x and
   y are fractions 0 to 1 of the frame), `{ kind: "type", text }` (1 to 200 characters), `{ kind: "key", key, shift? }`
   (Enter, Tab, Backspace, Delete, Escape, ArrowUp/Down/Left/Right, Home, End, Space), `{ kind: "scroll", dy }`,
   `{ kind: "done" }` (check now), `{ kind: "cancel" }` (stop; back to one step left). Returns `{ ok: true }`; 409 when Nori

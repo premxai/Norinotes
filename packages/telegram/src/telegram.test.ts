@@ -312,7 +312,7 @@ describe("events and quiet hours", () => {
     expect(sent[0]!.text).toContain("2 applications need one tap");
     expect(sent[0]!.text).toContain("Data Engineer");
     expect(sent[0]!.text).toContain("ML Engineer");
-    expect(sent[0]!.reply_markup!.inline_keyboard![0]![0]!).toMatchObject({ text: "Finish in Nori", url: "https://app.test/applications?show=in-progress" });
+    expect(sent[0]!.reply_markup!.inline_keyboard![0]![0]!).toMatchObject({ text: "Open in Nori", url: "https://app.test/applications?show=in-progress" });
     // Nothing new joined the set: no second message.
     await runTelegramTick(deps(fake, () => new Date()));
     expect(fake.sent().filter((m) => m.text.includes("one tap"))).toHaveLength(1);

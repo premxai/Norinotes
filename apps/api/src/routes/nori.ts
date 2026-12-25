@@ -7,8 +7,8 @@ import { z } from "zod";
 import { and, applications, applyBatches, companies, desc, eq, gte, inArray, isNull, jobs, sql } from "@norinote/db";
 import { AGGRESSIVENESS, decideApplies } from "@norinote/match";
 import { MAX_BATCH, WEEKDAYS, batchView, dailyCapUse, getNoriSettings, getSchedule, isNoriPaused, nextRunOn, recentBatches, recommendedJobIds, saveNoriSettings, saveSchedule, setNoriPaused, startBatch, stopBatch, type NoriSchedule } from "@norinote/apply";
-import { sentFromChrome } from "./autofill.js";
 import { JOBS } from "@norinote/queue";
+import { stopReason } from "../serialize.js";
 import { requireConfirmedEmail, requireUser } from "../auth/session.js";
 import { HttpError, notFound, parseBody, uuidParam } from "../http.js";
 import { chatHistory, chatTurn, undoChatAction } from "../nori-chat.js";
@@ -33,9 +33,9 @@ const Settings = z.object({
 }).strict();
 
 /** What a parked application needs from the person, for the "Needs you" list. */
-function needOf(a: { status: string; pendingQuestions: unknown[]; receipt: Record<string, unknown> | null; error: string | null }, job: { atsType: string; applyUrl: string }): "questions" | "code" | "captcha" | "account" | "offsite" | "unsupported" | "chrome" | "other" {
+function needOf(a: { status: string; pendingQuestions: unknown[]; receipt: Record<string, unknown> | null; error: string | null }): "questions" | "code" | "captcha" | "account" | "offsite" | "unsupported" | "chrome" | "other" {
   if (a.pendingQuestions.length > 0) return "questions";
-  if (a.status === "ready_to_finish" && sentFromChrome(a.receipt, job)) return "chrome";
+  if (a.status === "ready_to_finish") return "chrome";
   // Nori cannot fill this one at all: the person applies on the employer's page. Its own kind, so the page can say so
   // instead of showing it as a question to answer.
   if (/not supported|apply yourself/i.test(a.error ?? "")) return "unsupported";
@@ -148,14 +148,14 @@ export function noriRoutes(ctx: Ctx): Hono<AppEnv> {
     const user = c.get("user");
     const [batch] = await db.select().from(applyBatches).where(and(eq(applyBatches.id, uuidParam(c)), eq(applyBatches.userId, user.id))).limit(1);
     if (!batch) throw notFound("Batch not found");
-    const rows = await db.select({ app: applications, title: jobs.title, company: companies.name, applyUrl: jobs.applyUrl, atsType: jobs.atsType })
+    const rows = await db.select({ app: applications, title: jobs.title, company: companies.name })
       .from(applications).innerJoin(jobs, eq(jobs.id, applications.jobId)).innerJoin(companies, eq(companies.id, jobs.companyId))
       .where(eq(applications.batchId, batch.id)).orderBy(applications.createdAt);
     return c.json({
       batch: await batchView(db, batch, ctx.now()),
-      applications: rows.map(({ app, title, company, ...job }) => ({
+      applications: rows.map(({ app, title, company }) => ({
         id: app.id, jobId: app.jobId, title, company, status: app.status, error: app.error, updatedAt: app.updatedAt, submittedAt: app.submittedAt,
-        ...(app.status === "needs_user" || app.status === "ready_to_finish" ? { needs: needOf(app, job) } : {}),
+        ...(app.status === "needs_user" || app.status === "ready_to_finish" ? { needs: needOf(app) } : {}),
       })),
     });
   });
@@ -215,15 +215,15 @@ export function noriRoutes(ctx: Ctx): Hono<AppEnv> {
     return c.json(res);
   });
 
-  /** Everything parked for the person, newest first, with what it needs (`status` ready_to_finish: one step left, Finish does it). */
+  /** Everything parked for the person, newest first, with what it needs (`status` ready_to_finish: the person sends it from their own Chrome). */
   r.get("/needs-you", auth, async (c) => {
-    const rows = await db.select({ app: applications, title: jobs.title, company: companies.name, applyUrl: jobs.applyUrl, atsType: jobs.atsType })
+    const rows = await db.select({ app: applications, title: jobs.title, company: companies.name, applyUrl: jobs.applyUrl })
       .from(applications).innerJoin(jobs, eq(jobs.id, applications.jobId)).innerJoin(companies, eq(companies.id, jobs.companyId))
       .where(and(eq(applications.userId, c.get("user").id), inArray(applications.status, ["needs_user", "ready_to_finish"])))
       .orderBy(desc(applications.updatedAt)).limit(100);
     return c.json({
-      items: rows.map(({ app, title, company, applyUrl, atsType }) => ({
-        applicationId: app.id, jobId: app.jobId, title, company, applyUrl, status: app.status, needs: needOf(app, { atsType, applyUrl }), reason: app.error,
+      items: rows.map(({ app, title, company, applyUrl }) => ({
+        applicationId: app.id, jobId: app.jobId, title, company, applyUrl, status: app.status, needs: needOf(app), reason: stopReason(app),
         questions: app.pendingQuestions.length, batchId: app.batchId, updatedAt: app.updatedAt,
       })),
     });

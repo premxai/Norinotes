@@ -31,7 +31,7 @@ there is no per-user web search.
 
 Production `ENGINE_ATS` / `BATCH_ATS` on both apps are
 `greenhouse,lever,ashby,workable,rippling,workday`. Keep the two values the same across API and worker. Workday
-Autopilot parks at the employer sign-in (`account` → Finish); the other five can send end to end.
+Autopilot parks at the employer sign-in (`account` → Send from my Chrome); the other five can send end to end.
 
 ### Turning another system on
 
@@ -57,7 +57,7 @@ and `scripts/eval/lever-live.mts` with the fictional applicant, no model key and
 - 8 of the 34 forms needed nothing from the person.
 
 Lever pages load an invisible hCaptcha. No challenge appeared while filling, but one can appear at submit. When it
-does, the application parks as `ready_to_finish` and the person solves it in the live view. No real Lever submission
+does, the application parks as `ready_to_finish` and the person sends it from their own Chrome. No real Lever submission
 has been sent yet, so watch the first ones. Lever's feed dates jobs by `createdAt`, which can be earlier than the
 posting date, so a few fresh Lever jobs leave the 7-day window early.
 

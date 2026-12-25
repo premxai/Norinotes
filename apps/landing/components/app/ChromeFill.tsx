@@ -66,7 +66,7 @@ export function ChromeFill({ application, job, onNews }: { application: { id: st
   if (application.status !== "ready_to_finish" && !(parked && !unsure && (chrome || /workday/i.test(job.atsType + " " + job.applyUrl)))) return null;
   return (
     <div className="px-3 py-2 text-[13px]">
-      <ChromeButton id={application.id} onNews={onNews}>{chrome ? "Send from my Chrome" : "Fill in Chrome Extension"}</ChromeButton>
+      <ChromeButton id={application.id} onNews={onNews}>Send from my Chrome</ChromeButton>
     </div>
   );
 }

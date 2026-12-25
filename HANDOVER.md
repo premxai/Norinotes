@@ -83,7 +83,7 @@ These have design decisions recorded; they wait rather than need thinking.
 - **Workday fill (the desktop route is parked — a Tauri companion app was the idea; the in-product
   route is built).** The Workday driver works end to end ([docs/eval/workday-run1.md](docs/eval/workday-run1.md)):
   it walks the tenant wizard and parks as `ready_to_finish` at a sign-in wall so the person signs in
-  themselves in the live view — Nori never creates an account or stores a password. What is blocking
+  themselves in their own Chrome — Nori never creates an account or stores a password. What is blocking
   is egress, not code: from a datacenter IP, 8 of 10 tested tenants show a bot check before the wizard
   opens, which correctly parks. The owner's call on next steps (Tauri desktop route vs. production
   egress) is open — see the decisions table.
@@ -149,7 +149,7 @@ fly deploy -c fly.worker.toml  # Dockerfile target worker, after the API is up
   `RESEND_API_KEY`, `INBOUND_WEBHOOK_SECRET`, `BRANDFETCH_CLIENT_ID`.
 - Engine scope lives in the toml `[env]`: `ENGINE_ATS` and `BATCH_ATS` are
   `greenhouse,lever,ashby,workable,rippling,workday` on both apps. Workday Autopilot
-  parks at the employer sign-in for Finish; the other five can send end to end.
+  parks at the employer sign-in for the person's own Chrome; the other five can send end to end.
 - `ALLOW_REAL_SUBMIT = "true"` is set on the worker in production deliberately (since 2026-11-07) —
   an application is only sent after the person approves it. See the safety rules below.
 - The production `OPENAI_API_KEY` was rotated 2026-12-03 and is current (job understanding runs on
@@ -170,11 +170,11 @@ any tooling migration:
 - **Fact questions answered only from the person's own data.** Legal, EEO, salary, visa and
   "do you have X" questions are never drafted.
 - **Never solve captchas**, never evade bot checks, no stealth tooling. The form parks as
-  `ready_to_finish`/`needs_user` and the person acts in the live view.
+  `ready_to_finish`/`needs_user` and the person sends it from their own Chrome.
 - **Never create accounts, never store passwords.** Sign-in walls go to the person; Nori continues
   filling after they finish.
-- **The person acts in live view** for anything that needs them: captchas, sign-ins, one-step-left
-  finishes. Applications are sent only after the person (or their approved decision path) approves.
+- **The person acts in their own Chrome** for anything that needs them (captchas, sign-ins, the last step);
+  the extension fills the form there. Applications are sent only after the person (or their approved decision path) approves.
 - **Never scrape LinkedIn, Indeed or Glassdoor**, and respect robots.txt everywhere in ingest,
   discovery, careers-site reads and the still-open check.
 - **`ALLOW_REAL_SUBMIT=true` only deliberately in production runs**, set per environment in the toml;

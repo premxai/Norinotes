@@ -22,12 +22,10 @@ import {
   SunIcon,
   XIcon,
 } from "./Icons";
-import { BrowserBadge, SideBrowser, useSideBrowser } from "./SideBrowser";
 import { LivePanel } from "./LivePanel";
 
 export type Panel = { kind: "job"; entry: ShortlistEntry } | { kind: "apps"; ids: string[]; index: number };
 type PanelApi = {
-  browser: ReturnType<typeof useSideBrowser>;
   panel: Panel | null;
   open: (p: Panel) => void;
   close: () => void;
@@ -281,8 +279,7 @@ export function AppShell({ children }: { children: ReactNode }) {
   }, []);
 
   const me = usePolling(gate === "in" ? "me" : null, api.me, 300_000);
-  const [browserOpen, setBrowserOpen] = useState(false);
-  const showList = browserOpen || path === "/overview" || path === "/jobs" || path.startsWith("/applications");
+  const showList = path === "/overview" || path === "/jobs" || path.startsWith("/applications");
   const applications = usePolling(gate === "in" && showList ? "applications" : null, api.applications,
     (rows) => rows?.some((r) => isMoving(r.application)) ? 4000 : 30_000);
   const activity = usePolling(gate === "in" && !showList ? "application-activity" : null, api.applicationActivity,
@@ -300,23 +297,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     ? inbox.data.filter((m) => m.kind === "interview" || m.kind === "recruiter_reply" || m.kind === "offer").length
     : 0;
 
-  const browser = useSideBrowser(() => setPanel(null), applications.refresh, browserOpen, setBrowserOpen);
-  const count = (showList ? applications.data?.map((r) => r.application) : activity.data)?.filter(
-    (a) => (a.status === "ready_to_finish" && a.receipt?.needsUser?.kind !== "own_chrome") || (a.status === "applying" && a.receipt?.handoff),
-  ).length ?? 0;
-  // A bot check that just came up, with the page still open: show it now, wherever in the app the person is. Once each.
-  const turn = (applications.data?.map((r) => r.application) ?? activity.data ?? [])
-    .find((a) => a.status === "applying" && a.receipt?.handoff?.kind === "captcha");
-  const turnKey = turn ? `${turn.id} ${turn.receipt?.handoff?.since}` : null;
-  const shownTurn = useRef<string | null>(null);
-  useEffect(() => {
-    if (!turn || !turnKey || shownTurn.current === turnKey) return;
-    shownTurn.current = turnKey;
-    if (!browser.batch) browser.watch(turn.id);
-  }, [turn, turnKey, browser]);
-  const badge = <BrowserBadge browser={browser} count={count} />;
   const ctx: PanelApi = {
-    browser,
     panel,
     opener,
     applications,
@@ -328,7 +309,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     },
     open: (p) => {
       opener.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      browser.close();
       setPanel(p);
     },
     close: () => {
@@ -499,7 +479,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             }
           }
           @media (min-width: 1200px) {
-            .norinote-shell-grid { grid-template-columns: ${browser.open ? sidebarWidth + " minmax(0,1fr) min(46vw,760px)" : gridTemplate}; }
+            .norinote-shell-grid { grid-template-columns: ${gridTemplate}; }
           }
         `}</style>
         <div className="norinote-shell-grid min-h-svh w-full">
@@ -530,7 +510,6 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <span className="text-[14px] font-semibold tracking-[-0.02em] text-ink">Nori</span>
               </Link>
             </div>
-            {badge}
           </header>
 
           {mobileOpen && (
@@ -552,7 +531,6 @@ export function AppShell({ children }: { children: ReactNode }) {
 
           {/* Main Workspace Area */}
           <div className="flex min-h-svh min-w-0 flex-col bg-bg">
-            <div className="sticky top-0 z-20 hidden h-11 shrink-0 items-center justify-end border-b border-line bg-surface px-4 tablet:flex">{badge}</div>
             {signedOut && (
               <div role="alert" className="flex flex-wrap items-center justify-between gap-3 border-b border-line bg-warning-tint px-4 py-2 text-[13px] text-ink tablet:px-6">
                 <span>
@@ -594,7 +572,6 @@ export function AppShell({ children }: { children: ReactNode }) {
           </div>
 
           {panel && <LivePanel />}
-          {browser.open && <SideBrowser browser={browser} rows={applications.data ?? []} />}
         </div>
       </div>
     </PanelContext.Provider>

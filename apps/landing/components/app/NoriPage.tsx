@@ -195,7 +195,7 @@ function NeedsItemRow({ item, onDone }: { item: NeedsItem; onDone: () => void })
             )}
             {(item.needs === "captcha" || item.needs === "account" || item.needs === "code") && (
               <a href={item.applyUrl} target="_blank" rel="noreferrer" className={buttonClass("outline", "min-h-11")}>
-                Finish on the employer&rsquo;s page<span className="sr-only"> (opens in a new tab)</span>
+                Open the employer&rsquo;s page<span className="sr-only"> (opens in a new tab)</span>
               </a>
             )}
             {(item.needs === "other" || item.needs === "chrome") && (

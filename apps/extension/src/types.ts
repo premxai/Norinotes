@@ -34,15 +34,17 @@ export type Ask =
   | { change: Change };
 
 /** Sites the extension may fill without its popup: the ones in the manifest's host_permissions. */
-export const AUTO = /^https:\/\/(jobs(\.eu)?\.lever\.co|jobs\.ashbyhq\.com)$/;
+export const AUTO = /^https:\/\/(jobs(\.eu)?\.lever\.co|jobs\.ashbyhq\.com|job-boards(\.eu)?\.greenhouse\.io)$/;
 
 /** The same posting: another job on the same site is another application. */
 export function samePosting(a: string, b: string): boolean {
   if (!URL.canParse(a) || !URL.canParse(b)) return false;
   const posting = (url: string) => {
     const u = new URL(url);
-    const parts = u.pathname.split("/").filter(Boolean).slice(0, 2);
-    return parts.length === 2 ? (u.origin + "/" + parts.join("/")).toLowerCase() : null;
+    // company/job, or Greenhouse's company/jobs/number
+    const n = u.hostname.endsWith(".greenhouse.io") ? 3 : 2;
+    const parts = u.pathname.split("/").filter(Boolean).slice(0, n);
+    return parts.length === n ? (u.origin + "/" + parts.join("/")).toLowerCase() : null;
   };
   return posting(a) !== null && posting(a) === posting(b);
 }

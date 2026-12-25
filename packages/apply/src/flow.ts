@@ -59,8 +59,8 @@ export const CAPTCHA_REASON = "The site showed a captcha. Nori never solves or b
 export const BLOCKED_REASON = "The employer's site refused to open its form for Nori just now. Nothing was sent. Try again later, or open the posting and apply yourself.";
 export const ACCOUNT_REASON = "The site asks you to sign in or create an account. Nori never does that: open the posting and apply yourself.";
 /** The same two walls when the application parks as ready_to_finish: everything else is done, the person does this one step. */
-export const FINISH_CAPTCHA_REASON = "One step left: the site shows a captcha. Press Finish, solve it in Nori's live view, and Nori sends the application.";
-export const FINISH_ACCOUNT_REASON = "One step left: the site asks you to sign in. Press Finish and sign in yourself in Nori's live view; Nori fills the form and sends it. Nori never stores your password.";
+export const FINISH_CAPTCHA_REASON = "One step left: the site shows a captcha. Nori never solves those: send it from your own Chrome, where the form is filled for you and you press Submit.";
+export const FINISH_ACCOUNT_REASON = "One step left: the site asks you to sign in. Send it from your own Chrome: sign in there yourself, and the form is filled for you. Nori never sees your password.";
 /** How a site's refusal after the click starts: its own page said no, so the person may send it themselves. */
 export const REFUSED_BY_SITE = "The site did not accept the form";
 /** Clicked, and neither a receipt nor a refusal: only the employer or the person's inbox can tell. */
@@ -571,7 +571,7 @@ export async function submitFlow(page: Page, ctx: DriverContext, opts: Pick<Flow
   const forPerson = (kind: "captcha" | "blocked" | "verification_code" | "other", reason: string): SubmitResult =>
     ({ status: "needs_user", submitClicked: true, usedCode, finalUrl: page.url(), needsUser: { kind, reason }, ...base(started) });
   const blocked = (): SubmitResult => {
-    const reason = "The site rejected this submission. Finish on the employer’s site in your own browser.";
+    const reason = "The site rejected this submission. Send it from your own Chrome.";
     ctx.onEvent("blocked", reason, undefined, "warn");
     return forPerson("blocked", reason);
   };

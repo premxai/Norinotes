@@ -1,8 +1,9 @@
 import { ASHBY_REJECTION } from "../../../packages/apply/src/dom.js";
-import { fillForm, fillLever } from "./form.js";
+import { fillForm, fillLever, fillMenus, until } from "./form.js";
 import { samePosting, type Ask, type Bundle } from "./types.js";
 
 declare const noriReceipts: (() => string[]) | undefined;
+declare const noriUploadReady: (() => boolean) | undefined;
 
 const state = globalThis as typeof globalThis & { nori?: AbortController; noriAuto?: boolean };
 // eslint-disable-next-line @typescript-eslint/no-explicit-any -- each question has its own answer
@@ -18,8 +19,19 @@ const learn = (change: Extract<Ask, { change: unknown }>["change"]) => void ask(
 chrome.runtime.onMessage.addListener(function receive(msg, sender, reply) {
   if (sender.url !== chrome.runtime.getURL("popup.html") || new URL(msg.bundle.applyUrl).origin !== location.origin) return;
   chrome.runtime.onMessage.removeListener(receive);
-  reply(fillForm(msg.bundle, learn, fresh()));
+  void fillAll(msg.bundle, new Set(), fresh()).then(reply);
+  return true;
 });
+
+async function fillAll(bundle: Bundle, typed: Set<EventTarget>, signal: AbortSignal) {
+  // Greenhouse's file box breaks for good when a file arrives before its own page is ready for one.
+  if (typeof noriUploadReady === "function") await until(noriUploadReady, 8000);
+  const { filled, missing, login } = fillForm(bundle, learn, signal);
+  if (login) return { filled, missing, login };
+  const lever = await fillLever(bundle, typed);
+  const menus = await fillMenus(bundle, typed);
+  return { filled: filled + lever + menus.filled, missing: missing - lever - menus.required };
+}
 
 /** Nori's note in the corner of the page: what it did, and that Submit is the person's. */
 let box: HTMLElement | undefined;
@@ -36,7 +48,10 @@ function note(text: string) {
 }
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-const receipts = () => (noriReceipts?.() ?? []).filter(text => !box?.textContent?.includes(text));
+const receipts = () => ((typeof noriReceipts === "function" && noriReceipts()) || []).filter(text => !box?.textContent?.includes(text));
+
+/** Greenhouse may email a code after Submit: the form is not sent until it is typed. */
+const askedForCode = () => !!document.querySelector('input[autocomplete="one-time-code"], input[id^="security-input"]');
 
 /**
  * What the employer's page says after the person's own click, or null while it says nothing. A message that was there
@@ -44,10 +59,11 @@ const receipts = () => (noriReceipts?.() ?? []).filter(text => !box?.textContent
  */
 function confirmation(applyUrl: string, seen: string[]): string | null {
   if (!samePosting(location.href, applyUrl)) return null;
-  if (ASHBY_REJECTION.test(document.body.innerText) || document.querySelector('input[autocomplete="one-time-code"]')) return null;
+  if (ASHBY_REJECTION.test(document.body.innerText) || askedForCode()) return null;
   const text = receipts().find(t => !seen.includes(t));
-  // Lever's own receipt page is proof whatever a company wrote on it.
-  if (/lever\.co$/.test(location.hostname) && /^\/[^/]+\/[^/]+\/thanks\/?$/.test(location.pathname)) return text ?? "The site opened its confirmation page";
+  // Lever's and Greenhouse's own receipt pages are proof whatever a company wrote on them.
+  if ((/lever\.co$/.test(location.hostname) && /^\/[^/]+\/[^/]+\/thanks\/?$/.test(location.pathname))
+    || (/greenhouse\.io$/.test(location.hostname) && /\/jobs\/\d+\/confirmation\/?$/.test(location.pathname))) return text ?? "The site opened its confirmation page";
   return text ?? null;
 }
 
@@ -80,11 +96,9 @@ async function auto() {
   const signal = fresh();
   const typed = new Set<EventTarget>();
   document.addEventListener("input", e => { if (e.isTrusted && e.target) typed.add(e.target); }, { capture: true, signal });
-  const { filled, missing, login } = fillForm(bundle, learn, signal);
+  const { filled, missing: left, login } = await fillAll(bundle, typed, signal);
   if (login) return note("This page asks you to sign in. Do that first, then press the Norinote button in Chrome's toolbar.");
-  const lever = await fillLever(bundle, typed);
-  const left = missing - lever;
-  note(`I filled ${filled + lever} answers. ${bundle.pdf ? "" : "Attach your resume yourself: Nori has no PDF for this job. "}${left > 0 ? `${left} outlined in orange need${left === 1 ? "s" : ""} you. ` : ""}Check everything, then press the site's Submit button yourself.`);
+  note(`I filled ${filled} answers. ${bundle.pdf ? "" : "Attach your resume yourself: Nori has no PDF for this job. "}${left > 0 ? `${left} outlined in orange need${left === 1 ? "s" : ""} you. ` : ""}Check everything, then press the site's Submit button yourself.`);
 
   // Only the person's own press starts the watch. Nori never presses it, and a check for humans is theirs to pass.
   let watch: ReturnType<typeof setInterval> | undefined;
@@ -93,7 +107,12 @@ async function auto() {
     const seen = receipts();
     void ask({ clicked: { seen } });
     clearInterval(watch);
+    let told = false;
     watch = setInterval(() => {
+      if (!told && askedForCode()) {
+        told = true;
+        note("The employer emailed you a code. If the form has your Nori address, it is in your Inbox in Nori. Type it here, then press Submit again.");
+      }
       const text = confirmation(start.applyUrl, seen);
       if (!text) return;
       clearInterval(watch);

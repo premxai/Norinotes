@@ -32,7 +32,7 @@ The start checks, the Nori email address, your OK and what happens afterwards ar
 | What you see | What it means | What you do |
 |---|---|---|
 | Sent | Lever opened its thank-you page | Nothing |
-| One step left | Lever's hidden check for humans (hCaptcha) wants you. Nori never solves these. Nothing was sent | Press Finish and do the check in the live view. Lever then sends the form itself. If you close the check, nothing is sent and the step waits for you |
+| One step left | Lever's hidden check for humans (hCaptcha) wants you. Nori never solves these. Nothing was sent | Press **Send from my Chrome** and do the check there |
 | Questions for you | The form asks something only you know | Answer once; Nori goes on |
 | The site did not accept the form | Lever gave the form back, and Nori shows what it said | Check the employer's site, then tell Nori whether it went through |
 | Not confirmed | Submit was pressed, and no answer came within 25 seconds, or the connection broke | Same. Nori never sends it a second time by itself |

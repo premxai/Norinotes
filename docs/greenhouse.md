@@ -33,7 +33,7 @@ it is in [applying.md](applying.md#greenhouse). The measured results are in
 | Sent | The employer's page said thank you, and Nori kept those words | Nothing |
 | Waiting for a code | The employer emailed a code. Nori reads it from your Nori inbox and types it, usually within seconds. The page stays open about 8 minutes | Nothing. If Nori has not found it after 2 minutes, Telegram asks you to look |
 | No code, or the wrong code | Nothing was sent | Press Try again: the employer mails a new code |
-| One step left | The site shows a check for humans. Nori never solves these | Press Finish and do the check in the live view. Nori fills the rest and sends it. Each check stays open 10 minutes; later, Finish opens a fresh page |
+| One step left | The site shows a check for humans. Nori never solves these | Press **Send from my Chrome**. The Norinote extension fills the page there; you do the check and press Submit. If Greenhouse then emails a code, it is in your Inbox in Nori |
 | Questions for you | The form asks something only you know | Answer once; Nori goes on |
 | The site did not accept the form | The page marked some fields as wrong, and Nori shows what it said | Check the employer's site, then tell Nori whether it went through |
 | Not confirmed | Submit was pressed, and the page never answered | Same. Nori never sends it a second time by itself |
@@ -59,7 +59,7 @@ the version that is live today still has the wrong answers listed in the results
    the page says the form could not be read ahead of time, stop there: pick another job for the first one.
 6. **Send.** Set the switch back to `"true"`, then press Send on the same application. Keep its page open.
 7. **Watch.** "Sent" must come with the employer's own words and a screenshot. If a code is asked for, it should be typed
-   within a minute. If a check for humans appears, press Finish.
+   within a minute. If a check for humans stops it, press **Send from my Chrome**.
 8. **Afterwards.** Look for the employer's "thank you" email in the Nori inbox and in your own. On your own test job, compare
    what arrived with what Nori showed.
 

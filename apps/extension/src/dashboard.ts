@@ -39,8 +39,12 @@ document.addEventListener("click", async event => {
 /** The page shows the news at once instead of on its next look. */
 const tell = (id: string) => document.querySelectorAll(`button[data-nori-fill="${id}"]`).forEach(b => b.dispatchEvent(new CustomEvent("nori-news")));
 
-async function receive({ id, completion, clicked, ping }: { id: string; completion?: unknown; clicked?: true; ping?: true }) {
+async function receive({ id, completion, clicked, ping, moved }: { id: string; completion?: unknown; clicked?: true; ping?: true; moved?: true }) {
   if (ping) return true;
+  if (moved) {
+    const detail = "This job opened on the company’s own site, where the extension can’t fill it. Use the resume and answers on the application’s page in Nori, then mark it as sent.";
+    return document.querySelectorAll(`button[data-nori-fill="${id}"]`).forEach(b => b.dispatchEvent(new CustomEvent("nori-status", { detail })));
+  }
   if (completion || clicked) {
     const result = await (await request(`/api/applications/${id}/${completion ? "extension-complete" : "extension-clicked"}`, completion ?? {})).json();
     tell(id);

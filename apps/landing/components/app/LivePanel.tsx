@@ -10,7 +10,7 @@ const BTN_PRIMARY = "inline-flex h-8 items-center justify-center rounded-[7px] b
 const BTN_OUTLINE = "inline-flex h-8 items-center justify-center rounded-[7px] border border-line bg-surface px-3 text-[13px] font-medium text-ink no-underline transition-colors hover:bg-tint disabled:opacity-50";
 import { FormError } from "@/components/auth/fields";
 import { API_URL, api, type ApplicationRow, type AppStatus, type Application, type ApplicationDetail, type Question } from "@/lib/api";
-import { CANCELLABLE, captchaPrompt, isCancelled, rejectedSubmission, sendsFromChrome } from "@/lib/app-state";
+import { CANCELLABLE, extensionFills, isCancelled, rejectedSubmission, sendsFromChrome } from "@/lib/app-state";
 import { ChromeButton, ChromeUnsure } from "./ChromeFill";
 import { noriReact } from "@/lib/auth-flow";
 import { usePolling } from "@/lib/use-polling";
@@ -29,14 +29,14 @@ export const STATUS_LABEL: Record<AppStatus, string> = {
   applying: "Applying",
   awaiting_code: "Waiting for a code",
   needs_user: "Needs you",
-  ready_to_finish: "One step left",
+  ready_to_finish: "Send from your Chrome",
   submitted: "Sent",
   failed: "Didn't go through",
 };
 /** Ready, but part of a batch the worker sends by itself: it isn't waiting for the person. */
 export const sendsByItself = (a: Application) => a.status === "prepared" && a.sendsOnItsOwn === true;
 /** The status chip's words; a cancelled application isn't a failure. */
-export const statusLabel = (a: Application) => captchaPrompt(a) ?? (isCancelled(a) ? "Cancelled" : sendsByItself(a) ? "Sending soon" : STATUS_LABEL[a.status]);
+export const statusLabel = (a: Application) => isCancelled(a) ? "Cancelled" : sendsByItself(a) ? "Sending soon" : STATUS_LABEL[a.status];
 const MOVING: AppStatus[] = ["queued", "preparing", "applying", "awaiting_code"];
 /** Nori's event for each status (section 10); needs_user without questions is a wall. */
 const NORI: Record<AppStatus, string> = {
@@ -249,7 +249,7 @@ function ApplicationView({ id }: { id: string }) {
 export function ApplicationBody({ detail, refresh, onPage = false }: { detail: ApplicationDetail; refresh: () => Promise<void>; onPage?: boolean }) {
   const id = detail.application.id;
   const status = detail.application.status;
-  const { unverified, browser } = usePanel();
+  const { unverified } = usePanel();
   const [resent, setResent] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
@@ -337,8 +337,8 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
           </button>
         </div>
       )}
-      {(rejected || (chrome && a.status === "ready_to_finish")) && <LocalFinish row={detail} onNews={() => void refresh()} />}
-      <WatchNori key={`live:${a.id}`} application={a} events={detail.events} openBrowser={() => browser.watch(a.id)} wide={onPage}>
+      {(rejected || a.status === "ready_to_finish") && <LocalFinish row={detail} onNews={() => void refresh()} />}
+      <WatchNori key={`live:${a.id}`} application={a} events={detail.events} wide={onPage}>
         {lines.length > 0 && (
           <ol aria-label="What Nori has done, newest first" className="flex flex-col gap-2.5">
             {lines.map((e, i) => {
@@ -396,7 +396,7 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
         </>
       )}
 
-      {(clickMarked || rejected || (chrome && a.status === "ready_to_finish")) && (
+      {(clickMarked || rejected || a.status === "ready_to_finish") && (
         <div className={`${box} flex flex-col items-start gap-2 border border-warning bg-warning-tint/30 text-ink`}>
           <p>
             {rejected || a.status === "ready_to_finish" ? "If you sent it yourself, mark it as sent here." :
@@ -417,24 +417,6 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
 
       {a.status === "needs_user" && !wall && <Answers questions={a.pendingQuestions} busy={busy} onSend={(answers) => void act(() => api.answer(a.id, answers))} />}
 
-      {a.status === "ready_to_finish" && !chrome && (
-        <div className={`${box} flex flex-col items-start gap-2 border border-warning bg-warning-tint/30 text-ink`}>
-          <p>
-            {a.error ?? "This site asked for a captcha or a sign-in."} Press Finish and do that one step yourself in Nori&rsquo;s live view; Nori fills in the rest. Nori never solves captchas or stores passwords.
-          </p>
-          <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => void browser.finish([a.id])} disabled={busy || browser.busy} className={BTN_PRIMARY}>
-              {browser.busy ? "Opening…" : browser.activeFinish && browser.activeFinish !== a.id ? "Resume other application first" : "Finish"}
-            </button>
-            {safeHref(detail.job.applyUrl) && (
-              <a href={safeHref(detail.job.applyUrl)!} target="_blank" rel="noopener noreferrer" className={BTN_OUTLINE}>
-                Finish on the employer&rsquo;s page<span className="sr-only"> (opens in a new tab)</span>
-              </a>
-            )}
-          </div>
-        </div>
-      )}
-
       {codeLate && (
         <div className={`${box} flex flex-col items-start gap-2 border border-warning bg-warning-tint/30 text-ink`}>
           <p>No code reached Nori in time, so the application isn&rsquo;t finished. Try again and Nori fills the form once more; the employer emails a new code, and you type it here.</p>
@@ -444,7 +426,7 @@ export function ApplicationBody({ detail, refresh, onPage = false }: { detail: A
             </button>
             {safeHref(detail.job.applyUrl) && (
               <a href={safeHref(detail.job.applyUrl)!} target="_blank" rel="noopener noreferrer" className={BTN_OUTLINE}>
-                Finish on the employer&rsquo;s page
+                Open the employer&rsquo;s page
               </a>
             )}
           </div>
@@ -650,16 +632,19 @@ export function LocalFinish({ row, onNews }: { row: ApplicationRow; onNews?: () 
   const href = safeHref(job.applyUrl);
   const filled = application.receipt?.sections?.flatMap((section) => section.fields) ?? [];
   const fields = filled.length ? filled : (application.review ?? []).filter((q) => q.value).map((q) => ({ label: q.text, value: q.value }));
-  const chrome = sendsFromChrome(application, job);
+  // Every application waiting for its last step, and a refusal on a site that takes only the person's own browser.
+  const chrome = application.status === "ready_to_finish" || sendsFromChrome(application, job);
   return (
     <section className={`${box} flex flex-col gap-3 border border-warning bg-warning-tint/30 text-ink`}>
       <h3 className="font-semibold">{job.companyName} · {job.title}</h3>
-      <p>{chrome && application.receipt?.captchaHeld === true ? "The site stopped Nori’s browser at a check for humans, and nothing was sent. Send this one from your own Chrome." : application.error}</p>
+      <p>{application.receipt?.captchaHeld === true ? "The site stopped Nori’s browser at a check for humans, and nothing was sent. Send this one from your own Chrome." : application.error}</p>
       <ChromeUnsure application={application} />
       {chrome && (
         <>
           <ChromeButton id={application.id} onNews={onNews} className={BTN_PRIMARY}>Send from my Chrome</ChromeButton>
-          <p className="text-ink-2">The Norinote extension opens the job page and fills it. You check it and press Submit. Nori marks it as sent once the employer&rsquo;s page confirms it. No extension? Open the page, use the resume and answers below, and mark it as sent.</p>
+          <p className="text-ink-2">{extensionFills(job)
+              ? "The Norinote extension opens the job page and fills it. You check it and press Submit. Nori marks it as sent once the employer’s page confirms it."
+              : "The Norinote extension opens the job page. Sign in if it asks, press the Norinote icon in Chrome’s toolbar to fill each step, then press Submit yourself and tell the extension it was sent."} No extension? Open the page, use the resume and answers below, and mark it as sent.</p>
         </>
       )}
       <div className="flex flex-wrap gap-2">

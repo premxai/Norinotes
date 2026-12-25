@@ -46,7 +46,9 @@ async function target({ db }: Ctx, app: ApplicationRow) {
   // on Ashby's own board.
   const found = typeof app.receipt?.formUrl === "string" && URL.canParse(app.receipt.formUrl) ? formUrl(app.receipt.formUrl) : null;
   const hosted = job.atsType === "ashby" ? formUrl(`https://jobs.ashbyhq.com/${encodeURIComponent(job.token)}/${job.externalId}`) : null;
-  const applyUrl = formUrl(url) ?? found ?? hosted ?? greenhouseFormUrl(url) ?? workdayApplyUrl(url) ?? url;
+  // Greenhouse has its own page for every job a company shows on its site; it leads back there when the company wants that.
+  const board = job.atsType === "greenhouse" ? greenhouseFormUrl(`https://job-boards.greenhouse.io/${encodeURIComponent(job.token)}/jobs/${job.externalId}`) : null;
+  const applyUrl = formUrl(url) ?? found ?? hosted ?? greenhouseFormUrl(url) ?? board ?? workdayApplyUrl(url) ?? url;
   const parsed = new URL(applyUrl);
   if (parsed.protocol !== "https:" || parsed.username || parsed.password) throw new HttpError(409, "This job needs a secure application URL");
   return { applyUrl, title: job.title };

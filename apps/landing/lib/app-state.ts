@@ -16,6 +16,8 @@ type ReceiptState = Pick<Application, "status" | "receipt">;
 
 /** Job systems the person sends from their own Chrome: PERSON_SENDS in @norinote/apply (application-input.test.ts keeps them the same). */
 export const CHROME_SYSTEMS = ["lever", "ashby"];
+/** Job hosts the extension fills by itself (its manifest); on any other site the person presses its icon. */
+export const extensionFills = (job: Pick<Job, "atsType">) => [...CHROME_SYSTEMS, "greenhouse"].includes(job.atsType ?? "");
 export const sendsFromChrome = (a: Pick<ReceiptState, "receipt">, job: Pick<Job, "atsType">) =>
   CHROME_SYSTEMS.includes(job.atsType ?? "") || a.receipt?.needsUser?.kind === "own_chrome";
 
@@ -27,12 +29,6 @@ export function rejectedSubmission(a: ReceiptState, job?: Pick<Job, "atsType">) 
     && (a.receipt?.submitClicked === true || typeof a.receipt?.clickClearedAt === "string");
 }
 
-export function captchaPrompt(a: ReceiptState) {
-  return (a.status === "applying" && a.receipt?.handoff?.kind === "captcha") ||
-    (a.status === "ready_to_finish" && a.receipt?.captchaHeld === true)
-    ? "Your turn: verify CAPTCHA to continue" : null;
-}
-
 export function inputRequest(a: Pick<Application, "status" | "sendsOnItsOwn" | "receipt"> & Partial<Pick<Application, "approvedAt" | "pendingQuestions">>) {
   switch (a.status) {
     case "prepared":
@@ -41,11 +37,9 @@ export function inputRequest(a: Pick<Application, "status" | "sendsOnItsOwn" | "
       if (rejectedSubmission(a)) return "Open in your own browser";
       return a.pendingQuestions?.length ? "Answer questions" : "Needs help";
     case "ready_to_finish":
-      return a.receipt?.needsUser?.kind === "own_chrome" ? "Send from your Chrome" : "One step left";
+      return "Send from your Chrome";
     case "awaiting_code":
       return "Enter code";
-    case "applying":
-      return a.receipt?.handoff ? (a.receipt.handoff.kind === "manual" ? "Your turn" : a.receipt.handoff.kind === "account" ? "Sign in" : "Solve captcha") : null;
     default:
       return null;
   }

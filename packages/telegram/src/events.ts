@@ -54,7 +54,7 @@ export async function needsUserEvents(db: Db, userId: string, since: Date, webUr
     const text = [`<b>${review ? "Review" : "Needs you"}</b>: ${esc(clip(title, 90))} at ${esc(clip(company, 60))}`, esc(clip(reason, 400))].join("\n");
     out.push({
       kind: "needs_user", dedupeKey: `needs_user:${app.id}:${app.attempts}:${shortHash(reason)}`, applicationId: app.id,
-      payload: { text, keyboard: { inline_keyboard: [[{ text: review ? "Review" : "Finish in Nori", url: appLink(webUrl, app.id) }, { text: "Open the posting", url: applyUrl }]] } },
+      payload: { text, keyboard: { inline_keyboard: [[{ text: review ? "Review" : "Open in Nori", url: appLink(webUrl, app.id) }, { text: "Open the posting", url: applyUrl }]] } },
       urgent: !!app.approvedAt,
     });
   }
@@ -62,8 +62,7 @@ export async function needsUserEvents(db: Db, userId: string, since: Date, webUr
 }
 
 /**
- * Applications with one step left (status ready_to_finish): filled, stopped at a captcha or a sign-in only the person can
- * do. One message for all of them, "3 applications need one tap", sent again only when a new one joins the set. Urgent
+ * Applications with one step left (status ready_to_finish): ready, and the person sends them from their own Chrome. One message for all of them, "3 applications need one tap", sent again only when a new one joins the set. Urgent
  * when any of them was approved, like the other walls.
  */
 export async function finishEvents(db: Db, userId: string, since: Date, webUrl: string): Promise<EventMessage[]> {
@@ -72,19 +71,17 @@ export async function finishEvents(db: Db, userId: string, since: Date, webUrl: 
     .where(and(eq(applications.userId, userId), eq(applications.status, "ready_to_finish"))).limit(50);
   if (!rows.some(({ app }) => app.updatedAt >= since)) return [];
   const n = rows.length;
-  const chrome = rows.filter(({ app }) => (app.receipt?.needsUser as { kind?: string } | undefined)?.kind === "own_chrome");
   const list = rows.slice(0, 5).map(({ title, company }) => `• ${esc(clip(title, 70))} at ${esc(clip(company, 50))}`);
   if (n > 5) list.push(`and ${n - 5} more`);
   const text = [
     `<b>${plural(n, "application")} need${n === 1 ? "s" : ""} one tap</b>`,
-    chrome.length ? `Nori got ${n === 1 ? "it" : "them"} ready. ${chrome.length === n ? (n === 1 ? "This job site takes" : "These job sites take") : "Some job sites take"} applications only from your own Chrome: open Nori on your computer and send ${n === 1 ? "it" : "them"} from there.`
-      : `Nori filled ${n === 1 ? "it" : "them"}, and the site wants a captcha or a sign-in only you can do. Press Finish, do that step in Nori's live view, and Nori sends ${n === 1 ? "it" : "them"}.`,
+    `Nori got ${n === 1 ? "it" : "them"} ready, and the last step is yours. Open Nori in Chrome on your computer and send ${n === 1 ? "it" : "them"} from there: the form is filled for you.`,
     ...list,
   ].join("\n");
   const ids = rows.map(({ app }) => app.id).sort().join(",");
   return [{
     kind: "needs_user", dedupeKey: `finish:${shortHash(ids)}`, applicationId: n === 1 ? rows[0]!.app.id : null, urgent: rows.some(({ app }) => !!app.approvedAt),
-    payload: { text, keyboard: button("Finish in Nori", n === 1 ? appLink(webUrl, rows[0]!.app.id) : `${webUrl}/applications?show=in-progress`) },
+    payload: { text, keyboard: button("Open in Nori", n === 1 ? appLink(webUrl, rows[0]!.app.id) : `${webUrl}/applications?show=in-progress`) },
   }];
 }
 

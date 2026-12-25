@@ -1,4 +1,5 @@
 import { pickLocation } from "../../../packages/apply/src/place.js";
+import { matchOption } from "../../../packages/answers/src/text.js";
 import { classifySlot, labelKey, type FieldType } from "../../../packages/answers/src/slots.js";
 import { isAiTrap, privateField, safeCorrection, unsafeControl } from "@norinote/shared/autofill";
 import type { Bundle, Change } from "./types.js";
@@ -6,7 +7,13 @@ import type { Bundle, Change } from "./types.js";
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement;
 const normalize = (s: string) => s.replace(/\s+/g, " ").replace(/[*✱＊]+$/, "").trim();
 const matches = (a: string, b: string) => normalize(a).toLowerCase() === normalize(b).toLowerCase();
-const option = (el: Control) => el.labels?.[0]?.textContent?.trim() || el.getAttribute("aria-label") || "";
+/** An element's text with its parts kept apart: Lever's "RESUME/CV" next to "Couldn't" is no "CVC" (a card's code). */
+function words(el?: Element | null) {
+  const parts: string[] = [];
+  if (el) for (const walk = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); walk.nextNode();) parts.push(walk.currentNode.textContent ?? "");
+  return parts.join(" ").replace(/\s+/g, " ").trim();
+}
+const option = (el: Control) => words(el.labels?.[0]) || el.getAttribute("aria-label") || "";
 const workdayField = (el: Element) => el.closest('[data-automation-id^="formField-"]');
 function workdayKey(el: Element) {
   const field = workdayField(el);
@@ -35,7 +42,7 @@ function describe(el: Control) {
     || title?.textContent || placeholder || "");
   const meta = [wrapper?.querySelector(".ashby-application-form-question-description")?.textContent, label, legend, path, groupLabel, title?.textContent, workdayKey(el), el.name, el.id, el.autocomplete, placeholder, el.getAttribute("aria-label"),
     el.getAttribute("data-automation-id"), text("aria-describedby"), text("aria-labelledby"),
-    ...Array.from(el.labels ?? [], l => l.textContent), el instanceof HTMLSelectElement ? el.textContent : ""].join(" ");
+    ...Array.from(el.labels ?? [], words), el instanceof HTMLSelectElement ? el.textContent : ""].join(" ");
   if (blocked(meta)) return;
   const keys = [workdayKey(el), el.name, el.id, path, label].filter((s): s is string => !!s);
   const type = el instanceof HTMLSelectElement ? "select" : el.type as FieldType;
@@ -50,8 +57,15 @@ function assign(el: Control, property: string, value: string | boolean | FileLis
   for (const name of ["input", "change"]) el.dispatchEvent(new Event(name, { bubbles: true }));
 }
 
+function answerFor(field: NonNullable<ReturnType<typeof describe>>, data: Bundle): string {
+  if (field.keys.some(key => data.blank?.includes(key))) return "";
+  const hint = data.hints.find(h => field.label && labelKey(h.label) === labelKey(field.label));
+  const slot = field.slot === "custom" ? hint?.slot : field.slot;
+  return field.keys.map(key => data.answers["field:" + key]).find(Boolean) ?? (slot ? data.slots[slot] : "") ?? "";
+}
+
 function fill(el: Control, field: NonNullable<ReturnType<typeof describe>>, data: Bundle) {
-  if (field.keys.some(key => data.blank?.includes(key)) || leverPlace(el)) return false;
+  if (field.keys.some(key => data.blank?.includes(key)) || leverPlace(el) || el.matches(MENU)) return false;
   const hint = data.hints.find(h => field.label && labelKey(h.label) === labelKey(field.label));
   const slot = field.slot === "custom" ? hint?.slot : field.slot;
   if (el instanceof HTMLInputElement && el.type === "file") {
@@ -62,8 +76,8 @@ function fill(el: Control, field: NonNullable<ReturnType<typeof describe>>, data
     assign(el, "files", files.files);
     return !!el.files?.length;
   }
-  const answer = field.keys.map(key => data.answers["field:" + key]).find(Boolean) ?? (slot && data.slots[slot]);
-  if (!answer || typeof answer !== "string") return false;
+  const answer = answerFor(field, data);
+  if (!answer) return false;
   if (el instanceof HTMLInputElement && (el.type === "checkbox" || el.type === "radio")) {
     if (el.checked || (el.type === "radio" && el.name && el.form?.querySelector(`input[name="${CSS.escape(el.name)}"]:checked`))) return false;
     if (!(el.type === "checkbox" && /^(yes|true)$/i.test(answer))
@@ -88,7 +102,7 @@ function fill(el: Control, field: NonNullable<ReturnType<typeof describe>>, data
 /** Lever empties its location box unless a place is chosen from its own list, so it is filled apart (fillLever). */
 const leverPlace = (el: Control) => el.name === "location" ? el.form?.querySelector<HTMLInputElement>('input[name="selectedLocation"]') ?? null : null;
 const shown = (selector: string) => !!document.querySelector(selector)?.getClientRects().length;
-async function until(done: () => boolean, ms: number) {
+export async function until(done: () => boolean, ms: number) {
   for (const end = Date.now() + ms; !done() && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 150));
   return done();
 }
@@ -128,6 +142,48 @@ export async function fillLever(data: Bundle, typed: Set<EventTarget>): Promise<
   if (!place.value) { if (open) el.style.outline = "2px solid #d97706"; return 0; }
   el.style.outline = "";
   return open ? 1 : 0;
+}
+
+/** Greenhouse's menus (react-select): typed text only searches, so an answer counts once an option is chosen. */
+const MENU = "input.select__input[role=combobox]";
+const chosen = (el: Element) => el.closest(".select__control")?.querySelectorAll(".select__single-value,.select__multi-value").length ?? 0;
+
+export async function fillMenus(data: Bundle, typed: Set<EventTarget>): Promise<{ filled: number; required: number }> {
+  let filled = 0, required = 0;
+  for (const el of document.querySelectorAll<HTMLInputElement>(MENU)) {
+    const field = describe(el);
+    const control = el.closest(".select__control");
+    const answer = field && answerFor(field, data);
+    if (!field || !control || !answer || chosen(el) || typed.has(el)) continue;
+    const options = () => Array.from(document.querySelectorAll<HTMLElement>(".select__menu .select__option"));
+    for (const want of answer.split(/\s*;\s*/).filter(Boolean)) {
+      const before = chosen(el);
+      if (!options().length) control.dispatchEvent(new MouseEvent("mousedown", { bubbles: true, cancelable: true, button: 0 }));
+      let choice: HTMLElement | undefined;
+      if (field.slot === "location") {
+        // The places come from a search, and only the person's own place is taken from them.
+        assign(el, "value", want.split(",")[0]!.trim());
+        await until(() => pickLocation(options().map(o => o.innerText), want) >= 0, 6000);
+        choice = options()[pickLocation(options().map(o => o.innerText), want)];
+      } else {
+        await until(() => options().length > 0, 1500);
+        const text = matchOption(want, options().map(o => o.innerText));
+        choice = options().find(o => o.innerText === text);
+      }
+      choice?.click();
+      if (!choice || !await until(() => chosen(el) > before, 1500)) {
+        assign(el, "value", "");
+        break;
+      }
+    }
+    if (options().length) el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    el.blur();
+    if (!chosen(el)) continue;
+    filled++;
+    if (field.required) required++;
+    el.style.outline = "";
+  }
+  return { filled, required };
 }
 
 function read(el: Control) {
@@ -208,13 +264,14 @@ export function fillForm(data: Bundle, changed: (change: Change) => void, signal
     const field = describe(el);
     if (!field) continue;
     const { label, meta, type, slot } = field;
-    if (field.required && (el.validity.valueMissing || (!el.value && !["checkbox", "radio"].includes(type)))) {
+    if (field.required && (el.validity.valueMissing || (!el.value && !chosen(el) && !["checkbox", "radio"].includes(type)))) {
       missing++;
       const outline = el.style.outline;
       el.style.outline = "2px solid #d97706";
       el.addEventListener("input", () => { el.style.outline = outline; }, { once: true });
     }
-    if (!label || label.length > 500 || privateField.test(meta) || /licen[cs]e/i.test(meta)
+    // What is typed in a menu is a search, not an answer to learn.
+    if (el.matches(MENU) || !label || label.length > 500 || privateField.test(meta) || /licen[cs]e/i.test(meta)
       || !["custom", "work_auth", "sponsorship"].includes(slot)
       || !["text", "textarea", "number", "select", "checkbox", "radio"].includes(type)) continue;
     const originalType = el.type;

@@ -25,6 +25,37 @@ const ashbyPage = (old = "") => `<title>Acme</title><main id="root">${old}<div c
   <script>window.pressed = 0; document.querySelector("button").onclick = () => { window.pressed++; setTimeout(() => window.answer(), 300); };
   window.answer = () => { document.querySelector("#root").innerHTML = "<p>Your application was successfully submitted. We'll contact you if there are next steps.</p>"; };</script>`;
 
+/** Greenhouse's page: menus that take a choice only (react-select), a searched place, and a code asked for on the way. */
+const greenhousePage = `<title>Acme</title><form id="application-form">
+  <label for="first_name">First Name*</label><input id="first_name" required>
+  <label for="last_name">Last Name*</label><input id="last_name" required>
+  <label for="email">Email*</label><input id="email" type="email" required>
+  <div role="group" aria-labelledby="r"><span id="r">Resume/CV*</span><input id="resume" type="file"></div>
+  <div id="menus"></div><div id="extra"></div><button type="submit">Submit application</button></form>
+  <script>window.pressed = 0;
+  const places = ["Francisco Morazán, Honduras", "San Francisco, California, United States"];
+  for (const [id, label, options] of [["country", "Country*", ["Canada +1", "United States Minor Outlying Islands +1", "United States +1"]],
+    ["candidate-location", "Location (City)*", null], ["question_1", "Are you authorized to work in the US?*", ["Yes", "No"]],
+    ["question_2", "Which offices?*", ["Berlin", "New York", "London"]], ["question_3", "Favourite colour?*", ["Red", "Blue"]]]) {
+    const box = document.createElement("div");
+    box.innerHTML = '<label id="' + id + '-label" for="' + id + '"></label><div class="select__control"><span></span><input class="select__input" id="' + id + '" type="text" role="combobox" aria-required="true" aria-labelledby="' + id + '-label"></div>';
+    document.querySelector("#menus").append(box);
+    box.querySelector("label").textContent = label;
+    const input = box.querySelector("input"), many = id === "question_2";
+    const close = () => box.querySelector(".select__menu")?.remove();
+    const open = list => { close(); if (!list.length) return; const menu = document.createElement("div"); menu.className = "select__menu";
+      for (const text of list) { const o = document.createElement("div"); o.className = "select__option"; o.textContent = text; menu.append(o);
+        o.addEventListener("click", () => { const v = document.createElement("div"); v.className = many ? "select__multi-value" : "select__single-value"; v.textContent = text;
+          if (!many) box.querySelector("span").replaceChildren(); box.querySelector("span").append(v); input.value = ""; close(); }); }
+      box.append(menu); };
+    box.querySelector(".select__control").addEventListener("mousedown", () => { input.focus(); open(options ?? []); });
+    input.addEventListener("input", () => { if (!options) setTimeout(() => open(input.value ? places.filter(p => p.toLowerCase().includes(input.value.toLowerCase())) : []), 300); });
+    input.addEventListener("blur", () => { input.value = ""; close(); });
+  }
+  document.querySelector("form").addEventListener("submit", e => { e.preventDefault(); window.pressed++;
+    if (window.pressed === 1) document.querySelector("#extra").innerHTML = '<p>A verification code was sent to your email.</p><input id="security-input-0" maxlength="1">';
+    else location.href = "/acme/jobs/1/confirmation"; });</script>`;
+
 describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, nothing leaves the machine)", () => {
   let context: BrowserContext;
   let dir: string;
@@ -33,6 +64,7 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
   let posts: string[];
   let lever: { captcha?: boolean; refuse?: boolean };
   let ashby: string;
+  let greenhouse: string;
   let bundleStatus: number;
 
   beforeAll(async () => {
@@ -58,6 +90,11 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
         return route.fulfill({ headers: cors, json: { ok: true } });
       }
       if (url.host === "jobs.ashbyhq.com") return html(route, ashby);
+      if (url.host === "careers.acme.test") return html(route, "<h1>Careers</h1>");
+      if (url.host === "job-boards.greenhouse.io") {
+        if (url.pathname === "/acme/jobs/2") return html(route, `<script>location.replace("https://careers.acme.test/jobs/2")</script>`);
+        return html(route, url.pathname.endsWith("/confirmation") ? "<h1>All done</h1>" : greenhouse);
+      }
       if (url.host !== "jobs.lever.co") return route.abort();
       if (url.pathname === "/hcaptcha-enclave.html") return html(route, LEVER_CHECK);
       if (url.pathname === "/searchLocations") return route.fulfill({ json: PLACES.filter((p) => p.name.toLowerCase().startsWith(url.searchParams.get("text")!.toLowerCase())) });
@@ -79,6 +116,7 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     posts = [];
     lever = {};
     ashby = ashbyPage();
+    greenhouse = greenhousePage;
     bundleStatus = 200;
     bundle = {
       applyUrl: LEVER, title: "Engineer", hints: [], blank: ["urls[LinkedIn]"],
@@ -93,7 +131,7 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     await nori.goto("https://norinote.xyz/applications");
     await nori.waitForTimeout(300); // the dashboard script starts when the page is idle
     const [job] = await Promise.all([context.waitForEvent("page"), nori.click(selector)]);
-    await job.waitForURL(/jobs\./);
+    await job.waitForURL(/^https:\/\/job/);
     return { nori, job };
   }
   const filled = (job: Page) => job.getByText(/Nori: I filled/).waitFor({ timeout: 25_000 });
@@ -190,6 +228,42 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     expect(calls).toHaveLength(1);
   }, 60_000);
 
+  it("Greenhouse: chooses from its menus, waits for the emailed code, and takes its confirmation page as proof", async () => {
+    bundle = {
+      ...bundle, applyUrl: "https://job-boards.greenhouse.io/acme/jobs/1", blank: [],
+      answers: { "field:question_1": "Yes", "field:question_2": "Berlin; London", "field:question_3": "Green" },
+      slots: { first_name: "Ada", last_name: "Lovelace", email: "ada@in.norinote.test", country: "United States", location: "San Francisco, California, United States" },
+    };
+    const { job } = await open();
+    await filled(job);
+    const shows = (id: string) => job.locator(`.select__control:has(#${id})`).locator(".select__single-value,.select__multi-value").allInnerTexts();
+    expect(await shows("country")).toEqual(["United States +1"]);
+    expect(await shows("candidate-location")).toEqual(["San Francisco, California, United States"]);
+    expect(await shows("question_1")).toEqual(["Yes"]);
+    expect(await shows("question_2")).toEqual(["Berlin", "London"]);
+    // No such option: nothing is made up, and it is left for the person.
+    expect(await shows("question_3")).toEqual([]);
+    expect(await job.getByText(/Nori: I filled/).innerText()).toContain("1 outlined in orange needs you");
+    expect(await job.inputValue("#last_name")).toBe("Lovelace");
+    expect(await job.evaluate("pressed")).toBe(0);
+    await job.click("button[type=submit]");
+    await job.getByText(/emailed you a code/).waitFor();
+    expect(calls.map((c) => c.path)).toEqual(["extension-clicked"]);
+    await job.fill("#security-input-0", "4");
+    await job.click("button[type=submit]");
+    await job.getByText(/Nori: Sent/).waitFor();
+    expect(calls.at(-1)).toMatchObject({ path: "extension-complete", body: { detected: true, confirmationUrl: "https://job-boards.greenhouse.io/acme/jobs/1/confirmation" } });
+  }, 60_000);
+
+  it("Greenhouse: a job that moves on to the company's own site is said so in Nori", async () => {
+    bundle = { ...bundle, applyUrl: "https://job-boards.greenhouse.io/acme/jobs/2" };
+    const nori = await context.newPage();
+    await nori.goto("https://norinote.xyz/applications");
+    await nori.waitForTimeout(300);
+    await nori.click("#go");
+    await expect.poll(() => nori.evaluate(() => (window as unknown as { said: string[] }).said.at(-1)), { timeout: 10_000 }).toContain("company’s own site");
+  }, 60_000);
+
   it("the answers are saved before the job page opens, and nothing opens when saving fails", async () => {
     const nori = await context.newPage();
     await nori.goto("https://norinote.xyz/applications");
@@ -211,6 +285,7 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     const { nori, job } = await open();
     await filled(job);
     await nori.close();
+    await job.bringToFront();
     await job.click("#btn-submit");
     await job.getByText(/Nori: Sent/).waitFor();
     expect(calls).toEqual([]);

@@ -153,7 +153,7 @@ copy later.
   only from the prepared plan, the profile and the recipe strategies — no model call per field, and a required question
   without an answer is a pending question. A page of a system Norinote has a driver for (Lever, Ashby, Workday, a
   Greenhouse page) is handed to that driver for fill and submit. A sign-in or create-account step is one step left (kind
-  `account`): the person signs in themselves in the live view and Nori fills the rest. A bot check is a captcha for the
+  `account`): the person signs in and sends it in their own Chrome. A bot check is a captcha for the
   person, a refusal is blocked, a gone posting fails, a robots.txt refusal and a page with no form park with the plain
   reason to apply there. At prepare time the form page is read ahead of the click when robots.txt allows it (schema
   fingerprint `careers-site|<host>`); a form that hides behind Apply, or a robots.txt refusal, is read at the click.
@@ -203,13 +203,17 @@ copy later.
   renders in place of the form (its interstitial text wrapped in the site's own chrome counts too), required questions
   without an answer or that could not be set. A visible captcha challenge (the invisible reCAPTCHA Enterprise badge of
   Greenhouse and Ashby and Lever's invisible hCaptcha are not challenges) or a password or account wall, with every
-  question answered, parks as `ready_to_finish` ("one step left"): the person solves it or signs in themselves in Nori's
-  live view and Nori finishes. Workday's own sign-in step counts as an account wall, whether it shows a password box or
+  question answered, parks as `ready_to_finish` at once: the person sends it from their own Chrome
+  ("Send from my Chrome" below). Workday's own sign-in step counts as an account wall, whether it shows a password box or
   only the tenant's Google, LinkedIn and email sign-in buttons. Nori never solves captchas. Tenant account consent and vault rules are in docs/state-machines.md.
 - **Questions raised at the click**: after the run, the worker answers them only from the person's own data (`planForm`
   with `ownDataOnly`: their answers, profile slots, and bank answers they typed or saved; no model call and no model draft
   from the bank). Nobody reviews these before they are sent, so when every required one is answered the run starts again;
   otherwise the application stays `needs_user` until the person answers.
+- **Not used since 24 Dec 2026: the person acting in Nori's browser.** The app's Side Browser is gone, nothing calls
+  `/applications/finish` or `/live/input`, and the worker no longer sets `handoffNowMs`, so a bot check parks straight away
+  and frees the browser. The next three points describe code that is still there and tested, and is to be deleted once real
+  sends from the person's Chrome have worked. The small read-only picture on the application's page stays.
 - **A bot check while the person is there** (`handoffNowMs`, 4 minutes): when the person pressed Apply or Send themselves
   and another browser is free, a captcha is handed to them on the page it came up on, and the app opens the side browser by
   itself. Nobody comes, or autopilot sent it: it parks as above, for Finish.
@@ -310,10 +314,11 @@ verified: [eval/greenhouse-live-run1.md](eval/greenhouse-live-run1.md).
 
 ## Send from my Chrome
 
-Lever and Ashby refused applications sent from Nori's browser, also after the person passed the bot check in it (real
-applications, 24 Dec 2026). Nori prepares these; the person sends them from their own Chrome.
+Every application waiting for its last step (`ready_to_finish`) is sent this way: a bot check on Greenhouse, a sign-in on
+Workday or a company's own site, and all of Lever and Ashby. Those two refused applications sent from Nori's browser, also after the person passed the bot check in it (real
+applications, 24 Dec 2026). So Nori only prepares them.
 
-- **The rule is one list**, `PERSON_SENDS` in packages/apply/src/person-sends.ts (the web app's copy is `CHROME_SYSTEMS`, kept
+- **The rule for Lever and Ashby is one list**, `PERSON_SENDS` in packages/apply/src/person-sends.ts (the web app's copy is `CHROME_SYSTEMS`, kept
   equal by a test). Take a name out of both and Nori sends that system again. An approval, whoever gives it (a click, the
   queue, a batch, autopilot, Telegram), goes straight to `ready_to_finish` with `needsUser.kind = "own_chrome"` and starts no
   run. The runner checks again before it opens a browser, and again before Submit for a posting that led to a Lever or Ashby
@@ -323,10 +328,17 @@ applications, 24 Dec 2026). Nori prepares these; the person sends them from thei
   resume under its proper name, and fills the form. A box shown as left blank stays blank. It says what it filled and what is
   left. It never presses Submit and never touches a check for humans: both are the person's.
 - **What counts as sent.** Only after the person's own press (a trusted click): a receipt message that was not on the page
-  before it, or Lever's `/thanks` page, on the same posting. The words are the server's own (`RECEIPTS_SCRIPT`). A page
+  before it, or Lever's `/thanks` or Greenhouse's `/confirmation` page, on the same posting. A page asking for an emailed code
+  is not sent yet: the note says where the code is. The words are the server's own (`RECEIPTS_SCRIPT`). A page
   loaded again with the form is a refusal. Anything else stays open: the press is kept as `chromeClickedAt`, and Nori says to
   check the email before sending again.
 - **Without the extension** the application page says so, and has the job page, the resume, the answers and "Mark as sent".
+- **Menus.** Greenhouse's menus and place search, and Lever's place list, take a choice only: the option that means the
+  answer is chosen, never a guess, and what has no match is outlined for the person.
+- **Other sites** (Workday, Workable, Rippling, a company's own page, a Greenhouse job the company shows only on its own
+  site): the same button opens the page, and the person presses the extension's icon on each step, then says it was sent.
+  A form inside a frame of another site (Greenhouse on a company's page) cannot be filled: the answers and resume are on the
+  application's page to copy.
 - **Access.** Only the job hosts in apps/extension/manifest.json, only in tabs opened from Nori, only on that posting.
 
 ## Lever
@@ -454,7 +466,7 @@ it, and otherwise by what the driver is built to do):
 - **A choice question that only mentions the person's city** ("comfortable commuting to this job's location?") is the
   person's to answer: the profile's city is not an answer to a yes/no question about it.
 - **Bot checks are never solved.** A check that stays up (Cloudflare "Performing security verification", Turnstile, a
-  "verify you are human" interstitial) parks as `needs_user` captcha and the person passes it in Nori's live view, or
+  "verify you are human" interstitial) parks as `needs_user` captcha and the person sends it from their own Chrome, or
   with Finish. A site that refuses the browser outright (403, Access Denied) parks as `blocked`. Neither is a failed run.
 - **The model-drafted answers, the answer bank and the recipe cache cost nothing here**: this measurement ran with
   `AI_DAILY_TOKEN_BUDGET=0`, so it shows the worst case for long questions, not the daily one.

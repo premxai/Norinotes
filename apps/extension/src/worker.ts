@@ -18,7 +18,10 @@ async function fill(tabId: number) {
   const session = await handoff(tabId);
   if (!session || !AUTO.test(session.origin)) return;
   const tab = await chrome.tabs.get(tabId);
-  if (tab.status !== "complete" || !tab.url || !samePosting(tab.url, session.applyUrl)) return;
+  if (tab.status !== "complete") return;
+  // Without a host permission there is no address to read: the job site sent the person on to the company's own site.
+  if (!tab.url) return void chrome.tabs.sendMessage(session.dashboard, { id: session.id, moved: true }).catch(() => {});
+  if (!samePosting(tab.url, session.applyUrl)) return;
   await chrome.scripting.executeScript({ target: { tabId }, files: ["receipts.js", "employer.js"] });
 }
 // A failure means site access was turned off for the extension: the popup still works.

@@ -132,6 +132,11 @@ export function sendsOnItsOwn(a: Pick<AppRow, "status" | "approvedAt" | "receipt
 }
 
 /** `batchRunning`: the application's batch (if any) is still running. */
+/** What stopped it, in today's words: applications parked before 24 Dec 2026 still say "Press Finish". */
+export const stopReason = (a: Pick<AppRow, "status" | "error">): string | null =>
+  a.status === "ready_to_finish" && /Press Finish/.test(a.error ?? "")
+    ? "One step left: send it from your own Chrome, where the form is filled for you and you press Submit." : a.error;
+
 export function toApplication(a: AppRow, artifactsDir: string, opts: { batchRunning?: boolean } = {}) {
   let receipt: Rec | null = a.receipt;
   if (receipt) {
@@ -154,7 +159,7 @@ export function toApplication(a: AppRow, artifactsDir: string, opts: { batchRunn
     answers: Object.fromEntries(Object.entries(a.answers).map(([k, v]) => [k, v === LEAVE_BLANK ? "" : v])),
     pendingQuestions: pendingQuestions(a.pendingQuestions),
     receipt,
-    error: a.error,
+    error: stopReason(a),
     attempts: a.attempts,
     batchId: a.batchId,
     sendsOnItsOwn: sendsOnItsOwn(a, opts.batchRunning === true && a.batchId !== null),

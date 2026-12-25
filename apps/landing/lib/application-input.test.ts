@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PERSON_SENDS } from "../../../packages/apply/src/person-sends";
-import { captchaPrompt, CHROME_SYSTEMS, inputRequest, rejectedSubmission, sendsFromChrome } from "./app-state";
+import { CHROME_SYSTEMS, inputRequest, rejectedSubmission, sendsFromChrome } from "./app-state";
 
 describe("applications needing input", () => {
   it("counts approvals, not automatically sending or already approved jobs", () => {
@@ -11,19 +11,15 @@ describe("applications needing input", () => {
     expect(inputRequest({ ...prepared, approvedAt: "now", sendsOnItsOwn: false })).toBeTruthy();
   });
 
-  it("includes live handoffs but not ordinary progress or terminal states", () => {
-    const receipt = { handoff: { kind: "account", since: "now" } } as const;
-    expect(inputRequest({ status: "applying", receipt })).toBe("Sign in");
+  it("includes neither ordinary progress nor terminal states", () => {
     for (const status of ["queued", "preparing", "applying", "submitted", "failed"] as const) {
       expect(inputRequest({ status, receipt: null })).toBeNull();
     }
   });
 });
 
-it("distinguishes a held CAPTCHA from a blocked submission and a pre-submit wall", () => {
-  const prompt = "Your turn: verify CAPTCHA to continue";
-  expect(captchaPrompt({ status: "ready_to_finish", receipt: { captchaHeld: true } })).toBe(prompt);
-  expect(captchaPrompt({ status: "applying", receipt: { handoff: { kind: "captcha", since: "now" } } })).toBe(prompt);
+it("tells a refused submission from one the site stopped before it was sent", () => {
+  expect(inputRequest({ status: "ready_to_finish", receipt: { captchaHeld: true } })).toBe("Send from your Chrome");
   const receipt = { submitClicked: true, needsUser: { kind: "blocked", reason: "Rejected" } };
   expect(inputRequest({ status: "needs_user", receipt })).toBe("Open in your own browser");
   expect(rejectedSubmission({ status: "needs_user", receipt: { ...receipt, submitClicked: false } })).toBe(false);

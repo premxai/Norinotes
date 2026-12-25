@@ -838,8 +838,8 @@ export const DEMO_APPLICATIONS: ApplicationRow[] = [
       jobId: "job-notion",
       status: "ready_to_finish",
       pendingQuestions: [],
-      receipt: { handoff: { kind: "captcha", since: hoursAgo(0.2) } },
-      error: "Paused at employer captcha",
+      receipt: { captchaHeld: true, needsUser: { kind: "captcha", reason: "The site showed a captcha." } },
+      error: "The site shows a check for humans",
       preparedAt: hoursAgo(0.5),
       approvedAt: hoursAgo(0.4),
       submittedAt: null,
@@ -981,7 +981,7 @@ export function demoApplicationDetail(id: string): ApplicationDetail {
             : found.application.status === "needs_user"
               ? "Paused for 1 custom employer question"
               : found.application.status === "ready_to_finish"
-                ? "All fields filled — paused at employer captcha for 1-click Finish"
+                ? "All fields filled — the site shows a check for humans, so you send it from your own Chrome"
                 : found.application.status === "prepared" ? "Waiting for your approval" : "Waiting for security code at elena.vance.qtfxrp@in.norinote.xyz",
       },
     ],
@@ -1396,8 +1396,8 @@ export const DEMO_NEEDS_YOU: NeedsItem[] = [
     company: "Notion",
     applyUrl: "https://boards.greenhouse.io/notion/jobs/workspace",
     status: "ready_to_finish",
-    needs: "captcha",
-    reason: "Paused at employer captcha — 22/22 fields already filled",
+    needs: "chrome",
+    reason: "The site shows a check for humans. Send it from your own Chrome.",
     questions: 0,
     batchId: null,
     updatedAt: hoursAgo(0.2),
@@ -1690,7 +1690,6 @@ export function handleDevPreview<T>(path: string, method = "GET", body?: unknown
   }
   if (clean === "/applications/activity") return ok(DEMO_ACTIVITY_90D);
   if (clean === "/applications/flow") return ok(DEMO_FLOW);
-  if (clean === "/applications/finish") return ok({ ok: true, applicationIds: ["app-notion"] });
   if (clean.startsWith("/applications/") && clean.endsWith("/outcomes")) {
     const id = decodeURIComponent(clean.split("/")[2] ?? "");
     const state = id === "app-stripe" ? "interview" : id === "app-databricks" ? "reply" : "pending";
