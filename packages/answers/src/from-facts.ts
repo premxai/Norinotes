@@ -5,7 +5,7 @@
 import type { CareerPoint } from "@norinote/shared";
 import { findTerms, mentionsSkill } from "@norinote/tailor/terms";
 import { pointLine } from "./draft.js";
-import { basisLine, headerOf, saysPhrase, stem, usedIn } from "./experience.js";
+import { basisLine, doings, finishedDegree, headerOf, saysPhrase, stem, usedIn } from "./experience.js";
 import type { General } from "./kinds.js";
 import type { SlotField } from "./slots.js";
 import { contentTokens, distinctiveTokens, isNo, isYes } from "./text.js";
@@ -46,10 +46,14 @@ const quoteBasis = (p: CareerPoint, quote: string) => basisLine(p, norm(p.text).
 const CLAIMS = /\b(led|leads?|leading|manag\w+|own(ed|ing|s)?|architect\w*|found(ed|er|ing)|head(ed)?|direct(ed|ing)|mentor\w*|design\w*|invent\w*|pioneer\w*|spearhead\w*|expert\w*|award\w*|first|sole(ly)?|single-handedly|largest|best|top|senior|principal|success\w*|significant\w*|dramatic\w*|improv\w+|increas\w+|reduc\w+|sav(ed|ing)|grew|doubled|tripled|proficien\w+|speciali[sz]\w*|extensive\w*|deep\w*|strong\w*|proven|always|every|years?|scal(ed|able|ing)|reliab\w+|critical|complex|several|many|numerous|various|multiple|cross-functional|collaborat\w+|passion\w*|key|major|full)\b/gi;
 
 /** The fact's own words say someone else did it, or that it was help, a trial or a look. */
-const SOFT = /\b(help(?:ed|ing)?|assist\w*|support(?:ed|ing)?|contribut\w*|shadow\w*|participat\w*|evaluat\w*|consider\w*|explor\w*|pilot\w*|trial\w*|prototyp\w*|proposed|observed|attended|joined|under|never|not|without|alongside)\b/gi;
+const SOFT = /\b(help(?:ed|ing)?|assist\w*|support(?:ed|ing)?|contribut\w*|shadow\w*|participat\w*|evaluat\w*|consider\w*|explor\w*|pilot\w*|trial\w*|prototyp\w*|proposed|observed|attended|joined|under|never|not|without|alongside|member of|part of|one of|who|whose|mentored by|reported to|worked with|co)\b/gi;
+/** Said after the quote ends, and still about it: shared, or it came to nothing. */
+const AND_THEN = /\b(together with|alongside|jointly|as part of|never|not|cancell?ed|abandoned|shelved|scrapped|prototype|proof of concept|trial)\b/gi;
+/** Someone else did it: "led by the platform team". */
+const BY_OTHERS = /\b\w+(?:ed|t|en) by (?!\W*[\d$~<>]|about|over|around|nearly|more|up to|half|a (?:third|quarter|half)|\w+ing\b)/i;
 const PAST: Record<string, string> = { led: "lead", ran: "run", built: "build", wrote: "write", grew: "grow", made: "make", won: "win", taught: "teach", drove: "drive", kept: "keep", took: "take", began: "begin", gave: "give", brought: "bring", sold: "sell", held: "hold", oversaw: "oversee", rebuilt: "rebuild", spoke: "speak", chose: "choose", found: "find", cut: "cut", set: "set", shown: "show" };
 /** One root for all forms of a verb: "led", "lead" and "leading". */
-const verbRoot = (w: string) => root(PAST[w] ?? w.replace(/(bb|dd|gg|mm|nn|pp|tt)(ed|ing)$/, (_, d: string) => d[0]!));
+const verbRoot = (w: string) => root(PAST[w] ?? w.replace(/^(\w{3})s$/, "$1").replace(/(bb|dd|gg|mm|nn|pp|tt)(ed|ing)$/, (_, d: string) => d[0]!));
 const verbRoots = (s: string) => new Set((s.toLowerCase().match(/[a-z]+/g) ?? []).map(verbRoot));
 /** Verbs that only say where or when, and claim nothing. */
 const NEUTRAL = new Set(["be", "been", "am", "was", "were", "have", "had", "has", "did", "do", "worked", "work", "called", "named", "based", "used", "use", "serve", "served", "started", "spent", "joined", "earned", "hold", "held", "completed", "received", "studied", "graduated", "currently", "also", "then", "later", "personally", "first", "previously"]);
@@ -66,10 +70,15 @@ function verbProblem(text: string, quote: string, p: CareerPoint): string | null
   const whole = sentenceOf(quote, p), at = norm(whole).indexOf(norm(quote));
   const upTo = at > 0 ? norm(whole).slice(0, at + norm(quote).length) : quote;
   const said = verbRoots(text);
-  const left = (upTo.match(SOFT) ?? []).find((w) => !said.has(verbRoot(w.toLowerCase())));
+  const has = (w: string) => w.toLowerCase().split(" ").every((x) => said.has(verbRoot(x)));
+  const left = (upTo.match(SOFT) ?? []).find((w) => !has(w)) ?? (whole.match(AND_THEN) ?? []).find((w) => !has(w)) ?? (BY_OTHERS.test(whole) && !/\bby\b/i.test(text) ? "by" : undefined);
   if (left) return `leaves out "${left.toLowerCase()}"`;
   const own = verbRoots(`${quote} ${p.title}`);
-  const mine = [...text.matchAll(/\bI(?:'ve)? (?:(?:also|then|later|have|personally|successfully|currently|first|previously) )*([a-z]+)/g)].map((m) => m[1]!);
+  // "I built" needs a line that starts with it: in "the company grew" or "the team that built", someone else did.
+  const mineIn = new Set(doings(whole).map((part) => /^\W*(?:(?:I|also|then|later|co|\w+ly)\b\W*)*([a-z]+)/i.exec(part)?.[1]?.toLowerCase()).filter((w): w is string => !!w).map(verbRoot));
+  const mine = [...text.matchAll(/\bI(?:'ve)? (?:(?:also|then|later|have|co|first|\w+ly)[ -])*([a-z]+)/g)].map((m) => m[1]!);
+  const borrowed = mine.find((w) => !NEUTRAL.has(w) && !mineIn.has(verbRoot(w)));
+  if (borrowed) return borrowed;
   const others = (text.toLowerCase().match(/\b[a-z]+\b/g) ?? []).filter((w) => /[a-z]{3}ed$/.test(w) || (w in PAST && !["cut", "set", "found", "made", "kept"].includes(w)));
   return [...mine, ...others].find((w) => !NEUTRAL.has(w) && !own.has(verbRoot(w))) ?? null;
 }
@@ -80,9 +89,11 @@ export function jobOf(p: CareerPoint, points: readonly CareerPoint[]): CareerPoi
   return jobs.length === 1 ? jobs[0]! : null;
 }
 
+const MONTHS = "January February March April May June July August September October November December".split(" ");
+
 /** Why one sentence about the person is not carried by the fact it quotes, or null when it is. */
 export function sentenceProblem(text: string, quote: string, p: CareerPoint, now = new Date(), job: CareerPoint | null = null): string | null {
-  const own = [`${quote}\n${headerOf(p)}`, ...[p, ...(job ? [job] : [])].map((x) => `${job === x ? headerOf(x) : ""} ${x.startDate ?? ""} ${x.endDate ?? ""}`)].join(" ");
+  const own = [`${quote}\n${headerOf(p)}`, ...[p, ...(job ? [job] : [])].map((x) => `${job === x ? headerOf(x) : ""} ${[x.startDate, x.endDate].map((d) => `${d ?? ""} ${MONTHS[Number(d?.split("-")[1]) - 1] ?? ""}`).join(" ")}`)].join(" ");
   const ownVerbs = verbRoots(own);
   const extra = ungroundedTokens(text, own);
   if (extra.length) return extra[0]!;
@@ -93,12 +104,40 @@ export function sentenceProblem(text: string, quote: string, p: CareerPoint, now
   if (count) return count;
   const verb = p.kind === "education" ? null : verbProblem(text, quote, p);
   if (verb) return verb;
-  const ends = job ? job.endDate : p.endDate, over = ends !== null && ends <= now.toISOString().slice(0, 7);
-  if (over && /\b(currently|now|today|presently|current)\b|\bI(?:'m| am| (?:also )?(?:work|lead|run|build|manage|own|design|write|teach|make|sell|develop|oversee|keep|drive))\b/i.test(text)) return "said as if it were still so";
+  const denies = /\b(not|never|no|without|cannot)\b|n't\b/i.exec(text)?.[0];
+  if (denies && !/\b(not|never|no|without|cannot)\b|n't\b/i.test(quote)) return denies;
+  if (swapped(text, quote)) return "numbers of other things";
+  const ends = job ? job.endDate : p.endDate, over = p.kind === "education" ? finishedDegree(p, now) : ends !== null && ends <= now.toISOString().slice(0, 7);
+  // "I maintain", "I have been ... since": still so. Every verb after an "I" is in the past when the job is.
+  const still = over ? [...text.matchAll(/\bI(?:'m| am| have been|'ve been)\b|\b(?:have|has) been\b|\bsince (?:\w+ )?\d{4}|\bI (?:(?:also|\w+ly) )*([a-z]+)/g)].find((m) => !m[1] || !(/ed$/.test(m[1]) || m[1] in PAST || /^(was|had|did|went|put|spent|left|got|co|earned|hold|have)$/.test(m[1]))) : undefined;
+  if (still) return "said as if it were still so";
+  if (over && /\b(currently|now|today|presently|current)\b|\bI(?:'m| am| (?:also )?(?:work|lead|run|build|manage|own|design|write|teach|make|sell|develop|oversee|keep|drive))\b/i.test(text) && p.kind !== "education") return "said as if it were still so";
   if (!over && p.kind === "education" && /\b(earned|graduated|completed|hold|holds|have an?|received|finished|graduates?|alum\w*)\b/i.test(text)) return "said as if it were finished";
   const words = contentTokens(text).filter((w) => w.length > 3);
-  const covered = words.filter((w) => have.has(root(w))).length;
-  return words.length >= 3 && covered / words.length < 0.6 ? "too many words of its own" : null;
+  // A word the fact does not have is a claim it does not make ("with zero downtime", "for hospitals").
+  return words.find((w) => !have.has(root(w)) && !ownVerbs.has(verbRoot(w)) && !JOINING.has(w)) ?? null;
+}
+/** A line about the employer that says more than the posting line it quotes. */
+export function claimsMore(text: string, support: string, allowed: string): boolean {
+  const own = `${support} ${allowed}`, have = roots(own), verbs = verbRoots(own);
+  const isNew = (w: string) => !have.has(root(w)) && !verbs.has(verbRoot(w));
+  const words = contentTokens(text).filter((w) => w.length > 3 && !JOINING.has(w) && !/^(need|needs|role|someone|person|team|company|asks?|looking|focus\w*)$/.test(w));
+  return (text.toLowerCase().match(CLAIMS) ?? []).some(isNew) || words.filter(isNew).length > words.length * 0.34;
+}
+/** Words that only hold a sentence together. */
+const JOINING = new Set("where while when which that this these those with from into also then later earlier before after since until during through there here work worked working works role roles position currently previously most recently recent called named titled known used using including based serve served hold holds held have having been being were earned degree graduated completed studied received finished company employer team part they their them both each about around over under between across within only just such well same more than time year years month months background professional career experience spent joined started personally responsible involved included".split(" "));
+
+/** "Cut latency by 60% and costs by 10%" told as costs by 60%: each number stays with the words next to it. */
+function swapped(text: string, quote: string): boolean {
+  const near = (s: string) => { const t = s.toLowerCase().match(/[a-z]+|\d[\d.,]*\d|\d/g) ?? []; return t.flatMap((w, i) => (/^\d/.test(w) ? [{ n: w, words: new Set([...t.slice(Math.max(0, i - 3), i), ...t.slice(i + 1, i + 4)].filter((x) => x.length > 3).map(root)) }] : [])); };
+  const said = near(text), own = near(quote);
+  if (new Set(own.map((x) => x.n)).size < 2) return false;
+  return said.some((x) => {
+    const home = own.filter((o) => o.n === x.n), others = own.filter((o) => o.n !== x.n);
+    if (!home.length || !x.words.size) return false;
+    const share = (o: { words: Set<string> }) => [...x.words].filter((w) => o.words.has(w)).length;
+    return Math.max(...others.map(share)) > Math.max(...home.map(share));
+  });
 }
 
 export type Sentence = { text: string; support: string };
@@ -116,7 +155,8 @@ export function generalDraft(sentences: readonly Sentence[], points: readonly Ca
   const kept: { s: Sentence; p: CareerPoint }[] = [];
   let count = 0;
   for (const s of sentences) {
-    const text = s.text.trim(), p = quotedFact(s.support, points);
+    // "Since 2023-03" is how a date is stored, not how a person says it.
+    const text = s.text.trim().replace(/\b((?:19|20)\d\d)-(?:0\d|1[0-2])\b/g, "$1"), p = quotedFact(s.support, points);
     if (!text || !p || sentenceProblem(text, s.support, p, now, jobOf(p, points))) continue;
     if (ask.latest && p !== latest && !(latest?.org && p.org === latest.org)) continue;
     if (kept.some((k) => norm(k.s.support) === norm(s.support))) continue;
@@ -129,10 +169,14 @@ export function generalDraft(sentences: readonly Sentence[], points: readonly Ca
   const text = kept.map((k) => k.s.text).join(" ");
   const basis = [...new Set(kept.map((k) => quoteBasis(k.p, k.s.support)))];
   const said = `${kept.map((k) => `${k.s.support} ${headerOf(k.p)}`).join(" ")}`, have = roots(said);
+  // The best fact comes first. Without it, what is left is a start, not the answer.
+  const first = sentences.find((s) => s.text.trim());
+  const lost = first && norm(kept[0]!.s.support) !== norm(first.support);
   const terms = ask.terms.filter((t) => !mentionsSkill(text, t) && !kept.some((k) => saysPhrase(k.p.title, t)));
   if (terms.length) return { problem: `Your résumé does not say what you did with ${terms.join(" or ")}` };
   const missing = ask.about.filter((w) => !have.has(root(w)));
   if (ask.beyond) return { text, basis, incomplete: "This also asks for something your résumé does not say. Nori wrote a start for you to finish" };
+  if (lost && !ask.latest) return { text, basis, incomplete: "Nori could not back up its best sentence, so this is only a start for you to finish" };
   if (ask.intro && latest && !kept.some((k) => k.p === latest || jobOf(k.p, points) === latest)) return { text, basis, incomplete: "Nori's text leaves out your latest job. Finish it in your own words" };
   if (missing.length > ask.about.length * 0.4 && !(ask.any && missing.length < ask.about.length)) return { text, basis, incomplete: `Your résumé does not mention ${missing.slice(0, 3).join(", ")}. Nori wrote a start for you to finish` };
   return { text, basis };
@@ -150,15 +194,40 @@ const NEGATIVE = /\b(no|not|none|never|neither|nor|without|only|n't|haven't|don'
 /** A level or a title is not told by one word of a job's name: a product manager may manage nobody. */
 const LEVEL = /^\W*(individual contributor|ic|manager|director|executive|vp|lead|team lead|supervisor|associate|staff|partner|owner|c-level)\b/i;
 /** "Have you managed a team?": the thing done. "Have you worked with ..." names none. */
-const HAVE_YOU = /\bhave you (?:(?:ever|personally|previously|successfully|directly|recently|also) )*([a-z]+)\b/i;
+const HAVE_YOU = /\bhave you (?:(?:ever|personally|previously|successfully|directly|recently|also) )*([a-z]+)\b([^?]*)/i;
 const DONE = new Set(["worked", "used", "had", "been", "done", "held", "got", "any", "a", "the"]);
 
-/** The person did this: in the fact the verb starts a part of the sentence ("Trained and deployed ..."), and is not someone else's. */
-function did(verb: string, quote: string, p: CareerPoint): boolean {
+const BEFORE_PLACE = /\b(for|of|in|on|to|with|within|by|at|from|across|using|through|over|under|during|and|or|that|which|who|as|into|while|when|after|before)\b|[,;:.(]/i;
+/** The thing a verb is done to: "a team" in "led a team of five". */
+const objectOf = (rest: string): string[] => contentTokens(rest.split(BEFORE_PLACE).find((x) => x.trim()) ?? "").filter((w) => !/^\d/.test(w)).map(stem);
+
+/**
+ * The person did this, and to the same thing: in the fact the verb starts a part of the sentence ("Trained and deployed a
+ * model"), its object is the one asked about, and the rest of what is asked is in that same part. "Managed calendars for 12
+ * people" is not managing people, and "led the wiki cleanup for the team" is not leading a team.
+ */
+function did(verb: string, asked: string | null, quote: string, p: CareerPoint): boolean {
   const whole = sentenceOf(quote, p), q = norm(quote);
-  if ((whole.match(SOFT) ?? []).length || /\b(no longer|by the|by our|by a)\b/i.test(whole)) return false;
-  return whole.split(/[.;:,]|\b(?:and|then)\b/i).some((part) => { const first = /^\W*(?:I |also |then |successfully )*([A-Za-z]+)/.exec(part)?.[1]?.toLowerCase(); return !!first && !/(er|or)s?$/.test(first) && verbRoot(first) === verbRoot(verb.toLowerCase()) && q.includes(first); });
+  if ((whole.match(SOFT) ?? []).length || (whole.match(AND_THEN) ?? []).length || BY_OTHERS.test(whole) || /\bno longer\b/i.test(whole)) return false;
+  const parts = doings(whole);
+  return parts.some((part, i) => {
+    const m = /^\W*(?:(?:I|also|then|\w+ly) )*([A-Za-z]+)\b(.*)$/s.exec(part), first = m?.[1]?.toLowerCase();
+    if (!first || /(er|or)s?$/.test(first) || verbRoot(first) !== verbRoot(verb.toLowerCase()) || !q.includes(first)) return false;
+    if (asked === null) return true;
+    // "Trained and deployed a model": the thing stands with the last verb.
+    const rest = m![2]!.trim() || (parts[i + 1] ?? "").replace(/^\W*\w+/, "");
+    const wants = objectOf(asked), has = objectOf(rest);
+    if (wants.length && (!has.length || has.at(-1) !== wants.at(-1))) return false;
+    const all = new Set(contentTokens(rest).map(stem));
+    return contentTokens(asked).map(stem).filter((w) => !QUESTION_WORDS.has(w.slice(0, 6))).every((w) => all.has(w));
+  });
 }
+
+/** "Trained and deployed models to production": each thing asked. */
+const didAll = (asked: string, quote: string, p: CareerPoint): boolean => doings(asked).every((part, i, all) => {
+  const m = /^\W*([A-Za-z]+)\b(.*)$/s.exec(part);
+  return !!m && did(m[1]!, m[2]!.trim() || i === all.length - 1 ? m[2]! : null, quote, p);
+});
 
 const QUESTION_WORDS = new Set("experience experienced have has do did you your been ever any work worked working professional professionally previously currently job role best describe describes following which most largest type kind using used use with prior direct hands".split(" ").map(root));
 
@@ -183,21 +252,29 @@ export function choiceProblem(f: Pick<SlotField, "label" | "options">, picked: r
   // The words the pick rests on: a yes says all the question asks.
   const yes = isYes(option);
   const claim = yes ? `${label} ${option.replace(/^\W*(yes|true)\b/i, "")}` : option;
-  const own = `${quote} ${headerOf(p)}`;
+  const own = yes ? quote! : `${quote} ${headerOf(p)}`;
   const share = (text: string, fact: string) => {
     const words = contentTokens(text.replace(/\bI\b|\bI've\b/g, " ")).map(root).filter((w) => !QUESTION_WORDS.has(w));
     const have = roots(fact);
     return words.length ? words.filter((w) => have.has(w)).length / words.length : 0;
   };
   if (yes) {
-    const verb = HAVE_YOU.exec(label)?.[1]?.toLowerCase();
-    if (!verb || DONE.has(verb) || !did(verb, quote!, p) || !/^\W*(yes|true)\W*$/i.test(option)) return { reason: "Your résumé does not show this clearly" };
+    const [, verb, thing] = HAVE_YOU.exec(label) ?? [];
+    if (!verb || DONE.has(verb.toLowerCase()) || !didAll(`${verb}${thing ?? ""}`, quote!, p) || !/^\W*(yes|true)\W*$/i.test(option)) return { reason: "Your résumé does not show this clearly" };
   } else {
-    const verbs = (/^\W*I(?:'ve| have)? (.*)$/i.exec(option.replace(/[’`]/g, "'"))?.[1]?.match(/\b[a-z]+ed\b|\b(led|built|ran|written|wrote|taught|sold)\b/gi) ?? []);
-    if (verbs.some((v) => !did(v, quote!, p)) || (sentenceOf(quote!, p).match(SOFT) ?? []).length) return { reason: "Your résumé does not show this clearly" };
+    // "I manage a team", "Deployed it to production": a thing done, and done to that.
+    const says = /^\W*(?:I(?:'ve| have)? (?:also )?([a-z]+)|([a-z]+ed|led|built|ran|wrote|taught|sold))\b(.*)$/i.exec(option.replace(/[’`]/g, "'"));
+    const verb = says?.[1] ?? says?.[2];
+    if (verb && !DONE.has(verb.toLowerCase()) && !didAll(`${verb}${says![3]!.replace(/\b(it|them|one)\b/gi, " ")}`, quote!, p)) return { reason: "Your résumé does not show this clearly" };
+    // What the question is about has to be in the quote too: production, and with Kubernetes.
+    const topics = findTerms(label), line = `${sentenceOf(quote!, p)} ${p.title}`;
+    if (topics.some((t) => !mentionsSkill(line, t.as))) return { reason: `Your résumé does not show ${topics.find((t) => !mentionsSkill(line, t.as))!.as} there` };
+    // A title is read off the title.
+    if (/\b(title|position|role)\b/i.test(label) && !verb && !contentTokens(option).map(root).some((w) => roots(p.title).has(w))) return { reason: "Your résumé does not show this clearly" };
+    if ( (sentenceOf(quote!, p).match(SOFT) ?? []).length) return { reason: "Your résumé does not show this clearly" };
   }
   for (const t of findTerms(claim)) if (usedIn(p, { key: t.key, name: t.as, known: true }) === null) return { reason: `Your résumé does not show ${t.as}` };
-  if (share(claim, own) < (yes ? 1 : 0.75)) return { reason: "Your résumé does not show this clearly" };
+  if (!yes && share(claim, own) < 0.75) return { reason: "Your résumé does not show this clearly" };
   const rival = yes ? undefined : f.options.find((o) => o !== option && !NEGATIVE.test(o) && points.some((x) => share(o, `${x.text} ${headerOf(x)} ${x.skills.join(" ")}`) >= 0.75));
   if (rival) return { reason: `Your résumé fits both "${option}" and "${rival}"` };
   return { basis: [quoteBasis(p, quote!)] };
@@ -213,7 +290,7 @@ export function shortTextProblem(label: string, text: string, quote: string | nu
   if (/^\W*(yes|no|n\/?a|none|never|not)\b|^\W*[\d.,%$+-]+\W*$/i.test(text) || /\bhow (many|much|long|often)\b|\byears\b/i.test(l) || !ABOUT_PAST.test(l) || ABOUT_WISH.test(l)) return "Only you can answer this";
   if (!p || !["role", "project", "achievement"].includes(p.kind) || (/\b(current|currently|present)\b/i.test(l) && p.endDate)) return "Your résumé does not show this clearly";
   const verb = HAVE_YOU.exec(l)?.[1]?.toLowerCase();
-  if (verb && !DONE.has(verb) && !did(verb, quote!, p)) return "Your résumé does not show this clearly";
+  if (verb && !DONE.has(verb) && !did(verb, null, quote!, p)) return "Your résumé does not show this clearly";
   // A yes or no question is not answered by a piece of a fact, nor any question by a fact that shares no word with it.
   const have = roots(`${quote} ${headerOf(p)}`);
   if (/^\W*(do|does|did|are|is|was|were|can|could|will|would)\b/i.test(l) || (!verb && !contentTokens(l).map(root).some((w) => !QUESTION_WORDS.has(w) && have.has(w)))) return "Only you can answer this";

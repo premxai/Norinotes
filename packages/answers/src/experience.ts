@@ -27,12 +27,14 @@ export type ExperienceAsk = {
   describe: boolean;
 };
 
-const WORK = /^(professional(ly)?|full-?time|paid|industry|commercial|work|working|job|jobs)$/;
+const WORK = /^(professional(ly)?|full-?time|paid|commercial|work|working|job|jobs)$/;
 const PLAIN = new Set(("experience experiences background hand hands on hands-on direct practical prior previous previously any some total overall combined approximately about year years yr " +
   "programming coding development developing building using writing language languages framework frameworks library libraries tool tools software platform platforms database databases technology technologies " +
   "similar setting environment capacity").split(" "));
 /** How much of it counts is the person's judgement. */
-const JUDGED = /^(relevant|related|applicable|significant|extensive|strong|solid|proven|deep)$/;
+const JUDGED = /^(industry|relevant|related|applicable|significant|extensive|strong|solid|proven|deep)$/;
+/** "Database experience", "in a similar setting": a kind of thing, not work in general, so it is never all their years. */
+const A_KIND = /^(languages?|frameworks?|library|libraries|tools?|platforms?|databases?|technology|technologies|similar|setting|environment|capacity)$/;
 /** Too short or too common to look for as a word of their own ("go", "it"). */
 const VAGUE = new Set("management manager managers managerial leadership lead leader director executive supervisor supervisory supervising data go r c it ai this that these those them role field area position industry company team similar following above".split(" "));
 
@@ -57,6 +59,8 @@ function skillOf(part: string): { skill: AskedSkill | null; extra: string[]; pro
   // "Software development" is a trade, not work in general: a teacher's years are not years of it.
   const trade = words.filter((w) => /^(software|programming|coding|development|developing|writing|building)$/.test(w));
   if (!left.length && trade.length) return { skill: { key: stems(trade.join(" ")).join(" "), name: trade.join(" "), known: false }, extra: [], professional };
+  const kind = words.filter((w) => A_KIND.test(w));
+  if (!left.length && kind.length) return { skill: null, extra: kind, professional };
   if (!left.length || left.some((w) => JUDGED.test(w))) return { skill: null, extra: left, professional };
   const kept = new Set(words.filter((w) => !WORK.test(w) && !["a", "an", "the", "any", "years", "year", "of", "in"].includes(w)));
   const name = rest.split(/\s+/).filter((w) => kept.has(normalizeQuestion(w)) || normalizeQuestion(w).split(" ").some((x) => kept.has(x))).join(" ");
@@ -168,12 +172,19 @@ const DEGREES: [RegExp, RegExp][] = [
 ];
 const HAS_DEGREE = /^do you (?:currently )?(?:have|hold) (?:an? |at least an? )?(?:completed )?((?:associate|bachelor|master|ph\.?d|doctora|undergraduate degree)[\w'’.]*)(?: degree)?( or (?:higher|above|equivalent)| or a higher degree)?\??\*?$/i;
 
+/** A degree with an end that has passed, and no word that it was never finished. "2026" is not over in 2026. */
+export function finishedDegree(p: CareerPoint, now = new Date()): boolean {
+  const today = now.toISOString().slice(0, 7);
+  return p.kind === "education" && !!p.endDate && (p.endDate.length > 4 ? p.endDate <= today : p.endDate < today.slice(0, 4))
+    && !/course ?work (toward|for)|\btowards?\b|not (complet|finish|earn)|incomplete|unfinished|candidate|in progress|expected|withdr[ae]w|dropped out|left before|before (finish|complet|graduat)|did not|\d of \d (years|semesters|credits)|on leave|paused/i.test(`${p.title} ${p.text}`);
+}
+
 /** "Do you have a Bachelor's degree?": the finished degree that shows it, or null. Never a "no". */
 export function degreeShown(label: string, points: readonly CareerPoint[], now = new Date()): CareerPoint | null {
   const m = HAS_DEGREE.exec(label.trim().replace(/\s+/g, " "));
   const level = m ? DEGREES.findIndex(([asked]) => asked.test(m[1]!)) : -1;
   if (level < 0) return null;
-  const done = points.filter((p) => p.kind === "education" && !/course ?work|toward|not complet|incomplete|unfinished|candidate|in progress|expected|certificat|scrum|diploma|exchange|\bminor\b|boot ?camp/i.test(`${p.title} ${p.text}`) && p.endDate && p.endDate <= now.toISOString().slice(0, 7));
+  const done = points.filter((p) => finishedDegree(p, now) && !/^minor\b|certificat|scrum|diploma|exchange|boot ?camp/i.test(p.title));
   // A master's comes after a bachelor's, but only the degree they name is on the page.
   return done.find((p) => DEGREES[level]![1].test(p.title)) ?? (/higher|above/i.test(m![2] ?? "") ? done.find((p) => DEGREES.slice(level + 1).some(([, has]) => has.test(p.title))) : undefined) ?? null;
 }
@@ -189,10 +200,16 @@ export const headerOf = (p: CareerPoint): string => {
 /** One line a person recognises: where it is from, and the words themselves. */
 export const basisLine = (p: CareerPoint, words = ""): string => `${headerOf(p)}${words.trim() ? `: ${words.trim()}` : ""}`;
 
-/** Named, but not as something the person did with it: only looked at, left behind, or what others were hired for. */
-const NOT_USED = /\b(no|not|never|without|plan(s|ned|ning)?|consider(ed|ing)?|evaluat(ed|ing)|compared|instead of|rather than|(currently|still|now|started|been) learning|learning to|want(ed|s)? to|hop(e|ing) to|hir(ed|ing)|recruit(ed|ing)|sourc(ed|ing)|staff(ed|ing)|interviewed|placed|sold|selling|replac(ed|ing)|shadow(ed|ing)|observed|attended|introduc(ed|tion) to|(moved|migrated|migrating|switched|away) (away )?(from|off)|retired|deprecated|alongside)\b[^,]*$/i;
-/** The same, said after the name: "Python was considered and rejected". */
-const NOT_USED_AFTER = /^\W*(was|were|is|had been) (\w+ )?(considered|rejected|evaluated|replaced|dropped|retired|not |never )/i;
+/**
+ * Whose work a line tells of. A résumé line is one or more things done, each starting with its verb ("Sold software and
+ * tracked deals in Salesforce"). The part that names the skill has to be the person's own doing, not a look at it, a
+ * course in it, or people hired for it.
+ */
+const LOOKED = /^(evaluat|consider|compar|sourc|recruit|hir|staff|interview|plac(ed|ing)|s(old|ell)|process|shadow|observ|attend|learn|stud(y|ied)|complet|research|explor|pilot|trial|assist|support|interest|plann|retir|deprecat|introduc(ed|tion) to|expos|familiar|report|mentored by|coordinat|liais)/i;
+/** Somewhere before the name. */
+const NOT_OWN = /\b(no|not|never|without|who|whose|whom|by the|led by|managed by|owned by|instead of|rather than|alternatives?|(engineers?|developers?|teams?|candidates?|consultants?|contractors?|vendors?|agency|people|staff|analysts?) (\w+ ){0,3}(using|used|skilled|working|building|in|with|for)|vendors?|contractors?|agency|courses?|class(es)?|tutorials?|training (in|on)|exposure to|familiar\w* with|plan(s|ned|ning)? to|want(ed|s)? to|hop(e|ing) to|introduc(ed|tion) to|(invoices|accounts|clients|customers|orders|contracts|shipments) (for|from|of)|(moved|migrated|migrating|switched|converted|ported|rewrote|rewritten|away)\b.{0,40}\b(from|off))\b[^;]*$|(?<!\b(machine|deep|reinforcement|supervised|transfer|statistical) )\blearning\b(?! (models?|pipelines?|systems?|platforms?))[^;]*$/i;
+/** The same, said after the name: "Python was considered and rejected", "Kubernetes as an alternative to Nomad". */
+const NOT_USED_AFTER = /^\W*((was|were|is|had been) (\w+ )?(considered|rejected|evaluated|replaced|dropped|retired|not |never )|as an? (alternative|option|candidate)|(rollout|migration|project|build)?\s*(led|run|owned|managed|built) by\b|courses?\b|training\b|certification\b)/i;
 /** Names that are also plain words: "react to incidents", "go-to-market". */
 const ALSO_A_WORD = /^(go|react|swift|rust|spark|flask|express|excel|word|access|chef|puppet|ruby|julia|scala|dart|elm|ember|vue|segment|slack|snowflake|looker|tableau|airflow|salt|storm|hive|pig|sketch|figma|r|c)$/i;
 /** A field of work, not a tool: naming it ("worked with product management") is not having done it. */
@@ -203,24 +220,57 @@ const FOR_OTHERS = /\b(for|with|by|from|to|of|helped|helping) (?:the |a |an |our
 
 const naming = (text: string, s: AskedSkill): boolean => (s.known ? mentionsSkill(text, s.name) : saysPhrase(text, s.name));
 
-/** The sentence in which this point uses the skill; "" when only its skill list names it; null when it does not. */
-export function usedIn(p: CareerPoint, s: AskedSkill): string | null {
-  const clauses = p.text.split(/(?<=[.;!?])\s+|\n+/).flatMap((sentence) => sentence.split(/\s+but\s+|,\s+(?:then|and)\s+/i).map((clause) => ({ sentence: sentence.trim(), clause })));
-  const hits = clauses.filter(({ clause }) => naming(clause, s));
-  const used = hits.find(({ clause }) => {
-    const term = s.known ? findTerms(clause).find((t) => t.key === s.key) : null;
-    const at = Math.max(0, term ? term.index : clause.toLowerCase().indexOf(stem(s.name.split(" ")[0]!.toLowerCase())));
-    const before = clause.slice(0, at), after = clause.slice(at + (term ? term.as.length : s.name.length)).replace(/^\w+/, "");
-    const as = term?.as ?? "";
-    if (ALSO_A_WORD.test(as) && (!/^[A-Z]/.test(as) || /^-\w/.test(clause.slice(at + as.length)))) return false;
-    return !NOT_USED.test(before) && !NOT_USED_AFTER.test(after) && !PEOPLE_AFTER.test(after) && (s.known || !FOR_OTHERS.test(before));
+/** The things done in a sentence, each with its own verb. */
+export const doings = (sentence: string): string[] => sentence.split(/(?<=[.!?])\s+|\s+but\s+|;\s*|,?\s+(?:and|then)\s+(?=(?:then |also |later )?(?:[a-z]+(?:ed|ing)|built|led|ran|wrote|cut|grew|made|won|taught|drove|shipped|set|kept|took|gave|brought|sold|run|write|build|manage|lead|own|maintain|use)\b(?! (?:engineers?|developers?)))|,\s+(?=(?:then |also )?(?:[a-z]+ed|built|led|ran|wrote|cut|grew|made|taught|kept|sold)\b)/i);
+
+/** The one who does it and the field have one name here: an accountant has done accounting. */
+const FIELDS: Record<string, string> = { engineering: "engineer", management: "manager", nursing: "nurse", accounting: "accountant", science: "scientist", development: "developer", developing: "developer", design: "designer", designing: "designer", recruiting: "recruiter", recruitment: "recruiter", teaching: "teacher", writing: "writer", consulting: "consultant", administration: "administrator", analytics: "analyst", analysis: "analyst", architecture: "architect", editing: "editor", research: "researcher", programming: "programmer", supervision: "supervisor", supervising: "supervisor", coordination: "coordinator" };
+const fieldWords = (s: string) => normalizeQuestion(s).split(" ").filter(Boolean).map((w) => { const one = FIELDS[w] ?? (w.length > 4 ? w.replace(/(?<!s)s$/, "") : w); return FIELDS[one] ?? one; });
+/** What may follow the field in a title: "Sales Manager" sells, a "Sales Tax Accountant" does not. */
+const ROLE_NOUN = /^(engineer|developer|manager|lead|leader|analyst|associate|representative|rep|specialist|director|coordinator|consultant|executive|assistant|intern|head|officer|administrator|technician|architect|supervisor|agent|clerk|advisor|adviser|trainer|partner|staff|professional|person|expert|i|ii|iii|iv|\d)$/;
+
+/** The title says it is their trade. What stands after a comma is where they did it ("Receptionist, Finance Department"). */
+function titleShows(title: string, s: AskedSkill): boolean {
+  const said = fieldWords(title.split(/\s*[,(|/]|\s+[-–—]\s+/)[0]!);
+  return (s.known ? [s.name, ...aliasesOf(s.name)] : [s.name]).some((name) => {
+    const want = fieldWords(name);
+    const at = want.length ? said.findIndex((_, i) => want.every((w, k) => said[i + k] === w)) : -1;
+    return at >= 0 && (at + want.length === said.length || ROLE_NOUN.test(said[at + want.length]!));
   });
-  if (used) return used.sentence.replace(/;$/, "");
-  if (hits.length) return null;
-  return p.skills.some((x) => naming(x, s)) || naming(p.title, s) ? "" : null;
 }
 
-type Shown = { point: CareerPoint; words: string; paid: boolean; intern: boolean; /** In the title or the skill list, not only somewhere in the text. */ core: boolean };
+type Use = { sentence: string; since: string | null; /** Taken up at some point in the job, and the line does not say when. */ later: boolean };
+/** How this point uses the skill: the sentence ("" when only its title or list names it), or null when it does not. */
+function useOf(p: CareerPoint, s: AskedSkill): Use | null {
+  const parts = p.text.split(/(?<=[.;!?])\s+|\n+/).flatMap((sentence) => doings(sentence).map((part) => ({ sentence: sentence.trim(), part: part.trim() })));
+  const hits = parts.filter(({ part }) => naming(part, s));
+  const used = hits.filter(({ part }) => {
+    const term = s.known ? findTerms(part).find((t) => t.key === s.key) : null;
+    const at = Math.max(0, term ? term.index : part.toLowerCase().indexOf(stem(s.name.split(" ")[0]!.toLowerCase())));
+    const before = part.slice(0, at), after = part.slice(at + (term ? term.as.length : s.name.length)).replace(/^\w+/, "");
+    const as = term?.as ?? "";
+    if (ALSO_A_WORD.test(as) && (!/^[A-Z]/.test(as) || /^-\w/.test(part.slice(at + as.length)))) return false;
+    const verb = before.replace(/^\W*(?:(?:I|also|then|currently|\w+ly) )*/i, "");
+    if (LOOKED.test(verb) || NOT_OWN.test(before) || NOT_USED_AFTER.test(after) || PEOPLE_AFTER.test(after)) return false;
+    // "Replaced React with Vue": the second is used, the first is gone.
+    if (/^replac/i.test(verb) && !/\b(with|by|in|using)\b/i.test(verb)) return false;
+    return s.known || !FOR_OTHERS.test(before);
+  });
+  if (used.length) {
+    // "Adopted Kubernetes in 2024", "moved the scheduler from Java to Go in 2023": not since the first day of the job.
+    const taken = used.find(({ part }) => /\b(adopt|introduc|migrat|mov(ed|ing)|switch|convert|port(ed|ing)|rewr(ote|itten|iting)|replac|roll(ed|ing) out|since (19|20)\d\d)/i.test(part));
+    const when = taken && /\b(?:in|since|from|starting|by|during)\s+(?:(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+)?((?:19|20)\d\d)(?:-(\d\d))?\b/i.exec(taken.sentence);
+    const month = when?.[3] ?? (when?.[1] ? String(MONTH_NAMES.findIndex((m) => m.toLowerCase() === when[1]!.toLowerCase()) + 1).padStart(2, "0") : null);
+    return { sentence: used[0]!.sentence.replace(/;$/, ""), since: when ? `${when[2]}${month ? `-${month}` : ""}` : null, later: !!taken && !when };
+  }
+  if (titleShows(p.title, s)) return { sentence: "", since: null, later: false };
+  if (hits.length) return null;
+  return p.skills.some((x) => naming(x, s)) || naming(p.title, s) ? { sentence: "", since: null, later: false } : null;
+}
+/** The sentence in which this point uses the skill; "" when only its title or skill list names it; null when it does not. */
+export const usedIn = (p: CareerPoint, s: AskedSkill): string | null => useOf(p, s)?.sentence ?? null;
+
+type Shown = { point: CareerPoint; words: string; paid: boolean; intern: boolean; /** In the title or the skill list, not only somewhere in the text. */ core: boolean; since: string | null; later: boolean };
 const isIntern = (p: CareerPoint) => /\b(intern(ship)?|trainee|apprentice|volunteer|student|co-?op|teaching assistant|working student)\b/i.test(p.title);
 const sameOrg = (a: CareerPoint, b: CareerPoint) => !!a.org && !!b.org && normalizeQuestion(a.org) === normalizeQuestion(b.org);
 
@@ -229,14 +279,18 @@ export function shownBy(points: readonly CareerPoint[], s: AskedSkill): { dated:
   const roles = points.filter((p) => p.kind === "role");
   const dated = new Map<CareerPoint, Shown>(), undated: CareerPoint[] = [];
   for (const p of points) {
-    const words = usedIn(p, s);
-    if (words === null) continue;
+    const use = useOf(p, s);
+    if (!use) continue;
+    const words = use.sentence;
     if (p.kind === "certification" || p.kind === "education" || p.kind === "skill") { undated.push(p); continue; }
     const jobs = p.kind === "role" ? [p] : roles.filter((r) => sameOrg(r, p));
     const home = jobs.length === 1 ? jobs[0]! : p;
     // The dates of a repository say when it was open, not when a skill was used.
     if (!home.startDate || (home.source === "github" && home.kind !== "role")) { undated.push(home); continue; }
-    if (!dated.get(home)?.words) dated.set(home, { point: home, words, paid: home.kind === "role", intern: isIntern(home), core: (s.known && !FIELD.test(s.name)) || naming(home.title, s) || home.skills.some((x) => naming(x, s)) });
+    const known = dated.get(home);
+    // A date, or "moved to it at some point", holds for the whole job, whichever line says it.
+    if (known && (use.since || use.later)) { known.since ??= use.since; known.later ||= use.later; }
+    if (!known?.words) dated.set(home, { since: use.since ?? known?.since ?? null, later: use.later || !!known?.later, point: home, words, paid: home.kind === "role", intern: isIntern(home), core: (s.known && !FIELD.test(s.name)) || titleShows(home.title, s) || home.skills.some((x) => naming(x, s)) });
   }
   return { dated: [...dated.values()].sort((a, b) => Number(b.paid) - Number(a.paid) || Number(!!b.words) - Number(!!a.words) || (b.point.endDate ?? "9999").localeCompare(a.point.endDate ?? "9999")), undated };
 }
@@ -295,7 +349,10 @@ export function countYears(points: readonly CareerPoint[], ask: ExperienceAsk, n
     };
     const own = points.filter((p) => periodOf(p));
     for (const p of own) { const period = periodOf(p)!; add(p, period.startDate, period.endDate, !ask.professional || (p.kind === "role" && !isIntern(p))); }
-    for (const d of dated) if (!own.includes(d.point)) add(d.point, d.point.startDate!, d.point.endDate, d.paid && d.core && !(ask.professional && d.intern), d.words);
+    for (const d of dated) if (!own.includes(d.point)) {
+      const since = d.since && d.since > d.point.startDate! && (!d.point.endDate || d.since <= d.point.endDate) ? d.since : null;
+      add(d.point, since ?? d.point.startDate!, d.point.endDate, d.paid && d.core && (!d.later || !!since) && !(ask.professional && d.intern), d.words);
+    }
     missing.push(...undated.filter((p) => p.kind === "role"));
     // A trade ("sales") and not a tool: another job may well have been the same trade under another title.
     if (!s.known && !/\b[A-Z]{3,}\b|\d/.test(s.name) && (dated.length || own.length)) for (const p of roles) if (p.startDate && !own.includes(p) && !dated.some((d) => d.point === p)) add(p, p.startDate, p.endDate, false);

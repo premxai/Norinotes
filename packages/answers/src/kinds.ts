@@ -18,7 +18,7 @@ const withoutAsking = (l: string) => l.replace(/\b(tell|walk|give|show|let|share
 const PICKING = /,?\s*(?:(?:that|which) (?:is|are|would be|makes? you)[\w ]{0,30}|(?:most |best )?(?:relevant|related|applicable)|as it (?:relates|applies)|(?:and )?how it (?:relates|applies)) (?:to|for) (?:this|the|our) [\w ]{3,30}/g;
 
 /** True for one job only: the answer to it is not the answer to another. */
-export const aboutThisJob = (label: string): boolean => /\bthis (role|position|job|opportunity|vacancy|opening|posting)\b|\bthe (role|position|job|opportunity|vacancy|opening|posting|(listed|posted|advertised|stated|pay|salary) (pay |salary )?(range|rate)|office|location)\b/.test(lower(label));
+export const aboutThisJob = (label: string): boolean => /\bthis (role|position|job|opportunity|vacancy|opening|posting)\b|\bthe (role|position|job|opportunity|vacancy|opening|posting|(listed|posted|advertised|stated|pay|salary) (pay |salary )?(range|rate)|office|location|product|team)\b|\bwhich team\b|\b(listed|described|above|below)\b|\bqualifications\b|\b(on-?site|in[- ]office|in[- ]person|hybrid)\b|\bdays? (per|a|each) week\b|\binterview(ing|s)?\b(?!ed)|\bhiring (manager|team)\b|\brecruiters?\b|\banything else\b|\belse (you|we)\b|\badditional (information|comments)\b|\b(submit(ted)?|sen[dt]) an application\b|\bappl(y|ied|ying)\b/.test(lower(label));
 /** True for one employer only: "here", "us", "our company", past dealings with it. */
 export const aboutThisEmployer = (label: string): boolean =>
   aboutThisJob(label) || /\b(here|us|our|ours|we|this (company|team|organi[sz]ation|employer|firm)|the (company|organi[sz]ation|employer|firm)|(current|former|existing) (or \w+ )?employees?|join(ing)? (the )?team)\b/.test(withoutAsking(lower(label)));

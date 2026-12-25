@@ -32,7 +32,7 @@ import { candidatePrefix, isAiTrap, NEVER_DRAFT, PROSE } from "./draft.js";
 import { countryCode, countryDisplay } from "./defaults.js";
 import { onlyTheirs, asksAboutAnotherPerson, asksForNoAi, asksJobCountry, careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, SLOTS, slotValue, STANDING_SLOTS, type Slot, type SlotContext, type SlotField } from "./slots.js";
 import { answerExperience, basisLine, degreeShown, parseExperience, plainYes, rangeForNumber, readRanges, sameAsk, usedIn, type ExperienceAsk } from "./experience.js";
-import { SELF_RATING, choiceProblem, factBehind, generalDraft, jobOf, quotedFact, sentenceProblem, shortTextProblem, ungroundedTokens } from "./from-facts.js";
+import { SELF_RATING, choiceProblem, claimsMore, factBehind, generalDraft, jobOf, quotedFact, sentenceProblem, shortTextProblem, ungroundedTokens } from "./from-facts.js";
 import { aboutThisEmployer, aboutThisJob, generalQuestion, onlyTheirsToSay, type General } from "./kinds.js";
 import { findTerms } from "@norinote/tailor/terms";
 import { contentTokens, isNo, isYes, matchOption, MULTI_SEPARATOR, normalizeQuestion, NUMBERS_ONLY } from "./text.js";
@@ -234,13 +234,13 @@ const LargeReply = z.object({
 const LARGE_SYSTEM = `You draft the candidate's answers to the written questions of one job application.
 
 A question with kind "motive" ("why this company", "anything else", a short cover note) has exactly three parts:
-1. need: one full sentence on what the role needs, in the posting's own words, starting with "The role" or "This role". Do not use "I", "me" or "my" here.
+1. need: one full sentence on what the role needs, in the posting's own words, starting with "The role" or "This role". Do not use "I", "me" or "my" here, nor "we", "our" or "us": the candidate does not work there.
 2. examples: one or two sentences, each ONE real example from one of the candidate's facts, in the first person, with the fact's own verbs and their actual titles, employers, tools and numbers. Nothing the fact does not say; a job that has ended in the past tense. Pick the facts that best match what the role needs.
-3. tie: one sentence that states one thing the posting says about this team, product or mission, close to its wording. It is about the employer only: nothing about the candidate, no "experience", no "aligns with", no "which matches", no opinion of the employer. Do not use "I", "me" or "my" here.
+3. tie: one sentence that states one thing the posting says about this team, product or mission, close to its wording. It is about the employer only: nothing about the candidate, no "experience", no "aligns with", no "which matches", no opinion of the employer. Do not use "I", "me", "my", "we", "our" or "us" here.
 
 A question with kind "own_work" ("what did you build", "tell us about yourself", "your experience with X") is about the candidate only:
 - examples: two to four sentences in the first person that answer the question, best fact first. One when box is "one line". need and tie: empty text and empty support. Do not mention this employer, this role or the posting.
-- Each sentence stays with ONE fact and close to its wording, with the fact's own verb ("helped migrate" stays "helped migrate") and nothing about why or to what end unless the fact says it. A job that has ended is told in the past tense, whatever tense the fact uses. The quote covers every part of the sentence: its own quote, with the title, employer and dates of that same fact. Name an employer once, in plain speech ("At Acme, where I have been a data analyst since 2022, I built ..."), never dates in brackets or as 2022-03. Do not add how it felt, why it mattered, what was learned or how good the candidate is.
+- Each sentence stays with ONE fact and close to its wording, with the fact's own verb ("helped migrate" stays "helped migrate") and nothing about why or to what end unless the fact says it. A job that has ended is told in the past tense, whatever tense the fact uses. The quote covers every part of the sentence: its own quote, with the title, employer and dates of that same fact. Name an employer once, in plain speech ("At Acme, where I have been a data analyst since 2022, I built ..." for a job still held, "At Acme, where I was a data analyst from 2019 to 2022, I built ..." for one that ended), never dates in brackets or as 2022-03. Do not add how it felt, why it mattered, what was learned or how good the candidate is.
 - "Tell us about yourself": the current or latest job first, then an earlier job or a result, then the degree if there is one.
 - "latest_job" true: only facts of the current or latest job. "about": every sentence is about that.
 - When the question also asks for something the facts do not say, still write the part they do say; the candidate adds the rest.
@@ -273,6 +273,9 @@ export function draftProblem(d: z.infer<typeof LargeReply>["answers"][number], f
   // "… aligns with experience delivering systems at scale" is a claim about the candidate without an "I".
   const claimed = [d.need, d.tie].find((x) => /\b(align|match|fit|resonat|connect|pair)\w*\b.{0,30}\b(experience|background|skills?|work|career)\b/i.test(x.text));
   if (claimed) return `A drafted answer said things the posting does not (${claimed.text.slice(0, 80)})`;
+  // What the employer is praised for has to be in the line quoted, and nearly all else that is said of it.
+  const praised = [d.need, d.tie].find((x) => /\b(we|our|ours|us)\b/.test(x.text) || claimsMore(x.text, x.support, asked));
+  if (praised) return `A drafted answer said things the posting does not (${praised.text.slice(0, 80)})`;
   // With the facts themselves, an example may also use the title, employer and dates of the one fact it quotes.
   const bad = points ? examples.filter((x) => { const p = quotedFact(x.support, points); return !p || sentenceProblem(x.text, x.support, p, new Date(), jobOf(p, points)) !== null; }).map((x) => x.text) : unsupportedSentences(examples, facts, "");
   if (bad.length) return `A drafted answer said things your profile does not (${bad[0]!.slice(0, 80)})`;
@@ -420,7 +423,7 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
     }
     if (f.type === "file") { unresolved(f, slot, "The form asks for a file Nori does not have"); continue; }
     // Where the job is, is not where the person lives.
-    if (NEVER_DRAFT.test(f.label.toLowerCase()) || /\b(country|location|office|city|state)\b.{0,30}\bapplying\b/i.test(f.label)) { unresolved(f, slot, "Only you can answer this"); continue; }
+    if ((NEVER_DRAFT.test(f.label.toLowerCase()) && !/\b(clearance|certification|licensed|driver'?s licen[cs]e)\b/i.test(f.label)) || /\b(country|location|office|city|state)\b.{0,30}\bapplying\b/i.test(f.label)) { unresolved(f, slot, "Only you can answer this"); continue; }
     custom.push(f);
   }
   timings.deterministicMs = Date.now() - t0;

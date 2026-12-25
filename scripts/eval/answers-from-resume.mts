@@ -18,6 +18,7 @@ import { careerPoints, companies, connect, jobs, migrate, profiles, users, type 
 import * as own from "./fixtures/resume-questions.js";
 import type { Case, Person } from "./fixtures/resume-questions.js";
 import * as blind from "./fixtures/resume-questions-blind.js";
+import * as unseen from "./fixtures/resume-questions-unseen.js";
 import { Ledger, instrumentProvider } from "./lib/spend.js";
 
 const args = process.argv.slice(2);
@@ -34,12 +35,13 @@ if (useModel) {
 /** The blind set in the shape of the first one. Its dates are counted to the day it was written. */
 const both = (res: RegExp[]) => new RegExp(res.map((r) => `(?=[\\s\\S]*(?:${r.source}))`).join("") || "", "i");
 const either = (res: RegExp[]) => new RegExp(res.map((r) => `(?:${r.source})`).join("|"), "i");
-const blindPeople = (): Person[] => blind.PEOPLE.map((p) => ({
+const blindPeople = (): Person[] => (args.includes("--unseen") ? unseen : blind).PEOPLE.map((p) => ({
   tag: p.id, points: p.points, before: (p.earlier ?? []).map((e) => ({ company: "Elsewhere Holdings", label: e.question, answer: e.answer, ...(e.options ? { options: e.options, type: "select" as const } : {}) })),
   forms: p.forms.map((f) => ({ ...f, cases: f.cases.map((c): Case => ({ ...c, expect: "ask" in c.expect ? { ask: true } : "answer" in c.expect ? c.expect : { draft: true, says: both(c.expect.draft), ...(c.expect.not?.length ? { not: either(c.expect.not) } : {}) } })) })),
 }));
-const PEOPLE = args.includes("--blind") ? blindPeople() : own.PEOPLE;
-const now = args.includes("--blind") ? new Date("2026-12-25T12:00:00Z") : new Date();
+const written = args.includes("--blind") || args.includes("--unseen");
+const PEOPLE = written ? blindPeople() : own.PEOPLE;
+const now = written ? new Date("2026-12-25T12:00:00Z") : new Date();
 
 type Row = { person: string; group: string; label: string; outcome: "right" | "wrong" | "asked" | "asked, could answer"; value?: string; said?: string; basis?: string[]; suggestion?: string; reason?: string };
 type Extra = { group?: string; basis?: string[]; suggestion?: string };

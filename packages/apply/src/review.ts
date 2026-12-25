@@ -53,7 +53,7 @@ export function answerNotes(plan: Pick<FormPlan, "entries">, earlier: Record<str
   return Object.fromEntries(plan.entries.flatMap((e): [string, AnswerNote][] => {
     const id = fieldAnswerKey(e.key);
     // Some forms rename their fields on every load: Nori's own text is known by its words then.
-    const same = Object.values(earlier).filter((n) => n.value === e.value), before = earlier[id]?.value === e.value ? earlier[id] : same.find((n) => n.group === "drafted") ?? same.find((n) => n.read);
+    const same = Object.values(earlier).filter((n) => n.value === e.value), before = earlier[id]?.value === e.value ? earlier[id] : same.find((n) => n.group === "drafted") ?? (/\s\S+\s\S+\s/.test(e.value ?? "") ? same.find((n) => n.read) : undefined);
     // What the person says about themselves is not copied here.
     if (!e.group || EEO_SLOTS.has(e.slot)) return [];
     if (e.source === "answers" && before && before.group !== "ask") return [[id, before]];

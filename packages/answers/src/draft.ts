@@ -40,7 +40,7 @@ Rules:
 export const pointLine = (p: CareerPoint): string => {
   const when = [p.startDate, p.endDate ?? (p.startDate ? "present" : null)].filter(Boolean).join(" to ");
   const metrics = Object.keys(p.metrics).length ? ` Metrics: ${JSON.stringify(p.metrics)}.` : "";
-  return `- [${p.kind}] ${p.title}${p.org ? ` at ${p.org}` : ""}${when ? ` (${when})` : ""}: ${p.text}${p.skills.length ? ` Skills: ${p.skills.join(", ")}.` : ""}${metrics}`;
+  return `- [${p.kind}] ${p.title}${p.org ? ` at ${p.org}` : ""}${when ? ` (${when}${p.kind === "role" && p.endDate ? ", ended" : ""})` : ""}: ${p.text}${p.skills.length ? ` Skills: ${p.skills.join(", ")}.` : ""}${metrics}`;
 };
 
 /** Stable facts about the candidate. Identical across questions, so the vendor's prompt cache applies after the first. */
