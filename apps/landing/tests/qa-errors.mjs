@@ -67,6 +67,9 @@ async function mockApi(context, o = {}) {
       calibration: { used: 0, target: 5, unlocked: false }, dailyCap: { used: 0, limit: 5 },
       autopilot: { enabled: false, paused: true }, laneA: [], laneB: [],
     });
+    if (key === "GET /jobs/preferences") return reply(200, { from: "none", roles: [], places: [] });
+    if (key === "GET /jobs/picks-status") return reply(200, { total: 0, strong: 0, related: 0, checked: 0, lookedAt: null, rolesFrom: "none", roles: [] });
+    if (key === "GET /nori/batches") return reply(200, { batches: [] });
     if (key === "GET /jobs" || key === "GET /shortlist" || key === "GET /applications") return reply(200, []);
     return reply(200, {});
   });
@@ -248,8 +251,8 @@ async function flows(browser) {
     await context.close();
   }
   {
-    const { context, page } = await open(browser, "/you/settings");
-    check(W, "an unknown You address: the in-shell 404", (await h1(page)) === LOST && (await page.locator("main a", { hasText: "Go to the Dashboard" }).count()) === 1, await h1(page));
+    const { context, page } = await open(browser, "/settings/old");
+    check(W, "an unknown Settings address: the in-shell 404", (await h1(page)) === LOST && (await page.locator("main a", { hasText: "Go to the Dashboard" }).count()) === 1, await h1(page));
     await page.locator("main a", { hasText: "Go to the Dashboard" }).click();
     check(W, "Go to the Dashboard works", await page.waitForURL((u) => u.pathname === "/dashboard", { timeout: 6000 }).then(() => true, () => false), page.url());
     await context.close();

@@ -7,6 +7,7 @@ import { buttonClass } from "@/components/Button";
 import { SceneFrame } from "@/components/SceneFrame";
 import { Page } from "@/components/app/ui/Page";
 import { noriReact } from "@/lib/auth-flow";
+import { startOver } from "@/lib/use-polling";
 
 /* Page not found and something broke (error pages spec sections 3 and 4): as full pages on the fork scene, and inside
    the dashboard's shell. The error's details never reach the page. */
@@ -51,12 +52,13 @@ function useNori(kind: ErrorKind) {
  * Try again: fetches the page's server data afresh and re-renders the broken part (section 4). If it breaks again, the
  * boundary shows again as it was.
  */
-function useRetry(reset?: () => void) {
+function useRetry(reset?: () => void, before?: () => Promise<void>) {
   const router = useRouter();
   const [trying, setTrying] = useState(false);
-  const retry = () => {
+  const retry = async () => {
     if (!reset || trying) return;
     setTrying(true);
+    await before?.();
     startTransition(() => {
       router.refresh();
       reset();
@@ -134,7 +136,7 @@ export function FullError({ kind, reset }: { kind: ErrorKind; reset?: () => void
 /** Inside the dashboard: the shell stays; the title row and a card in the content area, no scene. */
 export function ShellError({ kind, reset }: { kind: ErrorKind; reset?: () => void }) {
   useNori(kind);
-  const { trying, retry } = useRetry(reset);
+  const { trying, retry } = useRetry(reset, startOver);
   const heading = useFocusOnError(kind);
   const w = WORDS[kind];
   return (

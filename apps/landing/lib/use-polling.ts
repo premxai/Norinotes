@@ -5,6 +5,13 @@ import type { Result } from "@/lib/api";
 
 /** The last good answer per key, so a page opened again shows it at once (and keeps its scroll) while it is fetched afresh. */
 const last = new Map<string, unknown>();
+/** Every fetch on the screen now, the shell's included. */
+const running = new Set<() => Promise<void>>();
+/** For "Try again" after a page broke: drops every kept answer, one of which may be what broke it, and fetches afresh. */
+export async function startOver() {
+  last.clear();
+  await Promise.all([...running].map((run) => run()));
+}
 
 /**
  * Fetches now and again after each answer, while the tab is visible (4a spec sections 7 and 12): paused while hidden,
@@ -57,6 +64,8 @@ export function usePolling<T>(key: string | null, fetcher: () => Promise<Result<
       });
       return inflight;
     };
+    const again = () => run.current();
+    running.add(again);
     void run.current();
     const onShow = () => {
       if (!document.hidden) void run.current();
@@ -64,6 +73,7 @@ export function usePolling<T>(key: string | null, fetcher: () => Promise<Result<
     document.addEventListener("visibilitychange", onShow);
     return () => {
       live = false;
+      running.delete(again);
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onShow);
     };

@@ -1,6 +1,6 @@
 import type { Viewport } from "next";
 import { AppShell } from "@/components/app/AppShell";
-import { Figtree, FigtreeExt, Newsreader, NewsreaderExt } from "../fonts";
+import { Figtree, FigtreeExt, Newsreader, NewsreaderExt } from "./fonts";
 
 export const viewport: Viewport = {
   width: "device-width",
