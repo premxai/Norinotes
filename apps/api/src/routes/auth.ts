@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { Hono } from "hono";
 import { deleteCookie, getCookie, setCookie } from "hono/cookie";
 import { z } from "zod";
-import { deleteAccountFiles, queryRows, sql } from "@norinote/db";
+import { deleteAccountFiles, purgeAccountBackups, queryRows, sql } from "@norinote/db";
 import { safeEqual } from "@norinote/telegram";
 import { exchangeGoogleCode, googleAuthorizeUrl, googleReady } from "../auth/google.js";
 import { authenticate, clearSessionCookie, accountName, ensureProfile, requireUser, startSession } from "../auth/session.js";
@@ -314,6 +314,12 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
     const body = await parseBody(c, Delete);
     if (body.confirm.trim().toLowerCase() !== user.email) throw new HttpError(400, "Type your account email to confirm");
     if (!config.secretKey) throw new HttpError(503, "Account deletion is not configured.");
+    try {
+      await purgeAccountBackups(db, user.id);
+    } catch {
+      ctx.log("[accounts] backup purge failed");
+      throw new HttpError(503, "Could not remove backup files. Please retry account deletion.");
+    }
     // The cascade durably queues erasure before losing the account's file references.
     await deleteIdentity(ctx, user.id);
     await deleteAccountFiles({ db, target: "api", root: config.artifactsDir, files: ctx.files, production: config.production }, user.id)

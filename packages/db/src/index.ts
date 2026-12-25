@@ -6,4 +6,4 @@ export { createNotifyChannel, type NotifyChannel } from "./notify.js";
 export { MAX_JOB_AGE_HOURS, DISCOVERY_AGE_HOURS, discoveryJobSql, freshJobSql, isFreshJob, retainJobSql } from "./fresh.js";
 export { and, asc, cosineDistance, desc, eq, gt, gte, inArray, isNull, isNotNull, lt, lte, ne, notInArray, or, sql } from "drizzle-orm";
 export * from "./evidence.js";
-export { deleteAccountFiles, startFileCleanup } from "./account-files.js";
+export { deleteAccountFiles, purgeAccountBackups, startFileCleanup } from "./account-files.js";
