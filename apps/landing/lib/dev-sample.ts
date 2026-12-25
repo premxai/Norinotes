@@ -335,3 +335,26 @@ export const followUps = (list: SampleApplication[]): FollowUpItem[] =>
 export const STORIES: InterviewStory[] = [
   { id: "s1", careerPointId: POINTS[2]!.id, title: "Support calls down 30%", company: "Northfield Travel", competencies: ["Listening to customers"], situation: "Travellers kept calling about the same page.", action: "I sat with them, found the two lines they could not find, and moved them to the top.", result: "Support calls went down 30%.", skills: ["User research"], metrics: ["30%"] },
 ];
+
+/** The made-up resume as a one-page PDF, written by hand. */
+export const PDF = (() => {
+  const lines: [size: number, bold: boolean, text: string, gap?: number][] = [
+    [22, true, "Alex Rivera"], [10, false, "Chicago, IL  |  (312) 555-0142  |  alex@example.com", 16],
+    [13, true, "Experience", 30], [11, true, "Senior Product Designer, Northfield Travel", 20], [10, false, "Mar 2022 to now"], [10, false, "- Lead design for the trip page and the shared design system."], [10, false, "- Cut support calls by 30% with a clearer trip page."],
+    [11, true, "Product Designer, Bright Lane Clinics", 22], [10, false, "Jan 2019 to Feb 2022"], [10, false, "- Designed booking for patients and front desks."],
+    [13, true, "Education", 30], [10, false, "BA Graphic Design, Lakeshore College of Art, 2018", 18],
+    [13, true, "Skills", 30], [10, false, "Figma, user research, prototyping, design systems, accessibility", 18],
+  ];
+  let y = 740;
+  const text = lines.map(([size, bold, words, gap = 15]) => `BT /${bold ? "B" : "R"} ${size} Tf 56 ${(y -= gap)} Td (${words.replace(/[()]/g, "\\$&")}) Tj ET`).join("\n");
+  const font = (name: string) => `<< /Type /Font /Subtype /Type1 /BaseFont /${name} >>`;
+  const objects = ["<< /Type /Catalog /Pages 2 0 R >>", "<< /Type /Pages /Kids [3 0 R] /Count 1 >>", "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 6 0 R /Resources << /Font << /R 4 0 R /B 5 0 R >> >> >>", font("Helvetica"), font("Helvetica-Bold"), `<< /Length ${text.length} >>\nstream\n${text}\nendstream`];
+  let file = "%PDF-1.4\n";
+  const at = objects.map((o, i) => {
+    const start = file.length;
+    file += `${i + 1} 0 obj\n${o}\nendobj\n`;
+    return start;
+  });
+  const table = file.length;
+  return `${file}xref\n0 ${at.length + 1}\n0000000000 65535 f \n${at.map((n) => `${String(n).padStart(10, "0")} 00000 n \n`).join("")}trailer\n<< /Size ${at.length + 1} /Root 1 0 R >>\nstartxref\n${table}\n%%EOF`;
+})();

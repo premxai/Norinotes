@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { FormError } from "@/components/auth/fields";
 import { API_URL, api, type Ingest, type Result } from "@/lib/api";
+import { useOriginal, usePdfViewer } from "@/lib/use-original";
 import { usePolling } from "@/lib/use-polling";
 import { count, day } from "@/lib/words";
 import { FileTextIcon, UploadIcon } from "../Icons";
@@ -35,6 +36,10 @@ export function YourResume() {
     if (r.ok) setNote({ tone: "ok", text: r.data.note ?? "Nori read it. Your Career Graph has what is new." });
     return r;
   }
+  const remove = (f: { id: string; filename: string }) => {
+    setError(null);
+    setGone(f);
+  };
   if (!files.data)
     return files.error ? (
       <ErrorState what="your resume" error={files.error} retry={files.refresh} />
@@ -45,9 +50,11 @@ export function YourResume() {
       </>
     );
   const [latest, ...older] = [...files.data].sort((a, b) => b.version - a.version);
+  const pdf = latest && /\.pdf$/i.test(latest.filename) ? latest.id : null;
   const file = (f: typeof latest & object) => `${API_URL}/api/profile/originals/${encodeURIComponent(f.id)}`;
   return (
-    <div className="flex w-full max-w-[880px] flex-col gap-(--gap)">
+    <div className="grid w-full grid-cols-1 items-start gap-(--gap) laptop:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <div className={`flex min-w-0 flex-col gap-(--gap) ${pdf ? "" : "laptop:col-span-2 laptop:max-w-[880px]"}`}>
       <input
         ref={input}
         type="file"
@@ -73,9 +80,14 @@ export function YourResume() {
                 Added {day(latest.createdAt)} · {size(latest.byteSize)}
               </p>
             </div>
-            <a href={file(latest)} className="link flex-none text-sm">
-              Download
-            </a>
+            <div className="flex flex-none items-center gap-5 max-[26rem]:flex-col max-[26rem]:items-end max-[26rem]:gap-4">
+              <a href={file(latest)} aria-label={`Download ${latest.filename}`} className="link text-sm">
+                Download
+              </a>
+              <button type="button" aria-label={`Delete ${latest.filename}`} className="link text-sm" onClick={() => remove(latest)}>
+                Delete
+              </button>
+            </div>
           </div>
         ) : (
           <p className="text-md text-ink-2">A PDF or Word file works best. Nori reads it once and builds your Career Graph from it. No file at hand? Paste the words.</p>
@@ -118,10 +130,7 @@ export function YourResume() {
                   type="button"
                   aria-label={`Delete ${f.filename}`}
                   className="link text-sm"
-                  onClick={() => {
-                    setError(null);
-                    setGone(f);
-                  }}
+                  onClick={() => remove(f)}
                 >
                   Delete
                 </button>
@@ -130,18 +139,8 @@ export function YourResume() {
           </ul>
         </Card>
       )}
-      {latest && !older.length && (
-        <button
-          type="button"
-          className="link self-start text-sm"
-          onClick={() => {
-            setError(null);
-            setGone(latest);
-          }}
-        >
-          Delete this file
-        </button>
-      )}
+      </div>
+      {pdf && <Preview key={pdf} id={pdf} />}
       {pasting && <Paste onClose={() => setPasting(false)} send={(text) => read(api.resumeText(text))} />}
       {gone && (
         <Confirm
@@ -163,6 +162,19 @@ export function YourResume() {
         </Confirm>
       )}
     </div>
+  );
+}
+
+/** The file as an employer sees it. Where the browser cannot show a PDF in a page, Download is there for that. */
+function Preview({ id }: { id: string }) {
+  const shows = usePdfViewer();
+  const { url, failed } = useOriginal(shows ? id : null);
+  if (!shows || failed) return null;
+  return (
+    <section aria-label="Your file" className="aspect-[17/22] w-full min-w-0 overflow-hidden rounded-card border border-line bg-[#ffffff]">
+      {/* Chrome draws a dark edge round the page; it stays outside the box. */}
+      {url ? <iframe title="Your resume file" src={`${url}#toolbar=0&navpanes=0&view=FitH`} className="-mx-3 -mt-1.5 block h-[calc(100%+0.75rem)] w-[calc(100%+1.5rem)] max-w-none border-0" /> : <Skeleton className="size-full" />}
+    </section>
   );
 }
 

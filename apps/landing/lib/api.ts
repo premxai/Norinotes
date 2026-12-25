@@ -697,6 +697,18 @@ export const api = {
   onboarding: () => call<{ step: Progress; profile: Profile; skipped: StepId[] }>("/onboarding"),
   saveStep: (step: StepId, data: Record<string, unknown>, skip = false) => call<{ step: Progress; profile: Profile; skipped: StepId[] }>("/onboarding", { method: "PUT", json: { step, data, skip } }),
   originals: () => call<{ id: string; version: number; filename: string; byteSize: number; createdAt: string }[]>("/profile/originals"),
+  /** The file itself when it is a PDF, else null. The API sends every original as a plain download, so its first bytes say what it is. */
+  originalPdf: async (id: string): Promise<Blob | null> => {
+    if (process.env.NODE_ENV === "development" && isDevPreview()) return new Blob([(await import("./dev-sample")).PDF], { type: "application/pdf" });
+    try {
+      const res = await fetch(`${API_URL}/api/profile/originals/${encodeURIComponent(id)}`, { credentials: "include", cache: "no-store" });
+      if (!res.ok) return null;
+      const bytes = await res.arrayBuffer();
+      return new TextDecoder("latin1").decode(bytes.slice(0, 5)) === "%PDF-" ? new Blob([bytes], { type: "application/pdf" }) : null;
+    } catch {
+      return null;
+    }
+  },
   deleteOriginal: (id: string) => call<{ ok: true }>(`/profile/originals/${encodeURIComponent(id)}`, { method: "DELETE" }),
   resumeFile: (file: File) => {
     const form = new FormData();

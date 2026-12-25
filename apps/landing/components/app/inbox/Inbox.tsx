@@ -201,7 +201,8 @@ function MailRow({ m, on, fresh, href }: { m: InboxMessage; on: boolean; fresh: 
         <span className="flex min-w-0 flex-1 flex-col">
           <span className="flex items-baseline justify-between gap-3">
             <span className={`flex min-w-0 items-center gap-2 text-md text-ink ${fresh ? "font-semibold" : ""}`}>
-              {fresh && <span aria-hidden="true" className="size-2 flex-none rounded-full bg-grass" />}
+              {/* The dot is for people, like the number in the menu; other new mail is only bold. */}
+              {fresh && FROM_PEOPLE.includes(m.kind) && <span aria-hidden="true" className="size-2 flex-none rounded-full bg-grass" />}
               <span className="truncate">{whoOf(m)}</span>
               {fresh && <span className="sr-only">, new</span>}
             </span>

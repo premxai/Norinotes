@@ -5,6 +5,7 @@ import { useState } from "react";
 import { Field } from "@/components/auth/fields";
 import { ChoiceGroup, SelectField } from "@/components/onboarding/controls";
 import { api, type Aggressiveness, type Batch, type NoriSchedule, type NoriSettings } from "@/lib/api";
+import { FIT_CHOICES, fitChoiceOf, minFitOf, type FitChoice } from "@/lib/fit-choice";
 import { usePolling } from "@/lib/use-polling";
 import { count } from "@/lib/words";
 import { NoriChat } from "../nori/NoriChat";
@@ -19,9 +20,9 @@ import { SaveRow, Waiting, useSave } from "./parts";
 
 const DAYS = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]] as const;
 const PICKY: { value: Aggressiveness; label: string }[] = [
-  { value: "cautious", label: "Only the closest fits, up to 10 a week" },
-  { value: "balanced", label: "Good fits too, up to 20 a week" },
-  { value: "wide", label: "Some long shots too, up to 30 a week" },
+  { value: "cautious", label: "Up to 10 a week, the very best" },
+  { value: "balanced", label: "Up to 20 a week, good ones too" },
+  { value: "wide", label: "Up to 30 a week, some long shots too" },
 ];
 const zones = () => (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.("timeZone") ?? ["UTC"];
 export const zoneOptions = (now: string) => [...new Set([now, ...zones()])].map((z) => ({ value: z, label: z.replaceAll("_", " ") }));
@@ -198,6 +199,8 @@ function When({ plan, saved }: { plan: NoriSchedule; saved: () => unknown }) {
 function Much({ s: now, saved }: { s: NoriSettings; saved: () => unknown }) {
   const [limit, setLimit] = useState(String(now.dailyLimit));
   const [picky, setPicky] = useState(now.aggressiveness);
+  // Null until they choose: a number saved before stays as it is.
+  const [fit, setFit] = useState<FitChoice | null>(null);
   const [gap, setGap] = useState(String(now.spacingMinutes));
   const s = useSave();
   const whole = (text: string, most: number) => (/^\d+$/.test(text.trim()) && Number(text) >= 1 && Number(text) <= most ? null : `Enter a whole number from 1 to ${most}.`);
@@ -212,11 +215,24 @@ function Much({ s: now, saved }: { s: NoriSettings; saved: () => unknown }) {
         onSubmit={(e) => {
           e.preventDefault();
           if (limitWrong || gapWrong) return document.getElementById(limitWrong ? "much-limit" : "much-gap")?.focus();
-          void s.save(() => api.saveNoriSettings({ dailyLimit: Number(limit), aggressiveness: picky, spacingMinutes: Number(gap) }), saved);
+          void s.save(() => api.saveNoriSettings({ dailyLimit: Number(limit), aggressiveness: picky, spacingMinutes: Number(gap), ...(fit ? { minFit: minFitOf(fit) } : {}) }), saved);
         }}
       >
+        <div>
+          <ChoiceGroup
+            legend="Which jobs it may pick by itself"
+            name="much-fit"
+            options={FIT_CHOICES}
+            value={fit ?? fitChoiceOf(now.minFit)}
+            onChange={(x) => {
+              setFit(x);
+              s.clear();
+            }}
+          />
+          <p className="pt-2 text-sm text-ink-2">Best Picks stays the same. You can press Apply on any job.</p>
+        </div>
         <ChoiceGroup
-          legend="Which jobs it gets ready by itself"
+          legend="How many it gets ready by itself"
           name="much-picky"
           options={PICKY}
           value={picky}

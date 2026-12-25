@@ -87,7 +87,7 @@ export function AppShell({ children, fonts }: { children: ReactNode; fonts: stri
   const startsHere = path === "/dashboard" && !applications.data?.length;
   const name = me.data?.profile.fullName || me.data?.user.name || "";
   const email = me.data?.user.email ?? "";
-  const badge = (href: string) => (href === "/tracker" ? { n: waiting, says: "waiting for you" } : href === "/inbox" ? { n: unreadMail.length, says: "unread" } : { n: 0, says: "" });
+  const badge = (href: string) => (href === "/tracker" ? { n: waiting, says: "waiting for you" } : href === "/inbox" ? { n: unreadMail.length, says: unreadMail.length === 1 ? "reply to read" : "replies to read" } : { n: 0, says: "" });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

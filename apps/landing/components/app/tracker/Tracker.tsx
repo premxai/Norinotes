@@ -68,9 +68,11 @@ export function Tracker() {
   const isOffer = (r: Row) => Number(r.stage.step === "offer");
   found.sort((a, b) => Number(b.stage.needs) - Number(a.stage.needs) || (a.stage.needs ? byUrgency(a.stage, b.stage) : 0) || isOffer(b) - isOffer(a) || b.at.localeCompare(a.at));
   const drafts = new Map((quiet.data?.followUps ?? []).map((f) => [f.applicationId, f]));
-  // The one black button on the board: an offer before anything else, then news they have not read.
+  // The one black button: an offer before anything else, then news they have not read, then what is ready to send
+  // (several on the board: the button over them).
+  const ready = found.filter((r) => r.stage.step === "send");
   const talks = found.filter((r) => r.stage.column === "talks");
-  const lead = found.find(isOffer)?.application.id ?? unreadMail.map((m) => m.applicationId).find((id) => talks.some((r) => r.application.id === id)) ?? null;
+  const lead = found.find(isOffer)?.application.id ?? unreadMail.map((m) => m.applicationId).find((id) => talks.some((r) => r.application.id === id)) ?? (ready.length === 1 || v.view === "list" ? ready[0]?.application.id : undefined) ?? null;
   const act = { drafts, write: setWriting, lead };
 
   const { data, error, refresh } = applications;
@@ -214,7 +216,7 @@ function useAction(row: Row, act: Act) {
   }
   const draft = stage.step === "quiet" ? act.drafts.get(application.id) : undefined;
   if (draft) return <Button onClick={() => act.write(draft)} aria-label={`Write a follow-up: ${about}`} className="relative z-10 w-full">Write a follow-up</Button>;
-  if (stage.step === "send") return <SendButton row={row} className="relative z-10 w-full px-3" />;
+  if (stage.step === "send") return <SendButton row={row} look={act.lead === application.id ? "main" : "outline"} className="relative z-10 w-full px-3" />;
   if (stage.needs) return <ButtonLink href={`/applications/${application.id}`} aria-label={`${stage.action}: ${about}`} className="relative z-10 w-full">{stage.action}</ButtonLink>;
   return null;
 }
