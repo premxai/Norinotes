@@ -3,7 +3,7 @@
  * there, and their corrections on the way back. The questions are kept on the receipt (`receipt.prepared.questions`);
  * the answers are read from the application itself, so the list always shows what the form will get.
  */
-import { EEO_SLOTS, fieldAnswerKey, LEAVE_BLANK, toPending, type FormPlan, type PlanField } from "@norinote/answers";
+import { asAsked, EEO_SLOTS, fieldAnswerKey, LEAVE_BLANK, toPending, type FormPlan, type PlanField } from "@norinote/answers";
 import type { PendingQuestion } from "@norinote/shared";
 import { questionId } from "./form.js";
 import type { DraftedAnswer } from "./receipt.js";
@@ -56,7 +56,7 @@ export function reviewAnswers(app: { answers: Record<string, string>; receipt: R
  * it can, and what goes out has to be what the person was shown.
  */
 export function leftBlank(app: { answers: Record<string, string>; receipt: Record<string, unknown> | null }): Record<string, string> {
-  const given = (q: PreparedQuestion) => [q.id, questionId(q.text), q.text].some((k) => (app.answers[k] ?? "").trim() !== "");
+  const given = (q: PreparedQuestion) => [q.id, questionId(asAsked(q.text)), asAsked(q.text)].some((k) => (app.answers[k] ?? "").trim() !== "");
   return Object.fromEntries((preparedOf(app.receipt).questions ?? [])
     .filter((q) => !q.required && !q.locked && !given(q)).map((q) => [q.id, LEAVE_BLANK]));
 }
@@ -74,7 +74,8 @@ export function storedCorrections(receipt: Record<string, unknown> | null, answe
     if (q?.locked) continue;
     const value = q && !given.trim() ? LEAVE_BLANK : given;
     out[key] = value;
-    if (q && !(q.text in answers) && questions.filter((x) => x.text === q.text).length === 1) out[q.text] = value;
+    const text = q && asAsked(q.text);
+    if (text && !(text in answers) && questions.filter((x) => asAsked(x.text) === text).length === 1) out[text] = value;
   }
   return out;
 }

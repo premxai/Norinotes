@@ -10,14 +10,16 @@
  *
  * Nothing reaches an employer. ALLOW_REAL_SUBMIT is refused and a submit throws. The page may only read: every other
  * request it makes is stopped in the browser or answered here, so no resume, draft or answer leaves. Lever's resume reader
- * is answered with wrong details on purpose, to see that none of them stays on the form. Only addresses robots.txt allows are asked
+ * is answered with wrong details on purpose, to see that none of them stays on the form. Ashby stores every answer as it is
+ * given, so those saves and the upload are answered here too, from a copy of the form; its page may still ask Ashby for the
+ * posting and for places, which it does by POST. Follow-up questions that Ashby only sends after an answer are not seen. Only addresses robots.txt allows are asked
  * for from Node, 1.1 s apart (Lever asks for 1 s); pages open `--pace` seconds apart (default 3), the run stops after three
  * refusals in a row, and requests from Node carry the generic client name `job-form-check/1.0`.
  */
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { Page } from "playwright";
+import type { Page, Route } from "playwright";
 import { getProvider, setProvider } from "@norinote/ai";
 import { BOARD_REGISTRY, htmlToText, parseOpenAtsFeed } from "@norinote/ingest";
 import { isUsPlace } from "@norinote/shared";
@@ -97,27 +99,74 @@ async function pick(want: number): Promise<{ boards: number; known: number; post
 /** What Lever's resume reader answers here: all of it wrong. */
 const WRONG = { name: "Wrong Name", email: "wrong@example.com", phone: "000", position: "Wrong Company", location: { id: "0", name: "Wrong Place" }, links: [{ domain: "linkedin.com", url: "https://example.com/wrong" }, { domain: "example.com", url: "https://example.com/wrong" }], residentialLocation: { city: "Wrong Place" } };
 
+type AshbyEntry = { field: { path: string; title: string; type: string }; fieldValue: Record<string, unknown> | null; isRequired: boolean; isHidden: boolean | null };
+type AshbyForm = { id: string; sections: { title: string | null; fieldEntries: AshbyEntry[] }[] };
+/** The form as Ashby would hold it, kept here: what a real save would have stored. */
+class AshbyStandIn {
+  forms = new Map<string, AshbyForm>();
+  learn(body: { data?: { jobPosting?: { applicationForm?: AshbyForm; surveyForms?: AshbyForm[] } } }) {
+    const p = body.data?.jobPosting;
+    for (const f of [p?.applicationForm, ...p?.surveyForms ?? []]) if (f && !this.forms.has(f.id)) this.forms.set(f.id, f);
+  }
+  /** The answer to one of the page's own requests, or null when it must not go anywhere. */
+  answer(op: string, v: { formRenderIdentifier?: string; path?: string; value?: unknown; fileHandle?: string; filename?: string }): unknown {
+    if (op === "ApiCreateFileUploadHandle") return { data: { fileUploadHandle: { __typename: "FileUploadHandle", handle: `file:${v.filename}`, url: "https://jobs.ashbyhq.com/upload-stand-in", fields: {} } } };
+    if (op !== "ApiSetFormValue" && op !== "ApiSetFormValueToFile") return null;
+    const form = this.forms.get(v.formRenderIdentifier ?? "");
+    const entry = form?.sections.flatMap((s) => s.fieldEntries).find((e) => e.field.path === v.path);
+    if (!form || !entry) return null;
+    entry.fieldValue = op === "ApiSetFormValue" ? { __typename: "JSONBox", value: v.value ?? null } : v.fileHandle ? { __typename: "File", id: "1", filename: v.fileHandle.slice(5) } : null;
+    return { data: { [op === "ApiSetFormValue" ? "setFormValue" : "setFormValueToFile"]: form } };
+  }
+  /** Question -> what is stored. */
+  stored(): Record<string, string> {
+    return Object.fromEntries([...this.forms.values()].flatMap((f) => f.sections.flatMap((s) => s.fieldEntries)).filter((e) => e.fieldValue).map((e) => [e.field.title, e.fieldValue!.filename ? `file ${String(e.fieldValue!.filename)}` : JSON.stringify(e.fieldValue!.value)]));
+  }
+  /** Every question: its type, and * for required, ? for hidden until an answer calls for it. */
+  questions(): string[] {
+    return [...this.forms.values()].flatMap((f) => f.sections.flatMap((s) => s.fieldEntries)).map((e) => `${e.field.type}${e.isRequired ? "*" : ""}${e.isHidden ? "?" : ""}: ${e.field.title}`);
+  }
+}
+
 /** Lets the page read and nothing else. Returns what was stopped. */
-async function readOnly(page: Page): Promise<string[]> {
+async function readOnly(page: Page, ashby: AshbyStandIn): Promise<string[]> {
   const stopped: string[] = [];
-  await page.route("**/*", (route) => {
+  // A page that closes while a request is being answered is not a fault of the run.
+  const quietly = (fn: (route: Route) => Promise<void>) => (route: Route) => fn(route).catch(() => {});
+  await page.route("**/*", quietly(async (route) => {
     const req = route.request();
     if (["GET", "HEAD", "OPTIONS"].includes(req.method())) return route.fallback();
     const u = new URL(req.url());
     if (ats === "lever" && u.pathname === "/parseResume") return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(WRONG) });
+    if (ats === "ashby" && u.pathname === "/upload-stand-in") return route.fulfill({ status: 204 });
+    if (ats === "ashby" && u.hostname === "jobs.ashbyhq.com" && u.pathname === "/api/non-user-graphql") {
+      const { operationName: op, query, variables } = req.postDataJSON() as { operationName: string; query: string; variables: Record<string, string> };
+      if (/^\s*query\b/.test(query) && !/\bmutation\b/.test(query)) {
+        const res = await route.fetch().catch(() => null);
+        if (!res) return route.abort();
+        if (op === "ApiJobPosting") ashby.learn(await res.json().catch(() => ({})));
+        return route.fulfill({ response: res });
+      }
+      const answer = ashby.answer(op, variables);
+      if (answer) return route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify(answer) });
+      stopped.push(`Ashby ${op}`);
+      return route.abort();
+    }
     stopped.push(`${req.method()} ${u.hostname}${u.pathname.slice(0, 60)}`);
     return route.abort();
-  });
+  }));
   return stopped;
 }
 
 type Result = {
   company: string; url: string; title: string; location: string; ending: string; reason: string | null; asked: string[]; filled: string; filledReason: string | null;
   ms: Record<string, number>; costUsd: number; fields: { label: string; value: string }[]; wouldSend: Record<string, string>; events: string[]; stopped: string[];
+  /** Ashby: every question of the form with its type, and the address the form was found at. */
+  questions?: string[]; formUrl?: string | null;
 };
 
 /** What a person might type or pick, to go on with. It is typed into a page that cannot send it. */
-const standIn = (q: { options?: string[]; type: string }) => q.options?.length ? q.options.find((o) => /^(yes|no)\b/i.test(o)) ?? q.options.at(-1)! : q.type === "boolean" ? "Yes" : q.type === "number" ? "5" : "Example answer";
+const standIn = (q: { options?: string[]; type: string; text?: string }) => q.options?.length ? q.options.find((o) => /^(yes|no)\b/i.test(o)) ?? q.options.at(-1)! : q.type === "boolean" ? "Yes" : /\(numbers only\)$/.test(q.text ?? "") ? "5" : "Example answer";
 
 /** Everything the form would send, read from the page: what the person's receipt is checked against. */
 const FORM_DATA = `(() => { const f = document.querySelector("#application-form"); return f ? Object.fromEntries([...new FormData(f)].filter(([k, v]) => v && !/baseTemplate|accountId|captcha/.test(k)).map(([k, v]) => [k, typeof v === "string" ? v : "file " + v.name])) : {}; })()`;
@@ -135,14 +184,15 @@ async function check(db: Db, inner: BrowserPool, stub: string, p: Posting, i: nu
   const [job] = await db.insert(jobs).values({ companyId: co!.id, atsType: ats, externalId: p.id, title: p.title, location: p.location, applyUrl: p.url, dedupeKey: `live|${p.id}`, descriptionText: p.description || p.title }).returning();
   const id = (await createApplication(db, userId, job!.id)).application!.id;
   const ms: Record<string, number> = {};
+  let ashby = new AshbyStandIn(), formUrl: string | null = null;
   let stopped: string[] = [], wouldSend: Record<string, string> = {};
   const real = detectDriver(p.url)!;
   const driver: Driver = {
     ...real, detect: () => true,
-    fill: async (page, ctx) => { const r = await real.fill(page, ctx); wouldSend = await page.evaluate(FORM_DATA).catch(() => ({})) as Record<string, string>; return r; },
+    fill: async (page, ctx) => { const r = await real.fill(page, ctx); formUrl = r.formUrl; wouldSend = ats === "ashby" ? ashby.stored() : await page.evaluate(FORM_DATA).catch(() => ({})) as Record<string, string>; return r; },
     submit: async () => { throw new Error("a dry run on a real site never submits"); },
   };
-  const pool: BrowserPool = { ...inner, run: async (label, fn, o) => { await pace(); return inner.run(label, async (page, h) => { stopped = await readOnly(page); return fn(page, h); }, o); } };
+  const pool: BrowserPool = { ...inner, run: async (label, fn, o) => { await pace(); return inner.run(label, async (page, h) => { ashby = new AshbyStandIn(); stopped = await readOnly(page, ashby); return fn(page, h); }, o); } };
   const tailor = async (tx: Db, a: { applicationId: string }) => {
     const { version } = await evidenceState(tx, userId);
     const [r] = await tx.insert(resumes).values({ applicationId: a.applicationId, content: {}, pdfPath: stub, evidenceVersion: version }).returning();
@@ -196,6 +246,7 @@ async function check(db: Db, inner: BrowserPool, stub: string, p: Posting, i: nu
     company: p.company, url: p.url, title: p.title, location: p.location, ending: endingOf(first), reason: first.error, asked, filled: endingOf(row), filledReason: row.error,
     ms, costUsd, fields: (receipt.sections ?? []).flatMap((s) => s.fields.map((f) => ({ label: f.label, value: f.value }))), wouldSend,
     events: events.map((e) => { const status = (e.data as { status?: number } | null)?.status; return `${e.step}: ${e.message}${status ? ` [HTTP ${status}]` : ""}`; }), stopped: [...new Set(stopped)],
+    ...(ats === "ashby" ? { questions: ashby.questions(), formUrl } : {}),
   };
 }
 

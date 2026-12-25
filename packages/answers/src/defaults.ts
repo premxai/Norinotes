@@ -145,14 +145,16 @@ export function onlyJobCountry(spec: { location?: { countries?: string[] } } | n
 /** "US" as a form writes it: the name, or null for a code the table does not name. */
 export const countryDisplay = (code: string): string | null => DISPLAY[code] ?? null;
 
-/** Country of a job from its spec's countries, falling back to its location text. A place nobody could read is UNKNOWN_COUNTRY; "Remote" is null. */
+/** Country of a job from its spec's countries, falling back to its location text. A place nobody could read, or offices in two countries, is UNKNOWN_COUNTRY; "Remote" is null. */
 export function jobCountry(spec: { location?: { countries?: string[] } } | null | undefined, location: string | null | undefined): string | null {
   for (const c of spec?.location?.countries ?? []) { const code = countryCode(c); if (code) return code; }
   if (!location?.trim()) return null;
   const named = countryIn(location);
   if (named) return named;
   const place = parseLocation(location);
-  return place.unknown && place.remote !== "remote" && !place.multiple ? UNKNOWN_COUNTRY : null;
+  if (place.remote === "remote") return null;
+  // "London, NYC" is one job in two countries: a right to work in one of them is not the answer.
+  return place.countries.length > 1 || (place.unknown && !place.multiple) ? UNKNOWN_COUNTRY : null;
 }
 
 type Auth = { authorized: boolean | null; needsSponsorship: boolean | null };
@@ -198,7 +200,9 @@ function pick(options: readonly string[], patterns: RegExp[], avoid?: RegExp): s
 /** Answer yes or no: the matching option for choices, the bare word otherwise. */
 function yesNo(q: PendingQuestion, yes: boolean): string | null {
   if (q.options.length === 0) return yes ? "Yes" : "No";
-  return q.options.find((o) => (yes ? isYes(o) : isNo(o))) ?? null;
+  // "Yes" before "Yes, I'm already planning to relocate". Two that each say more than yes are the person's choice.
+  const says = q.options.filter((o) => (yes ? isYes(o) : isNo(o)));
+  return says.find((o) => /^\W*(yes|no)\W*$/i.test(o)) ?? (says.length === 1 ? says[0]! : null);
 }
 
 /** A free-text value for a text question, or the option it means for a choice. Null when no option means it. */
@@ -250,7 +254,7 @@ function salaryAnswer(q: PendingQuestion, label: string, facts: Facts): string |
     }
     return null;
   }
-  if (/number|numeric|digits|\busd\b|\(\$\)|\$/.test(label) || /^\d+$/.test(String(amount)) && /\b(usd|\$)\b/i.test(label)) return String(Math.round(amount));
+  if (/number|numeric|digits|\bamount only\b|\busd\b|\(\$\)|\$/.test(label) || /^\d+$/.test(String(amount)) && /\b(usd|\$)\b/i.test(label)) return String(Math.round(amount));
   const currency = str(s.currency) || "USD";
   const period = str(s.period);
   return `${Math.round(amount).toLocaleString("en-US")} ${currency}${period ? ` per ${period}` : ""}`;

@@ -3,7 +3,7 @@
  * entry exists), profile values, submit-button lookup and CAPTCHA detection. Filling lives in fill.ts. Every answer a form
  * needs is prepared before the click (prepare.ts), so an unknown required question becomes `pending`, never a guess.
  */
-import { asksAboutAnotherPerson, asksAboutWork, asksJobCountry, countryIn, disabilityOption, employerSupport, needsPersonalAuthAnswer, workCountryIn } from "@norinote/answers";
+import { asksAboutAnotherPerson, asksAboutWork, asksJobCountry, countryIn, disabilityOption, employerSupport, needsPersonalAuthAnswer, NUMBERS_ONLY, workCountryIn } from "@norinote/answers";
 import type { Locator, Page } from "playwright";
 import type { ApplicantProfile, FormField, PendingQuestion } from "./types.js";
 import { runScript, DISCOVER_SCRIPT, FIND_SUBMIT_SCRIPT, CAPTCHA_SCRIPT } from "./dom.js";
@@ -23,6 +23,10 @@ export type DiscoveredField = FormField & {
   id?: string;
   autocomplete?: string;
   placeholder?: string;
+  /** The text the form shows under the question. */
+  description?: string;
+  /** The box takes only digits. */
+  numeric?: boolean;
   /** How the filler should set it (see WidgetStrategy in recipes.ts). */
   widget?: "text" | "native-select" | "combobox" | "radio-label" | "checkbox-label" | "checkbox" | "yesno" | "file" | "location" | "phone-country" | "date"
     | "button-select" | "prompt";
@@ -96,7 +100,7 @@ export function classifyField(field: Pick<FormField, "label" | "kind">): FieldCl
   // A follow-up ("If yes, what type of sponsorship?"), an agreement or acknowledgement ("By providing your phone number
   // you agree…", "I understand that next steps will be sent via email") and a question asked the other way round ("authorized
   // to work without sponsorship?") are not the profile field their words mention: the plan answers them or the person does.
-  if (has(/^(if (yes|no|so|not|other|applicable|you (answered|selected|chose|checked))|please (explain|elaborate|specify|list|provide))\b/)) return "custom";
+  if (has(/^(if ["“”']*(yes|no|so|not|other|applicable|you (answered|selected|chose|checked))|please (explain|elaborate|specify|list|provide))\b/)) return "custom";
   if (has(/\b(i (understand|agree|acknowledge|consent|certify|confirm|attest)|by (providing|submitting|checking|clicking|applying)|you (agree|consent)|consent to)\b/)) return "custom";
   if (has(/\b(without|not|don't|won't|cannot|unable)\b.{0,80}\bsponsor/)) return "custom";
   // A referrer's name, a manager's email: never the person's own.
@@ -285,14 +289,14 @@ export async function comboboxOptionTexts(page: Page, selector: string): Promise
 }
 
 /** The shared PendingQuestion for a field the form needs and nobody could answer. Id: field:<key> when the field has one. */
-export function pendingFromField(field: FormField & { key?: string | null }): PendingQuestion {
+export function pendingFromField(field: FormField & { key?: string | null; numeric?: boolean }): PendingQuestion {
   const type: PendingQuestion["type"] =
     field.kind === "textarea" ? "textarea"
     : field.kind === "select" || field.kind === "radio" ? "select"
     : field.kind === "checkbox" ? ((field.options?.length ?? 0) > 1 ? "multiselect" : "boolean")
     : field.kind === "file" ? "file"
     : "text";
-  return { id: field.key ? `field:${field.key}` : questionId(field.label), text: field.label, type, options: field.options ?? [], required: field.required };
+  return { id: field.key ? `field:${field.key}` : questionId(field.label), text: field.numeric ? field.label + NUMBERS_ONLY : field.label, type, options: field.options ?? [], required: field.required };
 }
 
 /** Locate the submit control (button text first, then type=submit in the form). Never clicks it. */

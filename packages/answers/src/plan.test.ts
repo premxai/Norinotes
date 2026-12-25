@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createFakeProvider, setProvider, type ChatRequest } from "@norinote/ai";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { applications, eq, inboxAddresses, profiles } from "@norinote/db";
-import { asksForNoAi, attestationType, classifySlot, draftProblem, draftSimilarity, isAiTrap, LEAVE_BLANK, loadBank, NEAR_COPY, nearCopyOf, planForm, questionKind, saveAnswer, slotValue, careerFacts, factsFrom, ungroundedTokens, unsupportedSentences, type PlanField, type SlotField } from "./index.js";
+import { asksForNoAi, attestationType, classifySlot, draftProblem, draftSimilarity, isAiTrap, LEAVE_BLANK, loadBank, NEAR_COPY, nearCopyOf, planForm, questionKind, rememberAnswers, saveAnswer, slotValue, careerFacts, factsFrom, ungroundedTokens, unsupportedSentences, type PlanField, type SlotField } from "./index.js";
 import { addApplication, seedJob, seedUser } from "./test-fixtures.js";
 
 let t: TestDb;
@@ -215,6 +215,18 @@ describe("planForm", () => {
     expect(plan.pending.map((p) => p.id)).toEqual(["related", "who"].map((k) => expect.stringContaining(k)));
   });
 
+  it("leaves an optional follow-up to the other answer empty, whatever the model would write in it", async () => {
+    const { userId } = await seedUser(t.db, "plan-follow-up-optional", { workAuth: { US: { authorized: true, needsSponsorship: false } } });
+    const { jobId } = await seedJob(t.db, "plan-follow-up-optional");
+    setProvider(createFakeProvider({ chat: () => ({ fields: [{ key: "basis", slot: "sponsorship", decision: "answer", options: [], text: "No", evidence: null }] }) }));
+    const plan = await planForm(t.db, { userId, jobId, fields: [
+      f("sponsor", "Will you now or in the future require sponsorship to work in the US?", "select", ["Yes", "No"]),
+      f("basis", 'If "YES", what is the basis of your current employment authorization? If H-1B, is there an approved I-140?', "text", [], false),
+    ] });
+    expect(plan.answers).toMatchObject({ "field:sponsor": "No" });
+    expect(plan.answers).not.toHaveProperty("field:basis");
+  });
+
   it.each([
     { authorized: true, needsSponsorship: false, permit: "Yes", support: "No" },
     { authorized: null, needsSponsorship: true, permit: null, support: "Yes" },
@@ -291,6 +303,19 @@ describe("planForm", () => {
     expect((await planForm(t.db, input)).pending).toHaveLength(1);
     const plan = await planForm(t.db, { ...input, explicit: { "field:transition": "No" } });
     expect(plan.answers["field:transition"]).toBe("No");
+  });
+
+  it("an answer given in a digits-only box is remembered for the next form that asks the same", async () => {
+    const { userId } = await seedUser(t.db, "plan-digits");
+    const { jobId } = await seedJob(t.db, "plan-digits");
+    const label = "How many people have you managed?";
+    // Found by the question itself, not only by the search for similar ones.
+    setProvider({ ...createFakeProvider(), embed: async () => { throw new Error("no embeddings"); } });
+    const asked = (await planForm(t.db, { userId, jobId, fields: [f("q1", label, "number")] })).pending;
+    expect(asked).toMatchObject([{ text: "How many people have you managed? (numbers only)" }]);
+    await rememberAnswers(t.db, userId, jobId, asked, { [asked[0]!.id]: "4" });
+    const next = await planForm(t.db, { userId, jobId, fields: [f("other", label, "number")] });
+    expect(next.entries).toMatchObject([{ key: "other", source: "bank", value: "4" }]);
   });
 
   it("uses the person's earlier answers and the bank before any model", async () => {

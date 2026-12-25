@@ -57,7 +57,7 @@ describe.skipIf(!chromiumInstalled()).concurrent("after the submit click (local 
       await page.evaluate(`(() => {
         const root = () => document.querySelector("[data-norinote-form]");
         const body = (html) => { document.body.innerHTML = html; };
-        const post = (status) => fetch("/__answer/" + status, { method: "POST", body: "{}" });
+        const post = (status) => fetch("/__answer/" + status + "${system.name === "ashby" ? "?op=ApiSubmitSingleApplicationFormAction" : ""}", { method: "POST", body: "{}" });
         const wrong = (text) => { const i = [...root().querySelectorAll("input:not([type=hidden]):not([type=file])")].find(e => e.getClientRects().length); i.setAttribute("aria-invalid", "true"); i.setAttribute("aria-errormessage", "why"); i.insertAdjacentHTML("afterend", '<span id="why">' + text + '</span>'); };
         const code = (then) => { window.__then = then; body('<form data-norinote-form><p>We sent you a verification code. Enter the code.</p><input name="security_code"><button>Submit application</button></form>'); };
         ${system.button ? `root().insertAdjacentHTML("beforeend", "<button type=button>Submit Application</button>");` : ""}

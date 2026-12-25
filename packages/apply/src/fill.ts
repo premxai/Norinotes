@@ -12,7 +12,8 @@
  * condition (a listbox, a chip, a suggestion) with a short cap.
  */
 import { ControlStopped, fieldIdentity } from "./corrections.js";
-import { classifySlot, disabilityOption, EEO_SLOTS, isNoticeToTick, LEAVE_BLANK, STILL_THERE } from "@norinote/answers";
+import { bareNumber } from "./number.js";
+import { asksFuturePlace, classifySlot, disabilityOption, EEO_SLOTS, isNoticeToTick, LEAVE_BLANK, onlyTheirs, STILL_THERE } from "@norinote/answers";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Locator, Page } from "playwright";
@@ -194,7 +195,9 @@ function resolve(ctx: DriverContext, fields: DiscoveredField[]): { todo: Resolve
       // menu of other answers. An address part can be any picker: forms ask the state or the country in a menu.
       const fits = !TEXT_VALUED.has(cls) || TEXT_KINDS.has(field.kind) || field.widget === "location"
         || (ADDRESS_CLASSES.has(cls) && field.kind !== "file" && field.widget !== "checkbox" && field.widget !== "radio-label");
-      value = foreign || !fits ? undefined : profileValue(cls, ctx.profile, ctx.resumePdfPath);
+      // What the plan left empty on purpose stays empty: it knows the job's country, and whether the person would move.
+      const left = ((cls === "work_auth" || cls === "sponsorship") && !field.required) || asksFuturePlace(schema[i]!) || onlyTheirs(schema[i]!);
+      value = foreign || !fits || left ? undefined : profileValue(cls, ctx.profile, ctx.resumePdfPath);
       source = "profile";
     }
     if (value === undefined) { value = eeoValue(cls, ctx.profile, field.options); source = "eeo"; }
@@ -392,12 +395,15 @@ async function yesNoButtons(page: Page, f: DiscoveredField, value: string): Prom
   const yes = polarity(value) !== "no";
   const entry = page.locator(f.selector).first();
   const button = entry.getByRole("button", { name: yes ? /^\s*yes\s*$/i : /^\s*no\s*$/i }).first();
-  await button.click({ timeout: 4000 });
+  // Pressing the chosen button again takes the answer back.
+  if (await button.getAttribute("aria-pressed", { timeout: 4000 }) !== "true") await button.click({ timeout: 4000 });
   const ok = await until(async () => button.evaluate((b) => {
     const e = b as unknown as { className: unknown; textContent: string | null; getAttribute(n: string): string | null; closest(s: string): { querySelector(s: string): { checked: boolean } | null } | null };
     const cls = typeof e.className === "string" ? e.className : "";
+    const pressed = e.getAttribute("aria-pressed");
+    if (pressed !== null) return pressed === "true";
     const box = e.closest("[data-field-path]")?.querySelector("input[type=checkbox]") ?? null;
-    return /active|selected|checked/i.test(cls) || e.getAttribute("aria-pressed") === "true" || (box !== null && box.checked === (e.textContent ?? "").trim().toLowerCase().startsWith("y"));
+    return /active|selected|checked/i.test(cls) || (box !== null && box.checked === (e.textContent ?? "").trim().toLowerCase().startsWith("y"));
   }), 1500);
   if (!ok) throw new Error("the yes/no choice did not read back");
   return yes ? "Yes" : "No";
@@ -711,6 +717,7 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
       uploads.push({ r, upload });
     } catch (err) { fail(r, err); return uploadFailure(); }
   }
+  if (uploads.length) await ctx.saved?.();
   timings.filesMs = Date.now() - t;
 
   // 2. Plain text in one round trip; anything that did not stick is typed.
@@ -719,7 +726,17 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
   if (texts.length) {
     const next = await resume();
     if (next) return next;
-    const after = await runScript<(string | null)[]>(page, BATCH_SET_SCRIPT, texts.map((r) => [r.field.selector, r.value])).catch(() => texts.map(() => null));
+    for (const r of texts.filter((x) => x.field.numeric)) {
+      const digits = bareNumber(r.value, classifyField(r.field) === "phone");
+      if (digits !== null) { r.value = digits; continue; }
+      texts.splice(texts.indexOf(r), 1);
+      fail(r, new Error("this box takes only a number"));
+    }
+    const after: (string | null)[] = [];
+    for (const group of ctx.saved ? texts.map((r) => [r]) : [texts]) {
+      after.push(...await runScript<(string | null)[]>(page, BATCH_SET_SCRIPT, group.map((r) => [r.field.selector, r.value])).catch(() => group.map(() => null)));
+      await ctx.saved?.();
+    }
     for (const [i, r] of texts.entries()) {
       // A phone widget with a country code beside it empties a value set with the code in it: type the digits instead.
       if (after[i] === r.value && classifyField(r.field) === "phone") {
@@ -747,6 +764,7 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
     try {
       const res = await fillOne(page, r.field, r.value, hintFor(r.field));
       healed ||= res.healed;
+      await ctx.saved?.();
       record(r, res.value, res.strategy, Date.now() - t1);
     } catch (err) { fail(r, err); }
   }
