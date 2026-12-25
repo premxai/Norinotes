@@ -48,25 +48,25 @@ type Beat = { at: number; chapter: string; caption: string; lid?: Frame; ws?: Fr
 // lid: what the laptop shows, with the point the cursor clicks (percent of the screenshot).
 // ws: the floating dashboard shown above the closed laptop while Nori works.
 const beats: Beat[] = [
-  { at: 0, chapter: "Start", caption: "Close your laptop. Nori keeps applying.", lid: { src: "/film/20.webp", x: 93, y: 6 } },
-  { at: 8, chapter: "1 · Set your rules", caption: "Elena opens the Auto-Apply page in Nori.", lid: { src: "/film/20.webp", x: 93, y: 6 } },
-  { at: 13, chapter: "1 · Set your rules", caption: "She caps Nori at 20 applications a day.", lid: { src: "/tour/autopilot.webp", x: 80, y: 35 } },
+  { at: 0, chapter: "Start", caption: "Close your laptop. Nori keeps working.", lid: { src: "/film/20.webp", x: 93, y: 6 } },
+  { at: 8, chapter: "1 · Set your rules", caption: "Elena opens Nori’s settings.", lid: { src: "/film/20.webp", x: 93, y: 6 } },
+  { at: 13, chapter: "1 · Set your rules", caption: "She asks for up to 20 applications a day.", lid: { src: "/tour/autopilot.webp", x: 80, y: 35 } },
   { at: 18, chapter: "1 · Set your rules", caption: "She sets how picky Nori is and blocks two companies.", lid: { src: "/tour/autopilot.webp", x: 84, y: 55 } },
-  { at: 23, chapter: "2 · Turn on Autopilot", caption: "One click, and Nori takes it from here.", lid: { src: "/tour/autopilot.webp", x: 93, y: 6 } },
+  { at: 23, chapter: "2 · Turn Nori on", caption: "One click, and Nori starts getting applications ready.", lid: { src: "/tour/autopilot.webp", x: 93, y: 6 } },
   { at: 31, chapter: "3 · Walk away", caption: "Elena closes her laptop for the night." },
   { at: 37, chapter: "Overnight", caption: "Nori keeps working on its own, on the schedule she set." },
   { at: 42, chapter: "Finds jobs", caption: "Nori scans employers’ career pages and finds a role at Linear.", ws: { src: "/tour/dashboard-jobs.webp", x: 28, y: 44 } },
-  { at: 47, chapter: "Checks the fit", caption: "A 94% match. Nori shows exactly which of her skills fit.", ws: { src: "/tour/workflow-fit-desktop.webp", x: 67, y: 31 } },
+  { at: 47, chapter: "Checks the fit", caption: "A close match. Nori shows exactly which of her skills fit.", ws: { src: "/tour/workflow-fit-desktop.webp", x: 67, y: 31 } },
   { at: 52, chapter: "Checks the facts", caption: "It backs each skill with proof from Elena’s past projects.", ws: { src: "/tour/dashboard-graph.webp", x: 50, y: 47 } },
-  { at: 57, chapter: "Fills the form", caption: "Nori fills 17 of 18 fields. The personal one waits for Elena.", ws: { src: "/film/form.webp", x: 80, y: 89 } },
+  { at: 57, chapter: "Answers the form", caption: "Nori has 17 of 18 answers ready. The personal one waits for Elena.", ws: { src: "/film/form.webp", x: 80, y: 89 } },
   { at: 62, chapter: "Tailors the resume", caption: "Every resume starts from Elena’s real one. Nothing is made up.", ws: { src: "/film/resume.webp", x: 38, y: 12 } },
   { at: 67, chapter: "Tailors the resume", caption: "For a payments role at Stripe, her payments work moves to the top.", ws: { src: "/film/tailored.webp", x: 58, y: 50 } },
-  { at: 72, chapter: "Handles the email", caption: "Verification emails go to a private Nori inbox, not hers.", ws: { src: "/film/inbox.webp", x: 64, y: 45 } },
-  { at: 77, chapter: "Sends it", caption: "Brex confirms it received her application.", ws: { src: "/film/receipt.webp", x: 71, y: 25 } },
-  { at: 84, chapter: "Keeps her posted", caption: "Her phone lights up: one sent, one question for her." },
+  { at: 72, chapter: "Handles the email", caption: "Codes and replies go to a private Nori inbox, not hers.", ws: { src: "/film/inbox.webp", x: 64, y: 45 } },
+  { at: 77, chapter: "Gets it ready", caption: "The resume and answers wait for Elena’s OK. Nothing goes out without her.", ws: { src: "/film/form.webp", x: 80, y: 38 } },
+  { at: 84, chapter: "Keeps her posted", caption: "Her phone lights up: one is ready, one has a question for her." },
   { at: 90, chapter: "Next morning", caption: "Morning. Nori wakes up with news." },
   { at: 95, chapter: "Next morning", caption: "Elena opens her laptop to see the night’s work.", lid: { src: "/tour/dashboard-applications.webp", x: 50, y: 50 } },
-  { at: 100, chapter: "The results", caption: "Six started overnight. Three sent, two need a quick answer.", lid: { src: "/tour/dashboard-applications.webp", x: 50, y: 50 } },
+  { at: 100, chapter: "She sends them", caption: "She checks each one and sends it from her own Chrome, with the form already filled.", lid: { src: "/tour/dashboard-applications.webp", x: 50, y: 50 } },
 ];
 // A caption arrives just before its scene starts.
 const LEAD = 1;
@@ -75,19 +75,19 @@ type Pose = NoriPose;
 
 /** What Nori says when tapped, by scene: its own view of the work it is doing. */
 function noriLine(p: number) {
-  if (p < 8) return "Hi, I’m Nori! Scroll down and I’ll show you how I apply for you.";
+  if (p < 8) return "Hi, I’m Nori! Scroll down and I’ll show you how I get your applications ready.";
   if (p < 23) return "You set the rules. I stick to them.";
-  if (p < 31) return "Autopilot’s on. I’ve got it from here.";
-  if (p < 40) return "Go rest. I’ll keep going tonight.";
+  if (p < 31) return "I’m on. I’ve got it from here.";
+  if (p < 40) return "Go rest. I’ll keep working tonight.";
   if (p < 47) return "Looking through today’s openings…";
   if (p < 57) return "Checking every skill against Elena’s real work.";
-  if (p < 62) return "17 fields done. The last one’s for Elena.";
+  if (p < 62) return "17 answers done. The last one’s for Elena.";
   if (p < 72) return "Tailoring her resume. Nothing made up, promise.";
-  if (p < 77) return "Got the verification code from my own inbox.";
-  if (p < 82) return "Sent! That’s another one.";
+  if (p < 77) return "Codes and replies come to my inbox, not hers.";
+  if (p < 82) return "Ready! That’s another one.";
   if (p < 89) return "Zzz… all done for tonight.";
   if (p < 95) return "Morning! Want to see what I did?";
-  return "Six started overnight. Two just need a quick answer.";
+  return "All filled in. Check them, then press Submit.";
 }
 
 const clamp = (n: number) => Math.max(0, Math.min(1, n));
@@ -181,6 +181,10 @@ function usePlayback() {
     const start = performance.now();
     const from = position.current;
     const stop = () => setPlaying(false);
+    const stopForScrollKey = (event: KeyboardEvent) => {
+      if (event.key === " " && event.target instanceof HTMLButtonElement) return;
+      if (["Home", "End", "PageUp", "PageDown", "ArrowUp", "ArrowDown", " "].includes(event.key)) stop();
+    };
     let frame = 0;
     const tick = (now: number) => {
       const value = from + (now - start) / 640;
@@ -190,11 +194,13 @@ function usePlayback() {
     };
     frame = requestAnimationFrame(tick);
     window.addEventListener("wheel", stop, { passive: true });
+    window.addEventListener("keydown", stopForScrollKey);
     window.addEventListener("touchmove", stop, { passive: true });
     document.addEventListener("visibilitychange", stop);
     return () => {
       cancelAnimationFrame(frame);
       window.removeEventListener("wheel", stop);
+      window.removeEventListener("keydown", stopForScrollKey);
       window.removeEventListener("touchmove", stop);
       document.removeEventListener("visibilitychange", stop);
     };
@@ -207,7 +213,7 @@ function usePlayback() {
     if (p >= 99.95) seek(0);
     setPlaying(!playing);
   };
-  return { reel, p, playing, still, size, jump, toggle };
+  return { reel, p, playing, still, size, jump, toggle, pause: () => setPlaying(false) };
 }
 
 /** While the visitor reads the headline, Nori mostly sits still, now and then looks around or waves. */
@@ -261,7 +267,7 @@ function Pointer({ from, to, phase }: { from: { x: number; y: number }; to: { x:
 }
 
 export function AutopilotFilm() {
-  const { reel, p, playing, still, size: { w, h }, jump, toggle } = usePlayback();
+  const { reel, p, playing, still, size: { w, h }, jump, toggle, pause } = usePlayback();
   const mobile = w < 740;
   const hero = useRef<HTMLDivElement>(null);
   const [heroBottom, setHeroBottom] = useState(260);
@@ -427,7 +433,7 @@ export function AutopilotFilm() {
 
   return (
     <div className={s.reel} ref={reel} id="film">
-      <div className={s.stage} data-light={dawn > 0.68} role="region" aria-label="Demo: how Nori applies to jobs for you">
+      <div className={s.stage} data-light={dawn > 0.68} role="region" aria-label="Demo: how Nori gets your job applications ready">
         <div className={s.scene} style={{ transform: `translate(${cam.tx}px, ${cam.ty}px) scale(${cam.sc})` }}>
           <div className={`${s.room} ${s.evening}`} />
           <div className={`${s.room} ${s.night}`} style={{ opacity: darkness }} />
@@ -456,7 +462,7 @@ export function AutopilotFilm() {
         {alert > 0 && (
           <div className={s.notes} style={{ left: noteLeft, top: phoneAt.y - 14, width: noteW }} aria-hidden>
             {[
-              ["Application sent", "Brex received Elena’s resume.", ease(p, 84, 85.4)],
+              ["Ready to send", "Brex: resume and answers are done.", ease(p, 84, 85.4)],
               ["Needs your input", "Linear asked one question only you can answer.", ease(p, 85.6, 87)],
             ].map(([title, body, show]) => (
               <div
@@ -489,8 +495,8 @@ export function AutopilotFilm() {
             nori
           </Link>
           <nav>
-            <a href="#pricing">Pricing</a>
-            <a href="#faq">FAQ</a>
+            <a href="#pricing" onClick={pause}>Pricing</a>
+            <a href="#faq" onClick={pause}>FAQ</a>
             <Link href="/signin">Sign in</Link>
           </nav>
         </header>
@@ -505,7 +511,7 @@ export function AutopilotFilm() {
           <h1>
             Close your laptop.
             <br />
-            <em>Nori keeps applying.</em>
+            <em>Nori keeps working.</em>
           </h1>
           <div className={s.actions}>
             <Link href="/signup">
@@ -518,7 +524,7 @@ export function AutopilotFilm() {
         </div>
 
         {!header && (
-          <a href="#get-started" className={s.skip} onClick={() => jump(100)}>
+          <a href="#get-started" className={s.skip} onClick={pause}>
             Skip the demo ↓
           </a>
         )}
@@ -578,7 +584,7 @@ export function AutopilotFilm() {
               style={{ "--played": `${p}%` } as CSSProperties}
             />
             {index === beats.length - 1 ? (
-              <a href="#get-started">Continue ↓</a>
+              <a href="#get-started" onClick={pause}>Continue ↓</a>
             ) : (
               <button aria-label="Next scene" onClick={() => jump(beats[index + 1]!.at)}>
                 →

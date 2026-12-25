@@ -14,7 +14,11 @@ import {
   approveAndSubmit, createApplication, createBrowserPool, greenhouseDriver, runApplication, type BrowserPool, type Driver, type DriverContext,
 } from "./index.js";
 import { FIXTURES_DIR, chromiumInstalled, startFixtureServer, type FixtureServer } from "./test-helpers.js";
+import { letServerSend } from "./let-server-send.js";
+import { confirmUpload } from "./fill.js";
 import { CompanyGate } from "./gate.js";
+
+letServerSend();
 
 const run = chromiumInstalled();
 const TIMEOUT = 90_000;
@@ -24,9 +28,36 @@ const CAPTCHA_PAGE = `<html><body><form id="application_form">
   <label for="email">Email</label><input id="email" type="email" required>
   <iframe src="/recaptcha/api2/anchor?size=normal" width="304" height="78"></iframe>
   <button type="button">Submit Application</button></form></body></html>`;
+/** Greenhouse's work history block: ticking "Current role" turns the end date off. */
+const HISTORY_PAGE = (() => {
+  const months = ["", "January", "February", "March", "April", "May", "June"].map((m) => `<option>${m}</option>`).join("");
+  const text = (id: string, label: string) => `<div class="field"><label for="${id}">${label}*</label><input type="text" id="${id}" aria-required="true" required></div>`;
+  const month = (id: string, label: string) => `<div class="field"><label for="${id}">${label}*</label><select id="${id}" aria-required="true" required>${months}</select></div>`;
+  return `<html><body><form id="application-form">${text("first_name", "First Name")}${text("last_name", "Last Name")}${text("email", "Email")}
+    ${text("company-name-0", "Company name")}${text("title-0", "Title")}${month("start-date-month-0", "Start date month")}${text("start-date-year-0", "Start date year")}
+    ${month("end-date-month-0", "End date month")}${text("end-date-year-0", "End date year")}
+    <fieldset><legend>Current role</legend><label for="current-role-0_1"><input type="checkbox" id="current-role-0_1" name="current-role-0" onchange="for (const id of ['end-date-month-0','end-date-year-0']) document.getElementById(id).disabled = this.checked"> Yes</label></fieldset>
+    <button type="submit">Submit application</button></form></body></html>`;
+})();
+/** A form that insists on self-identification with no way to decline, and a notice that only mentions the same words. */
+const NOTICE = `We are an equal opportunity employer. ${"Applicants are considered without regard to disability, race, gender or veteran status. ".repeat(4)}`;
+const INSISTS_PAGE = `<html><body><form id="application-form"><div class="field"><label for="first_name">First Name*</label><input type="text" id="first_name" required></div>
+  <div class="field"><label for="m">What is your military status?*</label><select id="m" required><option value=""></option><option>I have served</option><option>I have not served</option></select></div>
+  <div class="field"><label for="n">${NOTICE}*</label><select id="n" required><option value=""></option><option>I understand</option></select></div>
+  <div class="field"><input type="checkbox" id="c" required><label for="c">If selected, I understand that an identity check comes first.</label></div>
+  <button type="submit">Submit application</button></form></body></html>`;
+/** Greenhouse's upload box, as it behaves on job-boards.greenhouse.io before its server has allowed uploads. */
+const EARLY_UPLOAD_PAGE = `<html><body><form id="application-form"><div class="file-upload" data-allow-s3="false"><div>Resume/CV</div>
+  <div id="box"><input id="resume" type="file"></div></div></form><script>
+  var allowed = false;
+  fetch("/presigned_fields").then(function (r) { return r.json(); }).then(function () { allowed = true; });
+  document.getElementById("resume").addEventListener("change", function () {
+    document.getElementById("box").innerHTML = allowed ? '<p>' + this.files[0].name + '</p><button type="button" aria-label="Remove file">x</button>' : '<p class="error">Cannot read properties of undefined</p>';
+  });</script></body></html>`;
 /** Cloudflare's interstitial in place of the careers page, and Akamai's refusal. */
 const BOT_CHECK_PAGE = `<html><head><title>Just a moment...</title></head><body><h1>www.example.com</h1>
   <p>Performing security verification</p><p>This website uses a security service to protect against malicious bots.</p></body></html>`;
+const TOO_MANY_PAGE = "<html><head><title>Too many requests</title></head><body>Slow down.</body></html>";
 const ACCESS_DENIED_PAGE = `<html><head><title>Access Denied</title></head><body><h1>Access Denied</h1>
   <p>You don't have permission to access "http://www.example.com/careers" on this server.</p><p>Reference #18.1234</p></body></html>`;
 
@@ -50,6 +81,9 @@ describe.skipIf(!run)("Greenhouse driver on the local fixture form", () => {
       "/captcha": CAPTCHA_PAGE,
       "/recaptcha/api2/anchor": "<html><body>I am not a robot</body></html>",
       "/bot-check": BOT_CHECK_PAGE,
+      "/early-upload": EARLY_UPLOAD_PAGE,
+      "/history": HISTORY_PAGE,
+      "/insists": INSISTS_PAGE,
       "/denied": ACCESS_DENIED_PAGE,
     });
     pool = createBrowserPool({ size: 2, artifactsDir: path.join(tmp, "artifacts"), timeoutMs: 80_000 });
@@ -100,6 +134,40 @@ describe.skipIf(!run)("Greenhouse driver on the local fixture form", () => {
 
   /** Run a function on a fresh pool page. */
   const withPage = <T,>(fn: (page: Page) => Promise<T>) => pool.run("gh-e2e", (page) => fn(page), { timeoutMs: 80_000 }).then((r) => r.value);
+
+  it("waits for the upload box to be ready: a file chosen too early breaks it for good", async () => {
+    const said = await withPage(async (page) => {
+      await page.route("**/presigned_fields", async (r) => { await new Promise((x) => setTimeout(x, 1500)); await r.fulfill({ json: {} }); });
+      await page.goto(`${server.origin}/early-upload`);
+      const done = await confirmUpload(page, "#resume", resumePath, () => page.locator("#resume").setInputFiles(resumePath));
+      return done.confirmed();
+    });
+    expect(said).toBe(true);
+  }, TIMEOUT);
+
+  it("fills the work history block: a job still held ticks Current role instead of an end date", async () => {
+    const job = { "field:company-name-0": "Example Analytics", "field:title-0": "Senior Engineer", "field:start-date-month-0": "March", "field:start-date-year-0": "2022" };
+    const run = (answers: Record<string, string>) => withPage(async (page) => {
+      const fill = await greenhouseDriver.fill(page, ctxFor({ applyUrl: `${server.origin}/history`, answers }).ctx);
+      return { fill, held: await page.locator("#current-role-0_1").isChecked(), end: await page.locator("#end-date-year-0").inputValue() };
+    });
+    const [now, past, unknown] = await Promise.all([
+      run({ ...job, "field:end-date-month-0": "Present", "field:end-date-year-0": "Present" }), run({ ...job, "field:end-date-month-0": "June", "field:end-date-year-0": "2024" }), run(job),
+    ]);
+    expect(now).toMatchObject({ held: true, end: "", fill: { status: "filled", pending: [] } });
+    expect(past).toMatchObject({ held: false, end: "2024", fill: { status: "filled", pending: [] } });
+    expect(unknown.fill.pending.map((p) => p.text)).toEqual(["End date month (work history)", "End date year (work history)"]);
+  }, TIMEOUT);
+
+  it("asks once for a self-identification answer the form insists on, then uses what the person said for this form", async () => {
+    const run = (answers: Record<string, string>) => withPage((page) => greenhouseDriver.fill(page, ctxFor({ applyUrl: `${server.origin}/insists`, answers }).ctx));
+    const [first, second] = await Promise.all([run({}), run({ "field:m": "I have not served", "field:n": "I understand", "field:c": "If selected, I understand that an identity check comes first." })]);
+    expect(first.pending.map((p) => p.id)).toEqual(["field:m", "field:n", "field:c"]);
+    expect(second).toMatchObject({ status: "filled", pending: [] });
+    expect(second.fields.find((x) => /military/.test(x.label))?.value).toBe("I have not served");
+    // Agreeing in the box's own words ticks it (found on Woolpert's form: it was left empty).
+    expect(second.fields.find((x) => /identity check/.test(x.label))?.value).toBe("Yes");
+  }, TIMEOUT);
 
   it("dry run: fills every field in one pass, uploads the resume, and does not click submit", async () => {
     const { ctx, events } = ctxFor();
@@ -222,6 +290,15 @@ describe.skipIf(!run)("Greenhouse driver on the local fixture form", () => {
     const denied = ctxFor({ applyUrl: `${server.origin}/denied`, answers: {} });
     const refused = await withPage((page) => greenhouseDriver.fill(page, denied.ctx));
     expect(refused).toMatchObject({ status: "needs_user", needsUser: { kind: "blocked" } });
+  }, TIMEOUT);
+
+  it("takes 'too many requests' as busy, to be tried again later, not as a refusal", async () => {
+    let opened = 0;
+    await expect(withPage(async (page) => {
+      await page.route("**/*", (route) => { opened++; return route.fulfill({ status: 429, contentType: "text/html", body: TOO_MANY_PAGE }); });
+      return greenhouseDriver.fill(page, ctxFor({ answers: {} }).ctx);
+    })).rejects.toThrow(/too busy right now/);
+    expect(opened).toBe(1);
   }, TIMEOUT);
 
   it("in a Finish session, hands the bot check to the person and fills the page that loads once they pass it", async () => {

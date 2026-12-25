@@ -6,12 +6,26 @@ import { artifactsRoot, fileStoreFromEnv, uploadFile, userApplicationsDir, type 
 
 /** Requests a form never needs. Captcha scripts are never blocked (a blocked captcha would only fail the application). */
 const BLOCKED_TYPES = new Set(["image", "font", "media"]);
-const ANALYTICS = /google-analytics\.com|googletagmanager\.com|doubleclick\.net|segment\.(io|com)|hotjar|fullstory|mixpanel|amplitude|browser-intake-datadoghq|datadoghq-browser|intercom|facebook\.(net|com)\/tr|connect\.facebook|linkedin\.com\/(px|li)|snap\.licdn|recruitics|clarity\.ms|sentry\.io|bat\.bing|quantserve|tiktok|onetrust|cookielaw/i;
+const TRACKER_HOST = /google-analytics\.com|googletagmanager\.com|doubleclick\.net|segment\.(io|com)|hotjar|fullstory|mixpanel|amplitude|browser-intake-datadoghq|datadoghq-browser|intercom|connect\.facebook|snap\.licdn|recruitics|clarity\.ms|sentry\.io|bat\.bing|quantserve|tiktok|onetrust|cookielaw/i;
+const TRACKER_PATH = /facebook\.(net|com)\/tr|linkedin\.com\/(px|li)\b/i;
+
+/**
+ * A tracker by the host it is sent to, never by a word further on in the address: job-boards.greenhouse.io/mixpanel is
+ * Mixpanel's job board. A page, and what a site loads from itself, always pass.
+ */
+export function isTracker(url: string, type: string, pageUrl = ""): boolean {
+  if (type === "document") return false;
+  const base = (u: string) => { try { return new URL(u).hostname.split(".").slice(-2).join("."); } catch { return ""; } };
+  const host = (() => { try { return new URL(url).hostname; } catch { return ""; } })();
+  if (!host || base(url) === base(pageUrl)) return false;
+  return TRACKER_HOST.test(host) || TRACKER_PATH.test(url.split("?")[0]!);
+}
 
 /** Route handler for a context: block images, fonts, media and analytics; everything else passes. */
 export async function blockHeavy(route: Route): Promise<void> {
   const r = route.request();
-  if (BLOCKED_TYPES.has(r.resourceType()) || ANALYTICS.test(r.url())) return route.abort().catch(() => {});
+  const from = (() => { try { return r.frame().url(); } catch { return ""; } })(); // a service worker has no frame
+  if (BLOCKED_TYPES.has(r.resourceType()) || isTracker(r.url(), r.resourceType(), from)) return route.abort().catch(() => {});
   return route.continue().catch(() => {});
 }
 

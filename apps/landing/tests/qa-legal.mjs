@@ -23,7 +23,7 @@ const arg = (name, fallback) => {
 const BASE = arg("base", "http://localhost:3401");
 const ENGINES = { chromium, firefox, webkit };
 const BROWSERS = arg("browsers", "chromium,firefox,webkit").split(",");
-const ONLY = arg("only", "status,parser,facts,matrix,links,print,nori,axe,keyboard,performance").split(",");
+const ONLY = arg("only", "status,parser,facts,matrix,links,navigation,print,nori,axe,keyboard,performance").split(",");
 const AXE = require.resolve("axe-core/axe.min.js");
 const PAGES = ["privacy", "terms"];
 
@@ -74,7 +74,7 @@ function facts() {
   check("facts", `retention setting ${range?.[1]} to ${range?.[2]} days, as the text says`, range && text.privacy.includes(`you can choose ${range[1]} to ${range[2]}`), range?.slice(1));
   const drivers = ["greenhouse", "lever", "ashby"].filter((d) => existsSync(join(REPO, "packages", "apply", "src", "drivers", `${d}.ts`)));
   check("facts", "Greenhouse, Lever and Ashby: the drivers packages/apply has", drivers.length === 3 && text.terms.includes("Greenhouse, Lever and Ashby"), drivers);
-  check("facts", "passwords: scrypt, as the text says", /scrypt\(/.test(src("apps/api/src/auth/password.ts")) && text.privacy.includes("scrypt"), null);
+  check("facts", "Supabase Auth manages passwords", src("apps/api/src/auth/supabase.ts").includes("/auth/v1") && text.privacy.includes("Supabase Auth"), null);
   check("facts", "the session cookie is httpOnly, as the text says", /httpOnly: true/.test(src("apps/api/src/auth/session.ts")) && text.privacy.includes("can't be read by scripts"), null);
   const auth = src("apps/api/src/routes/auth.ts");
   check("facts", "deleting the account deletes its files too", /deleteAccountFiles\(/.test(auth) && text.privacy.includes("including your stored resumes and the screenshots of your applications"), null);
@@ -93,7 +93,7 @@ async function open(browser, path, ctx = {}) {
   const page = await context.newPage();
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
-  page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
+  page.on("console", (m) => m.type() === "error" && errors.push(m.text() + " " + m.location().url));
   await page.goto(`${BASE}${path}`, { waitUntil: "load" });
   return { context, page, errors };
 }
@@ -155,14 +155,43 @@ async function links(engine, browser) {
     }, id);
     check(where, "the next Tab lands after that heading", after, null);
     if (engine === "chromium") {
-      const hrefs = await page.evaluate(() => [...new Set([...document.querySelectorAll("main a")].map((a) => a.getAttribute("href")))]);
+      const hrefs = await page.evaluate(() => [...new Set([...document.querySelectorAll("a[href]")].map((a) => a.getAttribute("href")))]);
       const internal = hrefs.filter((h) => h.startsWith("/"));
       const statuses = await Promise.all(internal.map(async (h) => [h, (await fetch(`${BASE}${h.split("#")[0] || "/"}`)).status]));
       check(where, "in-site links answer 200", statuses.every(([, s]) => s === 200), statuses);
       const mails = hrefs.filter((h) => h.startsWith("mailto:"));
       check(where, "email addresses are mailto links", mails.length > 0 && mails.every((m) => /^mailto:[\w.+-]+@[\w-]+(\.[\w-]+)+$/.test(m)), mails);
       check(where, "no other kinds of link", hrefs.every((h) => /^(\/|#|mailto:|https:\/\/)/.test(h)), hrefs);
+      await page.goto(BASE);
+      const missing = await page.evaluate((links) => links.filter((h) => !document.getElementById(h.slice(2))), internal.filter((h) => h.startsWith("/#")));
+      check(where, "header, menu and footer links target real homepage sections", missing.length === 0, missing);
     }
+    await context.close();
+  }
+}
+
+async function navigation(browser) {
+  for (const width of [360, 1440]) {
+    const where = `public navigation at ${width}px`;
+    const { page, context } = await open(browser, "/privacy", { viewport: { width, height: 800 } });
+    page.setDefaultTimeout(30000);
+    if (width === 360) await page.getByRole("button", { name: "Open menu" }).click();
+    await page.getByRole("navigation", { name: "Main", exact: true }).getByText("How it works").click();
+    await page.waitForURL(BASE + "/#film");
+    await page.getByRole("button", { name: "Watch demo" }).click();
+    await page.getByRole("link", { name: "Skip the demo" }).click();
+    await wait(700);
+    const visible = await page.locator("#get-started h2").first().evaluate((el) => el.getBoundingClientRect().top);
+    check(where, "skip stops playback and reaches signup", visible >= 0 && visible < 800, visible);
+    await page.getByRole("navigation", { name: "Footer" }).getByText("Watch the demo").click();
+    await page.locator("#film a[href='#faq']").click();
+    for (const question of await page.locator("#faq summary").all()) {
+      await question.click();
+      check(where, "FAQ opens", await question.evaluate((el) => el.parentElement.open), await question.innerText());
+    }
+    check(where, "homepage fits", await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth));
+    await page.getByRole("navigation", { name: "Footer" }).getByText("Terms").click();
+    await page.waitForURL(BASE + "/terms");
     await context.close();
   }
 }
@@ -315,6 +344,7 @@ for (const name of BROWSERS) {
   if (ONLY.includes("links")) await links(name, browser);
   if (ONLY.includes("nori")) await nori(name, browser);
   if (name === "chromium") {
+    if (ONLY.includes("navigation")) await navigation(browser);
     if (ONLY.includes("print")) await print(browser);
     if (ONLY.includes("axe")) await axe(browser);
     if (ONLY.includes("keyboard")) await keyboard(browser);

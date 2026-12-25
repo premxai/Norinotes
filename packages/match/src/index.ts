@@ -5,6 +5,7 @@ export {
   BOARD_BACKLOG_LIMIT, HEURISTIC_RETRY_AFTER_MS, HEURISTIC_UPGRADE_LIMIT, UNSPECCED_BACKLOG_LIMIT, heuristicOnlyJobs, jobsFittingLanes, unspeccedJobsForBoard,
   unspeccedJobsForUser,
 } from "./demand.js";
+export { countStorage, DEFAULT_JOB_LIMITS, enforceJobLimits, LIMIT_WARN_AT, withinMatchingLimit, type JobLimits, type LimitsResult } from "./limits.js";
 export { heuristicSpec, roleFamilyFromTitle, seniorityFromTitle, yearsFromText } from "./heuristic-spec.js";
 export type { HeuristicJob } from "./heuristic-spec.js";
 export { HARD_YEARS_GAP, SENIOR_MIN_YEARS, salaryState, checkGates, jobPlace, requiredYears } from "./gates.js";
@@ -41,7 +42,7 @@ export {
 export type { MatchTarget, SeniorityFit } from "./alignment.js";
 export { countryOf, parseLocation, placeAllowed, placeFactor, placeLabel } from "./location.js";
 export type { ParsedLocation, RemoteMode } from "./location.js";
-export { laneFitsJob, laneFitsSql, locationFits, matchingLanes, significantTitleWords, titleMatches } from "./lanes.js";
+export { directTitleMatch, previewTitleFilter, laneFitsJob, laneFitsSql, locationFits, matchingLanes, significantTitleWords, titleMatches } from "./lanes.js";
 export type { JobLike, LaneLike } from "./lanes.js";
 export {
   allowedCountries, experienceYearsOf, homeCountryOf, loadMatchProfile, meanVector, normalizeCountry, parseWorkAuth, pointInterval, unionYears,
@@ -71,13 +72,15 @@ export {
   wideningPlan, withoutWidenedReasons,
 } from "./widen.js";
 export type { SimpleLane, TemporaryLane, WidenedBy, WideningStep } from "./widen.js";
-export { inlineLanesFitSql } from "./lanes.js";
+export { inlineLanesFitSql, inlinePlacesFitSql } from "./lanes.js";
 export {
   AGGRESSIVENESS, APPLY_GROUPS, APPLY_POLICIES, CENTRAL_MUST_HAVE, DEFAULT_AGGRESSIVENESS, EVIDENCED_COVERAGE, HARD_LEVEL_GAP, LACKING_COVERAGE, OWN_FUNCTION,
   REASONABLE_TITLE, RECENT_COMPANY_DAYS, WORTH_A_SHOT_MAX_AGE_HOURS, assessJob, companyCooldown, loadCalibration, decideApplies, readAggressiveness,
 } from "./decision.js";
 export type { Aggressiveness, ApplyAction, ApplyDecision, ApplyDecisions, ApplyGroup, ApplyPolicy, DecideOptions, JobAssessment, JobForDecision } from "./decision.js";
 export { engineJobSql, readEngineAts } from "./engine.js";
+export { PICKS_LIMIT, PICKS_PER_COMPANY, PICKS_TARGET, closenessOf, judgePick, pickKindOf, pickLanes, titleVariants } from "./picks.js";
+export type { PickJob, PickKind, PickLabel, PickPerson, PickVerdict } from "./picks.js";
 export {
   FIT_BANDS, FROM_INBOX, NO_RESPONSE_DAYS, OUTCOME_KINDS, OUTCOME_REASON_PREFIX, SMALL_SAMPLE, addManualOutcome, boardSizeOf, fitBandOf, listOutcomes, loadOutcomeHistory,
   outcomeNudgeOf, removeOutcome, removeOutcomesOfKind, resolveApplication, stampTailoringVersions, statsOf, summarizeOutcomes, syncInboxOutcomes,

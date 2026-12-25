@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { companies, eq, type Db } from "@norinote/db";
-import { PendingQuestion, type AtsType } from "@norinote/shared";
+import { PendingQuestion, safeReason, type AtsType } from "@norinote/shared";
 import { planForm } from "@norinote/answers";
 import {
   approveAndSubmit, autopilotStrongFit, createApplyHandler, createFinishHandler, createPrepareHandler, failAbandonedRun, isNoriPaused, loadApplication, newStrongFits, prepareStrongFitsAhead, saveAnswers, sharedMemoryInputBus,
@@ -10,14 +10,17 @@ import {
 import { AiUnavailableError } from "@norinote/ai";
 import { embedCareerPoints, profileEmbedding } from "@norinote/graph";
 import {
-  CreditLimitError, feedHost, fillJobDescription, HINT_SOURCES, HostBackedOffError, loadCandidates, politeDownload, resolveHintNames,
+  checkMissedJobs, CreditLimitError, RateLimitedError, feedHost, fillJobDescription, HINT_SOURCES, missedJobsCheckDue, saveMissedJobsCheck, HostBackedOffError, loadCandidates, politeDownload, resolveHintNames,
   verifyCandidates, HostBackoff, maxPollsPerHost, nextBoards, pollBoard, resolveLogoDomains, sweepStaleJobs, type DueBoard,
 } from "@norinote/ingest";
-import { createResendForwarder, createStubForwarder, handleInboxReceive, smallModel } from "@norinote/inbox";
-import { buildShortlist, jobsFittingLanes, loadCurrentSpec, matchNewJobs, targetFamilyOf, understandJob, unspeccedJobsForBoard, unspeccedJobsForUser } from "@norinote/match";
-import { JOBS, QUEUE_CONFIG, type Handler, type JobContext, type JobName, type Payload, type QueueAdapter } from "@norinote/queue";
+import { createResendForwarder, handleInboxReceive, noForwarder, smallModel } from "@norinote/inbox";
+import {
+  buildShortlist, enforceJobLimits, jobsFittingLanes, loadCurrentSpec, matchNewJobs, targetFamilyOf, understandJob, unspeccedJobsForBoard,
+  unspeccedJobsForUser, withinMatchingLimit, type JobLimits,
+} from "@norinote/match";
+import { JOBS, type Handler, type JobContext, type JobName, type Payload, type QueueAdapter } from "@norinote/queue";
 import { boostCompaniesForUser, supplementThinLanes } from "./boost.js";
-import { catchUp } from "./catch-up.js";
+import { catchUp, refineResume } from "./catch-up.js";
 import { readGraphSource } from "./graph-sources.js";
 import type { WorkerConfig } from "./config.js";
 import { createDemandCounter } from "./demand.js";
@@ -30,6 +33,8 @@ export type ConsumerDeps = {
   db: Db;
   queue: QueueAdapter;
   log: Logger;
+  /** A job failed for good. `reason` is a `safeReason`. Not called when a job site only asked us to slow down. */
+  onExhausted?: (queue: JobName, reason: string) => void;
   config: WorkerConfig;
   apply: ApplyDeps;
   /** The person's clicks and keys during a Finish session. Default: the in-process bus. */
@@ -48,7 +53,7 @@ export type Consumers = {
   flushMatchBatch(): Promise<void>;
   /** One run of the storage sweep (see `sweepStaleJobs`); logs and returns how many jobs it trimmed. A run already going is not doubled. */
   sweepJobs(): Promise<number>;
-  /** Ends a running sweep after its current batch and waits for it. */
+  /** Ends a running sweep after its current batch (and a missed-jobs check after its current request) and waits for it. */
   stopSweep(): Promise<void>;
   /** Once the AI service works again: redo what was done without it (see catch-up.ts). Logs and returns what it queued. */
   catchUp(): Promise<LogFields>;
@@ -58,6 +63,8 @@ export type Consumers = {
   verifyDiscoveredBoards(): Promise<number>;
   /** One run of the hint feeds (see `HINT_SOURCES` and `resolveHintNames`); logs and returns what it filed and resolved. */
   loadHintFeeds(): Promise<{ sources: number; listed: number; added: number; namesSaved: number; resolved: number; failed: number; dead: number }>;
+  /** Runs the missed-jobs check when it is due (off by default). True when it ran. */
+  checkMissedJobs(): Promise<boolean>;
   /** Queues again the applications a lost run left in preparing, applying or awaiting_code (see `staleRuns`). Returns how many. */
   recoverStaleRuns(): Promise<number>;
 };
@@ -71,7 +78,7 @@ function payloadFields(p: Record<string, unknown>): LogFields {
 }
 
 /** Runs `fn`, writes one log line for the job (ok or error, with duration), and rethrows errors so the queue retries. */
-function instrument<N extends JobName>(log: Logger, queue: N, fn: (payload: Payload<N>, ctx: JobContext) => Promise<LogFields | void>): Handler<N> {
+function instrument<N extends JobName>({ log, onExhausted }: ConsumerDeps, queue: N, fn: (payload: Payload<N>, ctx: JobContext) => Promise<LogFields | void>): Handler<N> {
   return async (payload, ctx) => {
     const started = Date.now();
     const base = { queue, jobId: ctx.id, attempt: ctx.attempt, ...payloadFields(payload as Record<string, unknown>) };
@@ -79,7 +86,8 @@ function instrument<N extends JobName>(log: Logger, queue: N, fn: (payload: Payl
       const extra = await fn(payload, ctx);
       log.info("job", { ...base, ok: true, ms: Date.now() - started, ...(extra ?? {}) });
     } catch (err) {
-      log.error("job", { ...base, ok: false, ms: Date.now() - started, error: err instanceof Error ? err.message : String(err) });
+      log.error("job", { ...base, ok: false, finalAttempt: ctx.finalAttempt, ms: Date.now() - started, error: safeReason(err) });
+      if (ctx.finalAttempt && !(err instanceof RateLimitedError || err instanceof HostBackedOffError)) onExhausted?.(queue, safeReason(err));
       throw err;
     }
   };
@@ -148,8 +156,6 @@ const UNDERSTAND_DEDUPE_SECONDS = 3600;
 
 /** Dedupe window for one board in the queue: longer than the scheduler period, so a slow poll is not queued twice. */
 const BOARD_DEDUPE_SECONDS = 15 * 60;
-/** How long a board waits when its feed host is refusing requests. */
-const BACKED_OFF_RETRY_SECONDS = 5 * 60;
 
 /**
  * If an application stopped on questions the form asked, answer what the person's own data answers: the profile and the
@@ -158,7 +164,7 @@ const BACKED_OFF_RETRY_SECONDS = 5 * 60;
  * straight back to applying (the user already clicked). Returns what happened for the log. The attempt counter on the
  * application bounds how often this can repeat.
  */
-async function autoAnswerPending(db: Db, applicationId: string): Promise<{ answered: number; resumed: boolean }> {
+export async function autoAnswerPending(db: Db, applicationId: string): Promise<{ answered: number; resumed: boolean }> {
   const row = await loadApplication(db, applicationId);
   if (!row || row.status !== "needs_user" || !row.approvedAt || row.pendingQuestions.length === 0) return { answered: 0, resumed: false };
   // Paused: do not answer and send on the person's behalf. Nothing is lost; it resumes when they do.
@@ -188,19 +194,37 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   const demandFor = createDemandCounter(db, now);
   const batcher = new MatchBatcher(queue, config.matchBatchMs, now);
   const backoff = new HostBackoff();
+  /** How often each board's queued poll was dropped unread. Part of its dedupe key, so a dropped poll does not keep the board out of the next run. */
+  const dropped = new Map<string, number>();
+
+  /** Boards in the queue or being read, and since when: the scheduler does not pick them again. */
+  const inQueue = new Map<string, { host: string; at: number }>();
+
+  /** What the next run leaves out. A host with a full share still waiting gets no more until it has worked some off. */
+  function busy() {
+    const perHost = new Map<string, number>();
+    for (const [id, b] of inQueue) {
+      if (Date.now() - b.at > BOARD_DEDUPE_SECONDS * 1000) inQueue.delete(id);
+      else perHost.set(b.host, (perHost.get(b.host) ?? 0) + 1);
+    }
+    const full = [...perHost].filter(([, n]) => n >= config.hostBoardsPerRun).map(([host]) => host);
+    return { excludedIds: [...inQueue.keys()], excludedHosts: [...new Set([...backoff.backedOffHosts, ...full])], probeHosts: backoff.unansweringHosts };
+  }
 
   async function enqueueBoards(due: DueBoard[]): Promise<number> {
     let queued = 0;
     for (const b of due) {
-      const id = await queue.enqueue(JOBS.ingestPollBoard, { companyId: b.id }, { dedupeKey: b.id, dedupeSeconds: BOARD_DEDUPE_SECONDS });
-      if (id) queued++;
+      const drops = dropped.get(b.id);
+      const id = await queue.enqueue(JOBS.ingestPollBoard, { companyId: b.id }, { dedupeKey: drops ? `${b.id}:${drops}` : b.id, dedupeSeconds: BOARD_DEDUPE_SECONDS });
+      if (id) { queued++; inQueue.set(b.id, { host: b.host, at: Date.now() }); }
     }
     return queued;
   }
 
   /** Candidates are validated by their first poll; they get their own budget so a long seed list cannot crowd out the refresh of live boards (or the other way round). */
   async function enqueueValidations(): Promise<number> {
-    const due = await nextBoards(db, { now: now(), limit: config.validatePerRun, perHostLimit: config.hostBoardsPerRun, candidates: "only", atsTypes: config.engineAts });
+    const due = await nextBoards(db, { now: now(), limit: config.validatePerRun, perHostLimit: config.hostBoardsPerRun,
+      candidates: "only", atsTypes: config.engineAts, ...busy() });
     const queued = await enqueueBoards(due);
     if (due.length) log.info("scheduler.validate", { due: due.length, queued });
     return queued;
@@ -210,7 +234,8 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
     // A new cycle resets the strike streaks: hosts that refused us last time are tried again. A Retry-After cooldown
     // a host is still serving out stays, so a long refusal is not probed again the moment a cycle turns.
     backoff.newCycle();
-    const due = await nextBoards(db, { now: now(), limit: config.boardsPerRun, perHostLimit: config.hostBoardsPerRun, candidates: "exclude", atsTypes: config.engineAts });
+    const due = await nextBoards(db, { now: now(), limit: config.boardsPerRun, perHostLimit: config.hostBoardsPerRun,
+      candidates: "exclude", atsTypes: config.engineAts, ...busy() });
     const queued = await enqueueBoards(due);
     log.info("scheduler", { due: due.length, queued });
     return queued + await enqueueValidations();
@@ -219,7 +244,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   /** Queues understand.job for these jobs (deduplicated). Returns how many were newly queued. */
   async function enqueueUnderstand(jobIds: readonly string[]): Promise<number> {
     let queued = 0;
-    for (const jobId of jobIds) {
+    for (const jobId of config.jobLimits === "on" ? await withinMatchingLimit(db, jobIds) : jobIds) {
       const id = await queue.enqueue(JOBS.understandJob, { jobId }, { dedupeKey: jobId, dedupeSeconds: UNDERSTAND_DEDUPE_SECONDS });
       if (id) queued++;
     }
@@ -240,11 +265,20 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
 
   let sweeping: Promise<number> | null = null;
   const sweepAbort = new AbortController();
-  /** Lean storage: blank the text and drop specs and embeddings of jobs that aged out and nobody refers to. */
+  /** Lean storage: blank the text and drop specs and embeddings of jobs that aged out and nobody refers to. With the storage limits on: delete them. */
   function sweepJobs(): Promise<number> {
     return (sweeping ??= (async () => {
       const started = Date.now();
       try {
+        if (config.jobLimits === "on") {
+          const r = await enforceJobLimits(db, { now: now(), limits: config.jobLimitCounts, signal: sweepAbort.signal });
+          log.info("jobs.limits", { ok: true, ms: Date.now() - started, ...r, limits: config.jobLimitCounts });
+          for (const [kind, share] of Object.entries(r.near)) {
+            const k = kind as keyof JobLimits;
+            log.warn("jobs.limit_near", { kind, share, count: r.after[k], limit: config.jobLimitCounts[k] });
+          }
+          return Object.values(r.deleted).reduce((a, b) => a + b, 0);
+        }
         const r = await sweepStaleJobs(db, { now: now(), batchSize: config.jobSweepBatch, signal: sweepAbort.signal });
         log.info("jobs.sweep", { ok: true, ms: Date.now() - started, ...r });
         return r.jobs;
@@ -280,6 +314,35 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   }
 
   let loadingHints: Promise<{ sources: number; listed: number; added: number; namesSaved: number; resolved: number; failed: number; dead: number }> | null = null;
+  let checkingMissed: Promise<boolean> | null = null;
+  const missedAbort = new AbortController();
+  /** Asked every hour; the stored runs say whether it is time, so a restart neither skips nor repeats a check. */
+  function runMissedJobsCheck(): Promise<boolean> {
+    return (checkingMissed ??= (async () => {
+      const started = Date.now();
+      try {
+        if (!config.missedJobsEveryMs || !await missedJobsCheckDue(db, now(), config.missedJobsEveryMs)) return false;
+        try {
+          const summary = await checkMissedJobs(db, { now: now(), engineAts: config.engineAts, fetch: deps.fetch, signal: missedAbort.signal });
+          await saveMissedJobsCheck(db, now(), { summary });
+          const { jobs, foundPct, supportedPct, reasons, cost } = summary;
+          log.info("jobs.missed", { ok: true, ms: Date.now() - started, jobs, foundPct, supportedPct, reasons, cost });
+        } catch (err) {
+          if (missedAbort.signal.aborted) return false;
+          const error = err instanceof Error ? err.message : String(err);
+          log.warn("jobs.missed", { ok: false, ms: Date.now() - started, error });
+          await saveMissedJobsCheck(db, now(), { error });
+        }
+        return true;
+      } catch (err) {
+        log.error("jobs.missed", { ok: false, ms: Date.now() - started, error: err instanceof Error ? err.message : String(err) });
+        return false;
+      } finally {
+        checkingMissed = null;
+      }
+    })());
+  }
+
   function loadHintFeeds(): Promise<{ sources: number; listed: number; added: number; namesSaved: number; resolved: number; failed: number; dead: number }> {
     return (loadingHints ??= (async () => {
       const started = Date.now();
@@ -330,7 +393,8 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
 
   // ingest.poll-board: one board's feed into `jobs`. A new job is understood (one model call) only when it could be shown
   // to somebody: it fits an enabled lane of some user. The rest wait until a lane that fits them exists (match.user below).
-  await queue.work(JOBS.ingestPollBoard, instrument(log, JOBS.ingestPollBoard, async ({ companyId }, ctx) => {
+  await queue.work(JOBS.ingestPollBoard, instrument(deps, JOBS.ingestPollBoard, (payload, ctx) => pollOne(payload, ctx).finally(() => inQueue.delete(payload.companyId))), { concurrency: config.pollConcurrency });
+  async function pollOne({ companyId }: Payload<typeof JOBS.ingestPollBoard>, ctx: JobContext): Promise<LogFields> {
     const [company] = await db.select().from(companies).where(eq(companies.id, companyId)).limit(1);
     if (!company || company.blocked) return { skipped: company ? "blocked" : "missing" };
     // Outside the engine scope (a poll queued before the scope was set, or its back-off retry): drop it, do not read it.
@@ -339,14 +403,13 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
     let result;
     try {
       result = await limiter.run(feedHost(company.atsType, company.atsToken), maxPollsPerHost(company.atsType, config.pollsPerHost), () =>
-        pollBoard(db, { atsType: company.atsType, token: company.atsToken }, { now: now(), fetch: deps.fetch, backoff, demand: demand.lanes, matching7d: demand.matching7d }));
+        pollBoard(db, { atsType: company.atsType, token: company.atsToken }, { now: now(), fetch: deps.fetch, backoff, demand: demand.lanes, matching7d: demand.matching7d, onlyFresh: config.jobLimits !== "off" }));
     } catch (err) {
       if (err instanceof HostBackedOffError) {
-        // The host is refusing us: try this board again when it may be asked (a Retry-After cooldown it is still
-        // serving out, else the usual short retry), without using up a retry. One retry per board per window:
-        // without the key, every waiting poll of a busy host queued its own retry, and they multiplied forever.
-        const delay = Math.max(BACKED_OFF_RETRY_SECONDS, Math.ceil((err.retryAfterMs ?? 0) / 1000));
-        await queue.enqueue(JOBS.ingestPollBoard, { companyId }, { delaySeconds: delay, dedupeKey: `backoff:${companyId}`, dedupeSeconds: delay });
+        // The host is refusing us: drop this poll without a request. The board stays due, so the scheduler takes it up
+        // again once the host may be asked. No retry of its own: retries were queued with a different delay each time,
+        // which defeats the queue's dedupe window, and they multiplied into thousands of empty polls an hour.
+        dropped.set(companyId, (dropped.get(companyId) ?? 0) + 1);
         return { backedOff: err.host };
       }
       throw err;
@@ -356,7 +419,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
     const wanted = await jobsFittingLanes(db, fresh, { now: now(), engineAts: config.engineAts });
     const understand = await enqueueUnderstand(wanted);
     return {
-      board: `${company.atsType}/${company.atsToken}`, added: result.added, updated: result.updated, closed: result.closed, total: result.total, trimmed: result.trimmed,
+      board: `${company.atsType}/${company.atsToken}`, added: result.added, updated: result.updated, closed: result.closed, total: result.total, trimmed: result.trimmed, ...(result.unstored ? { unstored: result.unstored } : {}),
       understand, notWanted: fresh.length - wanted.length, skipped: result.skipped,
       status: result.status, demand: demand.lanes, matching7d: demand.matching7d,
       ...(result.nextPollAt ? { nextPollMinutes: Math.round((result.nextPollAt.getTime() - now().getTime()) / 60_000) } : {}),
@@ -365,15 +428,17 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
       ...(result.notFound ? { notFound: true } : {}),
       ...(result.complete ? {} : { incomplete: true }),
     };
-  }), { concurrency: config.pollConcurrency });
+  }
 
   // understand.job: spec and embedding, once per job; then it joins the next match batch (which is how a user whose lanes
   // just caused a backlog to be read gets those jobs matched as they finish). Rate-limited: at most N at once.
-  await queue.work(JOBS.understandJob, instrument(log, JOBS.understandJob, async ({ jobId }) => {
+  await queue.work(JOBS.understandJob, instrument(deps, JOBS.understandJob, async ({ jobId }) => {
     // List feeds without text (Workday) are read one posting at a time, only now that the job matters. A failed read
     // is not fatal: the job is understood from its title and gets its text the next time.
     let described = "n/a";
     try { described = await fillJobDescription(db, jobId, { fetch: deps.fetch }); } catch (err) { described = "failed"; log.warn("understand.describe_failed", { jobId, error: err instanceof Error ? err.message : String(err) }); }
+    // Deleted since it was queued (it closed, aged out or was over a storage limit).
+    if (described === "missing") return { skipped: "job gone" };
     const r = await understandJob(db, jobId);
     batcher.add(jobId);
     return { described, skippedModel: r.skipped, embedded: r.embedded, heuristic: r.heuristic, embeddingPending: r.embeddingPending };
@@ -381,7 +446,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
 
   // match.new-jobs: which users the new jobs fit. A strong fit (0.8 or more) for someone who asked Nori to act for them
   // (the schedule, or a linked Telegram) is prepared right away, so it can go out within hours of posting.
-  await queue.work(JOBS.matchNewJobs, instrument(log, JOBS.matchNewJobs, async ({ jobIds }) => {
+  await queue.work(JOBS.matchNewJobs, instrument(deps, JOBS.matchNewJobs, async ({ jobIds }) => {
     const r = await matchNewJobs(db, jobIds, { now: now(), engineAts: config.engineAts, limit: config.shortlistSize });
     const fits = await newStrongFits(db, jobIds);
     let preparedAhead = 0;
@@ -398,7 +463,8 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   // have not been read yet are queued for understanding (the cost is paid only for jobs somebody can be shown); they
   // reach the user through the match batch as each one finishes. Then the shortlist is built from what is understood now.
   // Without the AI service, unembedded points stay for the next run and jobs and points are compared by skill overlap.
-  await queue.work(JOBS.matchUser, instrument(log, JOBS.matchUser, async ({ userId }) => {
+  await queue.work(JOBS.matchUser, instrument(deps, JOBS.matchUser, async ({ userId, refineResume: pending }) => {
+    if (pending) await refineResume(db, userId);
     try {
       await supplementThinLanes(db, userId, now(), { engineAts: config.engineAts, fetch: deps.fetch });
     } catch (err) {
@@ -428,7 +494,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   // prepare.application: tailored resume and standard answers, ready before the click. An older job may have been
   // stored without its description, or trimmed by the sweep (it was nobody's until now): read the posting again and
   // understand it first, so tailoring and answers have the job to work from. Neither failing stops the preparation.
-  await queue.work(JOBS.prepareApplication, instrument(log, JOBS.prepareApplication, async (payload) => {
+  await queue.work(JOBS.prepareApplication, instrument(deps, JOBS.prepareApplication, async (payload) => {
     const restored = await restoreJob(payload.applicationId);
     await createPrepareHandler(db, apply)(payload);
     // Apply with send (the person approved before it was prepared): on to the employer's form now, in a batch or not
@@ -452,21 +518,19 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   }));
 
   // prepare.resume: the resume for one application on the person's request (a job they send themselves, or a new copy).
-  await queue.work(JOBS.prepareResume, instrument(log, JOBS.prepareResume, async ({ applicationId }) => {
+  await queue.work(JOBS.prepareResume, instrument(deps, JOBS.prepareResume, async ({ applicationId }) => {
     const res = await tailorForApplication(db, applicationId, { artifactsDir: config.artifactsDir, renderLoop: renderLoopDeps(db, config) });
     return { resumeId: res.resumeId, ...(res.ok ? {} : { reason: res.reason ?? "no resume" }) };
   }), { concurrency: 2 });
 
   // apply.run: the browser step; afterwards, questions the form asked get answered from the person's own data when they can be.
   const applyHandler = createApplyHandler(db, { ...apply, inputs: deps.liveInputs ?? sharedMemoryInputBus() });
-  // The queue's own retries for this run (attempt 1 is the first), after which nobody moves the row.
-  const applyAttempts = QUEUE_CONFIG[JOBS.applyRun].retryLimit + 1;
-  await queue.work(JOBS.applyRun, instrument(log, JOBS.applyRun, async (payload, ctx) => {
+  await queue.work(JOBS.applyRun, instrument(deps, JOBS.applyRun, async (payload, ctx) => {
     try {
       await applyHandler(payload);
     } catch (err) {
       // The last attempt threw: the row would sit in `applying` until the 25-minute stale sweep, with Cancel refused.
-      if (ctx.attempt >= applyAttempts) await failAbandonedRun(db, payload.applicationId, err, { now: now() }).catch(() => false);
+      if (ctx.finalAttempt) await failAbandonedRun(db, payload.applicationId, err, { now: now() }).catch(() => false);
       throw err;
     }
     const auto = await autoAnswerPending(db, payload.applicationId);
@@ -477,21 +541,21 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
 
   // apply.finish: a Finish session in the live view: the person solves a captcha or signs in, Nori fills and sends.
   const finishHandler = createFinishHandler(db, { ...apply, inputs: deps.liveInputs ?? sharedMemoryInputBus() });
-  await queue.work(JOBS.applyFinish, instrument(log, JOBS.applyFinish, async (payload) => {
+  await queue.work(JOBS.applyFinish, instrument(deps, JOBS.applyFinish, async (payload) => {
     await finishHandler(payload);
     return { applications: payload.applicationIds.length };
   }));
 
   // inbox.receive: a stored inbound message: settle ambiguous ones with the small model, link, record outcomes, forward
-  // (stub until an outbound provider is configured). A waiting apply.run is woken through awaitVerification.
+  // (marked as not forwarded until an outbound provider is configured). A waiting apply.run is woken through awaitVerification.
   // Inbox mail goes on to the user's own address through Resend when the worker has its key and sender.
   const forwarder = config.resendApiKey && config.mailFrom
     ? createResendForwarder({ apiKey: config.resendApiKey, from: config.mailFrom })
-    : createStubForwarder((line) => log.info("inbox.forward", { line }));
-  await queue.work(JOBS.inboxReceive, instrument(log, JOBS.inboxReceive, async ({ messageId }) => handleInboxReceive(db, messageId, { model: smallModel, forwarder })));
+    : noForwarder;
+  await queue.work(JOBS.inboxReceive, instrument(deps, JOBS.inboxReceive, async ({ messageId }) => handleInboxReceive(db, messageId, { model: smallModel, forwarder })));
 
   // graph.read-source: a source the person named for their career graph (their GitHub, their site); matching runs after review.
-  await queue.work(JOBS.graphReadSource, instrument(log, JOBS.graphReadSource, async ({ sourceId }) => {
+  await queue.work(JOBS.graphReadSource, instrument(deps, JOBS.graphReadSource, async ({ sourceId }) => {
     const res = await readGraphSource(db, sourceId);
     return res ? { status: res.status, factsAdded: res.factsAdded, ...(res.error ? { error: res.error } : {}) } : { status: "missing" };
   }));
@@ -530,6 +594,7 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
   }
 
   return { enqueueDueBoards, enqueueValidations, flushMatchBatch: () => batcher.flush(), sweepJobs, findLogoDomains, verifyDiscoveredBoards, loadHintFeeds, recoverStaleRuns, catchUp: runCatchUp,
-    stopSweep: async () => { sweepAbort.abort(); await sweeping; },
+    checkMissedJobs: runMissedJobsCheck,
+    stopSweep: async () => { sweepAbort.abort(); missedAbort.abort(); await sweeping; await checkingMissed; },
   };
 }

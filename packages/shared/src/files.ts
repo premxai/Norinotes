@@ -13,6 +13,7 @@ export interface FileStore {
   put(key: string, body: Uint8Array, contentType: string): Promise<void>;
   /** The file's bytes, or null when there is no such key. */
   get(key: string): Promise<Uint8Array | null>;
+  deleteObject(key: string): Promise<void>;
   /** Removes every key under `prefix`; returns how many. */
   deletePrefix(prefix: string): Promise<number>;
 }
@@ -67,6 +68,10 @@ export function createS3FileStore(opts: S3Options): FileStore {
       if (!res.ok) throw fail("download", res);
       return new Uint8Array(await res.arrayBuffer());
     },
+    async deleteObject(key) {
+      const res = await send(url(key), { method: "DELETE" });
+      if (!res.ok && res.status !== 404) throw fail("delete", res);
+    },
     async deletePrefix(prefix) {
       let removed = 0;
       let token: string | undefined;
@@ -75,12 +80,17 @@ export function createS3FileStore(opts: S3Options): FileStore {
         const res = await send(`${base}?${q}`);
         if (!res.ok) throw fail("listing", res);
         const xml = await res.text();
+        if (!xml.includes("<ListBucketResult") || !xml.includes("</ListBucketResult>")) throw new Error("Invalid storage response");
         for (const m of xml.matchAll(/<Key>([^<]*)<\/Key>/g)) {
-          const del = await send(url(unescapeXml(m[1]!)), { method: "DELETE" });
+          const key = unescapeXml(m[1]!);
+          if (!key.startsWith(prefix) || key.split("/").some((part) => part === "." || part === "..")) throw new Error("Invalid listing");
+          const del = await send(url(key), { method: "DELETE" });
           if (!del.ok && del.status !== 404) throw fail("delete", del);
           removed++;
         }
-        token = /<IsTruncated>true<\/IsTruncated>/.test(xml) ? unescapeXml(/<NextContinuationToken>([^<]*)</.exec(xml)?.[1] ?? "") || undefined : undefined;
+        const more = /<IsTruncated>true<\/IsTruncated>/.test(xml);
+        token = more ? unescapeXml(/<NextContinuationToken>([^<]*)</.exec(xml)?.[1] ?? "") : undefined;
+        if (more && !token) throw new Error("Incomplete storage listing");
       } while (token);
       return removed;
     },

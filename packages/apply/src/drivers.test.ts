@@ -120,6 +120,7 @@ describe("field classification and labels", () => {
   });
 
   it("leaves follow-ups, agreements, inverted questions and job locations to the plan or the person", () => {
+    expect(c('If "YES", what is the basis of your current employment authorization? If H-1B, is there an approved I-140?')).toBe("custom");
     expect(c("If yes, what type of sponsorship will you require? If no, please type \"NA\".")).toBe("custom");
     expect(c("By providing your phone number you agree to receive text messages.")).toBe("custom");
     expect(c("I understand that next steps will be sent via email and I have marked the sender addresses above as safe.")).toBe("custom");
@@ -127,6 +128,8 @@ describe("field classification and labels", () => {
     expect(c("Have you owned a time and resource allocation product, such as workforce scheduling?")).toBe("custom");
     expect(c("Street address, City, and Zip code, if an offer is extended:")).toBe("custom");
     expect(c("Which location are you applying for?")).toBe("custom");
+    expect(c("Are you currently authorized to work in the United States without the need for employer sponsorship?")).toBe("custom");
+    for (const l of ["If you were referred by an AST employee, please enter their AST email.", "Referral name", "Emergency contact phone number", "Manager's email"]) expect([l, c(l)]).toEqual([l, "custom"]);
     expect(c("What is your city of residence?")).toBe("location");
     expect(c("Where are you currently located?")).toBe("location");
   });
@@ -144,6 +147,10 @@ describe("field classification and labels", () => {
     expect(cleanLabel("Full name✱")).toBe("Full name");
     expect(cleanLabel("Email address *")).toBe("Email address");
     expect(cleanLabel("RaceHispanic or LatinoWhite", ["Hispanic or Latino", "White"])).toBe("Race");
+    expect(cleanLabel("Please confirmI agree", ["I agree"])).toBe("Please confirm");
+    // A statement that names one of its own options is what the person agrees to: all of it is shown.
+    const statement = 'Electronic Signature: By choosing "I Accept", I hereby consent to the release of my personal information.';
+    expect(cleanLabel(statement, ["I Accept", "I do not wish to continue"])).toBe(statement);
   });
 
   it("makes stable question ids", () => {
@@ -156,7 +163,7 @@ describe("field classification and labels", () => {
     expect(phoneCountryValue({ ...p, phone: "+1 415 555 0100" })).toBe("United States");
     expect(phoneCountryValue({ ...p, phone: "+44 20 7946 0000" })).toBe("United Kingdom");
     expect(phoneCountryValue({ ...p, phone: "415 555 0100" })).toBeUndefined();
-    expect(foreignWorkCountry("Are you authorized to work in the UK?")).toBe("UK");
+    expect(foreignWorkCountry("Are you authorized to work in the UK?")).toBe("GB");
     expect(foreignWorkCountry("Are you authorized to work in the United States?")).toBeNull();
   });
 

@@ -45,6 +45,8 @@ export type DriverContext = {
   checkpoint?: () => Promise<"resume" | "cancel" | undefined>;
   preserved?: Set<string>;
   formRoot?: Page;
+  /** Resolves once the site has stored the answers given so far, on a site that stores each one. Text then goes in one field at a time. */
+  saved?: () => Promise<void>;
   /** Recheck the current step's uploads after screenshots or a pause, before submission. */
   uploadChecks?: Map<string, { path: string; confirmed: (previousStep?: boolean) => Promise<boolean> }>;
   managedForm?: UnknownFormHandler;
@@ -61,6 +63,8 @@ export type DriverContext = {
   answers: Record<string, string>;
   /** When true the driver fills everything and never clicks submit. A real submit also needs ALLOW_REAL_SUBMIT=true. */
   dryRun: boolean;
+  /** How long to watch for the site's answer after a submit click (default 25 s). */
+  answerWaitMs?: number;
   /**
    * Called when the site emails a verification code. Resolves with the code, or null on timeout. Absent (the default
    * until the owned inbox is wired): the application is parked as needs_user with the reason.
@@ -86,7 +90,7 @@ export type DriverContext = {
 export type FilledField = { identity?: string; label: string; value: string; kind: FormField["kind"] };
 
 /** Why an application needs the person rather than the agent. */
-export type NeedsUserKind = "questions" | "captcha" | "blocked" | "account" | "unsupported" | "verification_code" | "other";
+export type NeedsUserKind = "questions" | "captcha" | "blocked" | "account" | "unsupported" | "verification_code" | "own_chrome" | "other";
 
 export type FillResult = {
   /** `filled`: every required field has a value and the page is ready for submit. */
@@ -138,6 +142,8 @@ export interface Driver {
    * own; it navigates itself.
    */
   readForm?(page: Page, url: string): Promise<DiscoveredField[]>;
+  /** The system's own reading of the fields the shared reader found, so what is asked before the click is what is filled at it. */
+  enrich?(page: Page, fields: DiscoveredField[]): Promise<DiscoveredField[]>;
   /**
    * Whether the form can be read before the click (default true). False for a site whose form sits behind a sign-in, such
    * as Workday: there is nothing to read ahead of time, so the plan is filled page by page at the click.

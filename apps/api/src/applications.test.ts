@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { answerBank, applications, applyBatches, careerPoints, eq, inboxMessages, jobs, resumes, runEvents, shortlist } from "@norinote/db";
-import { findVerification } from "@norinote/inbox";
-import { liveFrameKey, sharedMemoryInputBus } from "@norinote/apply";
+import { answerBank, applications, applyBatches, careerPoints, eq, inboxAddresses, inboxMessages, jobs, resumes, runEvents, shortlist } from "@norinote/db";
+import { findVerification, receiveInbound } from "@norinote/inbox";
+import { liveFrameKey, SERVER_SENDS, sharedMemoryInputBus } from "@norinote/apply";
 import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { makeApi, seedApplication, seedJob, seedShortlist, type Api } from "./testkit.js";
@@ -30,7 +30,7 @@ describe("application activity", () => {
     await seedApplication(api.db, u.user.id, (await seedJob(api.db)).job.id, { status: "failed" });
     await seedApplication(api.db, userId, job.id, { status: "awaiting_code" });
     const res = await api.call("GET", "/api/applications?view=activity", { cookie: u.cookie });
-    expect(res.json).toEqual([{ status: "needs_user", sendsOnItsOwn: false, receipt: { handoff: null } }]);
+    expect(res.json).toEqual([{ id: expect.any(String), status: "needs_user", sendsOnItsOwn: false, receipt: { handoff: null } }]);
   });
 });
 
@@ -177,7 +177,7 @@ describe("applications", () => {
     expect(detail.json.resume.atsChecks).toEqual([{ id: "one-page", label: "One page", pass: true, weight: 1 }]);
   });
 
-  it("approves a prepared application once and queues apply.run", async () => {
+  it("approves a prepared application once; it waits for the person's own Chrome and no run is queued", async () => {
     const { job } = await seedJob(api.db, { company: "Approve Co" });
     const created = await api.call("POST", "/api/applications", { cookie, body: { jobId: job.id } });
     const id = created.json.id as string;
@@ -188,18 +188,51 @@ describe("applications", () => {
     await setStatus(id, { status: "prepared", preparedAt: new Date() });
     const ok = await api.call("POST", `/api/applications/${id}/approve`, { cookie, body: { answers: { "q-extra": "Yes, happy to relocate" } } });
     expect(ok.status).toBe(200);
-    expect(ok.json).toMatchObject({ ok: true, status: "applying", started: true });
-    expect(api.queuedOf("apply.run").filter((q) => q.payload.applicationId === id)).toEqual([{ name: "apply.run", payload: { applicationId: id, trigger: "click" } }]);
+    expect(ok.json).toMatchObject({ ok: true, status: "ready_to_finish", started: false });
     const [row] = await api.db.select().from(applications).where(eq(applications.id, id));
-    expect(row?.status).toBe("applying");
+    expect(row?.status).toBe("ready_to_finish");
     expect(row?.approvedAt).toBeTruthy();
     expect(row?.answers).toMatchObject({ "q-extra": "Yes, happy to relocate" });
 
-    // A double click does not run it twice.
+    // Neither a double click nor Try again starts a browser: a retry's run only parks it again (runner.test.ts).
     const twice = await api.call("POST", `/api/applications/${id}/approve`, { cookie, body: {} });
     expect(twice.status).toBe(200);
-    expect(twice.json.started).toBe(false);
-    expect(api.queuedOf("apply.run").filter((q) => q.payload.applicationId === id)).toHaveLength(1);
+    expect(twice.json).toMatchObject({ status: "ready_to_finish", started: false });
+    expect(api.queuedOf("apply.run").some((q) => q.payload.applicationId === id)).toBe(false);
+  });
+
+  it("shows a prepared application's answers to check, and stores the corrections that go out with it", async () => {
+    const { job } = await seedJob(api.db, { company: "Review Co" });
+    const id = (await api.call("POST", "/api/applications", { cookie, body: { jobId: job.id } })).json.id as string;
+    const q = (key: string, text: string, more = {}) => ({ id: `field:${key}`, text, type: "text", options: [], required: true, ...more });
+    await setStatus(id, {
+      status: "prepared", preparedAt: new Date(),
+      answers: { "field:email": "ada@in.example.test", "field:why": "Because.", "field:site": "https://ada.example.test" },
+      receipt: { prepared: { fingerprint: "fp", drafted: [{ key: "why", label: "Why us?", value: "Because." }], questions: [
+        q("email", "Email", { locked: "email" }), q("sponsor", "Need sponsorship?", { type: "select", options: ["Yes", "No"] }),
+        q("why", "Why us?", { type: "textarea" }), q("site", "Website", { required: false }),
+      ] } },
+    });
+    const { application } = (await api.call("GET", `/api/applications/${id}`, { cookie })).json;
+    expect(application.review.map((x: { value: string }) => x.value)).toEqual(["ada@in.example.test", "", "Because.", "https://ada.example.test"]);
+    expect(application.review[2].noriWrote).toBe(true);
+    expect(application.receipt.prepared).toEqual({ fingerprint: "fp", drafted: [expect.objectContaining({ key: "why" })] });
+    // The list of applications does not carry every form's questions.
+    const row = (await api.call("GET", "/api/applications", { cookie })).json.find((x: { application: { id: string } }) => x.application.id === id);
+    expect(row.application).not.toHaveProperty("review");
+    expect(row.application.receipt.prepared).not.toHaveProperty("questions");
+
+    const answers = { "field:email": "other@example.test", "field:sponsor": "No", "field:site": "" };
+    expect((await api.call("POST", `/api/applications/${id}/approve`, { cookie, body: { answers } })).json).toMatchObject({ status: "ready_to_finish" });
+    const stored = async () => (await api.db.select().from(applications).where(eq(applications.id, id)))[0]!.answers;
+    expect(await stored()).toMatchObject({ "field:email": "ada@in.example.test", "field:sponsor": "No", "Need sponsorship?": "No", "field:site": "@blank" });
+    // On its way: the stored answers are what the form gets, and a late click leaves them alone. No page shows the mark.
+    await api.call("POST", `/api/applications/${id}/approve`, { cookie, body: { answers: { "field:sponsor": "Yes" } } });
+    expect((await stored())["field:sponsor"]).toBe("No");
+    const sent = (await api.call("GET", `/api/applications/${id}`, { cookie })).json.application;
+    expect(sent.answers["field:site"]).toBe("");
+    // Still shown, to copy when the extension cannot fill the form.
+    expect(sent.review.map((x: { value: string }) => x.value)).toEqual(["ada@in.example.test", "No", "Because.", ""]);
   });
 
   it("saves answers, remembers them, and resumes once every required question is answered", async () => {
@@ -215,10 +248,10 @@ describe("applications", () => {
     expect(api.queuedOf("apply.run").some((q) => q.payload.applicationId === app.id)).toBe(false);
 
     const full = await api.call("POST", `/api/applications/${app.id}/answer`, { cookie, body: { answers: { "q-visa": "No" } } });
-    expect(full.json).toMatchObject({ status: "applying", resumed: true });
-    expect(api.queuedOf("apply.run").filter((q) => q.payload.applicationId === app.id)).toHaveLength(1);
+    expect(full.json).toMatchObject({ status: "ready_to_finish", resumed: true });
+    expect(api.queuedOf("apply.run").some((q) => q.payload.applicationId === app.id)).toBe(false);
     const [row] = await api.db.select().from(applications).where(eq(applications.id, app.id));
-    expect(row?.status).toBe("applying");
+    expect(row?.status).toBe("ready_to_finish");
     expect(row?.answers).toMatchObject({ "q-why": "I like the product.", "q-visa": "No" });
 
     const bank = await api.db.select({ q: answerBank.questionText, a: answerBank.answer, s: answerBank.source }).from(answerBank).where(eq(answerBank.userId, userId));
@@ -243,6 +276,30 @@ describe("applications", () => {
     expect(msg).toMatchObject({ kind: "verification_code", code: "482913", userId });
     const events = await api.db.select().from(runEvents).where(eq(runEvents.applicationId, app.id));
     expect(events.map((e) => e.step)).toContain("code_typed");
+  });
+
+  it.each([true, false])("shows the code the employer emailed after the person's Submit in their Chrome (company named in the mail: %s)", async (named) => {
+    const s = await api.signup(`chrome-code-${named}@example.com`);
+    const { job } = await seedJob(api.db, { company: "Chrome Code Co" });
+    const app = await seedApplication(api.db, s.user.id, job.id, { status: "ready_to_finish", approvedAt: new Date(), preparedAt: new Date(), resumeId: null });
+    const to = `ada.${named}@in.norinote.test`;
+    await api.db.insert(inboxAddresses).values({ userId: s.user.id, address: to });
+    const mail = (code: string) => receiveInbound(api.db, { envelopeTo: [to], raw: [
+      "From: Greenhouse <no-reply@us.greenhouse-mail.io>", `To: ${to}`, `Subject: Security code for your application${named ? " to Chrome Code Co" : ""}`,
+      `Message-ID: <${code}@mail.test>`, "MIME-Version: 1.0", "Content-Type: text/plain; charset=utf-8", "",
+      `Hi Ada,\r\n\r\nCopy and paste this code into the security code field on your application:\r\n\r\n${code}\r\n\r\nAfter you enter the code, resubmit your application.`,
+    ].join("\r\n") });
+    const shown = async () => (await api.call("GET", `/api/applications/${app.id}`, { cookie: s.cookie })).json.emailedCode;
+    const click = () => api.call("POST", `/api/applications/${app.id}/extension-clicked`, { cookie: s.cookie });
+    expect(await shown()).toBeUndefined();
+    expect((await click()).status).toBe(200);
+    expect(await shown()).toBeUndefined();
+    await mail("Q7ab12cd");
+    expect(await shown()).toBe("Q7ab12cd");
+    // Still there after the second press, which carries the code.
+    await click();
+    expect(await shown()).toBe("Q7ab12cd");
+    expect((await api.call("GET", `/api/applications/${app.id}`, { cookie })).status).toBe(404);
   });
 
   it("lets the person try again after a code that never came", async () => {
@@ -313,12 +370,17 @@ describe("applications", () => {
   });
 
   it("Finish queues one session for the person's applications with one step left, oldest first", async () => {
-    const parkedApps = [];
+    const parkedApps: { id: string }[] = [];
     for (const n of [1, 2]) {
       const { job } = await seedJob(api.db, { company: `Finish Co ${n}` });
       parkedApps.push(await seedApplication(api.db, userId, job.id, { status: "ready_to_finish", approvedAt: new Date(), preparedAt: new Date(), resumeId: null, error: "One step left" }));
     }
-    const res = await api.call("POST", "/api/applications/finish", { cookie, body: { ids: [parkedApps[1]!.id] } });
+    const finish = () => api.call("POST", "/api/applications/finish", { cookie, body: { ids: [parkedApps[1]!.id] } });
+    // The switch is off: the person sends these, and no browser of ours starts.
+    expect((await finish()).status).toBe(409);
+    expect(api.queuedOf("apply.finish")).toEqual([]);
+    SERVER_SENDS.add("greenhouse");
+    const res = await finish().finally(() => SERVER_SENDS.clear());
     expect(res.status).toBe(200);
     expect(res.json).toEqual({ ok: true, applicationIds: [parkedApps[1]!.id] });
     expect(api.queuedOf("apply.finish").at(-1)?.payload).toEqual({ userId, applicationIds: [parkedApps[1]!.id] });
@@ -412,10 +474,9 @@ describe("applications", () => {
     });
     const res = await api.call("POST", `/api/applications/${app.id}/answer`, { cookie, body: { answers: { "q-salary": "Open" } } });
     expect(res.status).toBe(200);
-    expect(res.json).toMatchObject({ ok: true, status: "applying", resumed: true });
+    expect(res.json).toMatchObject({ ok: true, status: "ready_to_finish", resumed: true });
     const [row] = await api.db.select().from(applications).where(eq(applications.id, app.id));
-    expect(row).toMatchObject({ status: "applying", attempts: 1 });
-    expect(api.queuedOf("apply.run").filter((q) => q.payload.applicationId === app.id)).toHaveLength(1);
+    expect(row).toMatchObject({ status: "ready_to_finish", attempts: 1 });
 
     // Every question answered, but it cannot go on (submit was already clicked once): not ok, and why.
     const { job: j2 } = await seedJob(api.db, { company: "Clicked Co" });

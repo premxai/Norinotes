@@ -1,8 +1,10 @@
-import type { ApplicationStatus } from "@norinote/shared";
+import { learnProfileFacts } from "@norinote/answers";
+import { PendingQuestion, type ApplicationStatus } from "@norinote/shared";
 import { and, resumes, applications, companies, eq, gte, inboxAddresses, inArray, isNull, jobs, ne, or, profiles, runEvents, shortlist, sql, users } from "@norinote/db";
 import type { Db } from "@norinote/db";
 import { pipelineEventsForTransition, recordOutcomeEvent, shortlistStatuses } from "@norinote/match";
 import { capDayStart, effectiveDailyCap, readTimeZone } from "./day.js";
+import { parkForChrome, personSends } from "./person-sends.js";
 import { checkTransition, submitMayHaveHappened, transitionPatch, type AppSnapshot, type TransitionOptions } from "./state.js";
 import { canonicalJobUrl } from "./schema.js";
 
@@ -301,6 +303,8 @@ async function approveLocked(db: Db, applicationId: string, opts: { now?: Date; 
   const row = await loadApplication(db, applicationId);
   if (!row) return { ok: false, status: null, reason: "application not found" };
   if (row.status === "applying" || row.status === "awaiting_code" || row.status === "submitted") return { ok: true, status: row.status, started: false };
+  // Approved already and waiting for the person's own Chrome: a double click changes nothing.
+  if (row.status === "ready_to_finish" && row.approvedAt) return { ok: true, status: row.status, started: false };
   if (row.status !== "prepared" && row.status !== "needs_user") return { ok: false, status: row.status, reason: `not ready to submit (${row.status})` };
   // Parked with no question to answer (a captcha, an unsupported form, a code that never came): approving again would
   // only run into the same thing. Retry is the way back once the person has sorted it out.
@@ -317,7 +321,12 @@ async function approveLocked(db: Db, applicationId: string, opts: { now?: Date; 
     message: row.status === "prepared" ? "Approved by the user; applying" : "Approved; applying with the new answers",
     data: { approvedBy: "user" },
   });
-  if (res.ok) return { ok: true, status: res.application.status, started: !res.noop };
+  if (res.ok) {
+    // The person sends these from their own Chrome: no run is started, so nobody waits for one.
+    const [job] = res.noop ? [] : await db.select({ atsType: jobs.atsType, applyUrl: jobs.applyUrl }).from(jobs).where(eq(jobs.id, row.jobId)).limit(1);
+    const parked = job && personSends(job) ? await parkForChrome(db, applicationId) : null;
+    return parked?.ok ? { ok: true, status: parked.application.status, started: false } : { ok: true, status: res.application.status, started: !res.noop };
+  }
   // Needs the user's answers first: remember the approval, wait for the answers.
   if (row.status === "needs_user" && !row.approvedAt) {
     await db.update(applications).set({ approvedAt: opts.now ?? new Date() }).where(eq(applications.id, applicationId));
@@ -325,13 +334,22 @@ async function approveLocked(db: Db, applicationId: string, opts: { now?: Date; 
   return { ok: false, status: res.application?.status ?? row.status, reason: res.reason };
 }
 
-/** Merge answers the user gave (question id or text -> answer) into the application. */
-export async function saveAnswers(db: Db, applicationId: string, answers: Record<string, string>): Promise<ApplicationRow | null> {
+/**
+ * Merge answers the user gave (question id or text -> answer) into the application. What they say about something Settings
+ * has empty is kept there too, so it is asked once; pass `learn: false` for answers Nori worked out itself.
+ */
+export async function saveAnswers(db: Db, applicationId: string, answers: Record<string, string>, opts: { learn?: boolean } = {}): Promise<ApplicationRow | null> {
   const [updated] = await db.update(applications).set({
     answers: sql`${applications.answers} || ${JSON.stringify(answers)}::jsonb`, updatedAt: new Date(),
   }).where(eq(applications.id, applicationId)).returning();
   if (!updated) return null;
   await logEvent(db, applicationId, "answers", `Saved ${Object.keys(answers).length} answer(s)`, { data: { questions: Object.keys(answers) } });
+  const asked = updated.pendingQuestions.flatMap((q) => { const p = PendingQuestion.safeParse(q); return p.success ? [p.data] : []; });
+  if (opts.learn !== false && asked.length) {
+    // Never in the way of the answer itself: if this fails, the next form asks again.
+    const learned = await learnProfileFacts(db, updated.userId, updated.jobId, asked, answers).catch(() => []);
+    if (learned.length) await logEvent(db, applicationId, "answers_remembered", "Kept in your settings, so Nori does not ask again", { data: { kinds: learned } });
+  }
   return updated ?? null;
 }
 

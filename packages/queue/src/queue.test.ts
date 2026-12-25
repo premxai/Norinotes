@@ -38,13 +38,16 @@ describe.each(adapters)("%s adapter: shared behaviour", (_name, make) => {
   it("retries a failing handler and passes the attempt number", async () => {
     const queue = await start();
     const attempts: number[] = [];
+    const final: boolean[] = [];
     await queue.work(JOBS.understandJob, (_p, ctx) => {
       attempts.push(ctx.attempt);
+      final.push(ctx.finalAttempt);
       if (ctx.attempt < 3) throw new Error("boom");
     });
-    await queue.enqueue(JOBS.understandJob, { jobId: "j1" }, { retryLimit: 3, retryDelaySeconds: 0 });
+    await queue.enqueue(JOBS.understandJob, { jobId: "j1" }, { retryLimit: 2, retryDelaySeconds: 0 });
     await waitUntil(() => attempts.length >= 3);
     expect(attempts).toEqual([1, 2, 3]);
+    expect(final).toEqual([false, false, true]);
   });
 
   it("drops a duplicate inside the dedupe window", async () => {
@@ -195,6 +198,7 @@ describe("pg-boss adapter wiring (stand-in for PgBoss, no database)", () => {
       start: rec("start", undefined),
       stop: rec("stop"),
       createQueue: rec("createQueue"),
+      updateQueue: rec("updateQueue"),
       send: rec("send", "job-1"),
       schedule: rec("schedule"),
       work: async (...args: unknown[]) => { calls.push({ fn: "work", args }); workHandler = args[2] as typeof workHandler; return "w1"; },
@@ -215,7 +219,10 @@ describe("pg-boss adapter wiring (stand-in for PgBoss, no database)", () => {
     await q.start();
     const created = f.calls.filter((c) => c.fn === "createQueue").map((c) => c.args[0]);
     expect(created.sort()).toEqual(Object.values(JOBS).sort());
-    expect(f.calls.find((c) => c.fn === "createQueue" && c.args[0] === JOBS.applyRun)!.args[1]).toMatchObject({ retryLimit: 1, retryBackoff: true, expireInSeconds: 1200 });
+    expect(f.calls.find((c) => c.fn === "createQueue" && c.args[0] === JOBS.applyRun)!.args[1]).toMatchObject({ retryLimit: 1, retryBackoff: true, expireInSeconds: 1200, deleteAfterSeconds: 86_400 });
+    // Queues from before the one-day history keep their old setting unless they are updated.
+    expect(f.calls.filter((c) => c.fn === "updateQueue").map((c) => c.args[0]).sort()).toEqual(Object.values(JOBS).sort());
+    expect(f.calls.find((c) => c.fn === "updateQueue")!.args[1]).toEqual({ deleteAfterSeconds: 86_400 });
 
     const id = await q.enqueue(JOBS.applyRun, { applicationId: "a", trigger: "click" }, { delaySeconds: 5, priority: 2, dedupeKey: "a", dedupeSeconds: 30 });
     expect(id).toBe("job-1");
@@ -233,9 +240,9 @@ describe("pg-boss adapter wiring (stand-in for PgBoss, no database)", () => {
     await q.work(JOBS.matchUser, (p, ctx) => { seen.push([p, ctx]); }, { concurrency: 5 });
     const w = f.calls.find((c) => c.fn === "work")!;
     expect(w.args[0]).toBe("match.user");
-    expect(w.args[1]).toMatchObject({ batchSize: 1, localConcurrency: 5 });
-    await f.run([{ id: "j", data: { userId: "u" }, retryCount: 2 }]);
-    expect(seen).toEqual([[{ userId: "u", reason: "manual" }, { id: "j", attempt: 3 }]]);
+    expect(w.args[1]).toMatchObject({ batchSize: 1, includeMetadata: true, localConcurrency: 5 });
+    await f.run([{ id: "j", data: { userId: "u" }, retryCount: 2, retryLimit: 2 }]);
+    expect(seen).toEqual([[{ userId: "u", reason: "manual" }, { id: "j", attempt: 3, finalAttempt: true }]]);
     await expect(f.run([{ id: "j", data: { nope: 1 }, retryCount: 0 }])).rejects.toThrow();
   });
 

@@ -12,14 +12,16 @@
  * condition (a listbox, a chip, a suggestion) with a short cap.
  */
 import { ControlStopped, fieldIdentity } from "./corrections.js";
-import { classifySlot, disabilityOption, EEO_SLOTS } from "@norinote/answers";
+import { bareNumber } from "./number.js";
+import { asksFuturePlace, classifySlot, disabilityOption, EEO_SLOTS, isNoticeToTick, LEAVE_BLANK, onlyTheirs, STILL_THERE } from "@norinote/answers";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
 import type { Locator, Page } from "playwright";
-import { runScript, BATCH_SET_SCRIPT, VALIDATION_SCRIPT, UPLOAD_STATE_SCRIPT, FIELD_BLOCK_TEXT_SCRIPT, SELECT_OPTIONS_SCRIPT, CHOICE_LABELS_SCRIPT } from "./dom.js";
+import { runScript, BATCH_SET_SCRIPT, VALIDATION_SCRIPT, UPLOAD_READY_SCRIPT, UPLOAD_STATE_SCRIPT, FIELD_BLOCK_TEXT_SCRIPT, SELECT_OPTIONS_SCRIPT, CHOICE_LABELS_SCRIPT } from "./dom.js";
 import {
   discoverFields, classifyField, comboboxOptionTexts, eeoValue, foreignWorkCountry, norm, pendingFromField, phoneCountryValue, phoneDialCode, profileValue, questionId, type DiscoveredField,
 } from "./form.js";
+import { pickLocation } from "./place.js";
 import { schemaFieldsFromDom } from "./schema.js";
 import { labelKey, type WidgetStrategy } from "./recipes.js";
 import type { DriverContext, FilledField, FillResult, PendingQuestion } from "./types.js";
@@ -156,17 +158,30 @@ function resolve(ctx: DriverContext, fields: DiscoveredField[]): { todo: Resolve
     const i = fields.findIndex((f, j) => f.kind === "file" && !f.manualUpload && classes[j] === "custom");
     if (i >= 0) classes[i] = "resume";
   }
+  // Greenhouse's work history: a job the person still holds has no end date. "Current role" is ticked, which turns it off.
+  const entry = (f: DiscoveredField, re: RegExp) => re.exec(f.key ?? "")?.[1];
+  const held = new Set(fields.filter((f) => entry(f, /^end-date-(?:month|year)-(\d+)$/) && lookup(f) === STILL_THERE).map((f) => entry(f, /(\d+)$/)));
   for (const [i, field] of fields.entries()) {
+    if (held.size && held.has(entry(field, /^end-date-(?:month|year)-(\d+)$/))) { skipped.push(field); continue; }
+    if (held.size && held.has(entry(field, /^current-role-(\d+)$/))) { todo.push({ field, value: "Yes", source: "plan", cls: "custom" }); continue; }
     if (field.manualUpload) {
       if (field.required) pending.push(pendingFromField(field));
       else skipped.push(field);
       continue;
     }
-    const cls = field.kind === "file" || classes[i] !== "resume" ? classes[i]! : "custom";
+    const cls = isNoticeToTick(schema[i]!) || (field.kind !== "file" && classes[i] === "resume") ? "custom" : classes[i]!;
     // Prepared values can predate consent withdrawal. Resolve disclosures from the current profile only.
-    const disclosure = EEO_CLASSES.has(cls) || EEO_SLOTS.has(classifySlot(schema[i]!));
+    const disclosure = !isNoticeToTick(schema[i]!) && (EEO_CLASSES.has(cls) || EEO_SLOTS.has(classifySlot(schema[i]!)));
     let value = disclosure ? undefined : lookup(field);
     let source = "plan";
+    // Shown to the person as left blank, or emptied by them: nothing goes in, not even what the profile holds. The code in
+    // front of a phone number is not a question of its own: without it the number is refused.
+    if (value === LEAVE_BLANK && (field.group === "phone_country" || field.widget === "phone-country")) value = undefined;
+    if (value === LEAVE_BLANK) {
+      if (field.required) pending.push(pendingFromField(field));
+      else skipped.push(field);
+      continue;
+    }
     if (value === "@resume") value = ctx.resumePdfPath;
     if (value === undefined && (field.group === "phone_country" || field.widget === "phone-country")) { value = phoneCountryValue(ctx.profile); source = "profile"; }
     // A country menu whose options are dialing codes ("+1", "+44") holds the phone's code, not the country's name.
@@ -180,10 +195,15 @@ function resolve(ctx: DriverContext, fields: DiscoveredField[]): { todo: Resolve
       // menu of other answers. An address part can be any picker: forms ask the state or the country in a menu.
       const fits = !TEXT_VALUED.has(cls) || TEXT_KINDS.has(field.kind) || field.widget === "location"
         || (ADDRESS_CLASSES.has(cls) && field.kind !== "file" && field.widget !== "checkbox" && field.widget !== "radio-label");
-      value = foreign || !fits ? undefined : profileValue(cls, ctx.profile, ctx.resumePdfPath);
+      // What the plan left empty on purpose stays empty: it knows the job's country, and whether the person would move.
+      const left = ((cls === "work_auth" || cls === "sponsorship") && !field.required) || asksFuturePlace(schema[i]!) || onlyTheirs(schema[i]!);
+      value = foreign || !fits || left ? undefined : profileValue(cls, ctx.profile, ctx.resumePdfPath);
       source = "profile";
     }
     if (value === undefined) { value = eeoValue(cls, ctx.profile, field.options); source = "eeo"; }
+    // No choice in the profile and no way to decline: what the person answered for this application, or they would be asked
+    // for ever. Prepare never copies a profile disclosure there, so a stored one is their own.
+    if (value === undefined && disclosure) { value = lookup(field); source = "plan"; }
     // An EEO menu whose options are only known once it opens: its own decline option, picked on the page.
     const declineMenu = field.widget === "combobox" || field.widget === "button-select" || field.widget === "prompt" || field.combobox;
     if (value === undefined && field.required && EEO_CLASSES.has(cls) && declineMenu && !field.options?.length) { value = DECLINE_MARK; source = "eeo"; }
@@ -222,6 +242,7 @@ async function until(check: () => Promise<boolean>, capMs: number, stepMs = 80):
 // ---- widgets ----------------------------------------------------------------------------------------------------------
 
 export async function confirmUpload(page: Page, selector: string, file: string, select: () => Promise<void>) {
+  await until(() => runScript<boolean>(page, UPLOAD_READY_SCRIPT), 8000, 100);
   const id = randomUUID();
   const name = path.basename(file);
   const read = (selector?: string, previousStep = false) => runScript<string>(page, UPLOAD_STATE_SCRIPT, { selector, id, name, previousStep });
@@ -229,12 +250,16 @@ export async function confirmUpload(page: Page, selector: string, file: string, 
   await select();
   let fresh = before !== "confirmed";
   let failed = false;
-  const done = await until(async () => {
+  let working = false;
+  const settled = async () => {
     const state = await read();
+    working = state === "working";
     if (state === "failed") { failed = true; return true; }
-    if (state === "waiting") fresh = true;
+    if (state === "waiting" || working) fresh = true;
     return fresh && state === "confirmed";
-  }, 8000, 150);
+  };
+  // A page that shows it is still reading the file gets longer than one that says nothing.
+  const done = await until(settled, 8000, 150) || (working && await until(async () => await settled() || !working, 22_000, 150) && await until(settled, 1500, 150));
   if (failed) throw new Error("the site rejected the upload");
   if (!done) throw new Error("the site did not confirm the upload");
   return { path: file, confirmed: async (previousStep = false) => (await read(undefined, previousStep).catch(() => null)) === "confirmed" };
@@ -331,7 +356,9 @@ async function choiceGroup(page: Page, f: DiscoveredField, value: string): Promi
   const labels = await runScript<{ label: string; value: string }[]>(page, CHOICE_LABELS_SCRIPT, f.selector);
   const all = page.locator(f.selector);
   if (f.kind === "checkbox" && labels.length <= 1) {
-    const on = CHECK_ON.test(value.trim());
+    // Ticked by a yes, or by the person choosing the box's own words ("If selected, I understand that ...").
+    const own = labels.map((l) => norm(l.label)).filter(Boolean);
+    const on = CHECK_ON.test(value.trim()) || own.includes(norm(value)) || norm(f.label) === norm(value);
     const box = all.first();
     if ((await box.isChecked().catch(() => false)) !== on) {
       const id = await box.getAttribute("id").catch(() => null);
@@ -368,12 +395,15 @@ async function yesNoButtons(page: Page, f: DiscoveredField, value: string): Prom
   const yes = polarity(value) !== "no";
   const entry = page.locator(f.selector).first();
   const button = entry.getByRole("button", { name: yes ? /^\s*yes\s*$/i : /^\s*no\s*$/i }).first();
-  await button.click({ timeout: 4000 });
+  // Pressing the chosen button again takes the answer back.
+  if (await button.getAttribute("aria-pressed", { timeout: 4000 }) !== "true") await button.click({ timeout: 4000 });
   const ok = await until(async () => button.evaluate((b) => {
     const e = b as unknown as { className: unknown; textContent: string | null; getAttribute(n: string): string | null; closest(s: string): { querySelector(s: string): { checked: boolean } | null } | null };
     const cls = typeof e.className === "string" ? e.className : "";
+    const pressed = e.getAttribute("aria-pressed");
+    if (pressed !== null) return pressed === "true";
     const box = e.closest("[data-field-path]")?.querySelector("input[type=checkbox]") ?? null;
-    return /active|selected|checked/i.test(cls) || e.getAttribute("aria-pressed") === "true" || (box !== null && box.checked === (e.textContent ?? "").trim().toLowerCase().startsWith("y"));
+    return /active|selected|checked/i.test(cls) || (box !== null && box.checked === (e.textContent ?? "").trim().toLowerCase().startsWith("y"));
   }), 1500);
   if (!ok) throw new Error("the yes/no choice did not read back");
   return yes ? "Yes" : "No";
@@ -479,38 +509,9 @@ async function typePhone(page: Page, f: DiscoveredField, value: string): Promise
   return now && now.replace(/\D/g, "").length >= 7 ? now : null;
 }
 
-const US_STATES: Record<string, string> = {
-  AL: "Alabama", AK: "Alaska", AZ: "Arizona", AR: "Arkansas", CA: "California", CO: "Colorado", CT: "Connecticut", DE: "Delaware",
-  DC: "District of Columbia", FL: "Florida", GA: "Georgia", HI: "Hawaii", ID: "Idaho", IL: "Illinois", IN: "Indiana", IA: "Iowa",
-  KS: "Kansas", KY: "Kentucky", LA: "Louisiana", ME: "Maine", MD: "Maryland", MA: "Massachusetts", MI: "Michigan", MN: "Minnesota",
-  MS: "Mississippi", MO: "Missouri", MT: "Montana", NE: "Nebraska", NV: "Nevada", NH: "New Hampshire", NJ: "New Jersey",
-  NM: "New Mexico", NY: "New York", NC: "North Carolina", ND: "North Dakota", OH: "Ohio", OK: "Oklahoma", OR: "Oregon",
-  PA: "Pennsylvania", RI: "Rhode Island", SC: "South Carolina", SD: "South Dakota", TN: "Tennessee", TX: "Texas", UT: "Utah",
-  VT: "Vermont", VA: "Virginia", WA: "Washington", WV: "West Virginia", WI: "Wisconsin", WY: "Wyoming",
-};
-
-/**
- * The suggestion that means `value` ("San Francisco, CA, United States"): it starts with the city, and names the state
- * (spelled out or abbreviated) and the country when the value does. -1 when none starts with the city.
- */
-export function pickLocation(texts: string[], value: string): number {
-  const parts = value.split(",").map((x) => norm(x)).filter(Boolean);
-  const city = parts[0] ?? "";
-  if (!city) return -1;
-  const extras = parts.slice(1).flatMap((x) => {
-    const full = US_STATES[x.toUpperCase()];
-    return full ? [x, norm(full)] : [x];
-  });
-  let best = -1;
-  let bestScore = 0;
-  texts.forEach((raw, i) => {
-    const t = norm(clean(raw));
-    const segs = t.split(",").map((x) => x.trim());
-    if (segs[0] !== city) return;
-    const score = 1 + segs.slice(1).filter((seg) => extras.includes(seg)).length;
-    if (score > bestScore) { best = i; bestScore = score; }
-  });
-  return best;
+/** No suggestion was the person's place: they choose from the ones the site offered. */
+class PlaceNotFound extends Error {
+  constructor(message: string, readonly options: string[]) { super(message); }
 }
 
 /** A react-select input (Greenhouse's job boards): typed text is not a choice until a suggestion is picked. */
@@ -529,6 +530,7 @@ async function location(page: Page, f: DiscoveredField, value: string): Promise<
   const suggestions = page.locator('[role="listbox"]:visible [role="option"], .select__menu:visible .select__option, .pac-container:visible .pac-item, ul[id*="autocomplete"]:visible li, .dropdown-results:visible > div, .location-results:visible li');
   const city = clean(value.split(",")[0] ?? value);
   let lastError = "no suggestions";
+  const offered = new Set<string>();
   for (const query of [...new Set([city, clean(value)])]) {
     await input.click({ timeout: 4000 }).catch(() => input.focus());
     await input.fill("").catch(() => {});
@@ -539,10 +541,11 @@ async function location(page: Page, f: DiscoveredField, value: string): Promise<
     await until(async () => { const n = await suggestions.count(); const settled = n > 0 && n === last; last = n; count = n; return settled; }, 6000, 250);
     if (count === 0) { lastError = `no suggestions for "${query}"`; continue; }
     const texts = (await suggestions.allInnerTexts()).map(clean);
+    for (const text of texts) if (text) offered.add(text);
     // Only a suggestion that matches the value is a choice: the first one in the list is whatever the town is (once
     // "San Francisco" became "Francisco Morazán, Honduras"). No match means the typed text stands, or the field fails.
     let i = pickLocation(texts, value);
-    if (i < 0) i = pickOption(texts, value);
+    if (i < 0 && !f.mustPick) i = pickOption(texts, value);
     // No suggestion names the value: picking one blind would put the wrong place in the field (a state for a city), so
     // try the next query, and the typed value after the loop, instead.
     if (i < 0) { lastError = `no suggestion matching "${value}" among ${texts.length}`; await input.fill("").catch(() => {}); continue; }
@@ -556,6 +559,12 @@ async function location(page: Page, f: DiscoveredField, value: string): Promise<
     }
     const now = (await input.inputValue().catch(() => "")) || (await chosenText(page, f.selector)) || (await blockText(page, f.selector));
     if (clean(now)) return clean(now).slice(0, 120);
+  }
+  if (f.mustPick) {
+    // The page empties the box when the person leaves it without choosing, so nothing is claimed for it.
+    await input.fill("").catch(() => {});
+    await input.blur().catch(() => {});
+    throw new PlaceNotFound(`choose the place from the site's own list (${lastError})`, [...offered].slice(0, 10));
   }
   if (!(await isReactSelect(input))) {
     // A text box with optional suggestions (Ashby): the typed location stands on its own. Never arrow-down into the
@@ -636,6 +645,7 @@ async function fillOne(page: Page, f: DiscoveredField, value: string, hint?: Wid
   try {
     return { value: await fillWith(page, first, f, value), strategy: first, healed: false };
   } catch (err) {
+    if (f.mustPick) throw err;
     const alt = hint && hint !== (await strategyFor(page, f)) ? await strategyFor(page, f) : FALLBACK[first];
     if (!alt) throw err;
     try {
@@ -683,8 +693,15 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
     const reason = err instanceof Error ? err.message.split(/\r?\n/)[0]! : String(err);
     ctx.onEvent("field_error", `Could not fill "${r.field.label}": ${reason}`, { label: r.field.label, kind: r.field.kind }, "warn");
     if (r.field.kind === "file") unresolved.push({ label: r.field.label, reason });
-    else if (r.field.required) { unresolved.push({ label: r.field.label, reason }); pending.push(pendingFromField(r.field)); }
+    else if (r.field.required) {
+      unresolved.push({ label: r.field.label, reason });
+      const options = err instanceof PlaceNotFound ? err.options : [];
+      pending.push({ ...pendingFromField(r.field), ...(options.length ? { type: "select", options } : {}) });
+    }
   };
+
+  /** A learnt strategy never turns a place that must be picked into typed text. */
+  const hintFor = (f: DiscoveredField) => f.mustPick ? undefined : hints[labelKey(f.label)];
 
   const uploadFailure = (): FillOutcome => ({ filled, pending: [], files: [], strategies, unresolved, healed, timings, uploadFailed: true });
   // 1. Files. Defer reporting until validation: other fields can trigger a late rejection.
@@ -700,15 +717,26 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
       uploads.push({ r, upload });
     } catch (err) { fail(r, err); return uploadFailure(); }
   }
+  if (uploads.length) await ctx.saved?.();
   timings.filesMs = Date.now() - t;
 
   // 2. Plain text in one round trip; anything that did not stick is typed.
   t = Date.now();
-  const texts = todo.filter((x) => x.value !== DECLINE_MARK && TEXT_KINDS.has(x.field.kind) && (hints[labelKey(x.field.label)] ?? x.field.widget ?? "text") === "text");
+  const texts = todo.filter((x) => x.value !== DECLINE_MARK && TEXT_KINDS.has(x.field.kind) && (hintFor(x.field) ?? x.field.widget ?? "text") === "text");
   if (texts.length) {
     const next = await resume();
     if (next) return next;
-    const after = await runScript<(string | null)[]>(page, BATCH_SET_SCRIPT, texts.map((r) => [r.field.selector, r.value])).catch(() => texts.map(() => null));
+    for (const r of texts.filter((x) => x.field.numeric)) {
+      const digits = bareNumber(r.value, classifyField(r.field) === "phone");
+      if (digits !== null) { r.value = digits; continue; }
+      texts.splice(texts.indexOf(r), 1);
+      fail(r, new Error("this box takes only a number"));
+    }
+    const after: (string | null)[] = [];
+    for (const group of ctx.saved ? texts.map((r) => [r]) : [texts]) {
+      after.push(...await runScript<(string | null)[]>(page, BATCH_SET_SCRIPT, group.map((r) => [r.field.selector, r.value])).catch(() => group.map(() => null)));
+      await ctx.saved?.();
+    }
     for (const [i, r] of texts.entries()) {
       // A phone widget with a country code beside it empties a value set with the code in it: type the digits instead.
       if (after[i] === r.value && classifyField(r.field) === "phone") {
@@ -734,8 +762,9 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
     if (next) return next;
     const t1 = Date.now();
     try {
-      const res = await fillOne(page, r.field, r.value, hints[labelKey(r.field.label)]);
+      const res = await fillOne(page, r.field, r.value, hintFor(r.field));
       healed ||= res.healed;
+      await ctx.saved?.();
       record(r, res.value, res.strategy, Date.now() - t1);
     } catch (err) { fail(r, err); }
   }
@@ -747,17 +776,18 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
   // 4. Read back text once more (a page script can clear a value after we set it), then the validation scan.
   t = Date.now();
   for (const entry of [...filled]) {
-    const field = fields.find((f) => f.label === entry.label && TEXT_KINDS.has(f.kind) && (f.widget ?? "text") === "text");
-    if (!field) continue;
+    // By identity, not by label: "If yes, please explain" can stand on one form several times.
+    const r = todo.find((x) => fieldIdentity(x.field) === entry.identity && TEXT_KINDS.has(x.field.kind) && (x.field.widget ?? "text") === "text");
+    if (!r) continue;
+    const field = r.field;
     const now = await page.locator(field.selector).first().inputValue().catch(() => null);
     if (now === null || now === entry.value) continue;
     if (now.trim() === "") {
-      const r = todo.find((x) => x.field === field)!;
       try { await page.locator(field.selector).first().fill(r.value); entry.value = await page.locator(field.selector).first().inputValue(); }
       catch (err) { filled.splice(filled.indexOf(entry), 1); fail(r, err); }
     } else entry.value = now;
   }
-  const filledSelectors = todo.filter((r) => r.field.kind !== "file" && filled.some((x) => x.label === r.field.label)).map((r) => r.field.selector);
+  const filledSelectors = todo.filter((r) => r.field.kind !== "file" && filled.some((x) => x.identity === fieldIdentity(r.field))).map((r) => r.field.selector);
   let errors = await runScript<{ selector: string; error: string }[]>(page, VALIDATION_SCRIPT, filledSelectors).catch(() => []);
   if (errors.length) {
     ctx.onEvent("validation", `${errors.length} field(s) show an error; fixing once`, { errors });
@@ -768,14 +798,14 @@ export async function fillFields(page: Page, ctx: DriverContext, fields: Discove
       const digits = r.value.replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
       const retry = classifyField(r.field) === "phone" && digits !== r.value ? digits : r.value;
       const got = await fillOne(page, r.field, retry).catch(() => null);
-      if (got) { r.value = retry; const entry = filled.find((x) => x.label === r.field.label); if (entry) entry.value = got.value; }
+      if (got) { r.value = retry; const entry = filled.find((x) => x.identity === fieldIdentity(r.field)); if (entry) entry.value = got.value; }
     }
     errors = await runScript<{ selector: string; error: string }[]>(page, VALIDATION_SCRIPT, filledSelectors).catch(() => []);
     for (const e of errors) {
       const r = todo.find((x) => x.field.selector === e.selector);
       if (!r) continue;
       unresolved.push({ label: r.field.label, reason: e.error });
-      if (!pending.some((p) => p.text === r.field.label)) pending.push(pendingFromField(r.field));
+      if (!pending.some((p) => p.id === pendingFromField(r.field).id)) pending.push(pendingFromField(r.field));
       ctx.onEvent("validation_error", `"${r.field.label}" still shows an error: ${e.error}`, { label: r.field.label, error: e.error }, "warn");
     }
   }

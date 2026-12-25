@@ -1,7 +1,8 @@
-import { and, inArray, approvedEvidence, careerPoints, verifiedFact, eq, type Db } from "@norinote/db";
+import { and, inArray, approvedEvidence, careerEdges, careerPoints, verifiedFact, eq, type Db } from "@norinote/db";
 import { skillPeriod, type CareerPoint } from "@norinote/shared";
 import { normalizeSkills, skillParents } from "./skills.js";
 import { refreshEdges } from "./edges.js";
+import { resultTitle } from "./heuristic.js";
 import { toCareerPoint } from "./store.js";
 import { currentMonthIndex, extractMetrics, extractScope, monthIndex } from "./text.js";
 
@@ -19,7 +20,10 @@ export type SkillSummary = {
   parents: string[];
 };
 
-export type Graph = { points: CareerPoint[]; skills: SkillSummary[] };
+/** A result (`from`) and the job or project it was part of (`to`). */
+export type PartOf = { from: string; to: string };
+
+export type Graph = { points: CareerPoint[]; skills: SkillSummary[]; partOf: PartOf[] };
 
 const ymd = (m: number) => `${Math.floor(m / 12)}-${String((m % 12) + 1).padStart(2, "0")}`;
 
@@ -78,7 +82,15 @@ export function summarizeSkills(points: CareerPoint[], now = new Date()): SkillS
 export async function getGraph(db: Db, userId: string, now = new Date()): Promise<Graph> {
   const rows = await approvedEvidence(db, userId);
   const points = rows.map(({ p, supports }) => ({ ...toCareerPoint(p), supports })).sort((a, b) => (b.endDate ?? "9999").localeCompare(a.endDate ?? "9999") || (b.startDate ?? "").localeCompare(a.startDate ?? ""));
-  return { points, skills: summarizeSkills(points, now) };
+  // A fact several sources agree on shows as one point; a link to any of its copies is a link to that point.
+  const shown = new Map(rows.flatMap(({ p, supports }) => supports.map((s) => [s.id, p.id] as const)));
+  const links = await db.select({ from: careerEdges.fromPointId, to: careerEdges.toPointId }).from(careerEdges)
+    .where(and(eq(careerEdges.userId, userId), eq(careerEdges.relation, "part_of")));
+  const partOf = new Map(links.flatMap(({ from, to }) => {
+    const link = { from: shown.get(from), to: shown.get(to) };
+    return link.from && link.to ? [[`${link.from}>${link.to}`, { from: link.from, to: link.to }] as const] : [];
+  }));
+  return { points, skills: summarizeSkills(points, now), partOf: [...partOf.values()] };
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -98,8 +110,8 @@ export class CareerPointPatchError extends Error {}
 
 /**
  * Edits one of the user's points in place and returns it, or null when it is not theirs or does not exist. Skills are
- * normalised as the resume's are, and a changed text gets its metrics read again. The point keeps its source: a newer
- * resume still replaces points that came from a resume, edited or not. Its embedding is stale until the next
+ * normalised as the resume's are, and a changed text gets its metrics read again. The point keeps its source and
+ * survives later resume uploads. Its embedding is stale until the next
  * `embedCareerPoints` (matching runs it). Throws `CareerPointPatchError` when the end date is before the start date.
  */
 export async function updateCareerPoint(db: Db, userId: string, id: string, patch: CareerPointPatch): Promise<CareerPoint | null> {
@@ -135,6 +147,8 @@ export function patchValues(row: typeof careerPoints.$inferSelect, patch: Career
   if (patch.endDate !== undefined) set.endDate = patch.endDate;
   if (patch.text !== undefined && patch.text !== row.text) {
     set.text = patch.text;
+    // A resume result is titled by its own words, so a corrected statement retitles it.
+    if (row.kind === "achievement" && row.source === "resume" && patch.title === undefined) set.title = resultTitle(patch.text);
     if (row.source === "linkedin_export" || row.source === "linkedin_api") {
       const scope: Record<string, unknown> = {};
       for (const line of patch.text.split("\n")) {

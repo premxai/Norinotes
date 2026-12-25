@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { DISCOVERY_AGE_HOURS, and, companies, discoveryJobSql, eq, freshJobSql, jobs } from "@norinote/db";
+import { DISCOVERY_AGE_HOURS, and, companies, discoveryJobSql, eq, freshJobSql, jobSpecs, jobs } from "@norinote/db";
+import { withStatedFacts } from "@norinote/shared";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import ghBoard from "./__fixtures__/greenhouse-board.json";
 import { json, noSleep, routeFetch } from "./__fixtures__/helpers.js";
@@ -7,6 +8,7 @@ import leverBoard from "./__fixtures__/lever-board.json";
 import { CONNECTORS } from "./connectors/index.js";
 import { BlockedByHostError } from "./connectors/workday.js";
 import { dedupeKey } from "./dedupe.js";
+import { fillJobDescription } from "./detail.js";
 import { HostBackoff, RateLimitedError } from "./http.js";
 import { HostBackedOffError, pollBoard } from "./poll.js";
 import { RobotsDisallowedError } from "./robots.js";
@@ -52,6 +54,89 @@ const feedJob = (externalId: string, over: Partial<NormalizedJob> = {}): Normali
 const serving = (read: () => ListResult): Partial<Connector> => ({ ready: true, listJobs: async () => read() });
 
 describe("pollBoard", () => {
+  it("keeps Workable's first page but honours a later page's cooldown across boards", async () => {
+    const backoff = new HostBackoff(2, { now: () => 0 });
+    const fetch = routeFetch({
+      "https://apply.workable.com/api/": (url) => url.includes("&token=")
+        ? new Response(null, { status: 429, headers: { "retry-after": "900" } })
+        : json({ jobs: [{ title: "Engineer", shortcode: "ABC" }], nextPage: "page2" }),
+    });
+    const opts = { fetch, backoff, now: t1, http: noSleep };
+    expect(await pollBoard(t.db, { atsType: "workable", token: "a" }, opts)).toMatchObject({ complete: false, added: 1 });
+    await expect(pollBoard(t.db, { atsType: "workable", token: "b" }, opts)).rejects.toMatchObject({ retryAfterMs: 900_000 });
+  });
+
+  it("does not take a read its host cut short for a full one: nothing closes, the size is kept and it is read again soon", async () => {
+    const token = "acme|wd9|Jobs";
+    await t.db.insert(companies).values({ atsType: "workday", atsToken: token, name: "Acme", status: "active" });
+    const page = (from: number, total: number) => json({ total: from ? 0 : total, jobPostings: Array.from({ length: 20 }, (_, i) => ({
+      title: `Job ${from + i}`, externalPath: `/job/X/J_${from + i}`, bulletFields: [`R${from + i}`], locationsText: "Austin, TX", postedOn: "Posted 30+ Days Ago" })) });
+    let refuse = false;
+    const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      if (String(input).endsWith("/robots.txt")) return new Response("", { status: 404 });
+      const { offset } = JSON.parse(String(init!.body)) as { offset: number };
+      return refuse && offset > 0 ? new Response("", { status: 429 }) : page(offset, 60);
+    }) as typeof globalThis.fetch;
+    const read = (at: Date) => pollBoard(t.db, { atsType: "workday", token }, { now: at, fetch, http: { ...noSleep, now: () => at.getTime() } });
+    const full = await read(t1);
+    expect(full).toMatchObject({ complete: true, total: 60 });
+    expect(full.nextPollAt!.getTime() - t1.getTime()).toBe(24 * HOUR); // a quiet board
+    refuse = true;
+    for (const at of [t2, t3]) {
+      const cut = await read(at);
+      expect(cut).toMatchObject({ complete: false, total: 20, closed: 0 });
+      expect(cut.nextPollAt!.getTime() - at.getTime()).toBe(6 * HOUR);
+    }
+    const [c] = await t.db.select().from(companies).where(eq(companies.atsToken, token));
+    expect(c).toMatchObject({ lastJobCount: 60, status: "active", errorStreak: 0 });
+    expect((await t.db.select().from(jobs).where(eq(jobs.companyId, c!.id))).every((j) => j.closedAt === null && j.missingReads === 0)).toBe(true);
+  });
+
+  it("keeps identical Workday requisitions separate without replacing legacy job IDs", async () => {
+    const a = { atsType: "workday", token: "a|wd1|External" } as const;
+    const b = { ...a, token: "b|wd2|External" };
+    const job = feedJob("R-123", { atsType: "workday", descriptionText: "" });
+    await withConnector("workday", {
+      ...serving(() => ({ jobs: [job, job], complete: true })),
+      fetchJob: async (token, id) => {
+        expect([token, id]).toEqual([b.token, "R-123"]);
+        return { ...job, descriptionText: "Details" };
+      },
+    }, async () => {
+      const first = await pollBoard(t.db, a, { now: t1 });
+      await t.db.update(jobs).set({ externalId: "R-123" });
+      const second = await pollBoard(t.db, b, { now: t2 });
+      expect(second).toMatchObject({ added: 1, total: 1 });
+      expect(await fillJobDescription(t.db, second.newJobIds[0]!)).toBe("filled");
+      for (const source of [a, b]) {
+        expect(await pollBoard(t.db, source, { now: t3 })).toMatchObject({ added: 0, updated: 1 });
+      }
+      const rows = await allJobs();
+      expect(rows).toHaveLength(2);
+      expect(rows.find((r) => r.externalId === "R-123")?.id).toBe(first.newJobIds[0]);
+      expect(new Set(rows.map((r) => r.companyId)).size).toBe(2);
+    });
+  });
+
+  it.each(["greenhouse", "lever", "ashby", "workable", "rippling", "workday"] as const)(
+    "does not interpret a %s error envelope as a complete empty feed", async (atsType) => {
+      const fetch = routeFetch({ "https://": () => json({ error: "unavailable" }) });
+      const token = atsType === "workday" ? "acme|wd5|External" : "acme";
+      await expect(pollBoard(t.db, { atsType, token }, { fetch, now: t1 })).rejects.toThrow(/job list/);
+      expect(await company()).toBeUndefined();
+    },
+  );
+
+  it("confirms removals even when the smaller feed's ETag does not change", async () => {
+    await pollBoard(t.db, board, { now: t1, fetch: ghFetch(ghBoard) });
+    const fetch = routeFetch({ [GH]: (_, init) => new Headers(init?.headers).has("if-none-match")
+      ? new Response(null, { status: 304 })
+      : json(withJobs(4001), 200, { etag: '"smaller"' }) });
+    expect((await pollBoard(t.db, board, { now: t2, fetch })).closed).toBe(0);
+    expect((await pollBoard(t.db, board, { now: t3, fetch })).closed).toBe(2);
+    expect((await pollBoard(t.db, board, { now: t4, fetch })).notModified).toBe(true);
+  });
+
   it("adds new jobs, creates the company row and reports newJobIds", async () => {
     const res = await pollBoard(t.db, board, { now: t1, fetch: ghFetch(recent(ghBoard)) });
     expect(res).toMatchObject({ added: 3, updated: 0, closed: 0, total: 3, skipped: null, complete: true, notFound: false, notModified: false });
@@ -123,6 +208,50 @@ describe("pollBoard", () => {
     const rows = await allJobs();
     expect(rows.find((r) => r.externalId === "4001")).toMatchObject({ payMinUsd: null, payMaxUsd: null, payDisclosed: false });
     expect(rows.find((r) => r.externalId === "4002")?.payDisclosed).toBe(true);
+  });
+
+  describe("facts from the job system's own fields", () => {
+    const read = (now: Date, over: Partial<NormalizedJob>) => withConnector("greenhouse", serving(() => ({ jobs: [feedJob("1", { location: "Austin, TX", postedAt: t1, ...over })], complete: true })),
+      () => pollBoard(t.db, board, { now }));
+    const pay = [{ min: 50, max: 60, currency: "USD", period: "hour" as const }];
+    const row = async () => (await allJobs())[0]!;
+
+    it("fills the pay columns from a stated salary, and clears them when the employer takes it away", async () => {
+      await read(t1, { pay, descriptionText: withStatedFacts("text", { pay }) });
+      expect(await row()).toMatchObject({ payMinUsd: 104000, payMaxUsd: 124800, payDisclosed: true });
+      await read(t2, { pay: [], descriptionText: "text" });
+      expect(await row()).toMatchObject({ payMinUsd: null, payMaxUsd: null, payDisclosed: false });
+    });
+
+    it("keeps the pay read from the description when only the header appears above it", async () => {
+      await read(t1, {});
+      await t.db.update(jobs).set({ payMinUsd: 100000, payMaxUsd: 120000, payDisclosed: true });
+      await read(t2, { workplace: "hybrid", descriptionText: withStatedFacts("text", { workplace: "hybrid" }) });
+      expect(await row()).toMatchObject({ payMaxUsd: 120000, payDisclosed: true, descriptionText: "Workplace: Hybrid\n\ntext" });
+      const unnamed = [{ ...pay[0]!, period: null }];
+      await read(t3, { pay: unnamed, descriptionText: withStatedFacts("text", { pay: unnamed }) });
+      expect(await row()).toMatchObject({ payMaxUsd: 120000, payDisclosed: true });
+      await read(t4, { descriptionText: withStatedFacts("new text", { pay: unnamed }) });
+      expect(await row()).toMatchObject({ payMaxUsd: null, payDisclosed: false });
+    });
+
+    it("corrects a stored spec that called a hybrid job remote, and leaves other specs alone", async () => {
+      await read(t1, { remote: true });
+      const { id } = await row();
+      const mode = async () => ((await t.db.select().from(jobSpecs).where(eq(jobSpecs.jobId, id)))[0]!.spec as { location: { remote: string } }).location.remote;
+      await t.db.insert(jobSpecs).values({ jobId: id, version: 1, model: "test", spec: { location: { remote: "remote", countries: [], cities: [] } } as never });
+      await read(t2, { remote: true, workplace: "remote" });
+      expect(await mode()).toBe("remote");
+      await read(t3, { remote: false, workplace: "hybrid" });
+      expect(await mode()).toBe("hybrid");
+    });
+
+    it("keeps dedupe_key when a job names more places than before", async () => {
+      await read(t1, { location: "Austin, TX" });
+      const before = (await row()).dedupeKey;
+      await read(t2, { location: "Austin, TX | Boston, MA", mainLocation: "Austin, TX" });
+      expect(await row()).toMatchObject({ dedupeKey: before, location: "Austin, TX | Boston, MA", us: true });
+    });
   });
 
   it("does not wipe a stored description when a later list read has none (Workday lists carry no text)", async () => {
@@ -397,11 +526,11 @@ describe("pollBoard", () => {
       expect((await company()).boostUntil?.getTime()).toBe(t2.getTime() + HOUR);
     });
 
-    it("does not hold rate limiting against the board", async () => {
+    it("does not hold rate limiting against the board, but lets the host's other boards go first", async () => {
       await candidate("acme", { status: "active" });
       const limited = routeFetch({ [GH]: () => new Response("", { status: 429 }) });
       await expect(pollBoard(t.db, board, { now: t1, fetch: limited, http: noSleep })).rejects.toBeInstanceOf(RateLimitedError);
-      expect(await company()).toMatchObject({ errorStreak: 0, nextPollAt: null });
+      expect(await company()).toMatchObject({ errorStreak: 0, status: "active", lastPolledAt: null, nextPollAt: new Date(t1.getTime() + 30 * 60_000) });
     });
 
     it("sets next_poll_at from new jobs in the last 7 days, and lane demand shortens fast JSON ATS boards to 45m / 15m", async () => {
@@ -516,14 +645,14 @@ describe("pollBoard: only fresh jobs keep their description", () => {
   const texts = async () => Object.fromEntries((await allJobs()).map((r) => [r.externalId, r.descriptionText]));
   const read = (list: NormalizedJob[], now: Date) => withConnector("greenhouse", serving(() => ({ jobs: list, complete: true })), () => pollBoard(t.db, board, { now }));
 
-  it("stores a job posted more than 14 days ago, or undated on the board's first read, without its description", async () => {
+  it("stores a job posted more than 21 days ago, or undated on the board's first read, without its description", async () => {
     const res = await read([feedJob("old", { postedAt: old }), feedJob("new", { postedAt: fresh }), feedJob("undated")], t1);
     expect(res).toMatchObject({ added: 3, trimmed: 2 });
     expect(await texts()).toEqual({ new: "text", old: "", undated: "" });
   });
 
-  it("keeps descriptions of confirmed second-week jobs for discovery", async () => {
-    await read([feedJob("confirmed", { postedAt: new Date(t1.getTime() - 10 * 24 * HOUR) })], t1);
+  it("keeps descriptions of confirmed older jobs for discovery", async () => {
+    await read([feedJob("confirmed", { postedAt: new Date(t1.getTime() - 20 * 24 * HOUR) })], t1);
     expect(await texts()).toEqual({ confirmed: "text" });
   });
 

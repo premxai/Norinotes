@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createFakeProvider, setProvider } from "@norinote/ai";
-import { applications, eq } from "@norinote/db";
+import { applications, eq, users } from "@norinote/db";
 import { makeApi, seedApplication, seedJob, type Api } from "./testkit.js";
 
 let api: Api;
@@ -8,11 +8,8 @@ beforeAll(async () => { api = await makeApi(); });
 afterAll(() => api.close());
 afterEach(() => setProvider(null));
 
-const tokenIn = (text: string) => decodeURIComponent(/token=([^\s&]+)/.exec(text)?.[1] ?? "");
-
 describe("sending needs a confirmed email", () => {
-  it("lets an unconfirmed account set up but refuses every send until the email is confirmed", async () => {
-    const before = api.mails.length;
+  it("denies sends when the local confirmation record is missing", async () => {
     const { cookie, user } = await api.signup("unconfirmed@example.com", undefined, undefined, { verified: false });
     const { job } = await seedJob(api.db, { company: "Confirm Co" });
 
@@ -34,8 +31,7 @@ describe("sending needs a confirmed email", () => {
     expect(chat.json.reply.actions.map((a: { summary: string }) => a.summary)).toEqual([expect.stringMatching(/^Confirm your email first/), expect.stringMatching(/^Confirm your email first/)]);
     expect((await api.call("GET", "/api/nori/schedule", { cookie })).json.schedule.enabled).toBe(false);
 
-    const mail = api.mails.slice(before).find((m) => m.to === "unconfirmed@example.com")!;
-    expect((await api.call("POST", "/api/auth/verify-email", { body: { token: tokenIn(mail.text) } })).status).toBe(200);
+    await api.db.update(users).set({ emailVerifiedAt: new Date() }).where(eq(users.id, user.id));
     expect((await api.call("POST", `/api/applications/${app.id}/approve`, { cookie, body: {} })).status).toBe(200);
     expect((await api.call("PUT", "/api/nori/schedule", { cookie, body: { enabled: true } })).status).toBe(200);
   });

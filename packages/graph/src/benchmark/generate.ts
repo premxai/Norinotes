@@ -1,5 +1,5 @@
 /**
- * The five PDF and two DOCX benchmark fixtures, built in memory as deterministic bytes. Everything is synthetic. The
+ * The PDF and DOCX benchmark fixtures, built in memory as deterministic bytes. Everything is synthetic. The
  * PDFs are hand-positioned text items so the extraction layer (unpdf -> pdf.js) sees real geometry: columns to detect,
  * headers and footers to ignore, a glued text layer, and a scanned page with no text at all.
  */
@@ -17,7 +17,7 @@ function makePdfPages(pages: Item[][]): Uint8Array {
     const i = objs.length;
     objs.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${i + 2} 0 R /Resources << /Font << /F1 ${i + 3} 0 R >> >> >>`);
     objs.push(`<< /Length ${content.length} >>\nstream\n${content}\nendstream`);
-    objs.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+    objs.push("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>");
   });
   let pdf = "%PDF-1.4\n";
   const offsets: number[] = [];
@@ -25,7 +25,8 @@ function makePdfPages(pages: Item[][]): Uint8Array {
   const xref = pdf.length;
   pdf += `xref\n0 ${objs.length + 1}\n0000000000 65535 f \n${offsets.map((o) => `${String(o).padStart(10, "0")} 00000 n \n`).join("")}`;
   pdf += `trailer\n<< /Size ${objs.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`;
-  return new TextEncoder().encode(pdf);
+  // One byte per character, as the offsets and WinAnsi text above assume.
+  return Uint8Array.from(pdf, (ch) => ch.charCodeAt(0));
 }
 
 // ---- zip (for DOCX) --------------------------------------------------------------------------------------------------
@@ -250,6 +251,69 @@ const LAYOUT_TABLE_DOCX = [
   ],
 ];
 
+// Bullets carry a glyph; the rest of a long bullet hangs under its text, not under the glyph.
+const HANGING_BULLETS: Item[] = (() => {
+  const rows: [x: number, text: string, right?: string][] = [
+    [40, "Tessa Marlowe"], [40, "Oakland, CA | (510) 555-0148 | tessa.marlowe@example.com"],
+    [40, "Skills"],
+    [40, "• Languages: Python, TypeScript, Rust, SQL"],
+    [40, "• Models and Agents: MCP, LiteLLM, AWS Bedrock"],
+    [40, "• Retrieval and ML: XGBoost, Qdrant, Meilisearch, BM25"],
+    [40, "• Backend: FastAPI, Docker, SageMaker"],
+    [40, "Experience"],
+    [40, "Copperline Support", "Mar 2024 - Jun 2025"], [40, "Machine Learning Engineer . Oakland, CA | Details"],
+    [40, "• Cut p95 latency from 6s to 2s by owning the LLM request router for support chat: 20K requests/day"],
+    [49, "across 2 models on AWS Bedrock and SageMaker, with LiteLLM fallback."],
+    [40, "• Cut monthly model spend from $30K to $21K with prompt caching."],
+    [40, "Birchway Labs", "May 2023 - Aug 2023"], [40, "Data Science Intern . Pune, India | Details"],
+    [40, "• Shipped 3 XGBoost churn classifiers (0.84 AUC, 9,000 accounts)."],
+    [40, "Projects"],
+    [40, "Kiln - Safety Checks for Batch Jobs . Solo build . Rust, MCP, SQLite", "kiln.example.dev"],
+    [40, "• Checks 4,000 batch jobs/day against fail-closed rules in 2 ms."],
+    [40, "Tern - Search Over Old Manuals . Python, Meilisearch, Qdrant", "ternsearch.example.org"],
+    [40, "• Serves BM25 and semantic search over 12,000 scanned manuals."],
+    [40, "Research and Publications"],
+    [40, "Lakeshore Institute of Technology", "Sep 2025 - Dec 2025"], [40, "Graduate Researcher . Duluth, MN | Details"],
+    [40, "• Built a crowd simulation that logged 80,000 agent steps to train a small world model; agents"],
+    [49, "learned to queue with zero hand-written rules."],
+    [40, "Sparse Gates for Small Vision Models . arXiv preprint, 2025", "arXiv"],
+    [40, "• Designed a gating module with little overhead on small networks."],
+    [40, "Education"],
+    [40, "M.S. Computer Science, Lakeshore Institute of Technology . Duluth, MN", "Aug 2024 - May 2026"],
+    [40, "B.Tech. Information Science, Eastfield University . Pune, India", "Aug 2020 - May 2024"],
+  ];
+  return rows.flatMap(([x, text, right], i) => {
+    const y = 750 - i * 13;
+    return [
+      ...(text.startsWith("• ") ? [{ x, y, text: "\x95", size: 9 }, { x: 49, y, text: text.slice(2), size: 9 }] : [{ x, y, text, size: 9 }]),
+      ...(right ? [{ x: 470, y, text: right, size: 9 }] : []),
+    ];
+  });
+})();
+
+// Dash bullets whose wrapped lines hang, and dates that end at the right margin.
+const DASH_BULLETS: Item[] = (() => {
+  const rows: [x: number, text: string, date?: string][] = [
+    [60, "Hugo Brandt"], [60, "hugo.brandt@example.com | Austin, TX"],
+    [60, "WORK EXPERIENCE"],
+    [60, "Mesquite Robotics, Austin, TX", "February 2021 - Present"], [60, "Senior Firmware Engineer"],
+    [66, "- Led the move of 11 products from FreeRTOS to Zephyr, which cut the time to bring up a new"],
+    [76, "board from 6 weeks to 9 days."],
+    [66, "- Lowered field returns 30% with a Python test rig that replays recorded motor faults."],
+    [60, "Calder Instruments, Dallas, TX", "June 2018 - January 2021"], [60, "Firmware Engineer"],
+    [66, "- Halved boot time to 400 ms."],
+    [60, "PERSONAL PROJECTS"],
+    [60, "Tinybus: CAN bus logger for old cars | Creator | Rust"],
+    [66, "- Logged 1,200 hours of driving data across 9 cars."],
+    [60, "SKILLS"], [60, "C, C++, Rust, Zephyr, FreeRTOS, Python"],
+    [60, "EDUCATION"], [60, "Llano State University, B.S. Electrical Engineering", "2018"],
+  ];
+  return rows.flatMap(([x, text, date], i) => {
+    const y = 740 - i * 15;
+    return [{ x, y, text, size: 10 }, ...(date ? [{ x: 550 - date.length * 4.9, y, text: date, size: 10 }] : [])];
+  });
+})();
+
 export type GeneratedFixture = { id: string; name: string; mime: string; bytes: Uint8Array };
 
 /** A one-page PDF of positioned text items, for layout tests. */
@@ -263,6 +327,8 @@ export const GENERATED_FIXTURES: GeneratedFixture[] = [
   { id: "25-poor-text-layer", name: "25-poor-text-layer.pdf", mime: "application/pdf", bytes: makePdfPages([POOR_TEXT_LAYER]) },
   { id: "26-scanned", name: "26-scanned.pdf", mime: "application/pdf", bytes: makePdfPages([[]]) },
   { id: "27-multipage-senior", name: "27-multipage-senior.pdf", mime: "application/pdf", bytes: makePdfPages([MULTIPAGE_P1, MULTIPAGE_P2]) },
+  { id: "30-hanging-bullets", name: "30-hanging-bullets.pdf", mime: "application/pdf", bytes: makePdfPages([HANGING_BULLETS]) },
+  { id: "35-dash-bullets", name: "35-dash-bullets.pdf", mime: "application/pdf", bytes: makePdfPages([DASH_BULLETS]) },
   { id: "28-classic-docx", name: "28-classic-docx.docx", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", bytes: makeDocxParagraphs(CLASSIC_DOCX) },
   { id: "29-layout-table-docx", name: "29-layout-table-docx.docx", mime: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", bytes: makeDocxTable(LAYOUT_TABLE_DOCX) },
 ];

@@ -8,12 +8,14 @@ import { fieldAnswerKey, planForm, type FormPlan, type Slot } from "@norinote/an
 import { evidenceState, applications, companies, eq, jobs, type Db } from "@norinote/db";
 import type { PendingQuestion } from "@norinote/shared";
 import { detectDriver, driverForPosting } from "./drivers/index.js";
+import type { Driver } from "./types.js";
 import { stagehandEnabled } from "./browser-router.js";
 import { robotsAllowsUrl } from "./careers.js";
 import { isManagedForm, managedNames, NOT_YET_REASON } from "./drivers/managed.js";
 import { discoverFields, manualUploadReason, PREFERRED_FORM_SELECTORS } from "./form.js";
 import type { BrowserPool } from "./pool.js";
 import type { DraftedAnswer } from "./receipt.js";
+import { keptDrafts, preparedQuestions } from "./review.js";
 import { isStaleRecipe, labelKey, loadRecipe, RECIPE_CLASSIFIER_VERSION, saveRecipe, touchRecipe, type RecipeField } from "./recipes.js";
 import { fetchGreenhouseSchema, formFingerprint, greenhouseFormIsOffsite, parseJobUrl, schemaFieldsFromDom, type AtsName, type FormSchema } from "./schema.js";
 import { loadApplication, logEvent, saveAnswers } from "./store.js";
@@ -39,20 +41,29 @@ export type PrepareFormResult = {
 
 
 /** Read a form from the page without filling anything. */
-export async function readFormFromPage(pool: BrowserPool, url: string, label: string): Promise<ReturnType<typeof schemaFieldsFromDom>> {
+export async function readFormFromPage(pool: BrowserPool, url: string, label: string, enrich?: Driver["enrich"]): Promise<ReturnType<typeof schemaFieldsFromDom>> {
   const run = await pool.run(`read-${label}`, async (page) => {
     await page.goto(url, { waitUntil: "domcontentloaded", timeout: 30_000 });
     await page.locator("input:not([type=hidden]), textarea").first().waitFor({ state: "attached", timeout: 15_000 }).catch(() => {});
     const deny = page.getByRole("button", { name: /^(deny|decline|reject( all)?)$/i }).first();
     if (await deny.isVisible().catch(() => false)) await deny.click({ timeout: 2000 }).catch(() => {});
     const preferred = [".ashby-application-form-container", ...PREFERRED_FORM_SELECTORS, "form.application--form"];
-    return discoverFields(page, preferred, { comboOptions: true });
+    const fields = await discoverFields(page, preferred, { comboOptions: true });
+    return enrich ? enrich(page, fields) : fields;
   }, { timeoutMs: 60_000 });
   return schemaFieldsFromDom(run.value);
 }
 
-/** Read the schema for an apply URL: Greenhouse's public API, else the page itself. Null when no form could be read. */
-export async function loadFormSchema(applyUrl: string, deps: PrepareFormDeps, atsType?: string): Promise<FormSchema | null> {
+/**
+ * Read the schema for an apply URL: Greenhouse's public API, else the page itself. Null when no form could be read.
+ * `board` names the Greenhouse posting when the URL cannot: a job listed under the company's own address. The page behind
+ * such an address is the company's, not a form, so it is never read here.
+ */
+export async function loadFormSchema(applyUrl: string, deps: PrepareFormDeps, atsType?: string, board?: { token: string; jobId: string } | null): Promise<FormSchema | null> {
+  if (board) {
+    const api = await fetchGreenhouseSchema(board.token, board.jobId, deps.fetch ? { fetch: deps.fetch } : {}).catch(() => null);
+    return api?.fields.length ? api : null;
+  }
   const parsed = parseJobUrl(applyUrl);
   // A careers-site posting sits on the company's own domain, where no URL driver matches: its stored ATS picks it.
   const driver = detectDriver(applyUrl) ?? (atsType === "careers-site" ? driverForPosting(applyUrl, atsType) : null);
@@ -69,7 +80,7 @@ export async function loadFormSchema(applyUrl: string, deps: PrepareFormDeps, at
   // A driver that reads its own form (Rippling's form sits behind its Apply button) replaces the shared reader.
   const fields = driver.readForm
     ? schemaFieldsFromDom(await (await deps.pool.run(`read-${parsed?.ats ?? "form"}`, (page) => driver.readForm!(page, formUrl), { timeoutMs: 60_000 })).value)
-    : await readFormFromPage(deps.pool, formUrl, parsed?.ats ?? "form");
+    : await readFormFromPage(deps.pool, formUrl, parsed?.ats ?? "form", driver.enrich);
   if (!fields.length) return null;
   // A careers-site form is its own system: the recipe is keyed by the company's host, like every page-read form.
   const ats: AtsName = driver.name === "careers-site" ? "careers-site" : parsed?.ats ?? "unknown";
@@ -99,23 +110,26 @@ export async function prepareForm(db: Db, applicationId: string, deps: PrepareFo
   const timings: Record<string, number> = {};
   const row = await loadApplication(db, applicationId);
   if (!row) return { outcome: "failed", reason: "application not found", pending: [], timings };
-  const [job] = await db.select({ applyUrl: jobs.applyUrl, atsType: jobs.atsType, company: companies.name }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, row.jobId)).limit(1);
+  const [job] = await db.select({ applyUrl: jobs.applyUrl, atsType: jobs.atsType, company: companies.name, boardAts: companies.atsType, boardToken: companies.atsToken }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, row.jobId)).limit(1);
   if (!job) return { outcome: "failed", reason: "job not found", pending: [], timings };
 
   const unsupported = applyYourselfReason(job.applyUrl, job.atsType);
   if (unsupported) return { outcome: "needs_user", reason: unsupported, pending: [], timings };
 
-  // A Greenhouse job whose hosted page sends people to the company's own site: which form is there (Lever, Ashby, an
-  // embedded Greenhouse form, a bot check) is only known once the browser follows the posting, so it is read at the click.
+  // A Greenhouse job kept on the company's own site, by its address or because the hosted page sends people there. The
+  // questions are still in Greenhouse's public feed, so they are asked now, all at once. What the page turns out to hold
+  // (an embedded Greenhouse form, another system, a bot check) is known only at the click, where anything new is asked.
   const gh = parseJobUrl(job.applyUrl);
-  if (gh?.ats === "greenhouse" && gh.token && gh.jobId && (await greenhouseFormIsOffsite(gh.token, gh.jobId, deps.fetch ? { fetch: deps.fetch } : {})) === true) {
-    await logEvent(db, applicationId, "prepare_form", "The form is on the company's own careers site; Nori follows the posting there at the click", { level: "warn" });
-    return { outcome: "prepared", pending: [], timings };
+  let board: { token: string; jobId: string } | null = null;
+  if (gh?.ats === "greenhouse" && gh.jobId) {
+    if (!gh.token) board = job.boardAts === "greenhouse" && job.boardToken ? { token: job.boardToken, jobId: gh.jobId } : null;
+    else if ((await greenhouseFormIsOffsite(gh.token, gh.jobId, deps.fetch ? { fetch: deps.fetch } : {})) === true) board = { token: gh.token, jobId: gh.jobId };
+    if (board) await logEvent(db, applicationId, "prepare_form", "The form is on the company's own careers site; Nori follows the posting there at the click", { level: "warn" });
   }
 
   let schema: FormSchema | null = null;
   try {
-    schema = await loadFormSchema(job.applyUrl, deps, job.atsType);
+    schema = await loadFormSchema(job.applyUrl, deps, job.atsType, board);
   } catch (err) {
     await logEvent(db, applicationId, "prepare_form_warn", `Could not read the form ahead of time: ${err instanceof Error ? err.message : String(err)}`, { level: "warn" });
   }
@@ -174,12 +188,13 @@ export async function prepareForm(db: Db, applicationId: string, deps: PrepareFo
   // preparation comes back as an answer on the application; it stays marked while the form still gets the same text.
   await db.transaction(async (tx) => {
     await evidenceState(tx, row.userId, version);
-    if (Object.keys(fresh).length) await saveAnswers(tx, applicationId, fresh);
+    if (Object.keys(fresh).length) await saveAnswers(tx, applicationId, fresh, { learn: false });
     const latest = await loadApplication(tx, applicationId);
-    const earlier = ((latest?.receipt?.prepared as { drafted?: DraftedAnswer[] } | undefined)?.drafted ?? []).filter((d) => row.answers[fieldAnswerKey(d.key)] === d.value);
+    const earlier = keptDrafts((latest?.receipt?.prepared as { drafted?: DraftedAnswer[] } | undefined)?.drafted, row.answers);
     const drafted: DraftedAnswer[] = [...earlier, ...plan.entries.filter((e) => e.source === "large" && e.value !== undefined && !earlier.some((d) => d.key === e.key)).map((e) => ({ key: e.key, label: e.label, value: e.value! }))];
     const prepared = { fingerprint, ats: schema.ats, schemaSource: schema.source, recipeHit, ...counts, sources, usage: plan.usage, timings, drafted, at: new Date().toISOString() };
-    await tx.update(applications).set({ receipt: { ...(latest?.receipt ?? {}), prepared }, updatedAt: new Date() }).where(eq(applications.id, applicationId));
+    const questions = preparedQuestions(schema.fields, plan);
+    await tx.update(applications).set({ receipt: { ...(latest?.receipt ?? {}), prepared: { ...prepared, questions } }, updatedAt: new Date() }).where(eq(applications.id, applicationId));
     await logEvent(tx, applicationId, "prepare_form", `Form read (${schema.source}${recipeHit ? ", recipe hit" : recipeStale ? ", recipe refreshed" : ""}): ${counts.ready} of ${counts.fields} fields ready, ${counts.pending} pending`, { data: prepared });
   });
 

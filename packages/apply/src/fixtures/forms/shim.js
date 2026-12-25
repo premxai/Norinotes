@@ -91,6 +91,7 @@
       btn.classList.add("_active_shim");
       var box = entry.querySelector("input[type=checkbox]");
       if (box) box.checked = /^yes$/i.test(clean(btn.textContent));
+      entry.querySelectorAll("button[aria-pressed]").forEach(function (b) { b.setAttribute("aria-pressed", String(b === btn)); });
       return;
     }
     var submit = t && t.closest ? t.closest("button, input[type=submit]") : null;

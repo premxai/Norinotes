@@ -5,7 +5,7 @@ import { applications, careerPoints, companies, eq, formRecipes, jobs, profiles,
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { createFakeProvider, setProvider } from "@norinote/ai";
 import {
-  canonicalJobUrl, CompanyGate, createApplication, formFingerprint, greenhouseSchemaFromJson, loadRecipe, parseJobUrl, prepareForm, recordStrategies, saveRecipe,
+  canonicalJobUrl, CompanyGate, createApplication, formFingerprint, greenhouseSchemaFromJson, loadRecipe, parseJobUrl, prepareForm, recordStrategies, reviewAnswers, saveRecipe,
   type GreenhouseJobJson,
 } from "./index.js";
 import { detectDriver } from "./drivers/index.js";
@@ -129,6 +129,12 @@ describe("recipes and prepareForm (database)", () => {
     expect(pendingIds.every((id) => id.startsWith("field:"))).toBe(true);
     expect((app!.receipt as { prepared: { fingerprint: string; recipeHit: boolean } }).prepared).toMatchObject({ fingerprint: r.fingerprint, recipeHit: false });
     expect((await loadRecipe(t.db, r.fingerprint!))?.fields.find((f) => f.labelKey === "first name")?.slot).toBe("first_name");
+    // Every question with its answer, to check before sending; the log does not repeat them.
+    const review = reviewAnswers(app!)!;
+    expect(review).toHaveLength(r.schema!.fields.length);
+    expect(review.find((q) => q.id === "field:question_38503742002")).toMatchObject({ type: "select", options: ["Yes", "No"], value: "Yes" });
+    expect(review.find((q) => q.id === "field:4033064002")).toMatchObject({ locked: "profile", value: "I don't wish to answer" });
+    expect(JSON.stringify((await t.db.select().from(runEvents).where(eq(runEvents.applicationId, s.appId))).map((e) => e.data))).not.toContain('"questions":[{');
     const steps = (await t.db.select().from(runEvents).where(eq(runEvents.applicationId, s.appId))).map((e) => e.step);
     expect(steps).toContain("prepare_form");
 
@@ -137,6 +143,29 @@ describe("recipes and prepareForm (database)", () => {
     await t.db.update(companies).set({ atsToken: "discord-prep2" }).where(eq(companies.id, s2.companyId));
     const r2 = await prepareForm(t.db, s2.appId, { fetch: fetchStub, noModel: true });
     expect(r2.recipeHit).toBe(true);
+  });
+
+  it.each([
+    ["listed under the company's own address", "https://discord.test/careers?gh_jid=8840756002"],
+    ["whose hosted page sends people to the company's site", "https://job-boards.greenhouse.io/discord/jobs/8840756002"],
+  ])("asks everything at once for a job %s, from the same public questions", async (_what, url) => {
+    const s = await seed(url.includes("test/") ? "own-site" : "redirected", url);
+    await t.db.update(companies).set({ atsType: "greenhouse", atsToken: url.includes("test/") ? "discord-site" : "discord-redirected" }).where(eq(companies.id, s.companyId));
+    const asked: string[] = [];
+    const fetchStub = (async (u: string) => {
+      asked.push(String(u));
+      if (String(u).startsWith("https://job-boards.greenhouse.io/")) return new Response(null, { status: 302, headers: { location: "https://discord.test/careers?gh_jid=8840756002" } });
+      return new Response(JSON.stringify(ghJson), { status: 200, headers: { "content-type": "application/json" } });
+    }) as typeof fetch;
+    const r = await prepareForm(t.db, s.appId, { fetch: fetchStub, noModel: true });
+    expect(r.outcome).toBe("needs_user");
+    expect(r.pending.map((p) => p.id)).toContain("field:question_38503738002");
+    expect(asked.filter((u) => u.includes("questions=true"))).toEqual([`https://boards-api.greenhouse.io/v1/boards/${url.includes("test/") ? "discord-site" : "discord"}/jobs/8840756002?questions=true`]);
+    // Without the feed the questions are asked at the click, as before; the company's page is never read as if it were a form.
+    const down = await seed(`${url.includes("test/") ? "own-site" : "redirected"}-down`, url);
+    await t.db.update(companies).set({ atsType: "greenhouse" }).where(eq(companies.id, down.companyId));
+    const off = (async (u: string) => (String(u).startsWith("https://job-boards.") ? new Response(null, { status: 302, headers: { location: "https://discord.test/x" } }) : new Response("", { status: 404 }))) as typeof fetch;
+    expect(await prepareForm(t.db, down.appId, { fetch: off, noModel: true })).toMatchObject({ outcome: "prepared", pending: [] });
   });
 
   it("lists the answers Nori drafted in the receipt, and keeps them listed only while the form gets the same text", async () => {

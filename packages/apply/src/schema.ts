@@ -182,7 +182,8 @@ const KIND_TYPES: Record<DiscoveredField["kind"], FieldType> = {
 export function schemaFieldsFromDom(fields: DiscoveredField[]): SchemaField[] {
   return fields.map((f) => {
     let type: FieldType = KIND_TYPES[f.kind];
-    if (f.widget === "yesno") type = "boolean";
+    if (f.numeric) type = "number";
+    else if (f.widget === "yesno") type = "boolean";
     else if (f.widget === "location") type = "location";
     else if (f.kind === "checkbox" && (f.options?.length ?? 0) > 1) type = "multiselect";
     else if (f.kind === "select" && f.multiple) type = "multiselect";
@@ -190,6 +191,7 @@ export function schemaFieldsFromDom(fields: DiscoveredField[]): SchemaField[] {
       ...(f.manualUpload ? { manualUpload: true } : {}),
       key: f.key ?? f.name ?? f.id ?? f.label, name: f.name ?? null, id: f.id ?? null, label: f.label, type, required: f.required,
       options: f.widget === "yesno" ? ["Yes", "No"] : f.options ?? [], autocomplete: f.autocomplete ?? null, placeholder: f.placeholder ?? null,
+      ...(f.description ? { description: f.description } : {}),
       section: /^eeo\[|^surveysResponses/.test(f.name ?? "") ? "eeo" : "main",
     };
   });

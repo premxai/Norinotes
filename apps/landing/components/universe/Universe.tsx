@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import Link from "next/link";
 import { Autopilot } from "./Autopilot";
-import { ObsidianGraphCanvas, type ObsidianGraphHandle } from "@/components/app/you/ObsidianGraphCanvas";
+import { GraphCanvas, type GraphHandle } from "@/components/app/graph/GraphCanvas";
 import type { GraphEdge, GraphNode } from "@/lib/api";
 import s from "./Universe.module.css";
 
@@ -257,7 +257,7 @@ paths.forEach(({ project, role, skill }, branch) => {
 const noSearch = new Set<string>();
 
 function Graph({ selected, onSelect }: { selected: string; onSelect: (id: string) => void }) {
-  const graph = useRef<ObsidianGraphHandle>(null);
+  const graph = useRef<GraphHandle>(null);
   const node = nodes.find(n => n.id === selected)!;
   const active = paths[node.branch] ?? paths[1];
   const related = edges.filter(e => e.src === selected || e.dst === selected)
@@ -288,7 +288,7 @@ function Graph({ selected, onSelect }: { selected: string; onSelect: (id: string
         <p id="resume-next" className="text-small">Create a free account first, then upload your resume. Nori connects your skills, projects and past roles.</p>
       </div>
       <div className={s.network}>
-        <ObsidianGraphCanvas embedded ariaLabel="Maya’s sample career graph" ref={graph} nodes={nodes} edges={edges} selectedId={selected}
+        <GraphCanvas embedded ariaLabel="Maya’s sample career graph" ref={graph} nodes={nodes} edges={edges} selectedId={selected}
           onSelect={onSelect} searchQuery="" searchMatches={noSearch}/>
         <div className={s.connections}>
           <Nori pose="search"/>

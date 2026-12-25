@@ -35,11 +35,12 @@ it("fills a local fixture without submitting, then learns only eligible human ed
     await page.addScriptTag({ content: script.outputFiles[0]!.text });
     await page.addScriptTag({ content: `
       window.edits = [];
-      fixture.fillForm({ hints: [], slots: { first_name: "Ada", last_name: "Replace" },
+      window.done = fixture.fillForm({ hints: [], slots: { first_name: "Ada", last_name: "Replace" },
         answers: { "field:years": "2", "field:team": "Engineering", "field:trap": "Bad", "field:travel": "Yes", "field:custom": "SQL" },
         pdf: btoa("%PDF-fixture"), resume: { filename: "Ada.pdf" }
       }, change => edits.push(change), new AbortController().signal);
     ` });
+    await page.evaluate("window.done");
     expect(await page.locator("[data-field-path=travel] button").first().getAttribute("aria-pressed")).toBe("true");
     expect(await page.locator("[data-field-path=travel]").last().locator("button").first().getAttribute("aria-pressed")).toBe("true");
     expect(await page.locator("#custom").inputValue()).toBe("SQL");
@@ -59,6 +60,37 @@ it("fills a local fixture without submitting, then learns only eligible human ed
     await page.locator("#weekend-no").check();
     expect(await page.evaluate("window.edits.at(-1)")).toEqual({ label: "Available weekends?", kind: "radio", value: "No" });
     expect(await page.title()).toBe("");
+  } finally {
+    await browser.close();
+  }
+});
+
+it("Ashby's long menus take a choice from their own list, or stay empty for the person", async () => {
+  const script = await build({ entryPoints: ["apps/extension/src/form.ts"], globalName: "fixture", format: "iife", bundle: true, write: false });
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    // Typing filters the list, and leaving without a choice empties the box, as on the real page.
+    // One question has an id with "cc-" in it, which is no credit card.
+    const id = "a0a301cc-52c6-4eca-880b-7b727cc684d9";
+    await page.setContent(`${["country", "source", "team"].map(k => `<div data-field-path="${k === "source" ? id : k}"><label class="ashby-application-form-question-title _required">${{ country: "Which country do you live in?", source: "Source of this application", team: "Team you want" }[k]}</label>
+      <input class="ashby-application-form-input-autocomplete" role="combobox" aria-autocomplete="list"><div class="popup"></div></div>`).join("")}
+      <script>const all = ["Canada", "United States of America", "LinkedIn", "A friend", "Platform", "Product"];
+      for (const box of document.querySelectorAll("[data-field-path]")) {
+        const input = box.querySelector("input"), popup = box.querySelector(".popup"); let chosen = "";
+        input.oninput = () => setTimeout(() => { popup.innerHTML = '<div role="listbox">' + all.filter(o => o.toLowerCase().includes(input.value.toLowerCase())).map(o => '<div role="option">' + o + "</div>").join("") + "</div>"; }, 50);
+        popup.onclick = e => { chosen = input.value = e.target.textContent; popup.innerHTML = ""; };
+        input.onblur = () => { input.value = chosen; popup.innerHTML = ""; };
+      }</script>`);
+    await page.addScriptTag({ content: script.outputFiles[0]!.text });
+    await page.addScriptTag({ content: `window.done = (async () => {
+      const data = { hints: [], slots: {}, answers: { "field:country": "United States", "field:${id}": "LinkedIn (a job post)", "field:team": "Gardening" } };
+      const { controls, missing } = await fixture.fillForm(data, () => {}, new AbortController().signal);
+      return { missing, ...await fixture.fillMenus(data, new Set(), controls) };
+    })();` });
+    expect(await page.evaluate("window.done")).toEqual({ missing: 3, filled: 2, required: 2 });
+    expect(await page.locator("input").evaluateAll(all => all.map(e => (e as HTMLInputElement).value))).toEqual(["United States of America", "LinkedIn", ""]);
+    expect(await page.locator("input").evaluateAll(all => all.map(e => (e as HTMLElement).style.outline.includes("solid")))).toEqual([false, false, true]);
   } finally {
     await browser.close();
   }

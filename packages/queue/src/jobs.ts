@@ -28,7 +28,7 @@ export const payloadSchemas = {
   /** Find users whose lanes and embeddings fit these new jobs. */
   "match.new-jobs": z.object({ jobIds: z.array(id).min(1) }),
   /** Rebuild one user's shortlist from the stored index. */
-  "match.user": z.object({ userId: id, reason: z.enum(["profile", "graph", "lanes", "manual"]).default("manual") }),
+  "match.user": z.object({ userId: id, refineResume: z.boolean().optional(), reason: z.enum(["profile", "graph", "lanes", "manual"]).default("manual") }),
   /** Tailor the resume, draft answers, mark the application prepared. */
   "prepare.application": z.object({ applicationId: id }),
   /** Tailor (or re-tailor) just the resume for one application, on the person's request. */

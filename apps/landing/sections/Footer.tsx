@@ -3,7 +3,7 @@ import { Scene } from "@/components/Scene";
 import { Seat } from "@/components/Seat";
 
 const LINKS = [
-  { href: "/#how", label: "How it works" },
+  { href: "/#film", label: "How it works" },
   { href: "/#pricing", label: "Pricing" },
   { href: "/#faq", label: "FAQ" },
   { href: "/privacy", label: "Privacy" },

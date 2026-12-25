@@ -30,7 +30,8 @@ const HELPERS = String.raw`
     if (s.visibility === 'hidden' || s.display === 'none') return false;
     if (!el.getClientRects().length) return false;
     var r = el.getBoundingClientRect();
-    if (r.right < 0 || r.bottom < -2000) return false;
+    // Measured on the page, not the window: after scrolling down to Submit, the top of a long form is still visible.
+    if (r.right + window.scrollX < 0 || r.bottom + window.scrollY < -2000) return false;
     return true;
   }
   function cssStr(v) { return '"' + String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"') + '"'; }
@@ -104,7 +105,8 @@ export const DISCOVER_SCRIPT = String.raw`function (preferred) {
         if (!sib.matches('input,select,textarea,button,script,style')) {
           if (sib.querySelector(FIELD_SEL)) return '';
           var t = textOf(sib);
-          if (t) return t.slice(0, 300);
+          // Whole statements: what an "I certify ..." goes on to allow must not be cut off.
+          if (t) return t.slice(0, 3000);
         }
         sib = sib.previousElementSibling;
       }
@@ -228,20 +230,31 @@ export const DISCOVER_SCRIPT = String.raw`function (preferred) {
   function entryTitle(el) { var t = entryTitleEl(el); return t ? textOf(t) : ''; }
   function keyOf(el) {
     var n = el.getAttribute('name');
-    if (n) return n;
+    var entry = entryOf(el), path = entry && entry.getAttribute('data-field-path');
+    // Ashby names choices "<id of this page load>_<question>": only the question's own part is the same next time.
+    if (n) return path && n.slice(-path.length) === path ? path : n;
     if (el.id && !generatedId(el.id)) return el.id;
-    var entry = entryOf(el);
-    return entry ? entry.getAttribute('data-field-path') : null;
+    return path;
+  }
+  // The text Ashby shows under a question. What "I agree" signs stands there, so the person must see it with the question.
+  function addUnder(out, entry) {
+    var under = entry && entry.querySelector('.ashby-application-form-question-description');
+    var text = under ? clean(under.textContent).slice(0, 3000) : '';
+    if (!text) return;
+    out.description = text;
+    if ((out.options || []).some(function (o) { return /\b(agree|consent|acknowledge|accept|certify|attest|understand)\b/i.test(o); })) out.label += ': ' + text;
   }
   function finish(raw, required, kind, options, selector, el) {
     var req = !!required || /[*✱]/.test(raw) || (el ? entryRequired(el) : false);
     var out = { label: clean(String(raw || '').replace(/[*✱]/g, '')), kind: kind, required: req, selector: selector };
     if (options) out.options = options;
     if (el) {
+      addUnder(out, entryOf(el));
       out.key = keyOf(el);
       if (el.getAttribute('name')) out.name = el.getAttribute('name');
       if (el.id && !generatedId(el.id)) out.id = el.id;
       var ac = el.getAttribute('autocomplete'); if (ac && ac !== 'off' && ac !== 'on') out.autocomplete = ac;
+      if (el.type === 'number') out.numeric = true;
       var ph = el.getAttribute('placeholder'); if (ph) out.placeholder = clean(ph).slice(0, 120);
     }
     return out;
@@ -258,8 +271,10 @@ export const DISCOVER_SCRIPT = String.raw`function (preferred) {
     var path = entry.getAttribute('data-field-path');
     var title = entry.querySelector('.ashby-application-form-question-title, label');
     var req = !!(title && /_required/.test(typeof title.className === 'string' ? title.className : ''));
-    fields.push({ label: clean((title ? textOf(title) : '').replace(/[*✱]/g, '')), kind: 'radio', required: req, options: ['Yes', 'No'],
-      selector: '[data-field-path=' + cssStr(path) + ']', key: path, widget: 'yesno' });
+    var yn = { label: clean((title ? textOf(title) : '').replace(/[*✱]/g, '')), kind: 'radio', required: req, options: ['Yes', 'No'],
+      selector: '[data-field-path=' + cssStr(path) + ']', key: path, widget: 'yesno' };
+    addUnder(yn, entry);
+    fields.push(yn);
     handled.push(entry);
   });
   Array.prototype.slice.call(root.querySelectorAll(FIELD_SEL)).forEach(function (el) {
@@ -333,7 +348,8 @@ export const DISCOVER_SCRIPT = String.raw`function (preferred) {
     else f.widget = 'text';
     var where = [rawLabel, el.getAttribute('name') || '', el.id || '', (entryOf(el) && entryOf(el).getAttribute('data-field-path')) || ''].join(' ');
     var autocompleting = combo || !!el.getAttribute('aria-autocomplete') || /location/i.test(el.getAttribute('name') || '');
-    if (autocompleting && /location|(^|\W)city\b/i.test(where) && !(combo && el.closest('.select__container'))) f.widget = 'location';
+    // A plain menu of offices has a location in its name but nothing to type into.
+    if (autocompleting && el.tagName !== 'SELECT' && /location|(^|\W)city\b/i.test(where) && !(combo && el.closest('.select__container'))) f.widget = 'location';
     if (/candidate-location/.test(el.id || '')) f.widget = 'location';
     // Greenhouse's deeply nested dial picker shares the residence key, including on handoff rediscovery.
     var greenhouseDial = combo && el.id === 'country' && el.closest('.phone-input__country');
@@ -344,6 +360,11 @@ export const DISCOVER_SCRIPT = String.raw`function (preferred) {
     if (greenhouseDial || (kind === 'select' && isPhoneCountry(el, rawLabel))) { f.group = 'phone_country'; f.label = 'Phone country code'; f.widget = 'phone-country'; }
     fields.push(f);
   });
+  // In the page's order: yes/no pairs were read first, and "If yes to the previous question" means the one above it.
+  var at = fields.map(function (f, i) { var el = null; try { el = document.querySelector(f.selector); } catch (e) {} return { f: f, i: i, el: el }; });
+  if (at.every(function (x) { return x.el; })) {
+    fields = at.sort(function (a, b) { return a.el === b.el ? a.i - b.i : a.el.compareDocumentPosition(b.el) & 4 ? -1 : 1; }).map(function (x) { return x.f; });
+  }
   return fields;
 }`;
 
@@ -439,21 +460,58 @@ export const CAPTCHA_SCRIPT = String.raw`function () {
   return null;
 }`;
 
-export const CONFIRM_RE = /thank you|thanks for applying|application (has been |was )?(submitted|received)|(?:^|[.!?]\s+|\n\s*)we([’']ve| have) received your application\b/i;
+/**
+ * Wording of a receipt. Seen on the live receipt pages (2026-12-23): Greenhouse "Thank you for applying", Lever "Application
+ * submitted!". Each company can write its own text, so a system whose receipt has its own address is also known by that.
+ */
+export const CONFIRM_RE = /thank you|thanks for (applying|your application)|application (has been |was )?(successfully )?(submitted|received)|successfully (applied|submitted your application)|(?:^|[.!?]\s+|\n\s*)we([’']ve| have) received your application\b/i;
 
-/** Smallest visible block that reads like a confirmation message, or null. */
-export const CONFIRMATION_SCRIPT = String.raw`function () {
+/** A message that thanks the person but says it did not work, or that a step is left: never a receipt. */
+export const NOT_A_RECEIPT_RE = /patience|maintenance|unavailable|try again|could(n[’']t| not)|cannot|unable to|not (been )?(submitted|received|sent|complete)|incomplete|went wrong|\berrors?\b|enter (the|your) [^.]{0,30}code|verify your (email|identity)|to (finish|complete) your application/i;
+
+/** Ashby's own words when it turns a submission away. The last one is a small notice: its own check never ran, so nothing was sent. */
+export const ASHBY_REJECTION = /flagged\s+as\s+possible\s+spam|we\s+couldn['’]t\s+submit\s+your\s+application|problem\s+verifying\s+this\s+submission\s+with\s+captcha/i;
+/** Where Ashby says yes or no. The words inside can be the company's own, so the box counts, not the words. */
+export const ASHBY_RECEIPT_BOX = ".ashby-application-form-success-container";
+export const ASHBY_REFUSAL_BOX = ".ashby-application-form-failure-container, .ashby-application-form-blocked-application-container";
+/** The site could not say what became of the form. That is not a refusal. */
+export const UNSURE_RE = /network connection|something went wrong/i;
+
+/**
+ * Every visible message that reads like a receipt, shortest first (at most 500 characters each). Only the innermost
+ * element counts, and never one that holds form fields: a page section around the form changes its text whenever a field
+ * shows an error, which would look like a new message.
+ */
+export const RECEIPTS_SCRIPT = String.raw`function () {
   ${HELPERS}
-  var re = ${CONFIRM_RE};
-  var best = null;
-  Array.prototype.slice.call(document.querySelectorAll('h1,h2,h3,h4,p,div,section,span,main')).forEach(function (el) {
-    if (!visible(el)) return;
-    var raw = el.innerText;
-    var t = clean(raw);
-    if (!t || t.length > 1500 || !(re.test(t) || re.test(raw))) return;
-    if (!best || t.length < best.length) best = t;
+  var re = ${CONFIRM_RE}, not = ${NOT_A_RECEIPT_RE};
+  var hits = Array.prototype.slice.call(document.querySelectorAll('h1,h2,h3,h4,p,div,section,span,main')).filter(function (el) {
+    if (!visible(el)) return false;
+    var raw = el.innerText, t = clean(raw);
+    if (!t || t.length > 1500 || !(re.test(t) || re.test(raw)) || not.test(t)) return false;
+    return !Array.prototype.slice.call(el.querySelectorAll('input:not([type=hidden]),textarea,select')).some(visible);
   });
-  return best ? best.slice(0, 500) : null;
+  var inner = hits.filter(function (el) { return !hits.some(function (o) { return o !== el && el.contains(o); }); });
+  return inner.map(function (el) { return clean(el.innerText).slice(0, 500); }).sort(function (x, y) { return x.length - y.length; });
+}`;
+
+/** What the form says is wrong with it after a click ("Phone: Enter a valid number"), at most five. */
+export const REFUSED_FIELDS_SCRIPT = String.raw`function () {
+  ${HELPERS}
+  var root = formRoot(), out = [];
+  function add(s) { s = clean(s).slice(0, 160); if (s && out.indexOf(s) < 0) out.push(s); }
+  Array.prototype.slice.call(root.querySelectorAll('[aria-invalid=true]')).filter(visible).forEach(function (el) {
+    var ids = clean(el.getAttribute('aria-errormessage') || el.getAttribute('aria-describedby') || '').split(' ');
+    var said = ids.map(function (id) { var e = id && document.getElementById(id); return e && visible(e) ? clean(e.textContent) : ''; }).filter(Boolean)[0];
+    var label = (el.labels && el.labels[0] && textOf(el.labels[0])) || el.getAttribute('aria-label') || '';
+    label = clean((said ? label.replace(said, '') : label).replace(/[*✱]/g, ''));
+    if (label || said) add(label && said ? label + ': ' + said : label || said);
+  });
+  if (!out.length) Array.prototype.slice.call(root.querySelectorAll('.error, .field-error, [role=alert], .invalid-feedback')).filter(visible).forEach(function (e) {
+    var list = e.querySelectorAll('li');
+    if (list.length) Array.prototype.slice.call(list).forEach(function (li) { add(li.textContent); }); else add(e.textContent);
+  });
+  return out.slice(0, 5);
 }`;
 
 /** Page context for answer generation: title plus text outside the form. */
@@ -598,6 +656,8 @@ export const UPLOAD_STATE_SCRIPT = String.raw`function ({ selector, id, name, pr
   }
   var text = clean(block.innerText);
   function shown(sel) { return Array.from(block.querySelectorAll(sel)).some(visible); }
+  // Lever could not read the file to prefill the form ("Couldn't auto-read resume"). The file is still attached and is sent.
+  if (shown('.resume-upload-failure') && !shown('.resume-upload-oversize') && input && input.files[0]?.name === name) return confirmed();
   if (block.querySelector('input[type=file][aria-invalid=true]') ||
       shown('.resume-upload-failure, .resume-upload-oversize, [data-upload-status=failed]') ||
       Array.from(block.querySelectorAll('[class*=error i], [id$=-error], .invalid-feedback, [role=alert]')).some(function (e) {
@@ -605,7 +665,7 @@ export const UPLOAD_STATE_SCRIPT = String.raw`function ({ selector, id, name, pr
       }) ||
       /\b(failed|failure|error|rejected|could not|couldn.t|unable to|too large|unsupported|try again|not uploaded)\b/i.test(text)) return 'failed';
   if (shown('[aria-busy=true], progress, [role=progressbar], [class*=loadingIcon], .resume-upload-working') ||
-      /\b(uploading|analyzing|processing|in progress|pending)\b/i.test(text)) return 'waiting';
+      /\b(uploading|analyzing|processing|in progress|pending)\b/i.test(text)) return 'working';
   if (shown('.resume-upload-success')) return confirmed();
   if (!text.includes(name)) return 'waiting';
   if (!block.querySelector('input[type=file]') && shown('button[aria-label*="remove" i], .remove-attachment')) return confirmed();
@@ -614,6 +674,15 @@ export const UPLOAD_STATE_SCRIPT = String.raw`function ({ selector, id, name, pr
       shown('[data-upload-status=success], .upload-success, .file-upload-success') ||
       /\b(uploaded successfully|successfully uploaded|upload (complete|successful|succeeded))\b/i.test(text)) return confirmed();
   return 'waiting';
+}`;
+
+/**
+ * Greenhouse's upload box asks its server for permission to upload when the page opens. A file chosen before the answer
+ * breaks the box for good ("Cannot read properties of undefined"), so the file waits for that answer.
+ */
+export const UPLOAD_READY_SCRIPT = String.raw`function () {
+  if (!document.querySelector('.file-upload[data-allow-s3]')) return true;
+  return performance.getEntriesByType('resource').some(function (e) { return /presigned_fields/.test(e.name) && e.responseEnd > 0; });
 }`;
 
 /** Text of the block around a field (the chosen value of a combobox). Arg: selector. */

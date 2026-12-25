@@ -27,6 +27,7 @@ describe("the Nori chat", () => {
     expect(res.json.message).toMatchObject({ role: "user" });
     expect(res.json.reply.text).toBe("Sure, done.");
     expect(res.json.reply.actions.map((a: { kind: string }) => a.kind)).toEqual(["set_threshold", "set_daily_limit", "add_role", "skip_company"]);
+    expect(res.json.reply.actions[0].summary).toBe('Which jobs it may pick by itself: still "Most that fit", a little stricter');
     // The model saw the person's context.
     expect(JSON.stringify(p.calls[0])).toContain("AI Engineer");
     const settings = (await api.call("GET", "/api/nori/settings", { cookie })).json.settings;
@@ -46,7 +47,7 @@ describe("the Nori chat", () => {
     expect(history.map((m: { role: string }) => m.role)).toEqual(["user", "nori"]);
   });
 
-  it("applies now from Recommended, and undo stops the batch", async () => {
+  it("applies now from the new matches, and undo stops the batch", async () => {
     const { cookie, user } = await api.signup("chat-apply@example.com");
     const { job } = await seedJob(api.db, { company: "Chat Co" });
     await seedShortlist(api.db, user.id, job.id, 0.9);
@@ -54,7 +55,7 @@ describe("the Nori chat", () => {
     says("Sending your Recommended jobs now.", [{ kind: "apply_now", value: "5" }]);
     const res = await api.call("POST", "/api/nori/chat", { cookie, body: { message: "apply now" } });
     const action = res.json.reply.actions[0];
-    expect(action).toMatchObject({ kind: "apply_now", summary: "Started Apply for me with 1 Recommended job" });
+    expect(action).toMatchObject({ kind: "apply_now", summary: "Getting 1 new job ready" });
     expect((await api.call("GET", "/api/nori/batches", { cookie })).json.batches[0].status).toBe("running");
     expect((await api.call("POST", `/api/nori/chat/undo/${action.undoId}`, { cookie })).json).toMatchObject({ ok: true });
     expect((await api.call("GET", "/api/nori/batches", { cookie })).json.batches[0].status).toBe("stopped");
@@ -65,13 +66,39 @@ describe("the Nori chat", () => {
     says("Done.", [{ kind: "set_aggressiveness", value: "Wide" }]);
     const res = await api.call("POST", "/api/nori/chat", { cookie, body: { message: "be more aggressive" } });
     const action = res.json.reply.actions[0];
-    expect(action).toMatchObject({ kind: "set_aggressiveness", summary: "Nori is now wide (was balanced)" });
+    expect(action).toMatchObject({ kind: "set_aggressiveness", summary: 'How many it gets ready by itself: "Up to 30 a week, some long shots too"' });
     expect((await api.call("GET", "/api/nori/settings", { cookie })).json.settings.aggressiveness).toBe("wide");
-    expect((await api.call("POST", `/api/nori/chat/undo/${action.undoId}`, { cookie })).json).toEqual({ ok: true, summary: "Back to balanced" });
+    expect((await api.call("POST", `/api/nori/chat/undo/${action.undoId}`, { cookie })).json).toEqual({ ok: true, summary: 'How many it gets ready by itself: back to "Up to 20 a week, good ones too"' });
     expect((await api.call("GET", "/api/nori/settings", { cookie })).json.settings.aggressiveness).toBe("balanced");
     // Not a setting, or no change: nothing to list.
     says("Okay.", [{ kind: "set_aggressiveness", value: "reckless" }, { kind: "set_aggressiveness", value: "balanced" }]);
     expect((await api.call("POST", "/api/nori/chat", { cookie, body: { message: "go wild" } })).json.reply.actions).toEqual([]);
+  });
+
+  it("says the choices in the words of Settings, whatever number was asked for", async () => {
+    const { cookie } = await api.signup("chat-words@example.com");
+    says("Okay.", [{ kind: "set_threshold", value: "80%" }]);
+    const p = await api.call("POST", "/api/nori/chat", { cookie, body: { message: "Set my threshold to 80%" } });
+    const action = p.json.reply.actions[0];
+    expect(action.summary).toBe('Which jobs it may pick by itself: "Only close fits"');
+    expect((await api.call("GET", "/api/nori/settings", { cookie })).json.settings.minFit).toBe(0.8);
+    expect((await api.call("POST", `/api/nori/chat/undo/${action.undoId}`, { cookie })).json.summary).toBe('Which jobs it may pick by itself: back to "Most that fit"');
+  });
+
+  it("tells the model which job systems several at once covers, and nothing when it is all of them", async () => {
+    const seen = async (batchAts: string[]) => {
+      const own = await makeApi({ config: { batchAts } });
+      try {
+        const { cookie } = await own.signup("chat-systems@example.com");
+        const p = says("Hello.");
+        await own.call("POST", "/api/nori/chat", { cookie, body: { message: "Which jobs can you do together?" } });
+        return JSON.stringify(p.calls[0]);
+      } finally {
+        await own.close();
+      }
+    };
+    expect(await seen(["greenhouse", "lever", "ashby"])).toContain("covers only jobs on Greenhouse, Lever, Ashby.");
+    expect(await seen([])).not.toContain("Getting several ready at once covers");
   });
 
   it("ignores changes it can't make, and says so when AI is unavailable", async () => {

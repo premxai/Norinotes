@@ -21,7 +21,7 @@ export const WORKABLE_USER_AGENT = "NorinoteBot/1.0 (+https://norinote.xyz/bot)"
 
 /** Total tries for one request (the first plus retries) when a board answers 429 or 503. */
 export const MAX_ATTEMPTS = 3;
-/** A server's Retry-After is honoured up to this long; a longer wait is not worth stalling a poll for. */
+/** Longer waits are handed to the host scheduler instead of stalling a request. */
 export const MAX_RETRY_AFTER_MS = 60_000;
 const BACKOFF_BASE_MS = 1000;
 
@@ -81,14 +81,17 @@ const robotsStates = new WeakMap<typeof fetch, Map<string, RobotsState>>();
 /** The robots.txt group a user agent reads as: the token before the slash, lowercased. */
 const agentToken = (ua: string) => `${ua.split("/")[0] ?? ""}`.toLowerCase();
 
-async function loadRobots(origin: string, doFetch: typeof fetch, timeoutMs: number, ua: string): Promise<Robots> {
+async function loadRobots(origin: string, doFetch: typeof fetch, timeoutMs: number, ua: string, clock: () => number): Promise<Robots> {
   const url = `${origin}/robots.txt`;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   try {
     const res = await doFetch(url, { headers: { "user-agent": ua, accept: "text/plain" }, signal: ctrl.signal });
     const drop = () => void res.body?.cancel().catch(() => {});
-    if (res.status === 429 || res.status === 503) { drop(); throw new RateLimitedError(url, res.status, 1); }
+    if (res.status === 429 || res.status === 503) {
+      drop();
+      throw new RateLimitedError(url, res.status, 1, parseRetryAfter(res.headers.get("retry-after"), clock(), HOST_BACKOFF_MAX_MS));
+    }
     if (res.status >= 500) { drop(); throw new RobotsUnavailableError(origin, `HTTP ${res.status}`); }
     if (!res.ok || /html/i.test(res.headers.get("content-type") ?? "")) { drop(); return NO_ROBOTS; }
     return parseRobots((await res.text()).slice(0, 512 * 1024), agentToken(ua));
@@ -123,7 +126,7 @@ export async function obeyRobots(url: string, doFetch: typeof fetch, opts: HttpO
   } else {
     let pending = inFlight.get(u.origin);
     if (!pending) {
-      pending = loadRobots(u.origin, doFetch, opts.timeoutMs ?? FETCH_TIMEOUT_MS, ua).then(
+      pending = loadRobots(u.origin, doFetch, opts.timeoutMs ?? FETCH_TIMEOUT_MS, ua, clock).then(
         (value) => { entries.set(u.origin, { at: clock(), value }); return value; },
         (error: Error) => { entries.set(u.origin, { at: clock(), error }); throw error; },
       ).finally(() => inFlight.delete(u.origin));
@@ -174,8 +177,10 @@ async function requestWithRetry<T>(url: string, init: RequestInit, opts: HttpOpt
     } finally {
       clearTimeout(timer);
     }
-    if (attempt >= MAX_ATTEMPTS) throw new RateLimitedError(url, refused.status, attempt, refused.asked);
-    await sleep(refused.asked === null ? backoffMs(attempt, opts.random) : Math.min(refused.asked, MAX_RETRY_AFTER_MS));
+    if (attempt >= MAX_ATTEMPTS || (refused.asked ?? 0) > MAX_RETRY_AFTER_MS) {
+      throw new RateLimitedError(url, refused.status, attempt, refused.asked);
+    }
+    await sleep(refused.asked ?? backoffMs(attempt, opts.random));
   }
 }
 
@@ -223,7 +228,8 @@ export const feedHost = (atsType: AtsType, token?: string | null): string => hos
  * which stay due and are tried again next time). A board that answers resets that host's streak.
  *
  * A refusal also starts a clock: a Retry-After the server named is honoured across poll cycles (up to
- * HOST_BACKOFF_MAX_MS), and a host that trips the strike limit without one is left alone for HOST_BACKOFF_MS.
+ * HOST_BACKOFF_MAX_MS), and a host that trips the strike limit without one is left alone for HOST_BACKOFF_MS, twice as
+ * long each time it has not answered in between (same maximum).
  * `newCycle` clears the streaks a fresh cycle would otherwise inherit but leaves a cooldown that is still running.
  * Create one per worker and pass it to `pollBoard`.
  */
@@ -231,6 +237,8 @@ export class HostBackoff {
   private streak = new Map<string, number>();
   private off = new Set<string>();
   private until = new Map<string, number>();
+  /** Cooldowns begun since the host last answered. */
+  private barren = new Map<string, number>();
   private clock: () => number;
 
   constructor(private readonly limit = 2, opts: { now?: () => number } = {}) {
@@ -263,17 +271,19 @@ export class HostBackoff {
     // A Retry-After starts the cooldown at once (the server named a time); without one, the default starts when the
     // strike limit trips, so a lone refused board does not quiet a whole host on its own.
     if (retryAfterMs !== null || n >= this.limit) {
-      const at = this.clock() + (retryAfterMs === null ? HOST_BACKOFF_MS : Math.min(Math.max(retryAfterMs, 0), HOST_BACKOFF_MAX_MS));
+      if (!((this.until.get(host) ?? 0) > this.clock())) this.barren.set(host, (this.barren.get(host) ?? 0) + 1);
+      const own = HOST_BACKOFF_MS * 2 ** ((this.barren.get(host) ?? 1) - 1);
+      const at = this.clock() + Math.min(retryAfterMs === null ? own : Math.max(retryAfterMs, 0), HOST_BACKOFF_MAX_MS);
       if (at > (this.until.get(host) ?? 0)) this.until.set(host, at);
     }
     if (n >= this.limit && !this.off.has(host)) { this.off.add(host); return true; }
     return false;
   }
 
-  /** Record a board that answered (any result other than rate limiting); the host is healthy again, so any cooldown ends. */
+  /** An in-flight success resets the streak but cannot cancel a parallel request's cooldown. */
   ok(host: string): void {
     this.streak.set(host, 0);
-    this.until.delete(host);
+    this.barren.delete(host);
   }
 
   /** A new poll cycle: strike streaks and cycle-long offs reset; a Retry-After cooldown still ahead is kept. */
@@ -282,6 +292,11 @@ export class HostBackoff {
     this.off.clear();
     const now = this.clock();
     for (const [host, at] of this.until) if (at <= now) this.until.delete(host);
+  }
+
+  /** Hosts that went from one cooldown into the next without answering once: worth a few boards, not a full share of a run. */
+  get unansweringHosts(): string[] {
+    return [...this.barren].filter(([, n]) => n >= 2).map(([host]) => host);
   }
 
   get backedOffHosts(): string[] {

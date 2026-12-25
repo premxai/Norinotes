@@ -1,5 +1,27 @@
 import { describe, expect, it } from "vitest";
-import { heuristicPoints } from "./heuristic.js";
+import { heuristicPoints, listedSkills, resultTitle } from "./heuristic.js";
+
+describe("resultTitle", () => {
+  const LONG = "Cut parcel sorting time from 9 minutes to 2 minutes by owning the routing service for three regional depots: 40,000 parcels a day across 12 conveyor lines, with a manual fallback that staff can start in under a minute.";
+
+  it("keeps a result that fits, and ends a long one at a clause in its own words", () => {
+    expect(resultTitle("Cut costs 40%.")).toBe("Cut costs 40%.");
+    expect(resultTitle(LONG)).toBe("Cut parcel sorting time from 9 minutes to 2 minutes by owning the routing service for three regional depots…");
+  });
+
+  it("ends at a whole word when there is no clause, and never inside a number or brackets", () => {
+    const plain = resultTitle("Rebuilt the reporting tool used by " + "many regional warehouse teams and ".repeat(8));
+    expect(plain).toMatch(/^Rebuilt .*(?:many|regional|warehouse|teams|and)…$/);
+    expect(plain.length).toBeLessThanOrEqual(141);
+    expect(resultTitle("Moved the booking service for 14 clinics (rota, billing, " + "reminders, stock, ".repeat(10) + "1,200,000 records) to one database.")).toBe("Moved the booking service for 14 clinics…");
+    expect(resultTitle("x".repeat(300))).toBe("x".repeat(140) + "…");
+  });
+
+  it("titles a long parsed result and keeps its full text", () => {
+    const found = heuristicPoints(`EXPERIENCE\nOperations Engineer | Larkfield Post | Jan 2022 - Present\n• ${LONG}`).find((p) => p.kind === "achievement");
+    expect(found).toMatchObject({ text: LONG, sourceQuote: `• ${LONG}`, title: resultTitle(LONG) });
+  });
+});
 import { SAMPLE_RESUME } from "./testkit.js";
 import { extractMetrics, extractScope, normalizeDate, sectionOf } from "./text.js";
 
@@ -195,5 +217,17 @@ describe("header parsing from the benchmark failures", () => {
     expect(edu[0]).toMatchObject({ title: "B.S. in Statistics", org: "Georgia Institute of Technology", startDate: "2015", endDate: "2019" });
     const noKeyword = heuristicPoints("EDUCATION\nB.A. in Economics, UC San Diego, 2018 - 2022\n").filter((p) => p.kind === "education");
     expect(noKeyword[0]).toMatchObject({ title: "B.A. in Economics", org: "UC San Diego" });
+  });
+});
+
+describe("listedSkills", () => {
+  it("reads the resume's own skills list, brackets opened, and nothing from the jobs", () => {
+    const text = "EXPERIENCE\nAccountant, Acme, 2020 - Present\n- Closed the books in Oracle\n\nSKILLS\nNetSuite, QuickBooks, Excel (Power Query), GAAP\n\nEDUCATION\nB.S. Accounting, Example College, 2020\n";
+    const found = listedSkills(text);
+    expect(found).toEqual(expect.arrayContaining(["NetSuite", "QuickBooks", "Excel", "Power Query", "GAAP"]));
+    expect(found.join()).not.toMatch(/Oracle|[()]/);
+    // The person's own name for it, not the one the skill table files it under.
+    expect(listedSkills("SKILLS\nTesting: Selenium, Dagster, pivot tables, Java (5 years)\n")).toEqual(["Selenium", "Dagster", "pivot tables", "Java"]);
+    expect(listedSkills("EXPERIENCE\nAccountant, Acme, 2020 - Present\n")).toEqual([]);
   });
 });

@@ -1,8 +1,9 @@
+import { LEAVE_BLANK } from "@norinote/answers";
 import { listingFacts } from "./listing-facts.js";
 import path from "node:path";
 import { companies, sql, type applications, type jobs, type resumes, type runEvents } from "@norinote/db";
 import { widenedByOf, withoutWidenedReasons } from "@norinote/match";
-import type { JobSpec } from "@norinote/shared";
+import { postingReference, type JobSpec } from "@norinote/shared";
 import { iso } from "./http.js";
 
 type Rec = Record<string, unknown>;
@@ -42,7 +43,7 @@ export function toJob(j: JobRow, company: { name: string | null; logoUrl: string
     companyName: company.name ?? "",
     companyLogoUrl: company.logoUrl,
     atsType: j.atsType,
-    externalId: j.externalId,
+    externalId: postingReference(j.atsType, j.externalId),
     title: j.title,
     location: j.location,
     remote: j.remote,
@@ -131,6 +132,11 @@ export function sendsOnItsOwn(a: Pick<AppRow, "status" | "approvedAt" | "receipt
 }
 
 /** `batchRunning`: the application's batch (if any) is still running. */
+/** What stopped it, in today's words: applications parked before 24 Dec 2026 still say "Press Finish". */
+export const stopReason = (a: Pick<AppRow, "status" | "error">): string | null =>
+  a.status === "ready_to_finish" && /Press Finish/.test(a.error ?? "")
+    ? "One step left: send it from your own Chrome, where the form is filled for you and you press Submit." : a.error;
+
 export function toApplication(a: AppRow, artifactsDir: string, opts: { batchRunning?: boolean } = {}) {
   let receipt: Rec | null = a.receipt;
   if (receipt) {
@@ -139,16 +145,21 @@ export function toApplication(a: AppRow, artifactsDir: string, opts: { batchRunn
       const v = str(receipt[k]);
       if (v) receipt[k] = publicArtifactPath(v, artifactsDir);
     }
+    // Every question of the form with its choices: one application's own page gets them as `review`, no list needs them.
+    if (receipt.prepared) {
+      const { questions: _questions, ...prepared } = rec(receipt.prepared);
+      receipt.prepared = prepared;
+    }
   }
   return {
     id: a.id,
     jobId: a.jobId,
     status: a.status,
     resumeId: a.resumeId,
-    answers: a.answers,
+    answers: Object.fromEntries(Object.entries(a.answers).map(([k, v]) => [k, v === LEAVE_BLANK ? "" : v])),
     pendingQuestions: pendingQuestions(a.pendingQuestions),
     receipt,
-    error: a.error,
+    error: stopReason(a),
     attempts: a.attempts,
     batchId: a.batchId,
     sendsOnItsOwn: sendsOnItsOwn(a, opts.batchRunning === true && a.batchId !== null),
@@ -193,6 +204,7 @@ export function toResume(r: ResumeRow) {
     }),
     skills: (Array.isArray(c.skills) ? c.skills : []).map((s) => ({ group: str(rec(s).group) ?? "", items: strs(rec(s).items) })),
     projects: (Array.isArray(c.projects) ? c.projects : []).map((p) => ({ name: str(rec(p).name) ?? "", bullets: bullets(rec(p).bullets) })),
+    certifications: strs(c.certifications),
   };
   const allBullets = [...content.experience.flatMap((e) => e.bullets), ...content.projects.flatMap((p) => p.bullets)];
   const changes = r.changes.map((raw, i) => {
@@ -210,6 +222,9 @@ export function toResume(r: ResumeRow) {
   });
   const report = rec(r.atsChecks);
   const checks = Array.isArray(report.checks) ? report.checks : [];
+  // Reports before version 2 called things missing that the resume showed, so their gaps are not repeated to the person.
+  const tailoring = rec(report.tailoring);
+  const gaps = Array.isArray(tailoring.gaps) && Number(tailoring.version) >= 2 ? tailoring.gaps : null;
   return {
     id: r.id,
     applicationId: r.applicationId,
@@ -220,6 +235,8 @@ export function toResume(r: ResumeRow) {
       const o = rec(raw);
       return { id: str(o.id) ?? "", label: str(o.label) ?? "", pass: o.pass === true, ...(str(o.detail) ? { detail: str(o.detail) } : {}), ...(typeof o.weight === "number" ? { weight: o.weight } : {}) };
     }),
+    ...(gaps ? { gaps: gaps.map((g) => ({ requirement: str(rec(g).requirement) ?? "", mustHave: rec(g).mustHave === true })).filter((g) => g.requirement) } : {}),
+    ...(tailoring.aiUnavailable === true ? { aiUnavailable: true } : {}),
     createdAt: r.createdAt.toISOString(),
   };
 }

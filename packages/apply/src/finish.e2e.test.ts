@@ -10,12 +10,15 @@ import { applications, companies, eq, jobs, resumes, runEvents, users } from "@n
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { createBrowserPool, createMemoryInputBus, createApplication, finishApplications, greenhouseDriver, type BrowserPool, type LiveInputBus } from "./index.js";
 import { chromiumInstalled, startFixtureServer, type FixtureServer } from "./test-helpers.js";
+import { letServerSend } from "./let-server-send.js";
 import { loadBank } from "@norinote/answers";
 import { createFakeProvider, setProvider } from "@norinote/ai";
 import { discoverFields } from "./form.js";
 import { fillFields } from "./fill.js";
 import { learnable, snapshot, trackEdits } from "./corrections.js";
 import { CompanyGate } from "./gate.js";
+
+letServerSend();
 
 const FORM = `<form id="application_form">
   <label for="first_name">First Name</label><input id="first_name" type="text" required>

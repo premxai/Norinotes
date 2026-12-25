@@ -19,7 +19,16 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
 - GET `/api/auth/session`
 - POST `/api/auth/signup`, `/api/auth/login`, `/api/auth/logout`, `/api/auth/forgot-password`,
   `/api/auth/reset-password`, `/api/auth/verify-email`, `/api/auth/change-password`, `/api/auth/resend-verification`
-- GET `/api/auth/sessions`, DELETE `/api/auth/sessions/:id`, POST `/api/auth/sessions/revoke-others`
+- Errors may add `code` (`email_not_confirmed` on login) and, after a 429, `retryAfter` in seconds.
+- POST `/api/auth/signup` always answers `{ ok: true }`. An address with a confirmed account gets a "You already have a Nori
+  account" email instead (3 an hour). It sets a one-hour HttpOnly cookie that marks the browser that signed up. Sign-up and
+  resend-verification share one wait of 65 seconds per address.
+- POST `/api/auth/verify-email` answers `{ ok, signedIn, choosePassword?, resetToken? }`. `signedIn` is true, with a session
+  cookie, only in the browser that signed up and only when no one is signed in there. `choosePassword` means the address was
+  signed up again with a different password: none of them opens the account until `resetToken` is used on
+  `/api/auth/reset-password` (null: use forgot-password).
+- GET `/api/auth/sessions`, POST `/api/auth/sessions/revoke-others`
+- GET `/api/auth/export` (the account's data as JSON)
 - DELETE `/api/auth/account` with body `{ confirm }`
 
 ## Onboarding and profile
@@ -92,20 +101,35 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   everything. Every fresh
   Greenhouse job is read and embedded, and Recommended is scored from all of them in the person's places (closeness to
   their graph, then evidence), not only titles that fit a role.
-- GET `/api/jobs` with `view` (best, new, today, saved, applied; default best), `sort` (best, new), `lanes` (true/false,
+- GET `/api/jobs` with `view` (discover, best, new, today, saved, applied; default best), `sort` (best, new), `lanes` (true/false,
   default true for `best`), `group` (true/false: one entry per role, default true), `maxAgeHours` (1 to 168, default 168,
-  the 7-day window; `view=today` is the last 24 hours), `clearance` (hide/show, default show), `minScore` (0 to 1),
-  `status` (open/all, default open), `q`, `limit` (1 to 200, default 50); only jobs posted in the last 7 days are listed,
+  the 7-day window; with `view=new` 1 to 504, default 504, and after day 7 only jobs confirmed open in the last 24 hours; `view=today` is the last 24 hours), `clearance` (hide/show, default show), `minScore` (0 to 1),
+  `status` (open/all, default open), `q`, `limit` (1 to 200, default 50; up to 600 with `view=new`); only jobs posted in that window are listed,
   plus jobs the user added by link (always); returns
   `[{ job, match, applicationStatus?, locations?, locationNames? }]`; `job.companyName` is a non-null string.
   `job.companyLogoUrl` is the company's logo on Brandfetch's CDN, or null (no known domain, or `BRANDFETCH_CLIENT_ID`
   unset). Load it only in an `<img>`; it answers 404 when Brandfetch has no logo, so show the letter tile on error too.
+- `q` matches when every word is somewhere in the title, company or place, in any order; a word of one or two letters must
+  start a word there ("ai" is not in "retail"), and "remote" also finds jobs marked remote. A job whose posting names `q`
+  as a skill matches too. When nothing matches as typed (not in `view=discover`), near spellings are returned instead,
+  each with `closeMatch: true`. `ats` narrows to one of greenhouse, ashby, lever, workable, rippling, workday.
+- All Jobs (`view=new`) also takes `roles` and `places`: `mine` (the person's own) or a list separated by `|`, at most 30;
+  "Remote" is a place. Without them every job is listed. GET `/api/jobs/preferences` returns what `mine` means:
+  `{ from: "chosen" | "resume" | "none", roles, places }` (no places: anywhere).
+- Best Picks (`view=discover`, docs/matching.md): at most 50 jobs, closest first, each with `pick: { kind: "role" | "related",
+  label: "strong" | "good", reasons }`; `match` is set only when Nori has already scored the job, and `minScore` does not
+  apply. `locationNames` has one entry per posting (up to 50), which can itself hold several places joined with " | ".
+  The other filters narrow the list and never bring in others. GET `/api/jobs/picks-status` returns `{ total, strong,
+  related, checked, lookedAt, rolesFrom, roles }`: `checked` is how many open jobs in those roles it chose from. Reading
+  either writes nothing.
 - GET `/api/jobs/summary` returning `{ open, newToday, fitsLanes, hasLanes }` over the last 7 days, GET `/api/jobs/:id` returning `{ job, match }`, POST `/api/jobs/url` returning `{ job }` (and saving it for the user, so it always shows in their list).
 - Every `job` also carries what its listing states, else null (never estimated): `pay: { min, max, currency: "USD" |
   "EUR" | "GBP" | "CAD", period: "year" | "month" | "hour" } | null`, `employmentType: "full_time" | "part_time" |
   "contract" | "internship" | "temporary" | null`, `workplace: "remote" | "hybrid" | "onsite" | null`.
 - GET `/api/jobs/:id` also returns `job.company: { name, website, logoUrl, size: null, about: null }` (size and about are
   not collected yet).
+- POST `/api/jobs/:id/description` reads the text of a job stored without one from the employer's posting and keeps it:
+  `{ state: "ready", descriptionText }`, `{ state: "gone" }` (no longer posted) or `{ state: "unavailable" }` (could not be read).
 - GET `/api/jobs/:id/preview` (the Review tab): `{ available: true, ats, questions: [{ key, label, type, required, status:
   "ready" | "ask" | "skip", answer, source }], counts: { total, ready, ask, skip } }` or `{ available: false, ats, reason }`
   (only Greenhouse forms are read ahead of time; others are read at Apply). Read only: no AI, no application, nothing
@@ -113,7 +137,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
 - GET `/api/jobs?view=applied`: jobs with an application of the person's, newest application first, open or closed,
   whatever their age or roles; each item's `applicationStatus` says where it is. `limit` is 1-200 (default 50).
 - Jobs page: GET `/api/jobs` also takes `view=saved` (the user's saved jobs, newest saved first, open or closed, whatever
-  their age or lanes; `q` still applies), `location=<text>` (location contains it) and `remote=true`. Every item has
+  their age or lanes; `q` still applies), `location=<text>` (location contains it; a US state by name or code) and `remote=true`. Every item has
   `saved: boolean`, and so does `job` on GET `/api/jobs/:id`. POST and DELETE `/api/jobs/:id/save` return `{ saved }`
   (a save is a bookmark: it does not add the job to the other lists, unlike a job added by link). GET
   `/api/jobs/locations` returns `{ locations: [{ name, count }] }`, the 30 most common open-job locations.
@@ -138,7 +162,8 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
 
 ## Shortlist
 - GET `/api/queue` (signed in) returns `{ calibration: { used, target, unlocked }, dailyCap: { used, limit },
-  autopilot: { enabled, paused }, laneA, laneB }`. One indexed read of stored matches; no rescoring or tailoring.
+  autopilot: { enabled, paused }, ready, laneA, laneB }`. `ready`: up to 50 `{ id, title, companyName }` the person can send from
+  their Chrome now, oldest approval first (`ready_to_finish`, job open, Submit not pressed yet). One indexed read of stored matches; no rescoring or tailoring.
   A first visit with career points but no matches or applications requests the same deduplicated first match as Shortlist.
   `enabled` means the schedule is on and not schedule-paused; `paused` is the global pause. The cap counts approvals
   since local midnight. Calibration counts all applications in status `submitted`, not attempts or approvals.
@@ -200,6 +225,11 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   has not started yet (queued, preparing or prepared) and Nori will send it without another click, because it is in a
   running batch (sent when its spacing slot comes) or the person already approved it (Apply with send). False for one
   waiting for the person's OK, and for a dry run that came back to prepared. Show Approve only when it is false.
+- GET `/api/applications/:id` of a `prepared` application carries `application.review`: every question of the form as
+  `{ id, text, type, options, required, value, noriWrote?, locked? }`, or null when the form could not be read ahead of
+  time. Show it above Send it. Send what the person changed as `answers` of `approve`, keyed by `id`; `""` leaves an
+  optional box blank. A `locked` question ("email", "profile", "file") is shown, not changed: a correction to it is ignored.
+  Answers sent once the application is on its way change nothing.
 - POST `/api/applications/:id/approve` (optional `{ answers }`), `/api/applications/:id/answer` (`{ answers }` keyed
   by pending question id), `/api/applications/:id/retry`. Answering every question of a parked application resumes it
   (`resumed: true`) and starts a fresh set of tries; when it still cannot go on the answers are kept and the reply is 409
@@ -228,17 +258,25 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   job the board already closed stops at once with `"This job has closed"` instead.
 - Chrome local autofill: both endpoints require the dashboard session (401), return 404 for another owner,
   and only accept `ready_to_finish`, `needs_user` or `failed` without an unresolved submission (409).
-  An explicit blocked rejection is resolved as not accepted for this manual flow; the worker click marker stays.
-  - GET `/api/applications/:id/autofill-bundle`: private, no-store `{ title, applyUrl, answers, slots, hints, resume }`.
+  An explicit blocked rejection is resolved as not accepted for this manual flow; the worker click marker stays. So is
+  "The site did not accept the form" on a system the person sends from their own Chrome (all, while `SERVER_SENDS` is empty).
+  - GET `/api/applications/:id/autofill-bundle`: private, no-store `{ title, applyUrl, answers, blank, slots, hints, resume }`.
+    `blank`: questions the person saw left blank; the profile does not fill them either.
     Answers are prepared `field:<key>` values. Slots use the same inbox preference as cloud filling.
     Hints are the prepared fingerprint's label/slot/strategy triples. Resume is null without an attached PDF,
     otherwise `{ url, filename }`: a five-minute signed API-relative URL, still requiring the owner's session.
-  - POST `/api/applications/:id/extension-complete`: `{ submitted: true, confirmationText, confirmationUrl, changes? }`
-    after explicit user confirmation only. Text is at most 500 characters. URL must be HTTPS on the employer origin;
+  - POST `/api/applications/:id/extension-complete`: `{ submitted: true, detected?, confirmationText, confirmationUrl, changes? }`
+    after explicit user confirmation, or `detected: true` when the extension saw the employer's own confirmation after the
+    person's click. Text is at most 500 characters. URL must be HTTPS on the employer origin (Greenhouse's `boards` and `job-boards` hosts count as one);
     query and fragment are dropped. Up to 50 changes: `{ label, value, kind }` (500/2000 chars;
     text, textarea, select, checkbox or radio). The server rechecks exclusions before learning eligible corrections;
     story answers remain examples only. Returns `{ ok: true, status: "submitted" }`, including on replay.
     Does not submit a form or enqueue a worker.
+  - POST `/api/applications/:id/extension-clicked`: the person pressed Submit in their Chrome. Sets
+    `receipt.chromeClickedAt`; never changes the status.
+- POST `/api/applications/:id/approve` answers `status: "ready_to_finish"` for a job the person sends from their own Chrome.
+  GET `/api/applications/:id` adds `emailedCode` for 15 minutes after `chromeClickedAt`, when the employer emailed one to the Nori address.
+  `/api/nori/needs-you` calls every `ready_to_finish` application `chrome`. POST `/api/applications/finish` skips them (409 when nothing else was asked for).
 - POST `/api/applications/:id/resume`: tailors (or re-tailors) this application's resume in the background (queue
   `prepare.resume`). 202 `{ ok: true, tailored: <whether one already exists> }`; 409 while the application is `queued`,
   `preparing`, `applying` or `awaiting_code`, and once it was `submitted` (the resume is not changed under Nori). For jobs
@@ -264,7 +302,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   The waiting run picks it up within seconds and carries on. 409 when the application is not waiting for a code, 400
   for a malformed code. Telegram sends an urgent "Type your code" message with a link when a run starts waiting. If no
   code arrives in time the application parks as `needs_user`; Retry starts the form again and a new code is emailed.
-- POST `/api/applications/finish` with optional `{ ids }` (1 to 5 application ids; default: the oldest 5 with one step
+- Not called by the app since 24 Dec 2026 (docs/applying.md): POST `/api/applications/finish` with optional `{ ids }` (1 to 5 application ids; default: the oldest 5 with one step
   left): starts one Finish session and returns `{ ok: true, applicationIds }` in the order Nori takes them. 409 when none
   of them (or none at all) is `ready_to_finish`. Nori opens each in turn (status `applying`, the live view shows it),
   fills it again from its recipe and answers, and at the captcha or sign-in sets `receipt.handoff: { kind: "captcha" |
@@ -274,7 +312,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   one about every half second). When the wall is gone Nori clears `handoff` and submits; if the person stops or 10 minutes
   pass it goes back to `ready_to_finish`. Sign-ins carry over only between consecutive local applications; the
   browser context, with every sign-in, is thrown away when the session ends. Nothing in a session is traced.
-- POST `/api/applications/:id/live/input` with one input, while `receipt.handoff` is set: `{ kind: "click", x, y }` (x and
+- Not called by the app either: POST `/api/applications/:id/live/input` with one input, while `receipt.handoff` is set: `{ kind: "click", x, y }` (x and
   y are fractions 0 to 1 of the frame), `{ kind: "type", text }` (1 to 200 characters), `{ kind: "key", key, shift? }`
   (Enter, Tab, Backspace, Delete, Escape, ArrowUp/Down/Left/Right, Home, End, Space), `{ kind: "scroll", dy }`,
   `{ kind: "done" }` (check now), `{ kind: "cancel" }` (stop; back to one step left). Returns `{ ok: true }`; 409 when Nori
@@ -392,12 +430,12 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
 
 ## Nori schedule (autopilot)
 - GET/PUT `/api/nori/schedule` returning `{ schedule: { enabled, days: ["mon".."sun"], time: "HH:MM", timezone, paused,
-  lastRunOn, nextRunOn } }`. Off by default (weekdays 09:00 America/Los_Angeles once turned on). PUT takes any of
+  lastRunOn, lastCheckAt, nextRunOn } }`. Off by default (weekdays 09:00 America/Los_Angeles once turned on). PUT takes any of
   enabled, days (1-7), time (24-hour HH:MM), timezone (IANA), paused; anything else is 400. `nextRunOn` is the next local
-  date it runs (null when off or paused). On a chosen day, within the hour after `time`, the worker starts one "Apply
-  for me" batch of the jobs the apply decision sends (as for Apply now: at most what today's limit still allows, within
-  the weekly pace, Greenhouse only for now) and marks the day as run; the batch summary goes out like any batch's. The chat can turn it on (`schedule_on`) and pause it
-  (`schedule_off`), each undoable; the one pause (`paused`) stops it too, and a paused user never has a day marked as run. While it is on and not paused, a new strong fit (0.8+) is also sent as soon as Nori has
+  date it works on, today included (null when off or paused). On a chosen day, from `time` to midnight, the worker looks
+  every 30 minutes and starts an "Apply for me" batch of the jobs the apply decision sends (as for Apply now: at most what
+  today's limit still allows, within the weekly pace, the job systems in `BATCH_ATS`); the batch summary goes out like any batch's. The chat can turn it on (`schedule_on`) and pause it
+  (`schedule_off`), each undoable; the one pause (`paused`) stops it too, and a paused user never has a look marked. While it is on and not paused, a new strong fit (0.8+) is also sent as soon as Nori has
   prepared it, any day and time, when the apply decision says `send` (within the same daily limit and the weekly pace;
   see docs/applying.md); its run log has an `apply_decision` event, and an `autopilot` event when it was sent. One the
   decision leaves to the person (`ask`) stays prepared, and the Telegram strong-fit alert asks "Your call" with Apply
@@ -408,7 +446,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   `needs: "offsite"` in GET `/api/nori/needs-you` ("apply on their site").
 
 ## Google Sign-In (account only)
-- GET `/api/auth/providers` returning `{ google: boolean }` when `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set.
+- GET `/api/auth/providers` returning `{ google: boolean }` when `SUPABASE_GOOGLE_ENABLED=true` and both `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set (docs/accounts.md).
 - GET `/api/auth/google/start` and GET `/api/auth/google/callback`: Sign in with Google. This creates/links a Norinote
   account from a verified Google email; it does **not** read Gmail. Employer codes and replies use the private
   `@in.norinote.xyz` inbox (docs/inbox.md).

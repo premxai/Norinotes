@@ -4,7 +4,7 @@
  * away. What needs them (a question, a captcha, a code that did not come) is parked and never guessed; Stop cancels
  * whatever has not started. The batch counts as the person's approval for each of its applications.
  */
-import { and, applications, applyBatches, asc, companies, desc, eq, freshJobSql, gte, inArray, isNull, jobs, lanes, profiles, shortlist, sql, type Db } from "@norinote/db";
+import { and, applications, applyBatches, asc, companies, desc, eq, freshJobSql, gte, inArray, isNull, jobs, lanes, or, profiles, runEvents, shortlist, sql, type Db } from "@norinote/db";
 import { DEFAULT_MIN_FIT, RECENT_COMPANY_DAYS, companyCooldown, loadMatchProfile, salaryState, loadCalibration, decideApplies, readAggressiveness, type Aggressiveness } from "@norinote/match";
 import { isSkippedCompany, readSkipCompanies } from "@norinote/shared";
 import { lockTaken, stampLock, userSendLockKey } from "./locks.js";
@@ -368,7 +368,7 @@ export async function takeFinishedBatches(db: Db, userId: string): Promise<Array
 
 /**
  * The jobs Nori sends on its own (Apply now, the schedule): the person's new matches that are open, posted in the last
- * 7 days, not applied to, not on the skip list and on the allowed job systems, which the apply decision says to send
+ * 7 days, not applied to (one Nori prepared ahead and held counts as not applied to), not on the skip list and on the allowed job systems, which the apply decision says to send
  * now (`action: "send"`: its groups for the person's aggressiveness, within the weekly pace, one per company, spread
  * across kinds of jobs). At most `limit` job ids, in the order to send them, for startBatch.
  */
@@ -377,10 +377,14 @@ export async function recommendedJobIds(db: Db, userId: string, opts: { now?: Da
   const settings = await getNoriSettings(db, userId);
   const skip = new Set(settings.skipCompanies.map(normalizeCompany));
   const recent = await recentlyAppliedCompanies(db, userId, now);
+  // A strong fit Nori prepared ahead and then held (the day's limit, the week's pace, one per company) is still unsent:
+  // it goes out like any other once there is room. One the person must decide on is not (`safety_veto`).
+  const heldByNori = sql`(${applications.status} = 'prepared' and ${applications.approvedAt} is null and ${applications.batchId} is null and ${applications.attempts} = 0
+    and (select ${runEvents.step} from ${runEvents} where ${runEvents.applicationId} = ${applications.id} and ${runEvents.step} in ('strong_fit', 'safety_veto') order by ${runEvents.id} desc limit 1) = 'strong_fit')`;
   const rows = await db.select({ jobId: shortlist.jobId, companyId: jobs.companyId, companyName: companies.name, atsType: jobs.atsType })
     .from(shortlist).innerJoin(jobs, eq(jobs.id, shortlist.jobId)).innerJoin(companies, eq(companies.id, jobs.companyId))
     .leftJoin(applications, and(eq(applications.jobId, shortlist.jobId), eq(applications.userId, userId)))
-    .where(and(eq(shortlist.userId, userId), eq(shortlist.status, "new"), isNull(jobs.closedAt), eq(companies.blocked, false), isNull(applications.id), freshJobSql(now)))
+    .where(and(eq(shortlist.userId, userId), or(and(eq(shortlist.status, "new"), isNull(applications.id)), and(inArray(shortlist.status, ["new", "applied"]), heldByNori)), isNull(jobs.closedAt), eq(companies.blocked, false), freshJobSql(now)))
     .orderBy(desc(shortlist.fit)).limit(200);
   const candidates = rows.filter((r) => !(opts.atsTypes?.length && !opts.atsTypes.includes(r.atsType)) && !recent.blocks(r.companyId, r.jobId) && !skip.has(normalizeCompany(r.companyName)));
   if (candidates.length === 0) return [];

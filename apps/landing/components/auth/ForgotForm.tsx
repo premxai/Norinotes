@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { carried, checkEmail, noriReact } from "@/lib/auth-flow";
+import { carried, checkEmail, failureText, noriReact } from "@/lib/auth-flow";
 import { SwitchLink } from "./AuthFrame";
 import { AuthHeading, Field, FormError, ResultPanel, StatusLine, SubmitButton, useDesktopAutofocus } from "./fields";
 import { useAuthForm } from "./useAuthForm";
@@ -17,11 +17,12 @@ export function ForgotForm() {
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     if (form.phase !== "idle") return;
-    if (!form.check([["email", checkEmail(email), emailRef]])) return;
-    form.start();
-    const r = await api.forgot(email.trim());
-    if (!r.ok) return form.fail({ text: r.error }, r.status);
-    carried.email = email.trim();
+    const to = (emailRef.current?.value ?? email).trim();
+    setEmail(to);
+    if (!form.check([["email", checkEmail(to), emailRef]]) || !form.start()) return;
+    const r = await api.forgot(to);
+    if (!r.ok) return form.fail({ text: failureText(r) }, r.status);
+    carried.email = to;
     form.succeed();
     void noriReact({ event: "email-sent", say: "Check your inbox." });
   }

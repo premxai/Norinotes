@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { boardCandidates, companies, eq, jobs, lanes, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import type { BrowserPool } from "@norinote/apply";
@@ -27,7 +27,7 @@ const ghBoard = (token: string, titles: string[]) => ({
 });
 const greenhouseFetch = (boards: Record<string, string[]>): typeof fetch => (async (input: string | URL | Request) => {
   const url = String(input);
-  const m = url.match(/boards\/([^/]+)\/jobs\?content=true$/);
+  const m = url.match(/boards\/([^/]+)\/jobs\?content=true&pay_transparency=true$/);
   const titles = m ? boards[m[1]!] : undefined;
   if (!titles) return new Response("not found", { status: 404 });
   return new Response(JSON.stringify(ghBoard(m![1]!, titles)), { status: 200, headers: { "content-type": "application/json" } });
@@ -148,28 +148,72 @@ describe("scheduler", () => {
     expect(lines.find((l) => l.queue === JOBS.ingestPollBoard)).toMatchObject({ skipped: "outside_engine" });
   });
 
-  it("keeps at most one back-off retry per board, however many polls of it were waiting", async () => {
+  it("drops the polls of a host that is refusing us and takes the boards up again after its cooldown", async () => {
     await reset();
-    const boards = await t.db.insert(companies).values(["a", "b", "c"].map((token) => ({ atsType: "greenhouse" as const, atsToken: token, name: token }))).returning();
-    const limited: typeof fetch = (async () => new Response("slow down", { status: 429 })) as typeof fetch;
-    // Retries are recorded and parked an hour out, so they do not run here.
-    const retries: Array<string | null> = [];
+    await t.db.insert(companies).values(["a", "b", "c", "d"].map((token) => ({ atsType: "greenhouse" as const, atsToken: token, name: token, status: "active" as const })));
+    let refusing = true;
+    let calls = 0;
+    const host: typeof fetch = (async (input: string | URL | Request) => {
+      if (String(input).endsWith("/robots.txt")) return new Response("", { status: 404 });
+      calls++;
+      return refusing ? new Response("slow down", { status: 429, headers: { "retry-after": "120" } })
+        : new Response(JSON.stringify({ jobs: [] }), { status: 200 });
+    }) as typeof fetch;
+    const queued: Array<{ delayed: boolean }> = [];
     class RecordingQueue extends MemoryQueue {
       override async enqueue(...args: Parameters<MemoryQueue["enqueue"]>) {
-        if (args[0] === JOBS.ingestPollBoard && args[2]?.delaySeconds) { const id = await super.enqueue(args[0], args[1], { ...args[2], delaySeconds: 3600 }); retries.push(id); return id; }
-        return super.enqueue(...args);
+        const id = await super.enqueue(...args);
+        if (id && args[0] === JOBS.ingestPollBoard) queued.push({ delayed: !!args[2]?.delaySeconds });
+        return id;
       }
     }
     const lines: Array<Record<string, unknown>> = [];
-    const queue = new RecordingQueue();
-    await start(queue, { pollConcurrency: 1 }, limited, { log: createLogger((l) => lines.push(JSON.parse(l)), () => NOW) });
-    const [a, b, c] = boards;
-    // Two rate-limited boards back the host off; then three waiting polls of the same board hit the backed-off host.
-    for (const id of [a!.id, b!.id, c!.id, c!.id, c!.id]) await queue.enqueue(JOBS.ingestPollBoard, { companyId: id });
-    const done = () => lines.filter((l) => l.queue === JOBS.ingestPollBoard && "ok" in l).length;
-    for (let i = 0; i < 200 && done() < 5; i++) await new Promise((r) => setTimeout(r, 100));
-    expect(retries.length).toBeGreaterThanOrEqual(3);
-    expect(retries.filter(Boolean)).toHaveLength(1);
+    // Before the worker starts: the host back-off keeps the clock it was created with.
+    const clock = vi.spyOn(Date, "now");
+    await start(new RecordingQueue(), { pollConcurrency: 1, boardsPerRun: 10, hostBoardsPerRun: 10 }, host, { log: createLogger((l) => lines.push(JSON.parse(l)), () => NOW) });
+    const dropped = () => lines.filter((l) => l.queue === JOBS.ingestPollBoard && l.backedOff).length;
+    try {
+      expect(await worker!.consumers.enqueueDueBoards()).toBe(4);
+      await vi.waitFor(() => expect(dropped()).toBe(3), { timeout: 10_000 });
+      // One request found out; the other three boards cost none, and none of them queued a retry of its own.
+      expect(calls).toBe(1);
+      expect(queued).toHaveLength(4);
+      // While the host is cooling down its boards take no place in a run.
+      expect(await worker!.consumers.enqueueDueBoards()).toBe(0);
+
+      // After the cooldown, still inside the 15-minute dedupe window: the dropped boards are read.
+      refusing = false;
+      const later = Date.now() + 121_000;
+      clock.mockImplementation(() => later);
+      expect(await worker!.consumers.enqueueDueBoards()).toBe(3);
+      await vi.waitFor(() => expect(calls).toBeGreaterThanOrEqual(4), { timeout: 10_000 });
+      expect(queued.some((q) => q.delayed)).toBe(false);
+    } finally { clock.mockRestore(); }
+  });
+
+  it("gives a run's places to other boards while the first ones still wait in the queue", async () => {
+    await reset();
+    await t.db.insert(companies).values(["a", "b", "c", "d"].map((token) => ({ atsType: "greenhouse" as const, atsToken: token, name: token, status: "active" as const })));
+    let release = () => {};
+    const gate = new Promise<void>((r) => { release = r; });
+    const slow: typeof fetch = (async (input: string | URL | Request) => {
+      if (String(input).endsWith("/robots.txt")) return new Response("", { status: 404 });
+      await gate;
+      return new Response(JSON.stringify({ jobs: [] }), { status: 200 });
+    }) as typeof fetch;
+    const queue = new MemoryQueue();
+    const ids: string[] = [];
+    const enqueue = queue.enqueue.bind(queue);
+    queue.enqueue = async (name, payload, opts) => { const id = await enqueue(name, payload, opts); if (id && name === JOBS.ingestPollBoard) ids.push((payload as { companyId: string }).companyId); return id; };
+    await start(queue, { boardsPerRun: 2, hostBoardsPerRun: 4 }, slow);
+    try {
+      expect(await worker!.consumers.enqueueDueBoards()).toBe(2);
+      expect(await worker!.consumers.enqueueDueBoards()).toBe(2);
+      expect(new Set(ids).size).toBe(4);
+      // The host's whole share is waiting: it gets no more.
+      expect(await worker!.consumers.enqueueDueBoards()).toBe(0);
+    } finally { release(); }
+    await queue.drain();
   });
 });
 

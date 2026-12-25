@@ -12,7 +12,10 @@ import * as router from "./browser-router.js";
 import { applyYourselfReason } from "./prepare.js";
 import { stagehandFallback } from "./stagehand-fallback.js";
 import { chromiumInstalled } from "./test-helpers.js";
+import { letServerSend } from "./let-server-send.js";
 import type { DriverContext } from "./types.js";
+
+letServerSend();
 
 afterEach(() => { vi.unstubAllEnvs(); vi.restoreAllMocks(); });
 

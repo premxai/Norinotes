@@ -17,13 +17,13 @@ export class RateLimiter {
   /** Counts one hit. Returns 0 when allowed, else the seconds to wait. */
   hit(key: string, max: number, windowMs: number): number {
     const t = this.now();
-    if (t - this.lastSweep > 60_000 || this.buckets.size >= MAX_BUCKETS) {
+    if (t - this.lastSweep > 60_000) {
       this.lastSweep = t;
       for (const [k, b] of this.buckets) if (b.resetAt <= t) this.buckets.delete(k);
     }
     let b = this.buckets.get(key);
     if (!b || b.resetAt <= t) {
-      if (this.buckets.size >= MAX_BUCKETS) {
+      if (!b && this.buckets.size >= MAX_BUCKETS) {
         const oldest = this.buckets.keys().next().value;
         if (oldest !== undefined) this.buckets.delete(oldest);
       }
@@ -32,6 +32,12 @@ export class RateLimiter {
     }
     b.count += 1;
     return b.count > max ? Math.max(1, Math.ceil((b.resetAt - t) / 1000)) : 0;
+  }
+
+  /** Takes back one hit, for an attempt that failed before it did anything. */
+  undo(key: string): void {
+    const b = this.buckets.get(key);
+    if (b && b.count > 0) b.count -= 1;
   }
 
   reset(): void { this.buckets.clear(); }
@@ -54,9 +60,7 @@ export function clientIp(c: Context, config: Pick<ApiConfig, "trustProxy">): str
     const hops = c.req.header("x-forwarded-for")?.split(",").map((h) => h.trim()).filter(Boolean) ?? [];
     const ip =
       (onFly ? c.req.header("fly-client-ip")?.trim() : undefined) ||
-      c.req.header("cf-connecting-ip")?.trim() ||
-      hops[hops.length - 1] ||
-      c.req.header("x-real-ip")?.trim();
+      hops[hops.length - 1];
     if (ip) return ip;
   }
   try {

@@ -1,5 +1,6 @@
 import { and, applications, inArray, isNull, queryRows, sql, type Db } from "@norinote/db";
 import type { ApplicationStatus } from "@norinote/shared";
+import { titleKeySql } from "./seen.js";
 
 /** Active, unsubmitted application statuses that should auto-close when their job posting disappears from the ATS board. */
 export const AUTO_CLOSE_STATUSES: readonly ApplicationStatus[] = [
@@ -58,7 +59,7 @@ export async function autoCloseDeadApplications(
 
 /**
  * Closed-roles-since-date feed: returns jobs marked closed on or after `since`, enriched with
- * rolling 60-day repost counts so downstream consumers and ghost-job detectors can track dead/churning roles.
+ * rolling 60-day repost counts (with the storage limits on, closed jobs older than a week are gone from this feed) so downstream consumers and ghost-job detectors can track dead/churning roles.
  */
 export async function listClosedRolesSince(
   db: Db,
@@ -97,6 +98,14 @@ export async function listClosedRolesSince(
           AND ${norm("o.title")} = ${norm("j.title")}
           AND o.first_seen_at <= j.first_seen_at
           AND o.first_seen_at >= j.first_seen_at - make_interval(days => ${CLOSED_GHOST_WINDOW_DAYS})
+      ) + (
+        SELECT count(*)::int
+        FROM job_seen s
+        WHERE s.company_id = j.company_id
+          AND s.title_key = ${titleKeySql(sql.raw("j.title"))}
+          AND s.gone_at IS NOT NULL
+          AND s.known_at <= j.first_seen_at
+          AND s.known_at >= j.first_seen_at - make_interval(days => ${CLOSED_GHOST_WINDOW_DAYS})
       ) AS repost_count
     FROM jobs j
     JOIN companies c ON c.id = j.company_id

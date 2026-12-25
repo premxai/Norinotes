@@ -1,5 +1,5 @@
 import { applications, and, companies, eq, gte, jobs, type Db } from "@norinote/db";
-import type { ApplicationStatus, AtsType, InboxKind } from "@norinote/shared";
+import { postingReference, type ApplicationStatus, type AtsType, type InboxKind } from "@norinote/shared";
 
 const MAIL_PROVIDERS = new Set(["gmail", "googlemail", "yahoo", "outlook", "hotmail", "live", "msn", "icloud", "me", "aol", "proton", "protonmail", "pm", "gmx", "mail", "zoho", "fastmail", "hey"]);
 /** Registrable labels of job-system mail and site domains, and the job system each one belongs to (null: not one we connect to). */
@@ -134,14 +134,14 @@ const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** A job-system reference that appears in the mail: the posting's external id, or the board token in a link. */
 function referenceScore(c: AppCandidate, hay: string, links: readonly string[]): { score: number; why: string | null } {
-  const ext = c.externalId.trim();
+  const ext = postingReference(c.atsType, c.externalId).trim();
   // Ids short or plain enough to collide with other numbers ("12") do not count.
   if (ext.length >= 5 || (ext.length >= 4 && /[a-z-]/i.test(ext))) {
     if (new RegExp(`(^|[^A-Za-z0-9])${escapeRe(ext)}([^A-Za-z0-9]|$)`, "i").test(hay)) return { score: 5, why: "job reference" };
   }
   const token = c.atsToken.trim().toLowerCase();
   if (token.length >= 3) {
-    const tokenRe = new RegExp(`(boards\\.greenhouse\\.io|job-boards\\.greenhouse\\.io|jobs\\.lever\\.co|jobs\\.ashbyhq\\.com|jobs\\.smartrecruiters\\.com|apply\\.workable\\.com)/${escapeRe(token)}(/|\\b)|//${escapeRe(token)}\\.(wd\\d+\\.)?myworkday(jobs|site)?\\.com`, "i");
+    const tokenRe = new RegExp(`(boards\\.greenhouse\\.io|job-boards\\.greenhouse\\.io|jobs(\\.eu)?\\.lever\\.co|jobs\\.ashbyhq\\.com|jobs\\.smartrecruiters\\.com|apply\\.workable\\.com)/${escapeRe(token)}(/|\\b)|//${escapeRe(token)}\\.(wd\\d+\\.)?myworkday(jobs|site)?\\.com`, "i");
     if (links.some((l) => tokenRe.test(l)) || tokenRe.test(hay)) return { score: 3, why: "board link" };
   }
   return { score: 0, why: null };
@@ -150,22 +150,17 @@ function referenceScore(c: AppCandidate, hay: string, links: readonly string[]):
 /**
  * How strongly a message points at one application, 0 for none. A job reference id 5; sender domain naming the company
  * (or matching its careers or apply domain) 4; the ATS display name naming it 4; a board link 3; the subject naming the
- * company 3; a recipient header naming one of the application's reply keys 3 (the person's own address, stamped at
- * submission - it says the mail is theirs, never which company); the start of the body 2. Plus 1 when the job title
- * appears, plus 1 when the sending ATS is the job's ATS. The keys never distinguish two applications that share them
- * (one mailbox, one address): content still decides, and a tie stays a tie.
+ * company 3; a recipient header naming one of the application's reply keys 3, only when `keyed` says it counts; the start
+ * of the body 2. Plus 1 when the job title appears, plus 1 when the sending ATS is the job's ATS.
  */
-function evidence(c: AppCandidate, email: LinkMail): { score: number; why: string[] } {
+function evidence(c: AppCandidate, email: LinkMail, keyed: boolean): { score: number; why: string[] } {
   const company = norm(c.companyName);
   const base = norm(senderBase(email.from));
   const hay = `${email.subject}\n${email.text}`;
   const why: string[] = [];
   let score = 0;
   const bump = (s: number, w: string) => { if (s > score) score = s; why.push(w); };
-  if (email.to?.length && c.replyAddresses?.length) {
-    const keys = new Set(c.replyAddresses);
-    if (email.to.some((a) => { const k = addressKey(a); return k !== null && keys.has(k); })) bump(3, "recipient address");
-  }
+  if (keyed) bump(3, "recipient address");
   if (company.length >= 2 && base && !MAIL_PROVIDERS.has(base) && !isAtsBase(base)) {
     const applyBase = hostBase(c.applyUrl);
     const careers = c.companyDomain ? norm(domainBase(c.companyDomain.toLowerCase().replace(/^https?:\/\//, "").split("/")[0] ?? "")) : "";
@@ -199,6 +194,10 @@ export type LinkResult = {
  * no company evidence at all is linked only when exactly one application from the sending job system is waiting for a
  * code (Greenhouse code mails often do not name the company). Ties that nothing breaks are reported as ambiguous; a
  * verification mail is then not linked, because a code typed into the wrong form is worse than a code not typed.
+ *
+ * Every application of one person carries the same Nori address, stamped only once it is sent. So a reply key counts as
+ * evidence only when one application alone holds it, never for a verification mail (the application that waits for it has
+ * no stamp yet), and when nothing else speaks the ones that share it are offered as a guess (`ambiguous`).
  */
 export function linkApplication(candidates: readonly AppCandidate[], email: LinkMail, kind: InboxKind): LinkResult {
   const verification = kind === "verification_code";
@@ -207,7 +206,10 @@ export function linkApplication(candidates: readonly AppCandidate[], email: Link
     const keys = new Set(c.replyAddresses);
     return email.to.some((a) => { const k = addressKey(a); return k !== null && keys.has(k); });
   };
-  const scored = candidates.map((c) => ({ c, keyed: keyed(c), ...evidence(c, email) })).filter((x) => x.score > 0);
+  const holders = candidates.filter(keyed).length;
+  const score = (byKey: boolean) => candidates.map((c) => ({ c, keyed: keyed(c), ...evidence(c, email, byKey && keyed(c)) })).filter((x) => x.score > 0);
+  let scored = score(!verification && holders === 1);
+  if (!scored.length && !verification) scored = score(true);
   if (!scored.length) {
     if (!verification) return { app: null, ambiguous: false, why: [] };
     const ats = atsOfSender(email.from);
@@ -217,10 +219,19 @@ export function linkApplication(candidates: readonly AppCandidate[], email: Link
   }
   const phase = (c: AppCandidate) => ((verification ? WAITING.includes(c.status) : c.status === "submitted") ? 1 : 0);
   // A level score prefers the application whose own reply keys the message is addressed to (a plus tag pins it).
-  scored.sort((a, b) => b.score - a.score || (b.keyed ? 1 : 0) - (a.keyed ? 1 : 0) || phase(b.c) - phase(a.c) || b.c.updatedAt.getTime() - a.c.updatedAt.getTime());
+  scored.sort((a, b) => b.score - a.score || (verification ? phase(b.c) - phase(a.c) : 0) || (b.keyed ? 1 : 0) - (a.keyed ? 1 : 0) || phase(b.c) - phase(a.c) || b.c.updatedAt.getTime() - a.c.updatedAt.getTime());
   const [top, second] = scored;
   const tied = !!second && second.score === top!.score && (second.keyed ? 1 : 0) === (top!.keyed ? 1 : 0) && phase(second.c) === phase(top!.c);
   if (tied && verification) return { app: null, ambiguous: true, why: top!.why };
+  // Two employers can both have R-1204. A reference alone cannot choose between them.
+  if (tied && top!.c.atsType === "workday" && top!.why.includes("job reference")) {
+    const ref = postingReference("workday", top!.c.externalId);
+    const peers = scored.filter((x) => x.score === top!.score && x.keyed === top!.keyed && phase(x.c) === phase(top!.c));
+    if (peers.every(({ c }) => c.atsType === "workday" && postingReference(c.atsType, c.externalId) === ref)) {
+      const named = peers.filter(({ why }) => why.some((w) => ["sender domain", "careers domain", "ATS display name", "subject"].includes(w)));
+      if (named.length === 1) return { app: named[0]!.c, ambiguous: false, why: named[0]!.why };
+    }
+  }
   return { app: top!.c, ambiguous: tied, why: top!.why };
 }
 

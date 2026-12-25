@@ -100,8 +100,8 @@ export function previewTitleFilter(targets: readonly LaneLike[]): SQL | undefine
   for (const [short, phrase] of Object.entries(TITLE_ABBREVIATIONS)) {
     if (phrase.split(" ").some((w) => terms.has(w))) terms.add(short);
   }
-  // wordsOf only yields alphanumeric tokens.
-  const pattern = [...terms].join("|");
+  // wordsOf only yields alphanumeric tokens. A short one must start a word, as in the full check: "ai" is not in "retail".
+  const pattern = [...terms].map((w) => (w.length <= 3 ? `\\m${w}` : w)).join("|");
   return pattern && pattern.length <= 1000 ? sql`${jobs.title} ~* ${pattern}` : undefined;
 }
 
@@ -114,6 +114,24 @@ const FUNCTION_WORDS = new Set([
   "recruiting", "talent", "partner", "partnerships", "support", "success", "customer", "communications", "community",
   "content", "brand", "design", "engineer",
 ]);
+
+/** For ranking only: the target role itself, not scattered words like "Software Engineer, AI Security". */
+export function directTitleMatch(laneTitle: string, jobTitle: string): boolean {
+  const target = wordsOf(laneTitle);
+  const substantive = (part: string) => normalizeLaneTitle(part).split(" ").some((word) => word && !STOP.has(word));
+  const role = jobTitle.split(/[,;|]|\s[-–—]\s/).find(substantive) ?? jobTitle;
+  const management = /\b(?:managers?|directors?|head|vp|vice president)\b/i;
+  const mainRole = role.replace(/\([^()]*\)/g, " ");
+  if (management.test(substantive(mainRole) ? mainRole : role) && !management.test(normalizeLaneTitle(laneTitle))) return false;
+  // "Backend Software Engineer" names the same role as "Backend Engineer".
+  const comparable = (job: string[]) => target.at(-1) === "engineer" && !target.includes("software")
+    ? job.filter((w, i) => w !== "software" || job[i + 1] !== "engineer") : job;
+  const words = comparable(wordsOf(jobTitle));
+  // A specialty can continue past a separator, but the match must start in the role.
+  const head = comparable(wordsOf(role.split(/[()]/).find(substantive) ?? role));
+  return target.length > 0 && head.some((w, i) => w === words[i] &&
+    target.every((word, k) => i + k < words.length && sameWord(words[i + k]!, word)));
+}
 
 /**
  * Does a job title fit a lane title? Both are normalised (`normalizeLaneTitle`), and the lane loses seniority and filler words.
@@ -354,7 +372,16 @@ const textArraySql = (xs: readonly string[]): SQL =>
  * so the same `laneFitsSql` runs on it. `jobs` must be in scope; nothing else is needed.
  */
 export function inlineLanesFitSql(inline: ReadonlyArray<Pick<LaneLike, "titles" | "locations" | "remote">>): SQL {
+  return inlineSql(inline, laneFitsSql());
+}
+
+/** The same for places alone: some of `inline` accepts the job's location, whatever its title. */
+export function inlinePlacesFitSql(inline: ReadonlyArray<Pick<LaneLike, "titles" | "locations" | "remote">>): SQL {
+  return inlineSql(inline, locationFitsSql());
+}
+
+function inlineSql(inline: ReadonlyArray<Pick<LaneLike, "titles" | "locations" | "remote">>, fits: SQL): SQL {
   if (inline.length === 0) return sql`false`;
   const values = inline.map((l) => sql`(${textArraySql(l.titles)}, ${textArraySql(l.locations)}, ${l.remote}::boolean)`);
-  return sql`EXISTS (SELECT 1 FROM (VALUES ${sql.join(values, sql`, `)}) AS ${sql.identifier("lanes")}(titles, locations, remote) WHERE ${laneFitsSql()})`;
+  return sql`EXISTS (SELECT 1 FROM (VALUES ${sql.join(values, sql`, `)}) AS ${sql.identifier("lanes")}(titles, locations, remote) WHERE ${fits})`;
 }

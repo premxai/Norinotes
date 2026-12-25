@@ -24,3 +24,10 @@ export function loadDotEnv(file = path.resolve(".env"), env: NodeJS.ProcessEnv =
   }
   return set;
 }
+
+/** A missing production secret must not split the API and worker into two disposable databases. */
+export function databaseUrl(env: Record<string, string | undefined>): string | undefined {
+  const url = env.DATABASE_URL?.trim() || undefined;
+  if (!url && env.NODE_ENV === "production") throw new Error("DATABASE_URL is required in production");
+  return url;
+}

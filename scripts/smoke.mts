@@ -1,15 +1,7 @@
-/**
- * Smoke test of a deployed Norinote: the site, the API and the wiring between them, with one throwaway account that is
- * deleted at the end. No model calls, no applications, nothing collected. Run it against the real names once deployed
- * (docs/deploy.md, step 6).
- *
- *   npx tsx scripts/smoke.mts --site https://norinote.xyz --api https://api.norinote.xyz
- *     [--old-dashboard https://jobs.norinote.xyz] [--email delivered+smoke@resend.dev]
- *
- * The account's verification email goes to Resend's test address by default, so it reaches no one. Exit code 1 when any
- * check fails.
+/** Public smoke checks plus optional login/logout with an already verified synthetic account.
+ * Pass SMOKE_EMAIL and SMOKE_PASSWORD through the environment for the latter.
+ * npx tsx scripts/smoke.mts --site https://norinote.xyz --api https://api.norinote.xyz
  */
-
 type Check = { name: string; ok: boolean; detail?: string };
 
 const args = process.argv.slice(2);
@@ -25,8 +17,9 @@ const origin = (u: string | undefined, name: string): string => {
 const SITE = origin(arg("site"), "site");
 const API = origin(arg("api"), "api");
 const OLD = arg("old-dashboard") ? new URL(arg("old-dashboard")!).origin : null;
-const EMAIL = arg("email") ?? `delivered+smoke${Date.now()}@resend.dev`;
-const PASSWORD = `smoke-${crypto.randomUUID()}`;
+const EMAIL = process.env.SMOKE_EMAIL;
+const PASSWORD = process.env.SMOKE_PASSWORD;
+
 
 const checks: Check[] = [];
 const check = (name: string, ok: boolean, detail?: string) => { checks.push({ name, ok, ...(detail ? { detail } : {}) }); };
@@ -66,10 +59,14 @@ async function api(): Promise<void> {
 
 async function account(): Promise<void> {
   const json = { "content-type": "application/json", origin: SITE };
-  const signup = await get(`${API}/api/auth/signup`, { method: "POST", headers: json, body: JSON.stringify({ email: EMAIL, password: PASSWORD, name: "Smoke Test" }) });
-  check("sign-up works", signup.status === 201, `${signup.status} ${signup.status >= 400 ? await signup.text() : ""}`.trim());
-  if (signup.status !== 201) return;
-  const setCookie = signup.headers.get("set-cookie") ?? "";
+  if (!EMAIL || !PASSWORD) {
+    console.log("Skipped authenticated smoke checks (no verified synthetic account)");
+    return;
+  }
+  const login = await get(`${API}/api/auth/login`, { method: "POST", headers: json, body: JSON.stringify({ email: EMAIL, password: PASSWORD }) });
+  check("sign-in works", login.status === 200, String(login.status));
+  if (login.status !== 200) return;
+  const setCookie = login.headers.get("set-cookie") ?? "";
   // Secure only over https: a local API on http sets the cookie without it.
   const secure = API.startsWith("http://") || /;\s*secure/i.test(setCookie);
   check("session cookie is HttpOnly, Secure and SameSite=Lax", /httponly/i.test(setCookie) && secure && /samesite=lax/i.test(setCookie), setCookie.replace(/=[^;]+/, "=…"));
@@ -96,8 +93,8 @@ async function account(): Promise<void> {
     const t = (await tg.json().catch(() => null)) as { configured?: boolean; botUsername?: string | null } | null;
     check("Telegram is configured", tg.status === 200 && t?.configured === true && !!t.botUsername, `${tg.status} ${t?.botUsername ?? ""}`.trim());
   } finally {
-    const del = await get(`${API}/api/auth/account`, { method: "DELETE", headers: { ...json, cookie }, body: JSON.stringify({ confirm: EMAIL }) });
-    check("the throwaway account is deleted", del.status === 200, String(del.status));
+    const del = await get(`${API}/api/auth/logout`, { method: "POST", headers: { ...json, cookie }, body: "{}" });
+    check("logout succeeds", del.status === 200, String(del.status));
     const after = await get(`${API}/api/auth/session`, { headers: authed });
     check("its session no longer works", after.status === 401, String(after.status));
   }

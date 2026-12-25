@@ -55,6 +55,24 @@ const str = (...vs: unknown[]): string | null => {
   return null;
 };
 
+const NAME_PARTICLES = new Set("van von der den de del della di da dos das du la le al el bin ibn ben ter ten st st.".split(" "));
+const NAME_SUFFIX = /^(jr|sr|ii|iii|iv)\.?$/i;
+
+/**
+ * First and last name out of a full name: the first word, and the last word with what belongs to it ("van Gogh",
+ * "Smith Jr."). Names in between are middle names. A guess: what the person set themselves (`set`) wins.
+ */
+export function splitName(full: string, set: { first?: string | null; last?: string | null } = {}): { first: string; last: string } {
+  const words = full.trim().split(/\s+/).filter(Boolean);
+  let from = words.length - 1;
+  if (from > 1 && NAME_SUFFIX.test(words[from]!)) from--;
+  while (from > 1 && NAME_PARTICLES.has(words[from - 1]!.toLowerCase())) from--;
+  return {
+    first: set.first?.trim() || (words[0] ?? ""),
+    last: set.last?.trim() || (from > 0 ? words.slice(from).join(" ") : ""),
+  };
+}
+
 /** Accepts the pinned keys plus the spellings older data used (`fullName`, `mobile`, `linkedIn`, `portfolio`, `zipCode`). */
 export function parseProfileContact(raw: unknown): ProfileContact {
   const o = rec(raw);

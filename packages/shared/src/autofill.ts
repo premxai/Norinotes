@@ -21,6 +21,9 @@ export const privateValue = /\b\d{3}[- ]?\d{2}[- ]?\d{4}\b|(?:\d[ -]?){13,19}|^\
 // Contact slots may be filled but should never become learned answers.
 export const unsafeControl = /password|passcode|passwd|pwd|one.?time|otp|2fa|mfa|verif|authenticat|security.?code|access.?code|confirmation.?code|auth.?code|enter.{0,12}code|captcha|turnstile|challenge.?response|ssn|s[._ -]s[._ -]n|social.?security|social.?insurance|passport|national.?id|tax.?id|birth|payment|billing|credit.?card|debit.?card|card.?number|cc[-_ ]|cvv|cvc|expiry|expiration|ccnum|ccname|bank|routing|account.?number|iban|pin\b|secret|token|login|sign.?in|financial|swift.?code|security.?question|security.?answer|recovery.?code|credit.?union|account.?no\b|ai_trap/i;
 
+/** Random ids say nothing about a question, and one in many holds "cc-" or "2fa". Taken out before the tests here. */
+export const withoutIds = (text: string) => text.replace(/[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}/gi, " ");
+
 export const privateField = new RegExp(unsafeControl.source + String.raw`|sms|\bcode\b|postal.?code|\bdl[ #_-]|card|e.?mail|phone|gender|ethnic|race\b|disabilit|veteran|orientat|pronoun|demographic|self.identif`, "i");
 
 export function safeCorrection(label: string, value: string) {

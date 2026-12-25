@@ -2,6 +2,9 @@ import type { Browser } from "playwright";
 import { withPage } from "./browser.js";
 import { readFontFile } from "./fonts.js";
 import { DEFAULT_TEMPLATE, PAGE_SIZES, renderResumeHtml, themeFor } from "./template.js";
+import { sharesFact } from "./facts.js";
+import { MAX_PROJECTS, type FillLine } from "./select.js";
+import { norm } from "./text.js";
 import type { Density, FontId, PageSize, ResumeBullet, ResumeContent, ResumeTemplate } from "./types.js";
 
 /** Count pages in a PDF by its page objects ("/Type /Page", not "/Pages"). */
@@ -47,9 +50,44 @@ export type FitResult = {
   pdf: Buffer;
   /** Bullets removed, lowest weight first. */
   dropped: ResumeBullet[];
+  /** The person's own lines added because the page had room. */
+  filled: ResumeBullet[];
   /** How many renders the search took. */
   renders: number;
 };
+
+/** Content with the given lines added after the ones already chosen, each to its own job or project. */
+export function withFill(content: ResumeContent, lines: readonly FillLine[]): ResumeContent {
+  const out: ResumeContent = {
+    ...content,
+    experience: content.experience.map((r) => ({ ...r, bullets: [...r.bullets] })), projects: content.projects.map((p) => ({ ...p, bullets: [...p.bullets] })),
+  };
+  for (const f of lines) {
+    const owner = [...out.experience, ...out.projects].find((x) => x.careerPointId === f.containerId);
+    if (owner) owner.bullets.push(f.bullet);
+    else if (f.project) out.projects.push({ careerPointId: f.containerId, name: f.project, bullets: [f.bullet] });
+  }
+  return out;
+}
+
+/** The lines worth trying, in order: none that repeats a line or a fact already there, and no job or project past its limit. */
+export function usableFill(content: ResumeContent, fill: readonly FillLine[], maxProjects: number): FillLine[] {
+  const texts = [...content.experience.flatMap((r) => r.bullets), ...content.projects.flatMap((p) => p.bullets)].map((b) => b.text);
+  const ids = new Set([...content.experience.flatMap((r) => r.bullets), ...content.projects.flatMap((p) => p.bullets)].map((b) => b.id));
+  const count = new Map([...content.experience, ...content.projects].map((x) => [x.careerPointId, x.bullets.length]));
+  let projects = content.projects.length;
+  const out: FillLine[] = [];
+  for (const f of fill) {
+    const has = count.get(f.containerId);
+    if (ids.has(f.bullet.id) || (has ?? 0) >= f.max || (has === undefined && (!f.project || projects >= maxProjects))) continue;
+    if (texts.some((t) => norm(t) === norm(f.bullet.text) || sharesFact(t, f.bullet.text))) continue;
+    if (has === undefined) projects++;
+    count.set(f.containerId, (has ?? 0) + 1);
+    texts.push(f.bullet.text);
+    out.push(f);
+  }
+  return out;
+}
 
 /**
  * Bullets that may be cut, cheapest first: lowest weight, and among equals the ones further down the page. The best
@@ -82,7 +120,7 @@ export function withoutBullets(content: ResumeContent, ids: ReadonlySet<string>)
  * found by binary search over how many to cut, so the render count stays logarithmic; and only if even that is not
  * enough, tight type with every cuttable bullet gone. Returns the best attempt, with its real page count.
  */
-export async function fitToPages(content: ResumeContent, measure: Measure, opts: { maxPages?: number } = {}): Promise<FitResult> {
+export async function fitToPages(content: ResumeContent, measure: Measure, opts: { maxPages?: number; fill?: readonly FillLine[] } = {}): Promise<FitResult> {
   const maxPages = opts.maxPages ?? 1;
   let renders = 0;
   const cache = new Map<string, Measured>();
@@ -95,10 +133,21 @@ export async function fitToPages(content: ResumeContent, measure: Measure, opts:
     return m;
   };
   const fits = (m: Measured) => m.pages <= maxPages;
-  const done = (c: ResumeContent, density: Density, m: Measured, dropped: ResumeBullet[]): FitResult => ({ content: c, density, pages: m.pages, pdf: m.pdf, dropped, renders });
+  const done = (c: ResumeContent, density: Density, m: Measured, dropped: ResumeBullet[]): FitResult => ({ content: c, density, pages: m.pages, pdf: m.pdf, dropped, filled: [], renders });
 
   const normal = await run(content, "normal", "normal:0");
-  if (fits(normal)) return done(content, "normal", normal, []);
+  if (fits(normal)) {
+    // Room left: add as many of the person's other lines as still fit at the normal size, never shrinking the type for them.
+    const fill = opts.fill ?? [];
+    let lo = 0, hi = fill.length;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (fits(await run(withFill(content, fill.slice(0, mid)), "normal", `fill:${mid}`))) lo = mid; else hi = mid - 1;
+    }
+    if (lo === 0) return done(content, "normal", normal, []);
+    const full = withFill(content, fill.slice(0, lo));
+    return { ...done(full, "normal", await run(full, "normal", `fill:${lo}`), []), filled: fill.slice(0, lo).map((f) => f.bullet) };
+  }
   const compact = await run(content, "compact", "compact:0");
   if (fits(compact)) return done(content, "compact", compact, []);
   // Tight type is still better than losing a bullet, so try it before cutting anything.
@@ -151,6 +200,10 @@ export type RenderOptions = {
   maxPages?: number;
   /** Cut low-weight bullets to reach the page limit. Default true. */
   trim?: boolean;
+  /** The person's other lines, best first, to use when the page has room. */
+  fill?: readonly FillLine[];
+  /** Projects the page may show in all. Default 2. */
+  maxProjects?: number;
 };
 
 export type RenderedResume = {
@@ -162,6 +215,7 @@ export type RenderedResume = {
   content: ResumeContent;
   density: Density;
   dropped: ResumeBullet[];
+  filled: ResumeBullet[];
   renders: number;
 };
 
@@ -181,10 +235,10 @@ export async function renderResumePdf(content: ResumeContent, opts: RenderOption
   let fit: FitResult;
   if (opts.trim === false) {
     const normal = await measure(content, "normal");
-    fit = { content, density: "normal", pages: normal.pages, pdf: normal.pdf, dropped: [], renders: 1 };
+    fit = { content, density: "normal", pages: normal.pages, pdf: normal.pdf, dropped: [], filled: [], renders: 1 };
   } else {
-    fit = await fitToPages(content, measure, { maxPages });
+    fit = await fitToPages(content, measure, { maxPages, fill: usableFill(content, opts.fill ?? [], opts.maxProjects ?? MAX_PROJECTS) });
   }
   const html = renderResumeHtml(fit.content, { template, theme, density: fit.density });
-  return { pdf: fit.pdf, html, pages: fit.pages, content: fit.content, density: fit.density, dropped: fit.dropped, renders: fit.renders };
+  return { pdf: fit.pdf, html, pages: fit.pages, content: fit.content, density: fit.density, dropped: fit.dropped, filled: fit.filled, renders: fit.renders };
 }

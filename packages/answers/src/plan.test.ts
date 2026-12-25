@@ -1,8 +1,8 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createFakeProvider, setProvider, type ChatRequest } from "@norinote/ai";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
-import { applications, eq, inboxAddresses } from "@norinote/db";
-import { attestationType, classifySlot, draftProblem, draftSimilarity, isAiTrap, loadBank, NEAR_COPY, nearCopyOf, planForm, questionKind, saveAnswer, slotValue, careerFacts, factsFrom, ungroundedTokens, unsupportedSentences, type PlanField, type SlotField } from "./index.js";
+import { applications, eq, inboxAddresses, profiles } from "@norinote/db";
+import { asksForNoAi, attestationType, classifySlot, draftProblem, draftSimilarity, isAiTrap, LEAVE_BLANK, loadBank, NEAR_COPY, nearCopyOf, planForm, questionKind, rememberAnswers, saveAnswer, slotValue, careerFacts, factsFrom, ungroundedTokens, unsupportedSentences, type PlanField, type SlotField } from "./index.js";
 import { addApplication, seedJob, seedUser } from "./test-fixtures.js";
 
 let t: TestDb;
@@ -41,7 +41,7 @@ describe("classifySlot: deterministic, from name, id, autocomplete and label", (
   it("separates legal, EEO and look-alike questions", () => {
     expect(classifySlot(f("q", "Will you now or in the future require sponorship to work here?", "select", ["Yes", "No"]))).toBe("sponsorship");
     expect(classifySlot(f("q", "If yes, what type of sponsorship?"))).toBe("custom");
-    expect(classifySlot(f("q", "Have you previously worked at or consulted for GitLab?", "select", ["Yes", "No"]))).toBe("custom");
+    expect(classifySlot(f("q", "Have you previously worked at or consulted for GitLab?", "select", ["Yes", "No"]))).toBe("prior_employer");
     expect(classifySlot(f("q", "How are you using AI today in your current role?", "textarea"))).toBe("custom");
     expect(classifySlot(f("q", "Are you currently based in or willing to relocate to the Bay Area?", "select", ["Yes", "No"]))).toBe("relocation");
     expect(classifySlot(f("q", "If not, tell us a bit more about your location or relocation plans", "textarea"))).toBe("custom");
@@ -128,6 +128,19 @@ describe("slotValue: profile only, never a guess", () => {
   });
 });
 
+describe("an answer the person emptied", () => {
+  it("stays empty when it is optional, and is asked again when the form needs it", async () => {
+    const { userId } = await seedUser(t.db, "left-blank");
+    const { jobId } = await seedJob(t.db, "left-blank");
+    const plan = await planForm(t.db, {
+      userId, jobId, noModel: true, explicit: { "field:li": LEAVE_BLANK, "field:q": LEAVE_BLANK },
+      fields: [f("li", "LinkedIn Profile", "text", [], false), f("q", "Which team do you want to join?"), f("gh", "Github URL", "text", [], false)],
+    });
+    expect(plan.entries.map((e) => e.status)).toEqual(["skip", "pending", "ready"]);
+    expect(JSON.stringify(plan)).not.toContain(LEAVE_BLANK);
+  });
+});
+
 describe("grounding checks", () => {
   it("flags numbers, names and tools the facts do not contain", () => {
     const corpus = "Built payment APIs in TypeScript serving 2 million requests per day at Acme";
@@ -188,6 +201,32 @@ describe("planForm", () => {
     expect(plan.answers["field:support"]).toBe(needsSponsorship ? "No" : "Yes");
   });
 
+  it("writes N/A in a required follow-up to its own opposite answer, and still asks the ones that matter", async () => {
+    const { userId } = await seedUser(t.db, "plan-follow-up", { workAuth: { US: { authorized: true, needsSponsorship: false } } });
+    const { jobId } = await seedJob(t.db, "plan-follow-up");
+    const yn = (key: string, label: string) => f(key, label, "select", ["Yes", "No"]);
+    const plan = await planForm(t.db, { userId, jobId, noModel: true, fields: [
+      yn("sponsor", "Will you now or in the future require sponsorship to work in the United States?"),
+      f("visa", "If you selected “Yes” to requiring sponsorship now or in the future, please specify your current visa or work authorization status", "textarea"),
+      yn("related", "Are you related to a current employee?"),
+      f("who", "If YES, please provide the name of the employee.", "textarea"),
+    ].map((x) => ({ ...x, required: true })) });
+    expect(plan.answers["field:visa"]).toBe("N/A");
+    expect(plan.pending.map((p) => p.id)).toEqual(["related", "who"].map((k) => expect.stringContaining(k)));
+  });
+
+  it("leaves an optional follow-up to the other answer empty, whatever the model would write in it", async () => {
+    const { userId } = await seedUser(t.db, "plan-follow-up-optional", { workAuth: { US: { authorized: true, needsSponsorship: false } } });
+    const { jobId } = await seedJob(t.db, "plan-follow-up-optional");
+    setProvider(createFakeProvider({ chat: () => ({ fields: [{ key: "basis", slot: "sponsorship", decision: "answer", options: [], text: "No", evidence: null }] }) }));
+    const plan = await planForm(t.db, { userId, jobId, fields: [
+      f("sponsor", "Will you now or in the future require sponsorship to work in the US?", "select", ["Yes", "No"]),
+      f("basis", 'If "YES", what is the basis of your current employment authorization? If H-1B, is there an approved I-140?', "text", [], false),
+    ] });
+    expect(plan.answers).toMatchObject({ "field:sponsor": "No" });
+    expect(plan.answers).not.toHaveProperty("field:basis");
+  });
+
   it.each([
     { authorized: true, needsSponsorship: false, permit: "Yes", support: "No" },
     { authorized: null, needsSponsorship: true, permit: null, support: "Yes" },
@@ -243,14 +282,17 @@ describe("planForm", () => {
     expect(plan.usage).toMatchObject({ smallCalls: 0, largeCalls: 0 });
   });
 
-  it("puts the person's own email in the email field, not their Nori inbox address", async () => {
+  it("puts their Nori address in the email field, or their own when they have none or chose it", async () => {
     const { userId } = await seedUser(t.db, "plan-inbox", { contact: { name: "Ada Lovelace", email: "ada@own-mail.test" } });
     const { jobId } = await seedJob(t.db, "plan-inbox");
     const before = await planForm(t.db, { userId, jobId, noModel: true, fields: [f("email", "Email")] });
     expect(before.answers["field:email"]).toBe("ada@own-mail.test");
     await t.db.insert(inboxAddresses).values({ userId, address: "nori-k3x9q2mhd4@in.norinote.test" });
     const after = await planForm(t.db, { userId, jobId, noModel: true, fields: [f("email", "Email")] });
-    expect(after.answers["field:email"]).toBe("ada@own-mail.test");
+    expect(after.answers["field:email"]).toBe("nori-k3x9q2mhd4@in.norinote.test");
+    await t.db.update(profiles).set({ preferences: { inbox: { useInboxEmail: false } } }).where(eq(profiles.userId, userId));
+    const own = await planForm(t.db, { userId, jobId, noModel: true, fields: [f("email", "Email")] });
+    expect(own.answers["field:email"]).toBe("ada@own-mail.test");
   });
 
   it("asks about service transition directly and accepts the applicant's answer", async () => {
@@ -261,6 +303,19 @@ describe("planForm", () => {
     expect((await planForm(t.db, input)).pending).toHaveLength(1);
     const plan = await planForm(t.db, { ...input, explicit: { "field:transition": "No" } });
     expect(plan.answers["field:transition"]).toBe("No");
+  });
+
+  it("an answer given in a digits-only box is remembered for the next form that asks the same", async () => {
+    const { userId } = await seedUser(t.db, "plan-digits");
+    const { jobId } = await seedJob(t.db, "plan-digits");
+    const label = "How many people have you managed?";
+    // Found by the question itself, not only by the search for similar ones.
+    setProvider({ ...createFakeProvider(), embed: async () => { throw new Error("no embeddings"); } });
+    const asked = (await planForm(t.db, { userId, jobId, fields: [f("q1", label, "number")] })).pending;
+    expect(asked).toMatchObject([{ text: "How many people have you managed? (numbers only)" }]);
+    await rememberAnswers(t.db, userId, jobId, asked, { [asked[0]!.id]: "4" });
+    const next = await planForm(t.db, { userId, jobId, fields: [f("other", label, "number")] });
+    expect(next.entries).toMatchObject([{ key: "other", source: "bank", value: "4" }]);
   });
 
   it("uses the person's earlier answers and the bank before any model", async () => {
@@ -296,7 +351,7 @@ describe("planForm", () => {
       },
     }));
     const plan = await planForm(t.db, { userId, jobId, fields: [
-      f("q1", "Are you currently located in the US?", "select", ["Yes", "No"]),
+      f("q1", "Is your home in the US?", "select", ["Yes", "No"]),
       f("q2", "Have you ever interviewed with us before?", "select", ["Yes", "No"]),
       f("q3", "Which orchestration tools have you used?"),
       f("q4", "Pay you would accept"),
@@ -427,6 +482,30 @@ describe("AI-trap questions", () => {
     expect(plan.pending.map((p) => p.id)).toEqual(["field:q1", "field:q2"]);  });
 });
 
+describe("an employer that asks for no AI", () => {
+  it("knows the pledge from ordinary questions about AI", () => {
+    for (const t of ["I agree to honestly answer questions on this application. I agree not to use any forms of AI in the application and/or interview process.",
+      "Please confirm your answers were written without the use of AI", "Please don’t use ChatGPT to answer this question."]) expect([t, asksForNoAi(t)]).toEqual([t, true]);
+    for (const t of ["Which AI tools do you use at work?", "I acknowledge the AI policy", "Describe your experience using AI tools to automate work", "We use AI to help review applications", "Have you not worked in AI before?"]) expect([t, asksForNoAi(t)]).toEqual([t, false]);
+  });
+  it("leaves the pledge to the person, whatever they agreed to before, and drafts nothing on that form", async () => {
+    const { userId } = await seedUser(t.db, "plan-no-ai", { preferences: { attestations: { ai_policy: true, accuracy: true, terms: true } } });
+    const { jobId } = await seedJob(t.db, "plan-no-ai");
+    const provider = createFakeProvider();
+    setProvider(provider);
+    const plan = await planForm(t.db, { userId, jobId, fields: [
+      f("pledge", "I agree to honestly answer questions. I agree not to use any forms of AI in the application process.", "select", ["Yes", "No"]),
+      f("why", "Why do you want to work at Initech?", "textarea"),
+      f("will", "I understand that my employment would be at will.", "checkbox", ["Yes"]),
+      f("email", "Email"),
+    ] });
+    expect(plan.pending.map((p) => p.id)).toEqual(["field:pledge", "field:why", "field:will"]);
+    expect(plan.entries[0]).toMatchObject({ reason: expect.stringMatching(/not to use AI/) });
+    expect(plan.answers["field:email"]).toBeTruthy();
+    expect(provider.calls).toHaveLength(0);
+  });
+});
+
 describe("near-copies of earlier drafts", () => {
   const ours = "The role builds and runs APIs with a small platform team. I built payment APIs in TypeScript serving 2 million requests per day. Initech builds payment infrastructure for small businesses, where that work applies directly.";
   const other = "The role needs someone to own data pipelines end to end. I built payment APIs in TypeScript serving 2 million requests per day. Globex makes logistics software for shipping teams, which is where that experience would go.";
@@ -476,6 +555,28 @@ describe("model picks need a fact behind them", () => {
       f("c2", "Do you have experience with TypeScript?", ["Yes", "No"]),
     ] });
     expect(plan.entries.map((e) => [e.status, e.value])).toEqual([["ready", "Yes"], ["ready", "Yes"]]);
+  });
+
+  it("does not answer a question with a profile fact the model wrongly filed it under, now or from a remembered form", async () => {
+    const { userId } = await seedUser(t.db, "pick-misfiled");
+    await t.db.update(profiles).set({ preferences: { willingToRelocate: true, over18: true, criminalRecord: false, attestations: { privacy: true } } }).where(eq(profiles.userId, userId));
+    const { jobId } = await seedJob(t.db, "pick-misfiled");
+    const labels = [
+      "We are currently unable to employ candidates residing in select provinces or states (see below). Do you reside in one of these regions?",
+      "Are you local to the San Francisco Bay Area?",
+      "Do you own a car?",
+      "Would you like a mentor?",
+    ];
+    const slots = ["relocation", "relocation", "age", "consent"] as const;
+    for (const hinted of [false, true]) {
+      setProvider(createFakeProvider({ chat: () => ({ fields: labels.map((_, i) => ({ key: `m${i}`, slot: slots[i], decision: "answer", options: ["Yes"], text: null, evidence: "Austin, TX" })) }) }));
+      const plan = await planForm(t.db, { userId, jobId, fields: labels.map((l, i) => ({ ...f(`m${i}`, l, ["Yes", "No"]), ...(hinted ? { slotHint: slots[i] } : {}) })) });
+      expect(plan.entries.map((e) => [e.key, e.status])).toEqual(labels.map((_, i) => [`m${i}`, "pending"]));
+    }
+    // Filed rightly, in words no rule knows: the profile still answers.
+    setProvider(createFakeProvider({ chat: () => ({ fields: [{ key: "ok", slot: "relocation", decision: "answer", options: ["Yes"], text: null, evidence: null }] }) }));
+    const plan = await planForm(t.db, { userId, jobId, fields: [f("ok", "Would you consider moving for this role?", ["Yes", "No"])] });
+    expect(plan.entries[0]).toMatchObject({ status: "ready", value: "Yes", source: "profile" });
   });
 
   it("sends a pick to the person when the evidence is no quote, the fact is missing, or the skill is not in the points", async () => {

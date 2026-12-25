@@ -45,7 +45,8 @@ export type CoverageScore = { shown: number; total: number; pct: number | null; 
 
 /** What tailoring did and how well the result covers the posting. Stored in `resumes.ats_checks` under `tailoring`. */
 export type TailoringReport = {
-  version: 1;
+  /** 2: gaps are checked against everything the resume shows (honestGaps); before that they named false ones. */
+  version: 2;
   /**
    * Supported must-have coverage: of the must-haves the career points support, how many the resume shows (alias aware),
    * for the resume as written (`before`), after selection (`selected`) and final (`after`); `exact*` counts only the

@@ -1,11 +1,11 @@
 # Privacy policy
 
-Last updated: 2026-12-18
+Last updated: 2026-12-24
 
 > **In short.** Nori keeps what it needs to find jobs for you and apply with your OK: your account, your resume and
 > the career graph built from it, your profile and preferences, and a record of every application. A few services run
-> it for us, and employers see an application only after you've approved it, individually, in a batch,
-> or through an Auto Apply schedule you enable. There's no tracking, no advertising, and we
+> it for us, and employers get an application only when you open its form and send it
+> from your own browser. There's no tracking, no advertising, and we
 > don't sell your data. You can change or delete it in the app, and deleting your account deletes all of it.
 
 ## 1. Who we are
@@ -24,16 +24,17 @@ elsewhere.
 
 | What | Why | Kept |
 |---|---|---|
-| **Your account:** email address, name, and your password (stored only as a scrypt hash, never as you typed it) | Signing in, and emails about your account | Until you delete the account |
+| **Your account:** email address, name, and your password (hashed by Supabase Auth, never as you typed it) | Signing in, and emails about your account | Until you delete the account |
 | **Sessions:** a cookie that keeps you signed in, and the kind of device and browser it was made on | Keeping you signed in, and listing your devices on the Account page so you can sign them out | 30 days, or until you sign out |
-| **Your resume:** the file and its text | Building your career graph, and tailoring | Until you replace it or delete the account |
+| **Original resume files:** each upload is a private, encrypted version | Downloading your originals from Resume | Until you delete that version or your account |
+| **Resume text** | Building your career graph, and tailoring | Until you replace the text or delete the account. Deleting an original file does not remove extracted text or graph facts. |
 | **Your career graph:** your roles, projects, skills and achievements, and facts you add | Matching you to jobs, and writing only from what's true about you | Until you remove them or delete the account |
 | **Your profile:** contact details, work authorisation, salary, start date, notice period, relocation, clearance, and that you're over 18 | Filling in application forms | Until you change them or delete the account |
 | **Voluntary self-identification:** gender, race or ethnicity, veteran status, disability, only if you give them | Answering these questions where an application asks, the way you chose (including "decline to answer") | Until you change them or delete the account |
-| **Your job search:** your lanes, places, salary floor and other preferences | Finding jobs that fit | Until you change them or delete the account |
+| **Your job search:** your roles, places, salary floor and other preferences | Finding jobs that fit | Until you change them or delete the account |
 | **Answers Nori remembered:** your answers to application questions | Reusing them on later forms, so you're not asked twice | Until you edit or delete them, or delete the account |
 | **Applications:** each job, what was sent, the tailored resume, screenshots of the filled-in form, and a log of what Nori did | Your record of what was sent in your name | Until you delete the account |
-| **Nori's private inbox:** a dedicated `@in.norinote.xyz` address used on your applications by default (so we never ask for access to your personal Gmail or mailbox). We keep the sender, subject and text; for attachments, only their names and sizes (never the files) | Auto-entering application verification codes, tracking employer replies, and forwarding recruiter messages to your personal email | 90 days by default; you can choose 1 to 365 |
+| **Nori's private inbox:** a dedicated `@in.norinote.xyz` address used on your applications by default (so we never ask for access to your personal Gmail or mailbox). We keep the sender, subject and text; for attachments, only their names and sizes (never the files) | Showing you the codes employers email, tracking employer replies, and forwarding recruiter messages to your personal email | 90 days by default; you can choose 1 to 365 |
 | **Telegram, if you connect it:** your Telegram chat id | Sending you the messages you chose (the daily list, questions, updates) | Until you disconnect |
 
 Voluntary self-identification, using your private Nori inbox on applications, and Telegram are up to you: you can leave
@@ -42,9 +43,15 @@ your personal Gmail or email inbox. We also use what's above to keep Nori secure
 sessions list and limits on sign-in attempts.
 
 **In your browser.** The site keeps a few settings in your browser's local storage, such as the theme and which inbox
-messages you've seen. They stay on your device and aren't sent to us. The only cookie is the session cookie above:
+messages you've seen. They stay on your device and aren't sent to us. We use the session cookie above and a temporary cookie for Google sign-in:
 there are no analytics, advertising or tracking cookies, so there's nothing to accept. Because we don't track you
 across other sites, there's nothing for a browser's Do Not Track signal to change.
+
+**In Nori's Chrome extension.** If you install it, it fills in application forms in tabs you open from Nori. It takes your
+answers and tailored resume from Nori when it fills a form, and keeps notes about the open tabs in the browser only until
+it is closed. It works on the forms of Greenhouse, Lever and Ashby, and on another page only when you press its button
+there. It tells Nori when you press Submit, what the confirmation page says, and answers you changed on the form so Nori
+can remember them. It doesn't read your other tabs or your browsing history.
 
 ## 3. Who else handles it
 
@@ -54,20 +61,20 @@ data processing terms.
 | Company | What for | Where |
 |---|---|---|
 | OpenAI | Reading your resume and job posts, matching, tailoring, and drafting answers (see section 7) | United States |
-| Supabase | The database and stored files | United States (California) |
+| Supabase | Authentication, database and stored files | United States (California) |
 | Fly.io | Running the API and the worker that applies | United States (California) |
 | Vercel | Hosting this website | Global network |
 | Cloudflare | Receiving mail for Nori's private inbox, and the domain's DNS | Global network |
-| Resend | Sending account emails (verification and password resets) and forwarding employer replies from your private Nori inbox to your personal email | United States |
+| Resend | Forwarding employer replies from your private Nori inbox to your personal email | United States |
 | Telegram | Messages between you and Nori, only if you connect it | Telegram's own servers |
 
 **Company logos** on job cards load from Brandfetch's image server, which sees your IP address and that the request
 came from Nori, as any website you visit would.
 
-**Employers.** When you approve an application (individually, in a batch, or through an enabled Auto Apply schedule), what it sends (your answers, your tailored resume, and the profile
+**Employers.** When you open an application form from Nori and send it, what the form holds (your answers, your tailored resume, and the profile
 details the form asks for) goes to that employer through its own application system (such as Greenhouse, Lever or
-Ashby). From then on the employer handles it under its own privacy policy. Nothing goes to an employer without your
-OK. Nori does not use your details to create an employer portal account. Sharing data for that purpose would require a separate opt-in.
+Ashby). From then on the employer handles it under its own privacy policy. Some forms save
+answers and files as they are filled in, before you press Submit. Nori does not use your details to create an employer portal account. Sharing data for that purpose would require a separate opt-in.
 
 We don't sell your personal information, share it for advertising, or give it to anyone else, except where the law
 requires us to.
@@ -86,7 +93,7 @@ already received stays with that employer.
 You can:
 
 - **See and correct** your data: most of it is on the You and Applications pages, where you can change it.
-- **Delete** it: remove any fact, answer or lane in the app, or delete your account.
+- **Delete** it: remove any fact, answer or role in the app, or delete your account.
 - **Get a copy** of it in a machine-readable form: email us and we'll send it.
 - **Stop** an optional use: remove your voluntary self-identification, or disconnect Telegram.
 
@@ -100,7 +107,7 @@ within 45 days, and we may ask you to confirm it's you.
 
 ## 6. Security
 
-Passwords are stored only as scrypt hashes. The session cookie can't be read by scripts on the page. Everything
+Supabase Auth stores password hashes and manages sign-in. The session cookie can't be read by scripts on the page. Everything
 between your browser, Nori and its providers is sent encrypted (HTTPS). Files are kept in a private store that
 only Nori's servers can read, and the API gives each file only to the account it belongs to.
 

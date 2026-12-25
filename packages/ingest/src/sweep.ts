@@ -1,8 +1,7 @@
-import {
-  and, applications, companies, eq, inArray, jobEmbeddings, jobSpecs, jobs, notInArray, retainJobSql, savedJobs, shortlist, sql,
-} from "@norinote/db";
+import { and, companies, eq, inArray, jobEmbeddings, jobSpecs, jobs, notInArray, retainJobSql, sql } from "@norinote/db";
 import type { Db } from "@norinote/db";
 import type { SQL } from "drizzle-orm";
+import { unreferencedSql } from "./prune.js";
 
 /** Jobs handled per batch (one short transaction each). */
 export const SWEEP_BATCH_SIZE = 500;
@@ -37,21 +36,10 @@ export type SweepResult = {
 };
 
 /**
- * Not referenced by any user: not saved from a link (`saved_jobs`), not applied to (`applications`; resumes, answers,
- * run events and outcomes hang off the application) and on nobody's shortlist (`shortlist`, any status; the Telegram
- * digest and the jobs list are built from it).
- */
-function unreferencedSql(): SQL {
-  return sql`NOT EXISTS (SELECT 1 FROM ${savedJobs} WHERE ${savedJobs.jobId} = ${jobs.id})
-    AND NOT EXISTS (SELECT 1 FROM ${applications} WHERE ${applications.jobId} = ${jobs.id})
-    AND NOT EXISTS (SELECT 1 FROM ${shortlist} WHERE ${shortlist.jobId} = ${jobs.id})`;
-}
-
-/**
  * Lean job storage. A job nobody can be shown any more (outside the discovery window, see `retainJobSql`) and that no user
  * refers to needs only its small row, so the collector still knows it has seen it: its description is blanked and its
- * `job_specs` and `job_embeddings` rows are deleted. Rows in `jobs` are never deleted (an undated job inserted again
- * would count as new).
+ * `job_specs` and `job_embeddings` rows are deleted. This keeps every row in `jobs`; with the storage limits on
+ * (`JOB_LIMITS=on`) the worker runs `enforceJobLimits` instead, which deletes them.
  *
  * Works in batches of `batchSize`, each one short transaction that locks only its own rows and skips rows a poll is
  * writing (`SKIP LOCKED`), at most `maxBatches` per run. Idempotent: a trimmed job no longer matches. Anything that

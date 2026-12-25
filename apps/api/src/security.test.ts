@@ -1,4 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createApp } from "./app.js";
+import { ApiMetrics } from "./metrics.js";
 import { makeApi, type Api } from "./testkit.js";
 
 let api: Api;
@@ -13,7 +15,7 @@ describe("security hardening", () => {
     for (let i = 0; i < 20; i++) {
       const res = await api.call("POST", "/api/auth/login", {
         body: { email: `user${i}@example.com`, password: "wrong-password" },
-        headers: { "x-forwarded-for": realIp, "fly-client-ip": `198.51.100.${i + 1}` },
+        headers: { "x-forwarded-for": realIp, "cf-connecting-ip": `192.0.2.${i + 1}`, "fly-client-ip": `198.51.100.${i + 1}` },
       });
       expect(res.status).toBe(401);
     }
@@ -77,4 +79,27 @@ describe("security hardening", () => {
     expect(sixth.status).toBe(429);
     expect(sixth.json.error).toMatch(/Confirm your email/i);
   });
+});
+
+it("reports slow and failed requests by route template, never raw paths or exceptions", async () => {
+  const log = vi.fn();
+  const metrics = new ApiMetrics();
+  const app = createApp({ config: api.config, db: api.db, enqueue: async () => null, log, metrics });
+  app.get("/api/test/:value", () => { throw new Error("private exception"); });
+  app.get("/api/slow/:value", (c) => {
+    vi.advanceTimersByTime(2_100);
+    return c.json({ ok: true });
+  });
+  vi.useFakeTimers();
+  try {
+    expect((await app.request("/api/test/private-path")).status).toBe(500);
+    expect((await app.request("/api/slow/private-path")).status).toBe(200);
+    expect(log.mock.calls.map(([line]) => JSON.parse(line))).toMatchObject([
+      { event: "api.error", route: "/api/test/:value", status: 500, error: "Error" },
+      { event: "api.slow", route: "/api/slow/:value", ms: 2100 },
+    ]);
+    expect(JSON.stringify([log.mock.calls, metrics.snapshot()])).not.toContain("private");
+  } finally {
+    vi.useRealTimers();
+  }
 });

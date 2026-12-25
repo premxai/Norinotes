@@ -1,3 +1,6 @@
+import { databaseUrl } from "@norinote/db";
+import { DEFAULT_JOB_LIMITS, type JobLimits } from "@norinote/match";
+
 /** Worker settings read from the environment. Everything has a default, so `npm run dev:worker` works with no setup. */
 export type WorkerConfig = {
   /** Postgres connection string. Unset = embedded PGlite and an in-memory queue. */
@@ -5,6 +8,8 @@ export type WorkerConfig = {
   /** Resend key and sender (MAIL_FROM, on a domain verified in Resend) for forwarding inbox mail. Both unset = not sent. */
   resendApiKey: string | undefined;
   mailFrom: string | undefined;
+  /** Domain Nori addresses are made on (INBOUND_EMAIL_DOMAIN), as in the API. Unset in production: none can be made. */
+  inboundEmailDomain: string | undefined;
   /** Parallel browser pages for apply.run (clamped 1 to 4 by the pool). Default 3. */
   browserPoolSize: number;
   /** How often the scheduler looks for boards that are due, in ms. Default 3 minutes. */
@@ -39,6 +44,16 @@ export type WorkerConfig = {
   jobSweepEveryMs: number;
   /** Jobs per sweep batch (one short transaction each). Default 500. */
   jobSweepBatch: number;
+  /**
+   * The storage limits (JOB_LIMITS). "off" (default): every job a board lists gets a row and rows are never deleted.
+   * "store": only jobs that may be shown get a row, nothing is deleted. "on": the sweep also deletes what may no longer be
+   * shown and keeps the three counts below their limits.
+   */
+  jobLimits: "off" | "store" | "on";
+  /** JOB_MAX_ROWS (750,000), JOB_MAX_DESCRIPTIONS (150,000), JOB_MAX_MATCHING (50,000). */
+  jobLimitCounts: JobLimits;
+  /** How often the missed-jobs check runs, in ms (MISSED_JOBS_EVERY_DAYS). Default 0 = off. */
+  missedJobsEveryMs: number;
   /** How often visible companies' postings are searched for their web domain (job card logos), in ms. 0 = off. Default 15 minutes. */
   logoDomainsEveryMs: number;
   /** Companies searched per run. Default 500. */
@@ -78,11 +93,18 @@ const int = (v: string | undefined, fallback: number, min = 0): number => {
   return Number.isFinite(n) && n >= min ? n : fallback;
 };
 
+/** A misspelt mode is off, never on: "on" deletes rows. */
+const jobLimitsMode = (v: string | undefined): WorkerConfig["jobLimits"] => {
+  const mode = v?.trim().toLowerCase();
+  return mode === "on" || mode === "store" ? mode : "off";
+};
+
 export function loadConfig(env: Record<string, string | undefined> = process.env): WorkerConfig {
   return {
-    databaseUrl: env.DATABASE_URL?.trim() || undefined,
+    databaseUrl: databaseUrl(env),
     resendApiKey: env.RESEND_API_KEY?.trim() || undefined,
     mailFrom: env.MAIL_FROM?.trim() || undefined,
+    inboundEmailDomain: env.INBOUND_EMAIL_DOMAIN?.trim() || (env.NODE_ENV === "production" ? undefined : "inbox.norinote.local"),
     browserPoolSize: int(env.BROWSER_POOL_SIZE, 3, 1),
     scheduleEveryMs: int(env.SCHEDULE_EVERY_MINUTES, 3, 1) * 60_000,
     boardsPerRun: int(env.BOARDS_PER_RUN, 100, 1),
@@ -100,6 +122,13 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     explainTop: int(env.MATCH_EXPLAIN_TOP, 3),
     jobSweepEveryMs: int(env.JOB_SWEEP_EVERY_MINUTES, 60) * 60_000,
     jobSweepBatch: int(env.JOB_SWEEP_BATCH, 500, 1),
+    jobLimits: jobLimitsMode(env.JOB_LIMITS),
+    jobLimitCounts: {
+      jobs: int(env.JOB_MAX_ROWS, DEFAULT_JOB_LIMITS.jobs, 1000),
+      descriptions: int(env.JOB_MAX_DESCRIPTIONS, DEFAULT_JOB_LIMITS.descriptions, 1000),
+      matching: int(env.JOB_MAX_MATCHING, DEFAULT_JOB_LIMITS.matching, 1000),
+    },
+    missedJobsEveryMs: int(env.MISSED_JOBS_EVERY_DAYS, 0) * 24 * 3_600_000,
     logoDomainsEveryMs: int(env.LOGO_DOMAINS_EVERY_MINUTES, 15) * 60_000,
     logoDomainsBatch: int(env.LOGO_DOMAINS_BATCH, 500, 1),
     brandfetchClientId: env.BRANDFETCH_CLIENT_ID?.trim() || undefined,
