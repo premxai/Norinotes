@@ -359,6 +359,109 @@ person's own Chrome. Nothing goes out while their computer is off, and on a phon
 - **Access.** Only the job hosts in apps/extension/manifest.json, only in tabs opened from Nori, only on that posting. A small
   script on Greenhouse's embed pages tells the extension the frame is there; it reads nothing.
 
+## Automatic sending (contract)
+
+Decided 25 Dec 2026: the person presses Apply and stays on the job board. Nori opens the form in a background tab of their
+own Chrome, fills it and presses Submit. What is missing is answered on the board. Only a check for humans brings them to the
+tab. Greenhouse, Lever and Ashby; every other system stays "Send from my Chrome" above.
+
+**The rules**
+
+- **Apply is the approval.** Only a person's own click puts an application in line: Apply or Approve (web or Telegram), or
+  Send on one that is `ready`. Autopilot, batches and applications approved before sending was turned on are not in line: they are
+  `ready` and wait for Send.
+- **Off until turned on**, once, by the person. Off is today's behaviour. Pause keeps everybody's place; turning it off empties
+  the line (they become `ready`). Pausing Nori altogether (`noriPaused`) pauses this too.
+- **The server is the truth.** The extension asks the API, through the signed-in Nori tab, what to open and whether it may press.
+  A page event only ever means "look again".
+- **Numbers** (`SENDING` in packages/apply/src/sending.ts, the one place; the API sends them in `limits`): 25 waiting per person, 3
+  filled at once, 1 per company at a time, 5 tabs waiting for the person. With 5 waiting tabs nothing new opens.
+- **Lease.** An application is claimed for 3 minutes at a time, renewed about every 30 seconds. Two tabs or two computers never have
+  the same one. A claim that runs out before the press goes back in line.
+- **The press.** `POST /press` stores the marker and only then says yes; no yes, no press. It says no when the person cancelled, paused or
+  turned it off, when today's limit is used, when the lease is gone, or when a press was already allowed. It says yes a second time
+  only after the page asked for an emailed code. `ALLOW_REAL_SUBMIT` must be `true` on the API; otherwise the form is filled and stays.
+- **No clear result is `unsure`**, also when the tab or Chrome closes after the press. Never pressed again by Nori. The person says "It was sent"
+  (`/marked-sent`) or "It was not" (`/not-sent`), as today. A confirmation page that shows up later still counts as sent.
+- **Cancel** (`POST /api/applications/:id/cancel`) works until the press, and the open tab stops. After it: 409.
+- **Daily limit.** Counted at Apply as today (429 when used up), and again at the press: no more presses in a person's day than their limit.
+- **A check for humans** is the person's. Nori looks for it, stops and says so. Nothing imitates a person or hides from the site.
+- **A refusal that reads like a bot or spam check** pauses that job system for this person until they resume it.
+
+**States** (`state` of an item; the board needs no other source)
+
+| state | meaning | the board offers |
+|---|---|---|
+| `preparing` | resume and answers being made | Cancel |
+| `needs_answers` | `questions` wait, from the preparation or found on the page (`fromPage`) | answer (`POST /api/applications/:id/answer`), Cancel |
+| `ready` | prepared, not in line | Send (`POST /api/sending/start`), Cancel |
+| `waiting` | in line; `reason` says for what | Cancel |
+| `filling` | a tab is being filled | Cancel |
+| `needs_captcha` | a check for humans shows, before or after the press | Open the tab |
+| `needs_page` | something only the page can take: a sign-in, a file, a private question, a Submit that did not react. `message` says what | Open the tab |
+| `awaiting_code` | Nori looks in the inbox. `reason: "no_code"` after 3 minutes | type the code (`POST /api/applications/:id/code`) |
+| `sending` | pressed, waiting for the employer's page | nothing |
+| `sent` | the employer's page confirmed it, or the person said so | |
+| `refused` | the site said no; `message` has its own words | Send from my Chrome |
+| `unsure` | pressed, no clear answer | It was sent / It was not |
+| `stopped` | cancelled, the job closed, or it could not be prepared; `message` | Try again (`/retry`) |
+
+`reason` for `waiting`: `next` (its turn comes), `company` (another at the same company is open), `tabs_waiting` (5 tabs wait for the
+person), `daily_limit` (goes on at `today.resetsAt`), `chrome_closed` (no Nori tab with the extension in the last 90 seconds),
+`paused`, `system_paused` (see `pausedSystems`), `limit_off` (this server does not send).
+
+**For the board** (session cookie, as every route)
+
+- `GET /api/sending`: poll every 5 seconds while the page is visible, and after `nori-news`.
+  ```ts
+  type Sending = {
+    mode: "off" | "on" | "paused";
+    noriPaused: boolean;                       // Nori as a whole is paused
+    connected: boolean; lastSeenAt: string | null; // the extension in a Nori tab
+    limits: { waiting: number; filling: number; perCompany: number; tabs: number };
+    today: { sent: number; limit: number; resetsAt: string };
+    pausedSystems: { ats: string; since: string; message: string }[];
+    items: {
+      applicationId: string; jobId: string; title: string; companyName: string; atsType: string;
+      state: State; reason: Reason | null; message: string | null;
+      since: string;                           // when it came into this state
+      questions: PendingQuestion[]; fromPage: boolean;
+      tab: boolean;                            // a tab is open: show "Open the tab"
+      canCancel: boolean;
+    }[];                                       // the ones on their way, in line order, then those finished in the last 24 hours
+  };
+  ```
+- `PUT /api/sending` `{ mode: "on" | "paused" | "off" }` or `{ resume: "<ats>" }` → the same body as GET. `on` needs a confirmed email.
+- `POST /api/sending/start` `{ applicationIds: string[] }` (up to 25) → the same body. Puts `ready` ones in line; 409 when sending is off,
+  429 past 25 waiting.
+- Apply stays `POST /api/applications` `{ jobId, send: true }`. New: 429 "25 applications are already waiting" while sending is on.
+- `POST /api/applications/:id/code` now also works in `awaiting_code` here.
+
+**On the page** (the extension's script runs in every Nori tab)
+
+- `<button data-nori-tab="<applicationId>">`: a real click brings that application's tab to the front. If this Chrome has no such tab the button gets
+  `nori-status` with the words to show.
+- `document.dispatchEvent(new Event("nori-look"))`: after Apply, an answer, a code, Cancel or a change of mode, so Nori goes on at once
+  instead of within 30 seconds. It carries nothing and grants nothing.
+- `nori-news` on `document`: something changed; fetch again.
+- "Send from my Chrome" and Start (`data-nori-fill`) stay for `off`, `refused` and the other systems.
+- Words for the first time: "When you press Apply, Nori opens the company's form in another tab of your Chrome, fills it in and presses Submit for
+  you. If something is missing, Nori asks you here. A check for humans is yours to do. Pause or turn this off whenever you like."
+
+**For the extension** (through the Nori tab; every call after the claim carries the `lease`)
+
+- `POST /api/sending/next` `{ version, held: [{ id, lease }] }`, every 30 seconds and on news → `{ on, open: [{ id, lease, applyUrl, title }],
+  held: [{ id, do: "go" | "stop", answered?: true }] }`. Renews what is held, claims what fits the numbers. `stop`: cancelled, off, or no longer its own.
+- `POST /api/sending/:id/state` `{ lease, state: "filling" | "needs_captcha" | "needs_page" | "closed", message? }` or
+  `{ lease, state: "needs_answers", questions }`. `closed`: the person closed the tab; before the press the application is `ready` again, after it `unsure`.
+- `POST /api/sending/:id/press` `{ lease }` → `{ press: true }` or `{ press: false, why }`.
+- `POST /api/sending/:id/code` `{ lease }` → `{ code }` or `{ code: null, waiting }`.
+- `POST /api/sending/:id/result` `{ lease, result: "refused" | "unsure" | "captcha", message }`. Sent is `extension-complete`, as today.
+
+**Stored**: `applications.status` stays what it was (`ready_to_finish` until sent; `needs_user` for questions, refused and unsure; docs/state-machines.md).
+The line itself is one row per application in `application_sends` (migration 0038): step, lease, press time. The mode and paused systems
+are in `profiles.preferences.sending`.
+
 ## Lever
 
 The plain-words version, with every ending, is [lever.md](lever.md).
