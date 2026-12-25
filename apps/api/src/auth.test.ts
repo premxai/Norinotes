@@ -143,14 +143,35 @@ describe("email verification and password reset", () => {
     expect((await api.call("POST", "/api/auth/login", { body: { email: user.email, password: "replacement-pass" } })).status).toBe(200);
   });
 
-  it("reports provider throttling and outages without revealing an unknown address", async () => {
+  it.each(["forgot-password", "resend-verification"])("hides upstream throttling on %s but keeps local limits", async (action) => {
+    const g = await makeApi();
     try {
-      for (const [status, expected] of [[429, 429], [503, 503], [400, 200]] as const) {
-        api.provider.setResendStatus(status);
-        expect((await api.call("POST", "/api/auth/resend-verification", { body: { email: `unknown-${status}@example.test` } })).status).toBe(expected);
+      const known = "registered@example.test";
+      const unknown = "unknown@example.test";
+      if (action === "forgot-password") {
+        await g.signup(known);
+      } else {
+        const signup = await g.call("POST", "/api/auth/signup", { body: { email: known, password: "pending-password" } });
+        expect(signup.status).toBe(201);
+        // Simulate a different API instance without the signup cooldown.
+        g.limiter.undo(`mail:${action}:${known}`);
+      }
+      const request = (email: string) => g.call("POST", `/api/auth/${action}`, { body: { email } });
+      g.provider.setMailStatus(429);
+      const throttled = await request(known);
+      g.provider.setMailStatus(200);
+      const absent = await request(unknown);
+      expect(throttled.status).toBe(200);
+      expect(throttled.json).toEqual({ ok: true });
+      expect(absent.status).toBe(throttled.status);
+      expect(absent.json).toEqual(throttled.json);
+      for (const email of [known, unknown]) expect((await request(email)).status).toBe(429);
+      for (const [status, expected] of [[503, 503], [400, 200]] as const) {
+        g.provider.setMailStatus(status);
+        expect((await request(`unknown-${status}@example.test`)).status).toBe(expected);
       }
     } finally {
-      api.provider.setResendStatus(200);
+      await g.close();
     }
   });
 

@@ -214,7 +214,8 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
       try {
         await evenly(authRequest(ctx, recovery ? "/recover" : "/resend", { body: recovery ? { email } : { email, type: "signup" } }));
       } catch (err) {
-        if (!(err instanceof HttpError) || err.status === 503 || err.status === 429) throw err;
+        // Only expose our own limits: Supabase can throttle known addresses across API instances.
+        if (!(err instanceof HttpError) || err.status >= 500) throw err;
       }
       return c.json({ ok: true });
     });
