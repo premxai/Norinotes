@@ -9,12 +9,11 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 export function Menu({ button, label, buttonClass, title, children, align = "left", up = false, width = "w-64" }: { button: ReactNode; label?: string; title?: string; buttonClass: string; children: (close: () => void) => ReactNode; align?: "left" | "right"; up?: boolean; width?: string }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
   const id = useId();
   const items = () => [...(box.current?.querySelectorAll<HTMLElement>('[role="menuitem"], [role="menuitemradio"]') ?? [])];
   const close = (focus = true) => {
     setOpen(false);
-    if (focus) trigger.current?.focus();
+    if (focus) document.getElementById(`${id}-button`)?.focus();
   };
   useEffect(() => {
     if (!open) return;
@@ -45,7 +44,7 @@ export function Menu({ button, label, buttonClass, title, children, align = "lef
         }
       }}
     >
-      <button ref={trigger} type="button" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} aria-label={label} title={title} onClick={() => setOpen((o) => !o)} className={buttonClass}>
+      <button id={`${id}-button`} type="button" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} aria-label={label} title={title} onClick={() => setOpen((o) => !o)} className={buttonClass}>
         {button}
       </button>
       {open && (

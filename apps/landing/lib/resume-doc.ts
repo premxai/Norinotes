@@ -1,6 +1,7 @@
 import type { GraphNode, Profile } from "./api";
+import { month } from "./graph-words";
 
-/* The resume a person writes themself (/resume/edit): its shape, and the same resume as text, LaTeX and a page to print. */
+/* The resume a person writes themself (/resume?tab=write): its shape, and the same resume as text, LaTeX and a page to print. */
 
 export interface EditableBullet {
   id: string;
@@ -391,6 +392,8 @@ ul { margin: 0; padding-left: 13pt; }
 li { margin: 0; }
 .edu { margin-top: 2pt; }
 .edu h3 { margin-top: 0; }
+/* On screen (the picture beside the form) the page shows its margins too. */
+@media screen { body { padding: 0.30in 0.50in 0.40in; } }
 </style>
 </head>
 <body>
@@ -441,8 +444,8 @@ export function buildStarterFromProfile(profile: Profile | undefined, email: str
       title: r.props.title ?? r.label,
       titleUrl: "",
       location: "",
-      start: r.startDate ?? "",
-      end: r.endDate ?? "Present",
+      start: month(r.startDate ?? ""),
+      end: r.endDate ? month(r.endDate) : "Present",
       bullets: r.props.statement ? [{ id: uid(), text: r.props.statement }] : [{ id: uid(), text: "" }],
     })),
     education: edu.map((ed) => ({
@@ -451,8 +454,8 @@ export function buildStarterFromProfile(profile: Profile | undefined, email: str
       degree: ed.props.title ?? "",
       field: "",
       location: "",
-      start: ed.startDate ?? "",
-      end: ed.endDate ?? "",
+      start: month(ed.startDate ?? ""),
+      end: month(ed.endDate ?? ""),
     })),
     projects: projects.map((p) => ({
       id: uid(),
@@ -463,4 +466,24 @@ export function buildStarterFromProfile(profile: Profile | undefined, email: str
     })),
     certifications: certs.map((c) => c.props.title ?? c.label),
   };
+}
+
+/** The same resume under another name, with ids of its own. */
+export const copyOf = (r: SavedResume, name: string): SavedResume => ({ ...structuredClone(r), id: uid(), name, isDefault: false, updatedAt: new Date().toISOString() });
+
+/** One line each in the form; the ids of lines that stay are kept. */
+export const toLines = (bullets: EditableBullet[]) => bullets.map((b) => b.text).join("\n");
+export const fromLines = (text: string, before: EditableBullet[]): EditableBullet[] => text.split("\n").map((line, i) => ({ id: before[i]?.id ?? uid(), text: line }));
+
+/** What this browser kept, with anything an older version left out filled in. Null when there is nothing usable. */
+export function readSaved(raw: string | null): SavedResume[] | null {
+  try {
+    const kept: unknown = JSON.parse(raw ?? "null");
+    if (!Array.isArray(kept)) return null;
+    const blank = buildStarterFromProfile(undefined, undefined, []);
+    const list = kept.filter((r): r is SavedResume => !!r && typeof r === "object" && typeof (r as SavedResume).id === "string").map((r) => ({ ...blank, ...r, contact: { ...blank.contact, ...r.contact } }));
+    return list.length ? list : null;
+  } catch {
+    return null;
+  }
 }

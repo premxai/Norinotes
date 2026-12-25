@@ -239,7 +239,7 @@ export async function handleDevPreview<T>(path: string, method = "GET", body?: u
 
   if (area === "nori") {
     if (second === "settings") { if (method === "PUT") store.settings = { ...store.settings, ...(b as Partial<NoriSettings>) }; return ok({ settings: store.settings }); }
-    if (second === "schedule") return ok({ schedule: { ...S.SCHEDULE, paused: store.settings.paused } });
+    if (second === "schedule") { if (method === "PUT") Object.assign(S.SCHEDULE, b); return ok({ schedule: { ...S.SCHEDULE, nextRunOn: S.SCHEDULE.enabled ? S.SCHEDULE.nextRunOn : null, paused: store.settings.paused } }); }
     if (second === "needs-you") return ok({ items: [] });
     if (second === "decisions") return ok({ aggressiveness: store.settings.aggressiveness, weekUsed: 4, weekLeft: 96, decisions: picks().slice(4, 6).map((x) => ({ jobId: x.job.id, title: x.job.title, company: x.job.companyName, group: "worth_a_shot", action: "ask", reasons: x.pick?.reasons ?? [], fit: 0.7 })) });
     if (second === "batches") {

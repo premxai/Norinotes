@@ -1,4 +1,6 @@
-import type { ComponentProps, ReactNode } from "react";
+"use client";
+
+import { useEffect, useRef, type ComponentProps, type ReactNode } from "react";
 import { CompanyLogo } from "../CompanyLogo";
 import { CheckIcon, SearchIcon, XIcon } from "../Icons";
 
@@ -27,9 +29,15 @@ export function Chip({ tone = "plain", children }: { tone?: "plain" | "good" | "
 
 /** Underlined tabs. Each is a button that changes the page's address, so Back and refresh keep it. */
 export function Tabs<T extends string>({ label, tabs, current, onChange, className = "", children }: { label: string; tabs: { id: T; label: string; count?: number | null }[]; current: T; onChange: (id: T) => void; className?: string; children?: ReactNode }) {
+  const row = useRef<HTMLDivElement>(null);
+  // On a phone the chosen one can be past the edge.
+  useEffect(() => {
+    const on = row.current?.querySelector<HTMLElement>("[aria-pressed=true]");
+    if (on) row.current!.scrollLeft = on.offsetLeft - row.current!.offsetLeft - 24;
+  }, [current]);
   return (
     <div className={`flex items-end justify-between gap-4 border-b border-line ${className}`}>
-      <div role="group" aria-label={label} className="-mb-px flex min-w-0 gap-6 overflow-x-auto [scrollbar-width:none] tablet:gap-7">
+      <div ref={row} role="group" aria-label={label} className="-mb-px flex min-w-0 gap-6 overflow-x-auto [scrollbar-width:none] tablet:gap-7">
         {tabs.map((t) => {
           const on = t.id === current;
           return (

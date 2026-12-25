@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildStarterFromProfile, resumeToLatex, resumeToPlainText, resumeToPrintHtml } from "./resume-doc";
+import { buildStarterFromProfile, copyOf, fromLines, readSaved, resumeToLatex, resumeToPlainText, resumeToPrintHtml, toLines } from "./resume-doc";
 
 vi.mock("@/lib/api", () => ({ api: {} }));
 
@@ -38,4 +38,21 @@ describe("resume exports", () => {
       });
     });
   }
+});
+
+describe("resumes kept in the browser", () => {
+  it("reads what was saved, fills in what an older version left out, and ignores what is broken", () => {
+    const one = buildStarterFromProfile(undefined, "alex@example.com", []);
+    const { certifications: _gone, ...older } = one;
+    expect(readSaved(JSON.stringify([older, null, 3]))).toEqual([{ ...older, certifications: [] }]);
+    for (const raw of [null, "", "{", "[]", "{}"]) expect(readSaved(raw)).toBeNull();
+  });
+
+  it("keeps a line's id when its words change, and gives a copy its own id", () => {
+    const before = [{ id: "a", text: "One" }, { id: "b", text: "Two" }];
+    expect(toLines(before)).toBe("One\nTwo");
+    expect(fromLines("One\nTwo and a half\n", before).map((b) => [b.id === "a" || b.id === "b", b.text])).toEqual([[true, "One"], [true, "Two and a half"], [false, ""]]);
+    const one = buildStarterFromProfile(undefined, undefined, []);
+    expect(copyOf(one, "Second").id).not.toBe(one.id);
+  });
 });

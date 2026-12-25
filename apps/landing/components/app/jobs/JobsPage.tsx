@@ -102,10 +102,10 @@ export function JobsPage() {
     else go({ job: null });
     opened.current = false;
   };
-  const step = useCallback((by: 1 | -1) => {
+  const step = (by: 1 | -1) => {
     const next = rows[at + by];
     if (next) go({ job: next.job.id, ...(at + by >= view.show ? { show: view.show + JOBS_STEP } : {}) });
-  }, [rows, at, view.show, go]);
+  };
 
   const search = (
     <div className="flex w-full gap-2.5 tablet:w-[min(27rem,48vw)]">

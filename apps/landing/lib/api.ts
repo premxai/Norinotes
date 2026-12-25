@@ -818,7 +818,7 @@ export const api = {
   addGraphSource: (kind: GraphSource["kind"], value: string) => call<{ source: GraphSource }>("/graph/sources", { json: { kind, value } }),
   refreshGraphSource: (id: string) => call<{ source: GraphSource }>(`/graph/sources/${encodeURIComponent(id)}/refresh`, { json: {} }),
   removeGraphSource: (id: string) => call<{ ok: true; factsRemoved: number }>(`/graph/sources/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  saveLanes: (lanes: (Omit<Lane, "id"> & { id: string | null })[]) => call<Lane[]>("/lanes", { method: "PUT", json: lanes }),
+  saveLanes: (lanes: (Omit<Lane, "id" | "minFit"> & { id: string | null; minFit?: number })[]) => call<Lane[]>("/lanes", { method: "PUT", json: lanes }),
   saveProfile: (patch: Record<string, unknown>) => call<Profile>("/profile", { method: "PUT", json: patch }),
   answers: () => call<BankAnswer[]>("/profile/answers"),
   editAnswer: (id: string, answer: string) => call<BankAnswer>(`/profile/answers/${encodeURIComponent(id)}`, { method: "PATCH", json: { answer } }),
@@ -838,6 +838,8 @@ export const api = {
   sendNori: (message: string) => call<{ message: NoriMessage; reply: NoriMessage }>("/nori/chat", { json: { message } }),
   undoNori: (undoId: string) => call<{ ok: boolean; summary: string }>(`/nori/chat/undo/${encodeURIComponent(undoId)}`, { json: {} }),
   noriSchedule: () => call<{ schedule: NoriSchedule }>("/nori/schedule"),
+  /** Turning it on needs a confirmed email. */
+  saveNoriSchedule: (patch: Partial<Pick<NoriSchedule, "enabled" | "days" | "time" | "timezone">>) => call<{ schedule: NoriSchedule }>("/nori/schedule", { method: "PUT", json: patch }),
   applyRecommended: (limit?: number) => call<{ reused?: boolean; batch: Batch; added: number; skipped: BatchSkip[] }>("/nori/batches", { json: { recommended: true, ...(limit ? { limit } : {}) } }),
   /** Recommended: matches in the person's roles at or above the threshold (GET /jobs?view=best&minScore=). */
   recommended: (minScore: number) => call<JobListItem[]>(`/jobs?view=best&lanes=true&limit=200&minScore=${minScore}`),

@@ -41,7 +41,7 @@
   --color-graph-cert: #7a5aa6;
   --color-accent-tint: #e6efe8; /* the "From your resume" tag (onboarding spec section 5) */
   --color-warning: #8a5a00;
-  /* Dashboard v2's status chips (components/app/v2/StatusChip): working (Applying), waiting, needs you. */
+  /* Dashboard v2's status chips (components/marketing/StatusChip): working (Applying), waiting, needs you. */
   --color-info: #1d4e89;
   --color-info-tint: #e3eef9;
   --color-success: #059669;
