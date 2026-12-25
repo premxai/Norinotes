@@ -1,4 +1,4 @@
-import { handleDevPreview, isDevPreview } from "./dev-preview";
+import { isDevPreview } from "./dev-preview";
 
 /**
  * The `apps/api` calls the app makes (auth spec section 9, onboarding spec section 8). The browser talks to the API
@@ -648,7 +648,9 @@ export type OpsOverview = {
 export type Result<T> = { ok: true; status: number; data: T } | { ok: false; status: number; error: string; detail?: string; code?: string; retryAfter?: number };
 
 async function call<T>(path: string, { method, json, form, headers }: { method?: string; json?: unknown; form?: FormData; headers?: Record<string, string> } = {}): Promise<Result<T>> {
-  if (isDevPreview()) {
+  // The sample data is a file of its own, and production builds leave this branch and that file out.
+  if (process.env.NODE_ENV === "development" && isDevPreview()) {
+    const { handleDevPreview } = await import("./dev-handler");
     return handleDevPreview<T>(path, method ?? (json === undefined && !form ? "GET" : "POST"), json);
   }
   let res: Response;
