@@ -188,7 +188,7 @@ export const startOnboardingNori = (pet: NoriPet, { arrived }: { arrived: boolea
  */
 export const startAppNori = (pet: NoriPet, { arrived }: { arrived: boolean }) =>
   startSeatNori(pet, {
-    seat: ["rail", "strip", "head"],
+    seat: "strip",
     arrived,
     greet: { event: "idle", key: "norinote-app-greet", onlyFresh: true },
     fieldRows: [],
