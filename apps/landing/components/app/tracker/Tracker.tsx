@@ -209,7 +209,7 @@ function useAction(row: Row, act: Act) {
     const mail = (Array.isArray(inbox.data) ? inbox.data : []).filter((m) => m.applicationId === application.id && FROM_PEOPLE.includes(m.kind)).sort((a, b) => b.receivedAt.localeCompare(a.receivedAt))[0];
     const look = act.lead === application.id ? "main" : "outline";
     return mail ? (
-      <ButtonLink look={look} href={`/inbox/${mail.id}`} aria-label={`Read their message: ${about}`} className="relative z-10 w-full">Read it</ButtonLink>
+      <ButtonLink look={look} href={`/inbox/${mail.id}`} aria-label={`Read it: ${about}`} className="relative z-10 w-full">Read it</ButtonLink>
     ) : (
       <ButtonLink look={look} href={`/applications/${application.id}`} aria-label={`${stage.action}: ${about}`} className="relative z-10 w-full">{stage.action}</ButtonLink>
     );

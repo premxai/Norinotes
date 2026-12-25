@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
  * A button that opens a short list of actions. Arrow keys move, Escape closes and gives focus back, a press outside
  * closes. Children render as `role="menuitem"` links and buttons (use `menuItem` for their look).
  */
-export function Menu({ button, label, buttonClass, title, children, align = "left", up = false, width = "w-64" }: { button: ReactNode; label?: string; title?: string; buttonClass: string; children: (close: () => void) => ReactNode; align?: "left" | "right"; up?: boolean; width?: string }) {
+export function Menu({ button, named = false, label, buttonClass, title, children, align = "left", up = false, width = "w-64" }: { button: ReactNode; /** The button's own words are its name, so what is seen is what is said. */ named?: boolean; label?: string; title?: string; buttonClass: string; children: (close: () => void) => ReactNode; align?: "left" | "right"; up?: boolean; width?: string }) {
   const [open, setOpen] = useState(false);
   const box = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -44,7 +44,7 @@ export function Menu({ button, label, buttonClass, title, children, align = "lef
         }
       }}
     >
-      <button id={`${id}-button`} type="button" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} aria-label={label} title={title} onClick={() => setOpen((o) => !o)} className={buttonClass}>
+      <button id={`${id}-button`} type="button" aria-haspopup="menu" aria-expanded={open} aria-controls={open ? id : undefined} aria-label={named ? undefined : label} title={title} onClick={() => setOpen((o) => !o)} className={buttonClass}>
         {button}
       </button>
       {open && (

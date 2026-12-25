@@ -91,7 +91,7 @@ async function sweep(kind, runs) {
           await page.addScriptTag({ path: AXE });
           const found = await page.evaluate(async () => {
             const r = await window.axe.run(".desk", { runOnly: ["wcag2a", "wcag2aa", "wcag21a", "wcag21aa", "wcag22aa", "best-practice"] });
-            return { ran: r.passes.length, wrong: r.violations.map((v) => `${v.id}: ${v.nodes[0].html.slice(0, 160)}`) };
+            return { ran: r.passes.length, wrong: r.violations.map((v) => `${v.id}: ${v.nodes.length} × ${v.nodes.slice(0, 5).map((n) => n.html.slice(0, 160)).join(" , ")}`) };
           });
           check(where, "axe", found.ran > 10 && !found.wrong.length, found);
         }

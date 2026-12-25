@@ -140,13 +140,14 @@ function Sidebar({ path, badge, name, email }: { path: string; badge: Badge; nam
         <Link
           href={it.href}
           aria-current={on ? "page" : undefined}
-          aria-label={n ? `${it.label} ${n} ${says}` : it.label}
           title={it.label}
           className={`relative flex h-11 items-center gap-3 rounded-input px-[13px] text-md no-underline transition-colors ${on ? "bg-surface font-semibold text-ink shadow-[0_0_0_1px_var(--color-line)]" : "text-ink-2 hover:bg-soft-2 hover:text-ink"}`}
         >
           <Icon size={20} className={on ? "text-grass" : ""} />
-          <span className="hidden min-w-0 flex-1 truncate rail-open:block">{it.label}</span>
+          {/* The words stay for screen readers while the sidebar is folded. */}
+          <span className="sr-only rail-open:not-sr-only rail-open:min-w-0 rail-open:flex-1 rail-open:truncate">{it.label}</span>{" "}
           {n > 0 && <span className="absolute top-0.5 right-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-accent px-1.5 text-xs font-semibold text-on-accent tabular-nums rail-open:static rail-open:bg-transparent rail-open:px-0 rail-open:text-sm rail-open:text-ink">{n > 99 ? "99+" : n}</span>}
+          {n > 0 && <span className="sr-only"> {says}</span>}
         </Link>
       </li>
     );
@@ -182,7 +183,8 @@ function Sidebar({ path, badge, name, email }: { path: string; badge: Badge; nam
           button={
             <>
               <Initial name={name || email} />
-              <span className="hidden min-w-0 flex-1 truncate text-md font-semibold text-ink rail-open:block">{name || "Your account"}</span>
+              <span className="sr-only rail-open:not-sr-only rail-open:min-w-0 rail-open:flex-1 rail-open:truncate text-md font-semibold text-ink">{name || "Your account"}</span>
+              {name && <span className="sr-only">, your account</span>}
             </>
           }
         />
@@ -204,7 +206,7 @@ function PhoneTop({ name, email, path }: { name: string; email: string; path: st
         <Mark />
         Nori
       </Link>
-      <AccountMenu name={name} email={email} pages={[GRAPH, RESUME, SETTINGS]} path={path} align="right" className="flex h-11 items-center gap-2 rounded-full bg-soft-2 pr-1 pl-3.5 text-sm font-semibold text-ink" button={<><MenuIcon size={20} />Menu<Initial name={name || email} /></>} />
+      <AccountMenu name={name} email={email} pages={[GRAPH, RESUME, SETTINGS]} path={path} align="right" className="flex h-11 items-center gap-2 rounded-full bg-soft-2 pr-1 pl-3.5 text-sm font-semibold text-ink" button={<><MenuIcon size={20} /><span>Menu<span className="sr-only"> and your account</span></span><Initial name={name || email} /></>} />
     </header>
   );
 }
@@ -219,12 +221,15 @@ function PhoneTabs({ path, badge }: { path: string; badge: Badge }) {
           const Icon = on ? it.On : it.Icon;
           return (
             <li key={it.href}>
-              <Link href={it.href} aria-current={on ? "page" : undefined} aria-label={n ? `${it.label} ${n} ${says}` : undefined} className={`flex h-full flex-col items-center justify-center gap-1 text-xs no-underline focus-visible:-outline-offset-3 ${on ? "font-semibold text-ink" : "font-medium text-ink-2"}`}>
+              <Link href={it.href} aria-current={on ? "page" : undefined} className={`flex h-full flex-col items-center justify-center gap-1 text-xs no-underline focus-visible:-outline-offset-3 ${on ? "font-semibold text-ink" : "font-medium text-ink-2"}`}>
                 <span className="relative">
                   <Icon size={22} className={on ? "text-grass" : ""} />
-                  {n > 0 && <span className="absolute -top-1.5 left-3.5 grid h-4.5 min-w-4.5 place-items-center rounded-full bg-accent px-1 text-[0.6875rem] leading-none font-semibold text-on-accent tabular-nums">{n > 99 ? "99+" : n}</span>}
+                  {n > 0 && <span aria-hidden="true" className="absolute -top-1.5 left-3.5 grid h-4.5 min-w-4.5 place-items-center rounded-full bg-accent px-1 text-[0.6875rem] leading-none font-semibold text-on-accent tabular-nums">{n > 99 ? "99+" : n}</span>}
                 </span>
-                {it.label}
+                <span>
+                  {it.label}
+                  {n > 0 && <span className="sr-only">{` ${n} ${says}`}</span>}
+                </span>
               </Link>
             </li>
           );
@@ -243,7 +248,7 @@ const THEMES: { id: Theme; label: string; Icon: typeof SunIcon }[] = [
 function AccountMenu({ name, email, button, className, pages, path = "", align, up }: { name: string; email: string; button: ReactNode; className: string; pages?: Item[]; path?: string; align?: "right"; up?: boolean }) {
   const theme = useTheme();
   return (
-    <Menu label={pages ? "Menu and your account" : name ? `${name}, your account` : "Your account"} button={button} buttonClass={className} align={align} up={up} width="w-72">
+    <Menu label={pages ? "Menu and your account" : name ? `${name}, your account` : "Your account"} named button={button} buttonClass={className} align={align} up={up} width="w-72">
       {(close) => (
         <>
           <div className="px-3 pt-2 pb-2.5">
