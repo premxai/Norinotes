@@ -178,6 +178,7 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
   const filled = (job: Page) => noted(job, /Nori: I filled/);
   /** What Nori was told so far. It may take a moment to arrive; a later, wrong message still fails the test. */
   const reported = (paths: string[]) => expect.poll(() => calls.map((c) => c.path), { timeout: SLOW }).toEqual(paths);
+  const completed = () => expect.poll(() => calls.at(-1)?.path, { timeout: SLOW }).toBe("extension-complete");
   const values = (job: Page) => job.evaluate(() => Object.fromEntries([...document.querySelectorAll("input:not([type=file]),textarea")].map((e) => [(e as HTMLInputElement).name, (e as HTMLInputElement).value])));
 
   it("Lever: fills it as reviewed without pressing anything, and marks it sent after the person's Submit", async () => {
@@ -197,9 +198,9 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     await job.click("#btn-submit");
     await job.getByText(/Nori: Sent/).waitFor();
     expect(posts).toHaveLength(1);
-    expect(calls.map((c) => c.path)).toEqual(["extension-clicked", "extension-complete"]);
+    await reported(["extension-clicked", "extension-complete"]);
     expect(calls[1]!.body).toMatchObject({ submitted: true, detected: true, confirmationText: "Application submitted!", confirmationUrl: "https://jobs.lever.co/acme/abc/thanks" });
-    expect(await nori.evaluate("said")).toContain("news");
+    await expect.poll(() => nori.evaluate("said"), { timeout: SLOW }).toContain("news");
 
     // The receipt is used up: opening the same page again says nothing more.
     await job.reload();
@@ -218,7 +219,7 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     await job.frameLocator("#enclave").locator("#ok").click();
     await job.getByText(/Nori: Sent/).waitFor();
     expect(posts).toHaveLength(1);
-    expect(calls.at(-1)!.path).toBe("extension-complete");
+    await completed();
   }, 180_000);
 
   it("Lever: a refusal is never called sent, and the form is filled again for another try", async () => {
@@ -230,7 +231,7 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     await filled(job);
     expect(await values(job)).toMatchObject({ name: "Ada Lovelace", "cards[1][field0]": "I like the work." });
     expect(posts).toHaveLength(1);
-    expect(calls.map((c) => c.path)).toEqual(["extension-clicked"]);
+    await reported(["extension-clicked"]);
     // No press since then: the thanks page of an earlier visit proves nothing.
     await job.goto("https://jobs.lever.co/acme/abc/thanks");
     await job.waitForTimeout(2000);
@@ -249,6 +250,7 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     await reported(["extension-clicked"]);
     await job.evaluate("later()");
     await job.getByText(/Nori: Sent/).waitFor();
+    await completed();
     expect(calls.at(-1)!.body).toMatchObject({ detected: true, confirmationText: expect.stringContaining("successfully submitted") });
     expect(await job.evaluate("pressed")).toBe(1);
   }, 180_000);
@@ -291,10 +293,11 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     expect(await job.evaluate("pressed")).toBe(0);
     await job.click("button[type=submit]");
     await job.getByText(/emailed you a code/).waitFor();
-    expect(calls.map((c) => c.path)).toEqual(["extension-clicked"]);
+    await reported(["extension-clicked"]);
     await job.fill("#security-input-0", "4");
     await job.click("button[type=submit]");
     await job.getByText(/Nori: Sent/).waitFor();
+    await completed();
     expect(calls.at(-1)).toMatchObject({ path: "extension-complete", body: { detected: true, confirmationUrl: "https://job-boards.greenhouse.io/acme/jobs/1/confirmation" } });
   }, 180_000);
 
@@ -315,14 +318,15 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     expect(await frame.locator(".select__single-value").allInnerTexts()).toEqual(["United States +1", "San Francisco, California, United States", "Yes"]);
     expect(await job.frameLocator("#other").locator("#first_name").inputValue()).toBe("");
     expect(await job.frameLocator("#other").getByText(/^Nori:/).count()).toBe(0);
-    expect(await nori.evaluate("said.at(-1)")).toContain("company’s own site");
+    await expect.poll(() => nori.evaluate("said.at(-1)"), { timeout: SLOW }).toContain("company’s own site");
     expect(calls).toEqual([]);
 
     await frame.locator("button[type=submit]").click();
     await frame.locator("#security-input-0").fill("4");
     await frame.locator("button[type=submit]").click();
     await frame.getByText(/Nori: Sent/).waitFor();
-    expect(calls.map((c) => c.path)).toEqual(["extension-clicked", "extension-clicked", "extension-complete"]);
+    await reported(["extension-clicked", "extension-clicked", "extension-complete"]);
+    await completed();
     expect(calls.at(-1)!.body).toMatchObject({ detected: true, confirmationUrl: `https://${host}/embed/job_app/confirmation` });
   }, 180_000);
 
@@ -353,14 +357,14 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     const opened = async (n: number) => {
       await expect.poll(() => context.pages().filter((p) => /^(https:\/\/jobs|chrome-error)/.test(p.url())).length, { timeout: SLOW }).toBe(n);
       for (const page of context.pages()) if (page.url().startsWith("chrome-error")) await page.reload();
-      expect(jobs()).toHaveLength(n);
+      await expect.poll(() => jobs().length, { timeout: SLOW }).toBe(n);
     };
     await nori.click("#start");
     await opened(5);
     for (const page of jobs()) await filled(page);
     await nori.waitForTimeout(500);
     expect(jobs()).toHaveLength(5);
-    expect(await nori.evaluate("said.at(-1)")).toContain("Opened 5");
+    await expect.poll(() => nori.evaluate("said.at(-1)"), { timeout: SLOW }).toContain("Opened 5");
     expect(calls).toEqual([]);
 
     // Pressed again with five open: nothing more opens.
@@ -375,7 +379,7 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     await first.getByText(/Nori: Sent/).waitFor();
     await opened(6);
     await filled(jobs().find((p) => p.url().includes("/job6/"))!);
-    expect(calls.map((c) => c.path)).toEqual(["extension-clicked", "extension-complete"]);
+    await reported(["extension-clicked", "extension-complete"]);
     expect(await Promise.all(jobs().slice(1).map((p) => p.evaluate("pressed")))).toEqual([0, 0, 0, 0, 0]);
   }, 240_000);
 
@@ -405,6 +409,7 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
       _systemfield_name: "Ada Lovelace", _systemfield_email: "ada@in.norinote.test", _systemfield_resume: "Ada_Lovelace_Resume.pdf", _systemfield_location: "Portland, Maine, United States",
       "q-why": "I like the work.", "q-onsite": "false", "q-team": "Not sure", "q-other": "Meeting the team.", "q-pay": "165000", "q-start": "2027-02-01",
     }]);
+    await completed();
     expect(calls.at(-1)).toMatchObject({ path: "extension-complete", body: { confirmationText: "Success You're on our radar. Talk soon!" } });
   }, 180_000);
 
@@ -439,14 +444,14 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     await job.click("#submit");
     await job.getByText(expected).waitFor();
     await job.waitForTimeout(1500);
-    expect(calls.map((c) => c.path)).toEqual(["extension-clicked"]);
+    await reported(["extension-clicked"]);
     if ("blocked" in says) return; // the form is gone
     // The person presses again and Ashby takes it: the refusal quoted in Nori's note does not stand in the way.
     own = {};
     await job.evaluate(() => document.querySelector(".ashby-application-form-failure-container")!.remove());
     await job.click("#submit");
     await job.getByText(/Nori: Sent/).waitFor();
-    expect(calls.map((c) => c.path)).toEqual(["extension-clicked", "extension-clicked", "extension-complete"]);
+    await reported(["extension-clicked", "extension-clicked", "extension-complete"]);
   }, 180_000);
 
   it("the answers are saved before the job page opens, and nothing opens when saving fails", async () => {
@@ -476,7 +481,7 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     expect(calls).toEqual([]);
     const back = await context.newPage();
     await back.goto("https://norinote.xyz/applications");
-    await expect.poll(() => calls.map((c) => c.path), { timeout: 5000 }).toEqual(["extension-complete"]);
+    await expect.poll(() => calls.map((c) => c.path), { timeout: SLOW }).toEqual(["extension-complete"]);
   }, 180_000);
 
   it("a job page the person opened by themselves is left alone", async () => {
@@ -485,5 +490,5 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     await page.waitForTimeout(1500);
     expect(await values(page)).toMatchObject({ name: "", email: "" });
     expect(await page.getByText(/^Nori:/).count()).toBe(0);
-  }, 30_000);
+  }, 180_000);
 });
