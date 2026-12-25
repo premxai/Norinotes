@@ -28,9 +28,9 @@ Nori never uses Ashby's "Autofill from resume" button: it would let Ashby write 
 | What you see | What it means | What you do |
 |---|---|---|
 | Sent | Ashby's receipt box came up, and Nori kept its words | Nothing |
-| One step left | A check for humans stands in front of the form. Nori never solves these. Nothing was sent | Press Finish and do the check in the live view. Nori fills the rest and sends it |
+| One step left | A check for humans stands in front of the form. Nori never solves these. Nothing was sent | Press **Send from my Chrome** and do the check there |
 | The site rejected this submission | Ashby answered no, and Nori shows its words: "flagged as possible spam", or the company's limit ("two jobs every 90 days") | Apply in your own browser if you still can, then tell Nori |
-| The site did not accept the form | Ashby named the fields it did not like, or said that something went wrong | Check the employer's site, then tell Nori whether it went through |
+| The site did not accept the form, or could not say | Ashby named the fields it did not like, or said that something went wrong | Check the employer's site, then tell Nori whether it went through |
 | Questions for you | The form asks something only you know | Answer once; Nori goes on |
 | Not confirmed | Submit was pressed, and no answer came, or the connection broke | Check the employer's site or your mail. Nori never sends it a second time by itself |
 | Didn't go through | The page or the browser broke before Submit. Nothing was sent | Nori tries again; after that, press Try again |

@@ -101,7 +101,9 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       const url = new URL(msg.applyUrl);
       if (url.protocol !== "https:" || url.username || url.password) return;
       if (msg.start) {
-        const open = Object.entries(await storage.get(null)).filter(([key]) => /^\d+$/.test(key)).map(([, value]) => value as Handoff).filter(s => s.expires > Date.now());
+        // A tab closed while its page was talking to this script can leave its entry behind: only tabs still there count.
+        const tabs = new Set((await chrome.tabs.query({})).map(t => String(t.id)));
+        const open = Object.entries(await storage.get(null)).filter(([key]) => tabs.has(key)).map(([, value]) => value as Handoff).filter(s => s.expires > Date.now());
         if (open.some(s => s.id === msg.id)) return { already: true };
         if (open.length >= MAX_OPEN) return { full: true };
       }

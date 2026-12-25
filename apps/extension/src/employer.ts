@@ -1,4 +1,4 @@
-import { ASHBY_REJECTION } from "../../../packages/apply/src/dom.js";
+import { ASHBY_RECEIPT_BOX, ASHBY_REFUSAL_BOX, ASHBY_REJECTION, UNSURE_RE } from "../../../packages/apply/src/dom.js";
 import { fillForm, fillLever, fillMenus, until } from "./form.js";
 import { samePosting, type Ask, type Bundle } from "./types.js";
 
@@ -26,13 +26,14 @@ chrome.runtime.onMessage.addListener(function receive(msg, sender, reply) {
   return true;
 });
 
-async function fillAll(bundle: Bundle, typed: Set<EventTarget>, signal: AbortSignal) {
+/** `seen` and `again`: a later pass, for the questions an answer brought up. */
+async function fillAll(bundle: Bundle, typed: Set<EventTarget>, signal: AbortSignal, seen = new WeakSet<Element>(), again = false) {
   // Greenhouse's file box breaks for good when a file arrives before its own page is ready for one.
   if (typeof noriUploadReady === "function") await until(noriUploadReady, 8000);
-  const { filled, missing, login } = fillForm(bundle, learn, signal);
+  const { filled, missing, controls, login } = await fillForm(bundle, learn, signal, seen, again);
   if (login) return { filled, missing, login };
-  const lever = await fillLever(bundle, typed);
-  const menus = await fillMenus(bundle, typed);
+  const lever = again ? 0 : await fillLever(bundle, typed);
+  const menus = await fillMenus(bundle, typed, controls);
   return { filled: filled + lever + menus.filled, missing: missing - lever - menus.required };
 }
 
@@ -51,7 +52,16 @@ function note(text: string) {
 }
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
-const receipts = () => ((typeof noriReceipts === "function" && noriReceipts()) || []).filter(text => !box?.textContent?.includes(text));
+/** The words in one of Ashby's own boxes when it shows. The company can write them, so the box counts, not the words. */
+const boxText = (selector: string) => {
+  const el = Array.from(document.querySelectorAll<HTMLElement>(selector)).find(e => e.getClientRects().length);
+  return el ? el.innerText.replace(/\s+/g, " ").trim().slice(0, 500) || "The site shows its own message" : null;
+};
+const receipts = () => [boxText(ASHBY_RECEIPT_BOX) ?? [], (typeof noriReceipts === "function" && noriReceipts()) || []].flat().filter(text => !box?.textContent?.includes(text));
+/** The page's own words, without Nori's note: that may quote a refusal. */
+const pageText = () => document.body.innerText.replace(box?.isConnected ? box.innerText : "", "");
+/** Ashby said no, in its own words. */
+const refusal = () => boxText(ASHBY_REFUSAL_BOX) ?? ASHBY_REJECTION.exec(pageText())?.[0] ?? null;
 
 /** Greenhouse may email a code after Submit: the form is not sent until it is typed. */
 const askedForCode = () => !!document.querySelector('input[autocomplete="one-time-code"], input[id^="security-input"]');
@@ -62,7 +72,7 @@ const askedForCode = () => !!document.querySelector('input[autocomplete="one-tim
  */
 function confirmation(applyUrl: string, seen: string[]): string | null {
   if (!samePosting(location.href, applyUrl)) return null;
-  if (ASHBY_REJECTION.test(document.body.innerText) || askedForCode()) return null;
+  if (refusal() || askedForCode()) return null;
   const text = receipts().find(t => !seen.includes(t));
   // Lever's and Greenhouse's own receipt pages are proof whatever a company wrote on them.
   if ((/lever\.co$/.test(location.hostname) && /^\/[^/]+\/[^/]+\/thanks\/?$/.test(location.pathname))
@@ -99,24 +109,47 @@ async function auto() {
   const signal = fresh();
   const typed = new Set<EventTarget>();
   document.addEventListener("input", e => { if (e.isTrusted && e.target) typed.add(e.target); }, { capture: true, signal });
-  const { filled, missing: left, login } = await fillAll(bundle, typed, signal);
+  const seen = new WeakSet<Element>();
+  const { filled, missing: left, login } = await fillAll(bundle, typed, signal, seen);
   if (login) return note("This page asks you to sign in. Do that first, then press the Norinote button in Chrome's toolbar.");
   note(`I filled ${filled} answers. ${bundle.pdf ? "" : "Attach your resume yourself: Nori has no PDF for this job. "}${left > 0 ? `${left} outlined in orange need${left === 1 ? "s" : ""} you. ` : ""}Check everything, then press the site's Submit button yourself.`);
+
+  // An answer, Nori's or the person's, can bring up another question. Only what is new is filled.
+  let passes = 0, later: ReturnType<typeof setTimeout> | undefined, busy = false;
+  const more = async () => {
+    if (busy) return look();
+    if (signal.aborted || passes++ >= 30) return changes.disconnect();
+    busy = true;
+    const next = await fillAll(bundle, typed, signal, seen, true).finally(() => { busy = false; });
+    if (next.filled || next.missing > 0) note(`A new question came up. ${next.filled ? "I filled in your answer. " : ""}${next.missing > 0 ? "What is outlined in orange needs you. " : ""}Check everything, then press the site's Submit button yourself.`);
+  };
+  const look = () => { clearTimeout(later); later = setTimeout(() => void more(), 400); };
+  const changes = new MutationObserver(look);
+  changes.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "class"] });
+  signal.addEventListener("abort", () => changes.disconnect());
+  look();
 
   // Only the person's own press starts the watch. Nori never presses it, and a check for humans is theirs to pass.
   let watch: ReturnType<typeof setInterval> | undefined;
   document.addEventListener("click", event => {
     if (!event.isTrusted || !(event.target instanceof Element) || !isSubmit(event.target) || !samePosting(location.href, start.applyUrl)) return;
-    const seen = receipts();
-    void ask({ clicked: { seen } });
+    const before = receipts();
+    let no = refusal();
+    void ask({ clicked: { seen: before } });
     clearInterval(watch);
     let told = false;
     watch = setInterval(() => {
+      const now = refusal();
+      if (now && now !== no) {
+        note(UNSURE_RE.test(now) ? `The site could not say whether it took your application: “${now}”. Check your email before you send it again.`
+          : `The site did not take your application: “${now}”. It is not marked as sent.`);
+      }
+      no = now;
       if (!told && askedForCode()) {
         told = true;
         note("The employer emailed you a code. If the form has your Nori address, the code shows on this application's page in Nori. Type it here, then press Submit again.");
       }
-      const text = confirmation(start.applyUrl, seen);
+      const text = confirmation(start.applyUrl, before);
       if (!text) return;
       clearInterval(watch);
       void confirmed(text);

@@ -106,8 +106,8 @@ it("Lever: approving waits for the person's Chrome, the form gets what they revi
   await api.db.update(jobs).set({ atsType: "lever", applyUrl: "https://jobs.lever.co/acme/demo" }).where(eq(jobs.id, job.id));
   const question = { id: "field:urls[LinkedIn]", text: "LinkedIn URL" };
   const app = await seedApplication(api.db, userId, job.id, {
-    status: "prepared", answers: { "field:cards[1][field0]": "I like the work." },
-    receipt: { prepared: { questions: [{ id: "field:cards[1][field0]", text: "Why us?" }, question] } },
+    status: "prepared", answers: { "field:cards[1][field0]": "I like the work.", "field:416dda0f-4e70-4098-b101-9a5f061fd5dd_a0a301cc-52c6-4eca-880b-7b727cc684d9": "Platform", "Desired pay?": "165,000 USD" },
+    receipt: { prepared: { questions: [{ id: "field:cards[1][field0]", text: "Why us?" }, { id: "field:gone", text: "Desired pay? (numbers only)", required: true }, question] } },
   });
   const [pdf] = await api.db.insert(resumes).values({ applicationId: app.id, content: {}, pdfPath: "resume.pdf" }).returning();
   await api.db.update(applications).set({ resumeId: pdf!.id }).where(eq(applications.id, app.id));
@@ -121,7 +121,8 @@ it("Lever: approving waits for the person's Chrome, the form gets what they revi
 
   const { json } = await api.call("GET", base + "/autofill-bundle", { cookie });
   expect(json.applyUrl).toBe("https://jobs.lever.co/acme/demo/apply");
-  expect(json.answers).toEqual({ "field:cards[1][field0]": "I like the work." });
+  // A choice prepared on another load of the page, and an answer kept under its question.
+  expect(json.answers).toEqual({ "field:cards[1][field0]": "I like the work.", "field:a0a301cc-52c6-4eca-880b-7b727cc684d9": "Platform", "field:Desired pay?": "165,000 USD" });
   expect(json.blank).toEqual(["urls[LinkedIn]"]);
   expect(json.resume.filename).toMatch(/_Resume\.pdf$/);
 

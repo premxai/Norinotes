@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { and, companies, eq, evidenceState, jobs, resumes } from "@norinote/db";
-import { LEAVE_BLANK, rememberCorrection } from "@norinote/answers";
-import { isAiTrap, safeCorrection, unsafeControl } from "@norinote/shared/autofill";
+import { asAsked, LEAVE_BLANK, rememberCorrection } from "@norinote/answers";
+import { isAiTrap, safeCorrection, unsafeControl, withoutIds } from "@norinote/shared/autofill";
 import {
   ashbyFormUrl, formAnswers, greenhouseFormUrl, learnable, leverFormUrl, loadApplicant, loadRecipe,
   personSends, REFUSED_BY_SITE, resumeFileName, submitMayHaveHappened, transitionApplication, workdayApplyUrl, type ApplicationRow,
@@ -62,10 +62,11 @@ export async function bundle(ctx: Ctx, app: ApplicationRow) {
   const fingerprint = (app.receipt?.prepared as { fingerprint?: unknown })?.fingerprint;
   const recipe = typeof fingerprint === "string" ? await loadRecipe(ctx.db, fingerprint) : null;
   // An answer kept under its question's text too (forms that rename their fields on every load) is found by the label.
-  const texts = new Set(((app.receipt?.prepared as { questions?: { text: string }[] } | undefined)?.questions ?? []).map((q) => q.text));
+  const texts = new Set(((app.receipt?.prepared as { questions?: { text: string }[] } | undefined)?.questions ?? []).map((q) => asAsked(q.text)));
   const answers = Object.entries(formAnswers(app, p))
-    .flatMap(([key, value]): [string, string][] => key.startsWith("field:") ? [[key, value]] : texts.has(key) ? [["field:" + key, value]] : [])
-    .filter(([key]) => !unsafeControl.test(key) && !isAiTrap(key));
+    // Ashby names a choice "<id of one page load>_<question>": only the question's part is the same on the person's page.
+    .flatMap(([key, value]): [string, string][] => key.startsWith("field:") ? [[key.replace(/^field:[0-9a-f]{8}-[0-9a-f-]{27}_/, "field:"), value]] : texts.has(key) ? [["field:" + key, value]] : [])
+    .filter(([key]) => !unsafeControl.test(withoutIds(key)) && !isAiTrap(key));
   return {
     ...job,
     answers: Object.fromEntries(answers.filter(([, value]) => value !== LEAVE_BLANK)),

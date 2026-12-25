@@ -8,6 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium, type BrowserContext, type Page, type Route } from "playwright";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { ASHBY_PLACES, AshbyServer, type AshbyPage } from "../../../packages/apply/src/ashby-page.js";
 import { LEVER_CHECK, LEVER_THANKS, leverPage, PLACES } from "../../../packages/apply/src/lever-page.js";
 import { chromiumInstalled } from "../../../packages/apply/src/test-helpers.js";
 
@@ -67,6 +68,10 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
   let lever: { captcha?: boolean; refuse?: boolean };
   let ashby: string;
   let greenhouse: string;
+  let own: AshbyPage | null;
+  let site: AshbyServer;
+  let ops: string[];
+  let sentForms: Record<string, string>[];
   let bundleStatus: number;
   let embedHost: string;
 
@@ -93,6 +98,19 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
         if (url.pathname.endsWith("/autofill-bundle")) return route.fulfill({ status: bundleStatus, headers: cors, json: six ? { ...bundle, applyUrl: `https://jobs.ashbyhq.com/acme/job${six}/application`, answers: {} } : bundle });
         calls.push({ path: url.pathname.split("/").pop()!, body: req.postDataJSON() });
         return route.fulfill({ headers: cors, json: { ok: true } });
+      }
+      if (url.host === "jobs.ashbyhq.com" && own) {
+        if (req.method() !== "POST") return html(route, site.open(own));
+        const op = url.searchParams.get("op")!;
+        const v = (req.postDataJSON() as { variables: { form: string; path: string; text: string; filename: string } }).variables;
+        ops.push(op);
+        if (op === "ApiAutocompleteGeoLocation") return route.fulfill({ json: { data: { places: ASHBY_PLACES.filter((p) => p.toLowerCase().startsWith(v.text.toLowerCase())) } } });
+        if (op === "ApiCreateFileUploadHandle") return route.fulfill({ json: { data: { handle: v.filename } } });
+        if (op.startsWith("ApiSetFormValue")) return route.fulfill({ json: site.save(op, v, own) });
+        if (op !== "ApiSubmitSingleApplicationFormAction") return route.fulfill({ json: {} });
+        sentForms.push(site.stored(v.form));
+        const corrections = site.missing(v.form);
+        return route.fulfill({ json: corrections.length ? { corrections } : own.says?.error ? { error: own.says.error } : own.says?.blocked ? { blocked: own.says.blocked } : { sent: own.thanks ?? "Your application was successfully submitted." } });
       }
       if (url.host === "jobs.ashbyhq.com") return html(route, ashby);
       // The company's own site, with Greenhouse's form in a frame. The second frame is another job's.
@@ -127,6 +145,10 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     lever = {};
     ashby = ashbyPage();
     greenhouse = greenhousePage;
+    own = null;
+    site = new AshbyServer();
+    ops = [];
+    sentForms = [];
     bundleStatus = 200;
     embedHost = "job-boards.greenhouse.io";
     bundle = {
@@ -145,7 +167,11 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     await job.waitForURL(/^https:\/\/job/);
     return { nori, job };
   }
-  const filled = (job: Page) => job.getByText(/Nori: I filled/).waitFor({ timeout: 25_000 });
+  /** Waits for Nori's note; one that never comes says how far the filling got. */
+  const noted = (job: Page, words: RegExp) => job.getByText(words).waitFor({ timeout: 25_000 }).catch(async () => {
+    throw new Error(`No note ${words}: ${JSON.stringify([await job.locator("[role=status]").allInnerTexts(), ops, await values(job), job.url()])}`);
+  });
+  const filled = (job: Page) => noted(job, /Nori: I filled/);
   const values = (job: Page) => job.evaluate(() => Object.fromEntries([...document.querySelectorAll("input:not([type=file]),textarea")].map((e) => [(e as HTMLInputElement).name, (e as HTMLInputElement).value])));
 
   it("Lever: fills it as reviewed without pressing anything, and marks it sent after the person's Submit", async () => {
@@ -346,6 +372,76 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     expect(calls.map((c) => c.path)).toEqual(["extension-clicked", "extension-complete"]);
     expect(await Promise.all(jobs().slice(1).map((p) => p.evaluate("pressed")))).toEqual([0, 0, 0, 0, 0]);
   }, 90_000);
+
+  const forAshby = () => ({
+    ...bundle, applyUrl: ASHBY, blank: ["q-phone"],
+    answers: { "field:q-why": "I like the work.", "field:q-onsite": "No", "field:q-team": "Not sure", "field:q-pay": "165,000 USD per year", "field:q-start": "2027-02-01", "field:q-other": "Meeting the team." },
+    slots: { full_name: "Ada Lovelace", email: "ada@in.norinote.test", phone: "+1 415 555 0134", location: "Portland, Maine, United States" },
+  });
+
+  it("Ashby: numbers, places, dates and a question an answer brings up are stored as reviewed, the resume goes in its own box, and the company's own thanks count", async () => {
+    own = { location: true, thanks: "You're on our radar. Talk soon!" };
+    bundle = forAshby();
+    const { job } = await open();
+    await filled(job);
+    await noted(job, /A new question came up/);
+    expect(await job.inputValue("#q-pay")).toBe("165000");
+    expect(await job.locator("[data-field-path=_systemfield_location] input").inputValue()).toBe("Portland, Maine, United States");
+    expect(await job.inputValue("#q-other")).toBe("Meeting the team.");
+    expect(await job.locator("#autofill").evaluate((e: HTMLInputElement) => e.files!.length)).toBe(0);
+    expect(ops).not.toContain("ApiAutofill");
+    expect(ops).not.toContain("ApiSubmitSingleApplicationFormAction");
+    expect(calls).toEqual([]);
+
+    await job.click("#submit");
+    await job.getByText(/Nori: Sent/).waitFor();
+    expect(sentForms).toEqual([{
+      _systemfield_name: "Ada Lovelace", _systemfield_email: "ada@in.norinote.test", _systemfield_resume: "Ada_Lovelace_Resume.pdf", _systemfield_location: "Portland, Maine, United States",
+      "q-why": "I like the work.", "q-onsite": "false", "q-team": "Not sure", "q-other": "Meeting the team.", "q-pay": "165000", "q-start": "2027-02-01",
+    }]);
+    expect(calls.at(-1)).toMatchObject({ path: "extension-complete", body: { confirmationText: "Success You're on our radar. Talk soon!" } });
+  }, 60_000);
+
+  it("Ashby: a place that is not on its list and an answer without a number are left to the person; what they clear stays clear", async () => {
+    own = { location: true };
+    bundle = { ...forAshby(), answers: { "field:q-why": "I like the work.", "field:q-onsite": "No", "field:q-team": "Platform", "field:q-pay": "Negotiable" }, slots: { full_name: "Ada Lovelace", email: "ada@in.norinote.test", location: "Smallville, Kansas, United States" } };
+    const { job } = await open();
+    await filled(job);
+    const place = job.locator("[data-field-path=_systemfield_location] input");
+    expect(await place.inputValue()).toBe("");
+    expect(await job.inputValue("#q-pay")).toBe("");
+    for (const el of [place, job.locator("#q-pay")]) expect(await el.evaluate((e: HTMLElement) => e.style.outline)).toContain("solid");
+    expect(await job.locator("#q-other").isVisible()).toBe(false);
+    // The person clears one answer and changes another, which brings up a question Nori has no answer to.
+    await job.fill("#q-why", "");
+    await job.getByLabel("Not sure").check();
+    await noted(job, /A new question came up.*outlined in orange needs you/);
+    expect(await job.locator("#q-other").evaluate((e: HTMLElement) => e.style.outline)).toContain("solid");
+    expect(await job.inputValue("#q-why")).toBe("");
+    expect(await job.inputValue("#n, #_systemfield_name")).toBe("Ada Lovelace");
+  }, 60_000);
+
+  it.each([
+    [{ error: "Your application submission was flagged as possible spam." }, /did not take your application: “.*flagged as possible spam/],
+    [{ blocked: "You have sent too many applications. You can apply to two jobs every 90 days." }, /did not take your application: “.*two jobs every 90 days/],
+    [{ error: "Something went wrong - sorry. We're looking into it!" }, /could not say whether it took your application: “.*Something went wrong/],
+  ] as const)("Ashby: its refusal is shown in its own words and never called sent (%o)", async (says, expected) => {
+    own = { says };
+    bundle = forAshby();
+    const { job } = await open();
+    await noted(job, /A new question came up/);
+    await job.click("#submit");
+    await job.getByText(expected).waitFor();
+    await job.waitForTimeout(1500);
+    expect(calls.map((c) => c.path)).toEqual(["extension-clicked"]);
+    if ("blocked" in says) return; // the form is gone
+    // The person presses again and Ashby takes it: the refusal quoted in Nori's note does not stand in the way.
+    own = {};
+    await job.evaluate(() => document.querySelector(".ashby-application-form-failure-container")!.remove());
+    await job.click("#submit");
+    await job.getByText(/Nori: Sent/).waitFor();
+    expect(calls.map((c) => c.path)).toEqual(["extension-clicked", "extension-clicked", "extension-complete"]);
+  }, 60_000);
 
   it("the answers are saved before the job page opens, and nothing opens when saving fails", async () => {
     const nori = await context.newPage();

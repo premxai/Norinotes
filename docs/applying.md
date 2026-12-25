@@ -338,7 +338,13 @@ person's own Chrome. Nothing goes out while their computer is off, and on a phon
   loaded again with the form is a refusal. Anything else stays open: the press is kept as `chromeClickedAt`, and Nori says to
   check the email before sending again.
 - **Without the extension** the application page says so, and has the job page, the resume, the answers and "Mark as sent".
-- **Menus.** Greenhouse's menus and place search, and Lever's place list, take a choice only: the option that means the
+- **New questions.** An answer can bring up another question, on any of these sites. Only the new one is filled; what the person
+  typed or cleared is never touched again.
+- **Ashby** stores each answer as it is given, so the extension puts them in one at a time. It uses `bareNumber`, chooses places
+  and long menus from Ashby's list, never uses "Autofill from resume", and leaves schools to the person. Ashby's receipt box
+  counts whatever the company wrote in it, and a refusal is read out on the page in Ashby's own words. A save that Ashby
+  silently lost is not noticed.
+- **Menus.** Greenhouse's menus and place search, Lever's place list and Ashby's lists take a choice only: the option that means the
   answer is chosen, never a guess, and what has no match is outlined for the person.
 - **Start** on the Queue page opens the ready applications, oldest first, at most five open at once, each filled in its own
   tab. The person reviews and submits each. When one is sent the next opens. The Nori tab has to stay open.
@@ -424,7 +430,8 @@ is the person's to do.
 |---|---|---|
 | A save failed | thrown before the click, tried again | "Ashby did not save every answer. Nothing was sent." |
 | `...-failure-container` with a reason (spam flag, reCAPTCHA score), `...-blocked-application-container` (company's limit) | `needs_user`, never sent again by itself | "The site rejected this submission (“...”)" |
-| The same box with "network connection" or "Something went wrong", or "Your form needs corrections" | `needs_user`, never sent again by itself | "The site did not accept the form (...)" |
+| "Your form needs corrections" | `needs_user`, never sent again by itself | "The site did not accept the form (...)" |
+| The refusal box with "network connection" or "Something went wrong" (`UNSURE_RE`): it may have arrived | `needs_user`, not open for another try from Chrome either | "The site could not say whether it took the form (...)" |
 
 `apps/worker/src/ashby-send.e2e.test.ts` runs each ending on a stand-in page written for these tests
 (`packages/apply/src/ashby-page.ts`); `ashby-fields.e2e.test.ts` checks how the questions are read.
