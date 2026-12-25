@@ -58,13 +58,13 @@ export function CompanyLogo({ name, url, round = false, box: sized }: { name: st
           }
         }}
         // Logos are drawn for light backgrounds, so their tile stays light in both themes.
-        className={`${box} flex-none border-[1.5px] border-line bg-[#fffdf8] object-contain ${round ? "p-2" : "p-1"}`}
+        className={`${box} flex-none border border-line bg-[#ffffff] object-contain ${round ? "p-2" : "p-1"}`}
       />
     );
   }
   const letter = (name.trim().match(/[\p{L}\p{N}]/u)?.[0] ?? "?").toUpperCase();
   return (
-    <span aria-hidden="true" className={`${box} grid flex-none place-items-center bg-tint font-semibold text-ink select-none`}>
+    <span aria-hidden="true" className={`${box} grid flex-none place-items-center bg-soft-2 font-semibold text-ink select-none`}>
       {letter}
     </span>
   );

@@ -11,7 +11,7 @@ const TITLE = "Nori: Close your laptop. Nori keeps working.";
 const DESCRIPTION =
   "Set your preferences once. Nori finds jobs, tailors your resume and gets each application ready; you check it and send it from your own Chrome.";
 
-const THEME_SCRIPT = `try{var t=localStorage.getItem("norinote-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-app-theme",t)}catch(e){}`;
+const THEME_SCRIPT = `try{var t=localStorage.getItem("norinote-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-app-theme",t);if(localStorage.getItem("norinote-rail")==="icons")document.documentElement.setAttribute("data-rail","icons")}catch(e){}`;
 
 export const metadata: Metadata = {
   metadataBase: new URL(SITE),
@@ -32,10 +32,10 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    // suppressHydrationWarning: the theme script below may set data-app-theme before React hydrates.
+    // suppressHydrationWarning: the script below may set data-app-theme and data-rail before React hydrates.
     <html lang="en-US" className={`${GeistSans.variable} ${GeistMono.variable} ${GeistSerifTriangle.variable}`} suppressHydrationWarning>
       <head>
-        {/* The dashboard's saved theme, applied before the first paint so dark never flashes light (4a spec section 5). */}
+        {/* The dashboard's saved theme, applied before the first paint so dark never flashes light, and the folded sidebar, so nothing jumps. */}
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body>
