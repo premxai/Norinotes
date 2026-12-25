@@ -3,9 +3,9 @@
 import { useState } from "react";
 import { Field } from "@/components/auth/fields";
 import { ChoiceGroup, SelectField } from "@/components/onboarding/controls";
-import { api, type Aggressiveness, type NoriSchedule, type NoriSettings } from "@/lib/api";
-import { FIT_CHOICES, fitChoiceOf, minFitOf, type FitChoice } from "@/lib/fit-choice";
+import { api, type NoriSchedule, type NoriSettings } from "@/lib/api";
 import { usePolling } from "@/lib/use-polling";
+import { AMOUNT_CHOICES, FIT_CHOICES, fitChoiceOf, minFitOf, type FitChoice } from "../../../../../packages/shared/src/nori-choices";
 import { ReadyProgress, useRunningBatch } from "../jobs/GetReady";
 import { NoriChat } from "../nori/NoriChat";
 import { Switch } from "../ui/Bits";
@@ -17,11 +17,6 @@ import { SaveRow, Waiting, useSave } from "./parts";
 /* /settings/nori: how much Nori does by itself. It gets applications ready; the person sends every one. */
 
 const DAYS = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]] as const;
-const PICKY: { value: Aggressiveness; label: string }[] = [
-  { value: "cautious", label: "Up to 10 a week, the very best" },
-  { value: "balanced", label: "Up to 20 a week, good ones too" },
-  { value: "wide", label: "Up to 30 a week, some long shots too" },
-];
 const zones = () => (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.("timeZone") ?? ["UTC"];
 export const zoneOptions = (now: string) => [...new Set([now, ...zones()])].map((z) => ({ value: z, label: z.replaceAll("_", " ") }));
 
@@ -165,7 +160,7 @@ function Much({ s: now, saved }: { s: NoriSettings; saved: () => unknown }) {
         <ChoiceGroup
           legend="How many it gets ready by itself"
           name="much-picky"
-          options={PICKY}
+          options={AMOUNT_CHOICES}
           value={picky}
           onChange={(x) => {
             setPicky(x);

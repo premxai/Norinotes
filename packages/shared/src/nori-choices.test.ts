@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FIT_CHOICES, fitChoiceOf, minFitOf } from "./fit-choice";
+import { FIT_CHOICES, fitChoiceOf, minFitOf } from "./nori-choices.js";
 
 describe("how close a job must be", () => {
   it("shows each choice as itself", () => {
