@@ -6,7 +6,7 @@ import { ChevronLeftIcon } from "../Icons";
  * A page of the dashboard: the title row, the content and, where it suits, the grass Nori stands on. One title size, one
  * side margin and one gap everywhere. Very wide screens keep the content readable: it stops growing at 1536 px.
  */
-export function Page({ title, titleNote, back, actions, narrow = false, grass = false, foot, children }: {
+export function Page({ title, titleNote, back, actions, narrow = false, grass = false, onPhone, foot, children }: {
   title: ReactNode;
   /** Beside the title on wide screens, under it on phones: "Harbor and Pine · Chicago". */
   titleNote?: ReactNode;
@@ -15,6 +15,8 @@ export function Page({ title, titleNote, back, actions, narrow = false, grass = 
   /** Forms and reading: one column, at most 880 px. */
   narrow?: boolean;
   grass?: boolean;
+  /** "hidden": below 1024 px the title row is only read out (an open message is its own page there). */
+  onPhone?: "hidden";
   /** A bar that stays at the bottom of the screen. */
   foot?: ReactNode;
   children: ReactNode;
@@ -22,7 +24,7 @@ export function Page({ title, titleNote, back, actions, narrow = false, grass = 
   return (
     <main id="main" tabIndex={-1} className="flex min-w-0 flex-1 flex-col outline-none">
       <div className={`mx-auto flex w-full flex-1 flex-col gap-(--gap) px-(--gutter) pt-4 ${grass ? "pb-4" : "pb-10"} tablet:pt-7 ${narrow ? "max-w-[calc(880px+2*var(--gutter))]" : "max-w-[calc(1536px+2*var(--gutter))]"}`}>
-        <header className="flex flex-col gap-1">
+        <header className={`flex flex-col gap-1 ${onPhone ? "max-laptop:sr-only" : ""}`}>
           {back && (
             <Link href={back.href} className="-ml-1.5 inline-flex min-h-8 items-center gap-1 self-start rounded-input pr-2 text-sm font-medium text-ink-2 no-underline hover:text-ink">
               <ChevronLeftIcon size={18} />

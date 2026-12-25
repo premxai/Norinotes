@@ -93,6 +93,14 @@ export function Story({ detail, stage, outcomes, draft }: { detail: ApplicationD
             </li>
           ))}
         </ol>
+        {stage.step === "interview" && (
+          <p className="mt-3 border-t border-line pt-4 text-md text-ink">
+            Getting ready to talk?{" "}
+            <Link href="/tracker/results#stories" className="link">
+              See stories you can tell
+            </Link>
+          </p>
+        )}
         {stage.step === "quiet" && (
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3 border-t border-line pt-4">
             <p className="text-md text-ink">{stage.line}.</p>

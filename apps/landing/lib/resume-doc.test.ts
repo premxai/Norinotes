@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { buildStarterFromProfile, resumeToLatex, resumeToPlainText, resumeToPrintHtml } from "./ResumeBuilder";
+import { buildStarterFromProfile, resumeToLatex, resumeToPlainText, resumeToPrintHtml } from "./resume-doc";
 
 vi.mock("@/lib/api", () => ({ api: {} }));
 
@@ -9,7 +9,7 @@ const project = {
   props: { statement: "Mapped local trails." },
 };
 
-describe("ResumeBuilder exports", () => {
+describe("resume exports", () => {
   it("leaves missing profile and career facts blank", () => {
     const resume = buildStarterFromProfile(undefined, undefined, []);
     expect(resumeToPlainText(resume)).toBe("");

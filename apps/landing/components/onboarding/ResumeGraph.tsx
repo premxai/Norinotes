@@ -5,8 +5,8 @@ import { api, type GraphEdge, type GraphNode, type GraphSource, type Ingest } fr
 import { GRAPH_LINKS_ENABLED } from "@/lib/graph-links";
 import { setNodes } from "@/lib/onboarding";
 import {
-  GRAPH_KINDS, ObsidianGraphCanvas, titleOfNode, type ObsidianGraphHandle,
-} from "@/components/app/you/ObsidianGraphCanvas";
+  GRAPH_KINDS, GraphCanvas, titleOfNode, type GraphHandle,
+} from "@/components/app/graph/GraphCanvas";
 import { StepFooter } from "./controls";
 
 const noMatches = new Set<string>();
@@ -112,7 +112,7 @@ export function ResumeGraph({ contact, reduced, busy, onContinue, onReplace }: {
   const [revision, setRevision] = useState(0);
   const [selectedId, select] = useState<string | null>(null);
   const refresh = useCallback(() => setRevision((n) => n + 1), []);
-  const canvas = useRef<ObsidianGraphHandle>(null);
+  const canvas = useRef<GraphHandle>(null);
   const [showMap, setShowMap] = useState(!reduced);
   const details = useRef<HTMLDivElement>(null);
 
@@ -157,7 +157,7 @@ export function ResumeGraph({ contact, reduced, busy, onContinue, onReplace }: {
             <span>{graph.edges.length} links</span>
           </div>
           {showMap ? (
-            <ObsidianGraphCanvas embedded ariaLabel="Your career graph" ref={canvas} nodes={graph.nodes} edges={graph.edges}
+            <GraphCanvas embedded ariaLabel="Your career graph" ref={canvas} nodes={graph.nodes} edges={graph.edges}
               selectedId={selectedId} searchQuery="" searchMatches={noMatches} onSelect={select} />
           ) : <button type="button" className={action} onClick={() => setShowMap(true)}>Show interactive graph</button>}
           <div ref={details} className="flex scroll-mb-24 flex-col gap-2 rounded-row border border-line bg-surface p-3 text-small text-ink">

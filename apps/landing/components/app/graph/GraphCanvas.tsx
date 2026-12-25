@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useImperativeHandle, useRef, useState, forwardRef } from "react";
 import type { GraphEdge, GraphNode } from "@/lib/api";
-import { MaximizeIcon, SlidersIcon, XIcon, ZoomInIcon, ZoomOutIcon } from "../Icons";
+import { MaximizeIcon, ZoomInIcon, ZoomOutIcon } from "../Icons";
 
 export type GraphKind = "role" | "project" | "metric" | "education" | "certification" | "skill";
 
@@ -15,12 +15,12 @@ export interface KindMeta {
 }
 
 export const GRAPH_KINDS: KindMeta[] = [
-  { kind: "role", label: "Roles", one: "Role", cssVar: "--color-success", r: 10 },
+  { kind: "role", label: "Work", one: "Job", cssVar: "--color-graph-role", r: 10 },
   { kind: "project", label: "Projects", one: "Project", cssVar: "--color-graph-project", r: 8.5 },
   { kind: "metric", label: "Results", one: "Result", cssVar: "--color-graph-result", r: 7.5 },
-  { kind: "education", label: "Education", one: "Education", cssVar: "--color-warning", r: 8 },
-  { kind: "certification", label: "Certifications", one: "Certification", cssVar: "--color-graph-cert", r: 7.5 },
-  { kind: "skill", label: "Skills", one: "Skill", cssVar: "--color-info", r: 6 },
+  { kind: "education", label: "Education", one: "Education", cssVar: "--color-graph-education", r: 8 },
+  { kind: "certification", label: "Certificates", one: "Certificate", cssVar: "--color-graph-cert", r: 7.5 },
+  { kind: "skill", label: "Skills", one: "Skill", cssVar: "--color-graph-skill", r: 6 },
 ];
 
 export const GRAPH_KIND_MAP = new Map(GRAPH_KINDS.map((k) => [k.kind, k]));
@@ -28,28 +28,15 @@ export const kindOfNode = (n: GraphNode): GraphKind =>
   GRAPH_KIND_MAP.has(n.type as GraphKind) ? (n.type as GraphKind) : "project";
 export const titleOfNode = (n: GraphNode) => n.type === "metric" ? n.label : n.props.title ?? n.label;
 
-export interface ObsidianGraphHandle {
+export interface GraphHandle {
   flyTo: (nodeId: string) => void;
   fitView: () => void;
 }
 
-interface ForceSettings {
-  repel: number;        // 1..10
-  linkDistance: number; // 55..190
-  centerForce: number;  // 0.2..3
-  nodeScale: number;    // 0.7..1.6
-  showLabels: boolean;
-  localOnly: boolean;
-}
-
-const DEFAULT_FORCES: ForceSettings = {
-  repel: 5.5,
-  linkDistance: 105,
-  centerForce: 1.0,
-  nodeScale: 1.0,
-  showLabels: true,
-  localOnly: false,
-};
+/** How the dots settle: how hard they push apart, how long a line likes to be, and the pull to the middle. */
+const FORCES = { repel: 5.5, linkDistance: 105, centerForce: 1 };
+/** Frames to keep drawing after the last change; then the loop rests until something moves again. */
+const AWAKE = 45;
 
 interface SimNode {
   id: string;
@@ -97,12 +84,12 @@ function readPalette(el: HTMLElement): Palette {
     ink2: v("--color-ink-2", "#71717a"),
     info: v("--color-info", "#2563eb"),
     byKind: {
-      role: v("--color-success", "#059669"),
+      role: v("--color-graph-role", "#059669"),
       project: v("--color-graph-project", "#6366f1"),
       metric: v("--color-graph-result", "#ec4899"),
-      education: v("--color-warning", "#d97706"),
+      education: v("--color-graph-education", "#d97706"),
       certification: v("--color-graph-cert", "#8b5cf6"),
-      skill: v("--color-info", "#2563eb"),
+      skill: v("--color-graph-skill", "#2563eb"),
     },
   };
 }
@@ -110,6 +97,11 @@ function readPalette(el: HTMLElement): Palette {
 interface Props {
   /** On a long page, leave wheel scrolling and vertical swipes to the document. */
   embedded?: boolean;
+  /** Only the chosen dot and what it is joined to. */
+  only?: boolean;
+  /** A press on the empty part. */
+  onClear?: () => void;
+  className?: string;
   ariaLabel?: string;
   nodes: GraphNode[];
   edges: GraphEdge[];
@@ -119,16 +111,13 @@ interface Props {
   onSelect: (id: string) => void;
 }
 
-export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(function ObsidianGraphCanvas(
-  { nodes, edges, selectedId, searchQuery, searchMatches, onSelect, ariaLabel, embedded = false },
+export const GraphCanvas = forwardRef<GraphHandle, Props>(function GraphCanvas(
+  { nodes, edges, selectedId, searchQuery, searchMatches, onSelect, onClear, ariaLabel, embedded = false, only = false, className = "h-[560px] laptop:h-[600px]" },
   ref
 ) {
   const wrapRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const [forces, setForces] = useState<ForceSettings>(DEFAULT_FORCES);
-  const [settingsOpen, setSettingsOpen] = useState(false);
-  const [zoomPct, setZoomPct] = useState(100);
   const [hoverResult, setHoverResult] = useState<string | null>(null);
   const [cursorStyle, setCursorStyle] = useState<"grab" | "grabbing" | "pointer">("grab");
 
@@ -140,6 +129,8 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
   const paletteRef = useRef<Palette | null>(null);
 
   const alphaRef = useRef(1);
+  const awakeRef = useRef(AWAKE);
+  const fontRef = useRef("system-ui, sans-serif");
   const sizeRef = useRef({ w: 800, h: 560, dpr: 1 });
   const camRef = useRef({ x: 0, y: 0, k: 1 });
   const targetCamRef = useRef<{ x: number; y: number; k: number } | null>(null);
@@ -148,8 +139,9 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
   const selectedIdRef = useRef<string | null>(selectedId);
   const searchQueryRef = useRef(searchQuery);
   const searchMatchesRef = useRef(searchMatches);
-  const forcesRef = useRef(forces);
+  const onlyRef = useRef(only);
   const onSelectRef = useRef(onSelect);
+  const onClearRef = useRef(onClear);
 
   const dragRef = useRef<{
     type: "node" | "pan";
@@ -167,24 +159,23 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
 
   useEffect(() => {
     selectedIdRef.current = selectedId;
+    awakeRef.current = AWAKE;
   }, [selectedId]);
   useEffect(() => {
     searchQueryRef.current = searchQuery.trim().toLowerCase();
+    awakeRef.current = AWAKE;
   }, [searchQuery]);
   useEffect(() => {
     searchMatchesRef.current = searchMatches;
+    awakeRef.current = AWAKE;
   }, [searchMatches]);
   useEffect(() => {
-    forcesRef.current = forces;
-    alphaRef.current = Math.max(alphaRef.current, 0.55);
-  }, [forces]);
-  useEffect(() => {
     onSelectRef.current = onSelect;
-  }, [onSelect]);
+    onClearRef.current = onClear;
+  }, [onSelect, onClear]);
 
-  // Compute filtered graph when localOnly is toggled or nodes/edges update
+  // Works the graph out again when `only` or the nodes and edges change
   const rebuildGraph = useCallback(() => {
-    const f = forcesRef.current;
     const sel = selectedIdRef.current;
 
     // Build full adjacency first
@@ -198,7 +189,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
     let activeNodes = nodes;
     let activeEdges = edges;
 
-    if (f.localOnly && sel && fullAdj.has(sel)) {
+    if (onlyRef.current && sel && fullAdj.has(sel)) {
       const keep = new Set<string>([sel, ...(fullAdj.get(sel) ?? [])]);
       activeNodes = nodes.filter((n) => keep.has(n.id));
       activeEdges = edges.filter((e) => keep.has(e.src) && keep.has(e.dst));
@@ -265,9 +256,13 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
     alphaRef.current = Math.max(alphaRef.current, prevMap.size === 0 ? 1.0 : 0.65);
   }, [nodes, edges]);
 
+  // Choosing another dot only changes the picture when nothing but its neighbours shows.
+  const around = only ? selectedId : null;
   useEffect(() => {
+    onlyRef.current = only;
     rebuildGraph();
-  }, [rebuildGraph, forces.localOnly, selectedId]);
+    awakeRef.current = AWAKE;
+  }, [rebuildGraph, only, around]);
 
   const computeFitCamera = useCallback(() => {
     const list = simNodesRef.current;
@@ -291,18 +286,21 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
   }, []);
 
   const fitView = useCallback(() => {
+    awakeRef.current = AWAKE;
     targetCamRef.current = computeFitCamera();
   }, [computeFitCamera]);
 
   const flyTo = useCallback((nodeId: string) => {
     const n = nodeMapRef.current.get(nodeId);
     if (!n) return;
+    awakeRef.current = AWAKE;
     targetCamRef.current = { x: n.x, y: n.y, k: Math.max(1.15, Math.min(1.65, camRef.current.k)) };
   }, []);
 
   useImperativeHandle(ref, () => ({ flyTo, fitView }), [flyTo, fitView]);
 
   const zoomBy = useCallback((factor: number) => {
+    awakeRef.current = AWAKE;
     const base = targetCamRef.current ?? camRef.current;
     const nextK = Math.max(0.32, Math.min(3.2, base.k * factor));
     targetCamRef.current = { x: base.x, y: base.y, k: nextK };
@@ -321,11 +319,10 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
   const hitTest = (sx: number, sy: number): SimNode | null => {
     const pt = screenToWorld(sx, sy);
     const list = simNodesRef.current;
-    const scale = forcesRef.current.nodeScale;
     const invK = 1 / camRef.current.k;
     for (let i = list.length - 1; i >= 0; i--) {
       const n = list[i]!;
-      const r = n.baseR * scale + Math.max(5, 7 * invK);
+      const r = n.baseR + Math.max(5, 7 * invK);
       const dx = pt.x - n.x;
       const dy = pt.y - n.y;
       if (dx * dx + dy * dy <= r * r) return n;
@@ -339,6 +336,8 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
     if (!el) return;
     const refresh = () => {
       paletteRef.current = readPalette(el);
+      fontRef.current = getComputedStyle(el).fontFamily;
+      awakeRef.current = AWAKE;
     };
     refresh();
     const mo = new MutationObserver(refresh);
@@ -360,24 +359,30 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
     const resize = () => {
       const rect = wrap.getBoundingClientRect();
       const dpr = Math.min(2, window.devicePixelRatio || 1);
-      const w = Math.max(300, Math.floor(rect.width));
-      const h = Math.max(460, Math.floor(rect.height));
+      const w = Math.max(240, Math.floor(rect.width));
+      const h = Math.max(200, Math.floor(rect.height));
+      const before = sizeRef.current;
       sizeRef.current = { w, h, dpr };
       canvas.width = Math.floor(w * dpr);
       canvas.height = Math.floor(h * dpr);
+      awakeRef.current = AWAKE;
+      if (Math.abs(before.w - w) > 40 || Math.abs(before.h - h) > 40) targetCamRef.current = computeFitCamera();
     };
     resize();
     const ro = new ResizeObserver(resize);
     ro.observe(wrap);
     return () => ro.disconnect();
-  }, []);
+  }, [computeFitCamera]);
 
-  // Non-passive wheel listener for smooth Obsidian zoom-to-cursor
+  // The wheel zooms at the pointer. While the page itself can scroll it keeps scrolling the page; a pinch still zooms.
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || embedded) return;
     const onWheel = (e: WheelEvent) => {
+      const page = document.documentElement;
+      if (!e.ctrlKey && page.scrollHeight > page.clientHeight + 8) return;
       e.preventDefault();
+      awakeRef.current = AWAKE;
       targetCamRef.current = null;
       const rect = canvas.getBoundingClientRect();
       const sx = e.clientX - rect.left;
@@ -392,7 +397,6 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
       const { w, h } = sizeRef.current;
       cam.x = before.x - (sx - w / 2) / nextK;
       cam.y = before.y - (sy - h / 2) / nextK;
-      setZoomPct(Math.round(nextK * 100));
     };
     canvas.addEventListener("wheel", onWheel, { passive: false });
     return () => canvas.removeEventListener("wheel", onWheel);
@@ -413,7 +417,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
       const list = simNodesRef.current;
       const edgeList = simEdgesRef.current;
       const map = nodeMapRef.current;
-      const f = forcesRef.current;
+      const f = FORCES;
       const dragging = dragRef.current?.type === "node";
       const alpha = alphaRef.current;
 
@@ -424,7 +428,6 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
         const centerPull = f.centerForce * 0.014;
         const springK = 0.048;
         const restLen = f.linkDistance;
-        const scale = f.nodeScale;
 
         // 1. Repulsion + collision between all pairs
         for (let i = 0; i < list.length; i++) {
@@ -455,7 +458,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
             }
 
             // Soft collision padding so circles & halos never overlap
-            const minDist = (a.baseR + b.baseR) * scale * 2.1 + 18;
+            const minDist = (a.baseR + b.baseR) * 2.1 + 18;
             if (dist < minDist) {
               const overlap = (minDist - dist) * 0.14;
               if (a.fx === null) {
@@ -470,7 +473,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
           }
         }
 
-        // 2. Hooke's law springs along edges (creates Obsidian's elastic drag feel!)
+        // 2. Hooke's law springs along edges (neighbours follow a dragged dot)
         for (let i = 0; i < edgeList.length; i++) {
           const e = edgeList[i]!;
           const a = map.get(e.src);
@@ -552,7 +555,6 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
         cam.k = target.k;
         targetCamRef.current = null;
       }
-      setZoomPct(Math.round(cam.k * 100));
     };
 
     const draw = () => {
@@ -605,7 +607,6 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
       const selId = selectedIdRef.current;
       const q = searchQueryRef.current;
       const matches = searchMatchesRef.current;
-      const f = forcesRef.current;
 
       const focusId = hoverId;
       const focusNeighbors = focusId ? adj.get(focusId) : null;
@@ -642,7 +643,6 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
       ctx.globalAlpha = 1;
 
       // 2. Draw Nodes
-      const scale = f.nodeScale;
       for (let i = 0; i < list.length; i++) {
         const n = list[i]!;
         const isHover = hoverId === n.id;
@@ -655,7 +655,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
         else if (q && !isMatch) targetOp = 0.16;
         n.opacity += (targetOp - n.opacity) * 0.2;
 
-        const r = n.baseR * scale;
+        const r = n.baseR;
         const color = pal.byKind[n.kind];
 
         ctx.globalAlpha = n.opacity;
@@ -677,7 +677,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
           ctx.globalAlpha = n.opacity;
         }
 
-        // Crisp Obsidian-style filled dot with surface border ring
+        // A filled dot with surface border ring
         ctx.beginPath();
         ctx.arc(n.x, n.y, r + 1.5, 0, Math.PI * 2);
         ctx.fillStyle = pal.surface;
@@ -690,20 +690,19 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
       }
       ctx.globalAlpha = 1;
 
-      // 3. Draw Labels (Obsidian semantic fade-in by zoom & degree)
-      if (f.showLabels) {
+      // 3. Names: more of them as you zoom in, and never two on top of each other
+      {
         const fontSize = Math.max(9.5, Math.min(13, 11.5 / Math.pow(cam.k, 0.22)));
-        ctx.font = `500 ${fontSize}px GeistSans, system-ui, -apple-system, sans-serif`;
+        ctx.font = `500 ${fontSize}px ${fontRef.current}`;
         ctx.textAlign = "center";
         ctx.textBaseline = "top";
         ctx.lineJoin = "round";
 
-        // In a narrow embed, reserve label space for the selected path before
-        // drawing secondary labels. The full dashboard keeps its original layout.
+        // The dot under the pointer, the chosen one and their neighbours get their names first.
         const priority = (n: SimNode) => n.id === hoverId ? 4 : n.id === selId ? 3 :
           focusNeighbors?.has(n.id) ? 2 : n.kind === "role" ? 1 : 0;
-        const labels = embedded ? [...list].sort((a,b) => priority(b) - priority(a)) : list;
-        const occupied: { left: number; right: number; y: number }[] = [];
+        const labels = [...list].sort((a, b) => priority(b) - priority(a) || b.degree - a.degree);
+        const taken: { id: string; left: number; right: number; top: number; bottom: number }[] = list.map((n) => ({ id: n.id, left: n.x - n.baseR, right: n.x + n.baseR, top: n.y - n.baseR, bottom: n.y + n.baseR }));
         for (const n of labels) {
           const isHover = hoverId === n.id;
           const isSel = selId === n.id;
@@ -713,23 +712,22 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
           // Semantic zoom threshold: hubs & active nodes stay visible when zoomed out
           let labelFade = 1;
           if (!isHover && !isSel && !isMatch && !isFocusNeighbor) {
-            const minZoom = n.kind === "role" ? 0.35 : n.degree >= 3 ? 0.55 : 0.72;
+            const minZoom = n.kind === "role" ? 0.1 : n.degree >= 3 ? 0.15 : 0.25;
             labelFade = Math.max(0, Math.min(1, (cam.k - minZoom) / 0.28));
           }
           const finalAlpha = n.opacity * labelFade;
           if (finalAlpha < 0.04) continue;
 
-          const r = n.baseR * scale;
-          const shortLabel = n.label.length <= 26 ? n.label : n.kind === "metric" ? "Result" : `${n.label.slice(0, 24)}…`;
-          const ty = n.y + r + 5;
-          if (embedded) {
-            const half = ctx.measureText(shortLabel).width / 2 + 3;
-            const left = n.x - half, right = n.x + half;
-            if (!isHover && occupied.some(box =>
-              Math.abs(box.y - ty) < fontSize + 4 && box.left < right && box.right > left
-            )) continue;
-            occupied.push({ left, right, y: ty });
-          }
+          const r = n.baseR;
+          const shortLabel = n.label.length <= 26 ? n.label : `${n.label.slice(0, 24).trim()}…`;
+          // Under the dot, else over it, else (with no room) not at all until it is chosen or pointed at.
+          const half = ctx.measureText(shortLabel).width / 2 + 3;
+          const free = (top: number) => !taken.some((box) => box.id !== n.id && box.left < n.x + half && box.right > n.x - half && box.top < top + fontSize + 2 && box.bottom > top);
+          const below = n.y + r + 5;
+          const above = n.y - r - 6 - fontSize;
+          const ty = free(below) || isHover || isSel ? below : free(above) ? above : null;
+          if (ty === null) continue;
+          taken.push({ id: "", left: n.x - half, right: n.x + half, top: ty, bottom: ty + fontSize + 2 });
 
           ctx.globalAlpha = finalAlpha;
           ctx.strokeStyle = pal.surface;
@@ -744,10 +742,22 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
       ctx.restore();
     };
 
+    // With reduced motion the dots take their places at once.
+    if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      for (let i = 0; i < 400; i++) stepPhysics();
+      camRef.current = computeFitCamera();
+      targetCamRef.current = null;
+      fittedInitial = true;
+      alphaRef.current = 0;
+    }
     const tick = () => {
-      stepPhysics();
-      stepCamera();
-      draw();
+      if (alphaRef.current > 0.006 || dragRef.current || targetCamRef.current) awakeRef.current = AWAKE;
+      if (awakeRef.current > 0) {
+        awakeRef.current--;
+        stepPhysics();
+        stepCamera();
+        draw();
+      }
       raf = requestAnimationFrame(tick);
     };
 
@@ -771,6 +781,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
     const canvas = canvasRef.current;
     if (!canvas) return;
     targetCamRef.current = null;
+    awakeRef.current = AWAKE;
     const rect = canvas.getBoundingClientRect();
     const sx = e.clientX - rect.left;
     const sy = e.clientY - rect.top;
@@ -850,6 +861,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
     const nextHover = hit?.id ?? null;
     if (hoverIdRef.current !== nextHover) {
       hoverIdRef.current = nextHover;
+      awakeRef.current = AWAKE;
       setHoverResult(hit?.kind === "metric" ? hit.label : null);
       setCursorStyle(nextHover ? "pointer" : "grab");
     }
@@ -865,14 +877,14 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
       if (drag.type === "node" && drag.nodeId) {
         const node = nodeMapRef.current.get(drag.nodeId);
         if (node) {
-          // Release pin with gentle momentum so graph settles organically like Obsidian
+          // Release pin with gentle momentum so graph settles softly
           node.fx = null;
           node.fy = null;
           node.vx = Math.max(-12, Math.min(12, drag.vx));
           node.vy = Math.max(-12, Math.min(12, drag.vy));
         }
-        if (e.type !== "pointercancel") onSelectRef.current(drag.nodeId);
-      }
+        if (e.type !== "pointercancel" && !drag.moved) onSelectRef.current(drag.nodeId);
+      } else if (e.type === "pointerup" && !drag.moved) onClearRef.current?.();
       dragRef.current = null;
     }
     setCursorStyle(hoverIdRef.current ? "pointer" : "grab");
@@ -880,6 +892,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
 
   const onPointerLeave = () => {
     setHoverResult(null);
+    awakeRef.current = AWAKE;
     if (!dragRef.current) {
       hoverIdRef.current = null;
       setCursorStyle("grab");
@@ -889,183 +902,24 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
   return (
     <section
       ref={wrapRef}
-      className="relative h-[560px] overflow-hidden rounded-[10px] border border-line bg-surface laptop:h-[600px]"
+      className={`relative overflow-hidden rounded-card border border-line bg-surface ${className}`}
     >
-      {/* Top Floating Controls */}
-      <div className="pointer-events-none absolute top-3 right-3 left-3 z-10 flex items-start justify-between gap-2">
-        <div className="pointer-events-auto flex items-center gap-2 rounded-[7px] border border-line bg-surface/90 px-2.5 py-1 text-[12px] text-ink-2 backdrop-blur-sm">
-          <span>{embedded ? "Tap or drag a dot" : "Drag nodes · Scroll to zoom · Drag canvas to pan"}</span>
-          {forces.localOnly && (
-            <span className="rounded bg-info-tint px-1.5 py-0.5 text-[11px] font-medium text-info">
-              Local 1-hop
-            </span>
-          )}
-        </div>
-
-        <div className="pointer-events-auto flex items-center gap-1 rounded-[7px] border border-line bg-surface/90 p-1 backdrop-blur-sm">
-          <button
-            type="button"
-            onClick={() => zoomBy(1.25)}
-            title="Zoom in"
-            className="grid size-7 place-items-center rounded-[5px] text-ink-2 hover:bg-tint hover:text-ink"
-          >
-            <ZoomInIcon size={14} />
+      <div className="absolute right-2 bottom-2 z-10 flex rounded-row border border-line bg-surface">
+        {(
+          [
+            ["Zoom in", ZoomInIcon, () => zoomBy(1.25)],
+            ["Zoom out", ZoomOutIcon, () => zoomBy(0.8)],
+            ["Show all of it", MaximizeIcon, fitView],
+          ] as const
+        ).map(([label, Icon, run]) => (
+          <button key={label} type="button" onClick={run} aria-label={label} title={label} className="grid size-11 place-items-center rounded-row text-ink-2 hover:bg-tint hover:text-ink">
+            <Icon size={18} />
           </button>
-          <span className="min-w-[40px] text-center font-mono text-[12px] text-ink-2 tabular-nums">
-            {zoomPct}%
-          </span>
-          <button
-            type="button"
-            onClick={() => zoomBy(0.8)}
-            title="Zoom out"
-            className="grid size-7 place-items-center rounded-[5px] text-ink-2 hover:bg-tint hover:text-ink"
-          >
-            <ZoomOutIcon size={14} />
-          </button>
-          <button
-            type="button"
-            onClick={fitView}
-            title="Fit graph to view"
-            className="grid size-7 place-items-center rounded-[5px] text-ink-2 hover:bg-tint hover:text-ink"
-          >
-            <MaximizeIcon size={14} />
-          </button>
-          {!embedded && <>
-          <span className="mx-0.5 h-4 w-px bg-line" aria-hidden="true" />
-          <button
-            type="button"
-            onClick={() => setSettingsOpen((o) => !o)}
-            title="Graph physics & display settings"
-            aria-expanded={settingsOpen}
-            className={`grid size-7 place-items-center rounded-[5px] transition-colors ${
-              settingsOpen ? "bg-info-tint text-info" : "text-ink-2 hover:bg-tint hover:text-ink"
-            }`}
-          >
-            <SlidersIcon size={14} />
-          </button>
-          </>}
-        </div>
+        ))}
       </div>
 
-      {/* Obsidian-Style Forces & Display Popover */}
-      {settingsOpen && (
-        <div className="absolute top-14 right-3 z-20 flex w-[240px] flex-col gap-3 rounded-[10px] border border-line bg-surface/95 p-3.5 shadow-e2 backdrop-blur-md">
-          <div className="flex items-center justify-between">
-            <span className="text-[12px] font-semibold tracking-[-0.01em] text-ink">Graph Settings</span>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(false)}
-              className="grid size-6 place-items-center rounded-[5px] text-ink-2 hover:bg-tint hover:text-ink"
-              aria-label="Close graph settings"
-            >
-              <XIcon size={13} />
-            </button>
-          </div>
-
-          <div className="flex flex-col gap-2.5 border-t border-line pt-2.5 text-[12px]">
-            <label className="flex items-center justify-between gap-2 text-ink">
-              <span>Show labels</span>
-              <input
-                type="checkbox"
-                checked={forces.showLabels}
-                onChange={(e) => setForces((f) => ({ ...f, showLabels: e.target.checked }))}
-                className="size-3.5 accent-info"
-              />
-            </label>
-            <label className="flex items-center justify-between gap-2 text-ink">
-              <span>Local graph (1-hop)</span>
-              <input
-                type="checkbox"
-                checked={forces.localOnly}
-                onChange={(e) => setForces((f) => ({ ...f, localOnly: e.target.checked }))}
-                className="size-3.5 accent-info"
-              />
-            </label>
-          </div>
-
-          <div className="flex flex-col gap-2.5 border-t border-line pt-2.5 text-[12px]">
-            <label className="flex flex-col gap-1">
-              <span className="flex justify-between text-ink-2">
-                <span>Repel force</span>
-                <span className="font-mono text-ink">{forces.repel.toFixed(1)}</span>
-              </span>
-              <input
-                type="range"
-                min={1.5}
-                max={10}
-                step={0.5}
-                value={forces.repel}
-                onChange={(e) => setForces((f) => ({ ...f, repel: Number(e.target.value) }))}
-                className="h-1.5 w-full accent-info"
-              />
-            </label>
-
-            <label className="flex flex-col gap-1">
-              <span className="flex justify-between text-ink-2">
-                <span>Link distance</span>
-                <span className="font-mono text-ink">{forces.linkDistance}px</span>
-              </span>
-              <input
-                type="range"
-                min={55}
-                max={190}
-                step={5}
-                value={forces.linkDistance}
-                onChange={(e) => setForces((f) => ({ ...f, linkDistance: Number(e.target.value) }))}
-                className="h-1.5 w-full accent-info"
-              />
-            </label>
-
-            <label className="flex flex-col gap-1">
-              <span className="flex justify-between text-ink-2">
-                <span>Center force</span>
-                <span className="font-mono text-ink">{forces.centerForce.toFixed(1)}</span>
-              </span>
-              <input
-                type="range"
-                min={0.2}
-                max={3.0}
-                step={0.2}
-                value={forces.centerForce}
-                onChange={(e) => setForces((f) => ({ ...f, centerForce: Number(e.target.value) }))}
-                className="h-1.5 w-full accent-info"
-              />
-            </label>
-
-            <label className="flex flex-col gap-1">
-              <span className="flex justify-between text-ink-2">
-                <span>Node size</span>
-                <span className="font-mono text-ink">{Math.round(forces.nodeScale * 100)}%</span>
-              </span>
-              <input
-                type="range"
-                min={0.7}
-                max={1.6}
-                step={0.1}
-                value={forces.nodeScale}
-                onChange={(e) => setForces((f) => ({ ...f, nodeScale: Number(e.target.value) }))}
-                className="h-1.5 w-full accent-info"
-              />
-            </label>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              setForces(DEFAULT_FORCES);
-              alphaRef.current = 1.0;
-              setTimeout(fitView, 180);
-            }}
-            className="h-7 rounded-[6px] border border-line bg-bg text-[12px] font-medium text-ink-2 hover:bg-tint hover:text-ink"
-          >
-            Reset forces
-          </button>
-        </div>
-      )}
-
-      {/* 60fps Retina Force-Directed Canvas */}
       {hoverResult && (
-        <div className="pointer-events-none absolute inset-x-3 bottom-3 z-10 rounded-row border border-line bg-surface p-3 text-sm wrap-anywhere text-ink">
+        <div className="pointer-events-none absolute inset-x-3 top-3 z-10 rounded-row border border-line bg-surface p-3 text-sm wrap-anywhere text-ink">
           {hoverResult}
         </div>
       )}
@@ -1079,7 +933,7 @@ export const ObsidianGraphCanvas = forwardRef<ObsidianGraphHandle, Props>(functi
         className="absolute inset-0 block h-full w-full touch-none select-none"
         style={{ cursor: cursorStyle, touchAction: embedded ? "pan-y pinch-zoom" : undefined }}
         role="img"
-        aria-label={ariaLabel ?? "Interactive Obsidian-style force-directed career graph"}
+        aria-label={ariaLabel ?? "Your Career Graph as dots and lines. The list shows the same things in words."}
       />
     </section>
   );

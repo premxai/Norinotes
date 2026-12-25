@@ -50,7 +50,7 @@ export function Segmented<T extends string>({ label, options, value, onChange, c
   return (
     <div role="group" aria-label={label} className={`flex rounded-row bg-soft p-1 ${className}`}>
       {options.map((o) => (
-        <button key={o.id} type="button" aria-pressed={o.id === value} onClick={() => onChange(o.id)} className={`flex min-h-10 flex-1 items-center justify-center gap-2 rounded-[10px] px-5 text-sm transition-colors ${o.id === value ? "bg-surface font-semibold text-ink shadow-[0_0_0_1px_var(--color-line)]" : "font-medium text-ink-2 hover:text-ink"}`}>
+        <button key={o.id} type="button" aria-pressed={o.id === value} onClick={() => onChange(o.id)} className={`flex min-h-10 flex-1 items-center justify-center gap-2 rounded-[10px] px-4 text-sm whitespace-nowrap tablet:px-5 transition-colors ${o.id === value ? "bg-surface font-semibold text-ink shadow-[0_0_0_1px_var(--color-line)]" : "font-medium text-ink-2 hover:text-ink"}`}>
           {o.icon}
           {o.label}
         </button>

@@ -33,6 +33,9 @@
   --color-danger-tint: #fbeae6; /* the form error box (auth spec section 5), the Rejected and Didn't go through chips (4b) */
   --color-peach-tint: #fbe7dc; /* the Interview chip (dashboard 4b spec section 3) */
   /* The career graph's dots (dashboard 4c spec section 3.2), each over 3:1 on surface in both themes. */
+  --color-graph-role: #1d6b45;
+  --color-graph-education: #8a5a00;
+  --color-graph-skill: #1d4e89;
   --color-graph-project: #b21663;
   --color-graph-result: #c2653b;
   --color-graph-cert: #7a5aa6;
@@ -364,6 +367,9 @@ dialog.sheet[open] > * {
   --color-success-tint: #ecfdf5;
   --color-danger: #dc2626;
   --color-danger-tint: #fef2f2;
+  --color-graph-role: #059669;
+  --color-graph-education: #ea580c;
+  --color-graph-skill: #2563eb;
   --color-graph-project: #be185d;
   --color-graph-result: #976600;
   --color-graph-cert: #7c3aed;
@@ -398,6 +404,9 @@ dialog.sheet[open] > * {
     --color-success-tint: #064e3b;
     --color-danger: #f87171;
     --color-danger-tint: #2c1317;
+    --color-graph-role: #34d399;
+    --color-graph-education: #fb923c;
+    --color-graph-skill: #60a5fa;
     --color-graph-project: #f472b6;
     --color-graph-result: #fde047;
     --color-graph-cert: #a78bfa;
@@ -429,6 +438,9 @@ dialog.sheet[open] > * {
   --color-success-tint: #064e3b;
   --color-danger: #f87171;
   --color-danger-tint: #2c1317;
+  --color-graph-role: #34d399;
+  --color-graph-education: #fb923c;
+  --color-graph-skill: #60a5fa;
   --color-graph-project: #f472b6;
   --color-graph-result: #fde047;
   --color-graph-cert: #a78bfa;
@@ -470,6 +482,13 @@ dialog.sheet[open] > * {
   --color-peach-tint: #f6f6f5;
   --color-danger: #a8362b;
   --color-danger-tint: #fbedea;
+  /* The Career Graph's kinds: checked to stay apart in colour-blind sight, light and dark (each dot also has its name). */
+  --color-graph-role: #2f7d1a;
+  --color-graph-project: #d6336c;
+  --color-graph-result: #e8890c;
+  --color-graph-education: #00a3a3;
+  --color-graph-cert: #6d3fc4;
+  --color-graph-skill: #3b82f6;
   --scrim: rgb(23 23 23 / 0.32);
   color-scheme: light;
   --font-sans: var(--font-figtree-ext), var(--font-figtree), system-ui, sans-serif;
@@ -535,6 +554,12 @@ dialog.sheet[open] > * {
     --color-peach-tint: #20201e;
     --color-danger: #f2a093;
     --color-danger-tint: #3a211d;
+    --color-graph-role: #30721a;
+    --color-graph-project: #fc517b;
+    --color-graph-result: #e18100;
+    --color-graph-education: #18a096;
+    --color-graph-cert: #967def;
+    --color-graph-skill: #0d63ac;
     --shadow-menu: 0 12px 32px rgb(0 0 0 / 0.5);
     --shadow-side: -16px 0 40px rgb(0 0 0 / 0.5);
     --scrim: rgb(0 0 0 / 0.56);
@@ -571,6 +596,12 @@ dialog.sheet[open] > * {
   --color-peach-tint: #20201e;
   --color-danger: #f2a093;
   --color-danger-tint: #3a211d;
+  --color-graph-role: #30721a;
+  --color-graph-project: #fc517b;
+  --color-graph-result: #e18100;
+  --color-graph-education: #18a096;
+  --color-graph-cert: #967def;
+  --color-graph-skill: #0d63ac;
   --shadow-menu: 0 12px 32px rgb(0 0 0 / 0.5);
   --shadow-side: -16px 0 40px rgb(0 0 0 / 0.5);
   --scrim: rgb(0 0 0 / 0.56);
