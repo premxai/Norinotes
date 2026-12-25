@@ -5,7 +5,7 @@ import path from "node:path";
 import { Hono } from "hono";
 import { z } from "zod";
 import { and, applications, applyBatches, asc, companies, desc, eq, inArray, inboxMessages, jobBookmarks, jobs, or, queryRows, resumes, runEvents, shortlist, sql, type Db } from "@norinote/db";
-import { applicationInFlight, runLastSeen, RUN_FRESH_MS, approveAndSubmit, approveBeforePrepared, clearSubmitClick, createApplication, dailyCapReached, LiveInput, liveFrameKey, logEvent, markChromeClick, markSent, MAX_FINISH_BATCH, retryApplication, reviewAnswers, saveAnswers, storedCorrections, submitMayHaveHappened, transitionApplication, unansweredQuestions, type ApplicationRow, type ApproveResult } from "@norinote/apply";
+import { applicationInFlight, runLastSeen, RUN_FRESH_MS, approveAndSubmit, approveBeforePrepared, clearSubmitClick, createApplication, dailyCapReached, LiveInput, liveFrameKey, logEvent, markChromeClick, leaveLine, loadApplication, markSent, MAX_FINISH_BATCH, personPressed, putInLine, retryApplication, roomInLine, reviewAnswers, saveAnswers, SENDING, storedCorrections, submitMayHaveHappened, transitionApplication, unansweredQuestions, withUserLock, type ApplicationRow, type ApproveResult } from "@norinote/apply";
 import { classifySlot, EEO_SLOTS, saveAnswer } from "@norinote/answers";
 import { findVerification } from "@norinote/inbox";
 import { loadCalibration } from "@norinote/match";
@@ -85,25 +85,37 @@ export async function startApplication(ctx: Ctx, userId: string, jobId: string):
  */
 export async function sendApplication(ctx: Ctx, userId: string, app: ApplicationRow): Promise<ApplicationRow> {
   if (app.approvedAt || !["queued", "preparing", "prepared", "needs_user"].includes(app.status)) return app;
+  await checkLine(ctx, userId, app.id);
   if (app.status === "prepared" || app.status === "needs_user") {
     const res = await approveApplication(ctx, app);
     if (!res.ok && res.cap) throw new HttpError(429, `Today's limit of ${res.cap.cap} applications is used up`, "Raise the daily limit in Nori's settings, or try again tomorrow.");
   } else {
     const res = await approveBeforePrepared(ctx.db, app.id, { now: ctx.now(), message: "Apply pressed: it goes on as soon as it is prepared", data: { approvedBy: "user", send: true } });
     if (!res.ok) throw new HttpError(429, `Today's limit of ${res.cap.cap} applications is used up`, "Raise the daily limit in Nori's settings, or try again tomorrow.");
+    await putInLine(ctx.db, userId, [app.id], ctx.now());
   }
   const [row] = await ctx.db.select().from(applications).where(eq(applications.id, app.id)).limit(1);
   return row ?? app;
 }
 
-/** The user's approval of a prepared (or parked) application: save any answers, move it to applying, queue the browser step. */
+/** Automatic sending takes so many at a time. Nothing to check while it is off: there is no line then. */
+export async function checkLine(ctx: Ctx, userId: string, applicationId?: string): Promise<void> {
+  if (await roomInLine(ctx.db, userId, applicationId ? [applicationId] : []) === 0) {
+    throw new HttpError(429, `${SENDING.waiting} applications are already waiting`, "Nori sends these first. Answer the open questions, or cancel some.");
+  }
+}
+
+/** The user's approval of a prepared (or parked) application: save any answers, move it to applying, queue the browser step. With automatic sending on it goes in line. */
 export async function approveApplication(ctx: Ctx, app: ApplicationRow, answers?: Record<string, string>): Promise<ApproveResult> {
+  await checkLine(ctx, app.userId, app.id);
   // Once it is on its way the stored answers are the record of what the form got, so a late click changes none of them.
   if (answers && Object.keys(answers).length > 0 && ["prepared", "needs_user"].includes(app.status)) {
     await saveAnswers(ctx.db, app.id, storedCorrections(app.receipt, answers));
   }
   const res = await approveAndSubmit(ctx.db, app.id, { now: ctx.now(), by: "user" });
   if (res.ok && res.started) await enqueueRequired(ctx, JOBS.applyRun, { applicationId: app.id, trigger: "click" });
+  // Also one that still has questions: approved now, and in line for when they are answered.
+  if ((res.ok || !res.cap) && (await loadApplication(ctx.db, app.id))?.approvedAt) await putInLine(ctx.db, app.userId, [app.id], ctx.now());
   return res;
 }
 
@@ -268,6 +280,8 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
       requireConfirmedEmail(c.get("user"));
       const cap = await dailyCapReached(db, userId, ctx.now());
       if (cap) throw new HttpError(429, `Today's limit of ${cap.cap} applications is used up`, "Raise the daily limit in Nori's settings, or try again tomorrow.");
+      const [mine] = await db.select({ id: applications.id }).from(applications).where(and(eq(applications.userId, userId), eq(applications.jobId, jobId))).limit(1);
+      await checkLine(ctx, userId, mine?.id);
     }
     const res = await startApplication(ctx, userId, jobId);
     const app = send ? await sendApplication(ctx, userId, res.application) : res.application;
@@ -315,6 +329,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const app = await ownedApplication(db, c.get("user").id, uuidParam(c));
     if (app.status !== "submitted") {
       await markChromeClick(db, app.id, ctx.now());
+      await personPressed(db, app.id, ctx.now());
       await logEvent(db, app.id, "chrome_submit", "You pressed Submit in your Chrome");
       notifyApplyObserver(ctx, app.userId, app.id);
     }
@@ -340,7 +355,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const user = c.get("user");
     const app = await ownedApplication(db, user.id, uuidParam(c));
     const { code } = await parseBody(c, TypedCode);
-    if (app.status !== "awaiting_code") throw new HttpError(409, "This application is not waiting for a code", app.status);
+    if (app.status !== "awaiting_code" && app.receipt?.awaitingCode !== true) throw new HttpError(409, "This application is not waiting for a code", app.status);
     const at = ctx.now();
     await db.insert(inboxMessages).values({
       userId: user.id, applicationId: app.id, kind: "verification_code", code: code.replace(/[\s-]+/g, ""),
@@ -366,6 +381,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const app = await ownedApplication(db, c.get("user").id, uuidParam(c));
     const res = await clearSubmitClick(db, app.id, { now: ctx.now() });
     if (!res.ok || !res.application) throw new HttpError(409, "Could not clear the submit mark", res.ok ? "application not found" : res.reason);
+    await leaveLine(db, app.id); // Nori sends it again only when they say so
     notifyApplyObserver(ctx, app.userId, app.id);
     return c.json({ ok: true, status: res.application.status });
   });
@@ -375,19 +391,21 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
   // person's to settle first (marked-sent, or not-sent). It becomes failed with "Cancelled by you", and Retry brings it
   // back. A run counts as live while this process holds it or it wrote something in the last two minutes; a run the
   // queue gave up on, or one that crashed, no longer blocks the person for 25 minutes.
-  r.post("/:id/cancel", auth, async (c) => {
-    const app = await ownedApplication(db, c.get("user").id, uuidParam(c));
+  // Automatic sending asks for its press under the same lock, so a cancel and a press never both go through.
+  r.post("/:id/cancel", auth, async (c) => withUserLock(db, c.get("user").id, async (tx) => {
+    const app = await ownedApplication(tx, c.get("user").id, uuidParam(c));
     if (app.status === "submitted") throw new HttpError(409, "This application was already sent", app.status);
     if (submitMayHaveHappened(app)) throw new HttpError(409, "Nori clicked submit on this one and could not confirm it", "If it did not reach the employer, say so first; then you can cancel or try again.");
-    const lastSeen = app.status === "applying" || app.status === "awaiting_code" ? await runLastSeen(db, app.id) : null;
+    const lastSeen = app.status === "applying" || app.status === "awaiting_code" ? await runLastSeen(tx, app.id) : null;
     const live = !!lastSeen && (applicationInFlight(app.id) || ctx.now().getTime() - lastSeen.getTime() < RUN_FRESH_MS);
     if (live) throw new HttpError(409, "Nori is on the employer's page right now; cancel once this run finishes", app.status);
     if (app.status === "failed") return c.json({ ok: true, status: app.status });
-    const res = await transitionApplication(db, app.id, "failed", { from: app.status, error: CANCELLED, message: CANCELLED, by: "user" });
+    const res = await transitionApplication(tx, app.id, "failed", { from: app.status, error: CANCELLED, message: CANCELLED, by: "user", now: ctx.now() });
     if (!res.ok) throw new HttpError(409, "Could not cancel this application", res.reason);
+    await leaveLine(tx, app.id);
     notifyApplyObserver(ctx, app.userId, app.id);
     return c.json({ ok: true, status: res.application.status });
-  });
+  }));
 
   // "Watch Nori apply": the latest picture of the employer's page while Nori works on it (about one a second), for the
   // owner only. 404 when there is none (not started, or removed a while after the run). Never cached.

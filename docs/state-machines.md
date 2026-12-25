@@ -18,7 +18,7 @@ Change a machine here first, then in code.
 | `applying` | `awaiting_code`, `submitted`, `needs_user`, `ready_to_finish`, `failed`, `prepared` |
 | `awaiting_code` | `applying`, `submitted`, `needs_user`, `failed` |
 | `needs_user` | `preparing`, `applying`, `failed`, `submitted` |
-| `ready_to_finish` | `applying`, `failed`, `submitted` (user only) |
+| `ready_to_finish` | `applying`, `needs_user`, `failed`, `submitted` (user only) |
 | `submitted` | — (final) |
 | `failed` | `queued`, `submitted` |
 

@@ -30,6 +30,7 @@ import { opsRoutes } from "./routes/ops.js";
 import { applicationOutcomeRoutes, outcomeRoutes } from "./routes/outcomes.js";
 import { profileRoutes } from "./routes/profile.js";
 import { queueRoutes } from "./routes/queue.js";
+import { sendingRoutes } from "./routes/sending.js";
 import { shortlistRoutes } from "./routes/shortlist.js";
 
 const MB = 1024 * 1024;
@@ -96,6 +97,7 @@ export function createApp(deps: ApiDeps): Hono<AppEnv> {
   app.route("/api/jobs", jobRoutes(ctx));
   app.route("/api/companies", companyRoutes(ctx));
   app.route("/api/queue", queueRoutes(ctx));
+  app.route("/api/sending", sendingRoutes(ctx));
   app.route("/api/shortlist", shortlistRoutes(ctx));
   app.route("/api/applications", applicationRoutes(ctx));
   app.route("/api/applications", applicationOutcomeRoutes(ctx));

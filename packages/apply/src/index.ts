@@ -4,7 +4,7 @@ export { TRANSITIONS, MAX_ATTEMPTS, canTransition, checkTransition, transitionPa
 export type { AppSnapshot, TransitionOptions, TransitionCheck } from "./state.js";
 export {
   createApplication, approveAndSubmit, approveBeforePrepared, retryApplication, markSent, clearSubmitClick, saveAnswers, transitionApplication, loadApplication, logEvent,
-  normalizeTitle, normalizeCompany, DUPLICATE_WINDOW_DAYS, capDayStart, dailyCapUse, dailyCapReached,
+  normalizeTitle, normalizeCompany, DUPLICATE_WINDOW_DAYS, capDayStart, dailyCapUse, dailyCapReached, withUserLock,
 } from "./store.js";
 export type { ApplicationRow, CreateApplicationResult, ApproveResult, ApproveLaterResult, DailyCap, TransitionResult } from "./store.js";
 export { runApplication, driveApplication, createApplyHandler, createPrepareHandler, createFinishHandler, finishApplications, staleRuns, STALE_RUN_MS, MAX_FINISH_BATCH, STILL_OPEN_STEP, applicationInFlight, failAbandonedRun, runLastSeen, RUN_FRESH_MS } from "./runner.js";
@@ -20,6 +20,11 @@ export { leftBlank, preparedQuestions, reviewAnswers, storedCorrections } from "
 export type { PreparedQuestion, ReviewAnswer, ReviewLock } from "./review.js";
 export { buildReceipt, formatReceipt, groupFields, sectionFor, RECEIPT_SECTIONS } from "./receipt.js";
 export type { ApplicationReceipt, DraftedAnswer, ReceiptField, ReceiptSection, ReceiptSectionName } from "./receipt.js";
+export {
+  allowPress, askFromPage, codeGiven, endSend, leaveLine, nextToSend, personPressed, putInLine, readSending, reportResult, reportStep, resumeSystem, roomInLine,
+  SENDING, SENDING_ATS, sendingView, setSendingMode, tabClosed, wantsCode,
+} from "./sending.js";
+export type { Held, NextResult, PressResult, SendingItem, SendingMode, SendingView, SendReason, SendState } from "./sending.js";
 export { markChromeClick, OWN_CHROME_REASON, parkForChrome, personSends, SERVER_SENDS } from "./person-sends.js";
 export { formAnswers, loadApplicant, loadApplyInputs, resumeFileName, profileFromRows, MissingInputError } from "./inputs.js";
 export type { ApplyInputs } from "./inputs.js";

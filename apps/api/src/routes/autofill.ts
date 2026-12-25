@@ -3,7 +3,7 @@ import { and, companies, eq, evidenceState, jobs, resumes } from "@norinote/db";
 import { asAsked, LEAVE_BLANK, rememberCorrection } from "@norinote/answers";
 import { isAiTrap, safeCorrection, unsafeControl, withoutIds } from "@norinote/shared/autofill";
 import {
-  ashbyFormUrl, formAnswers, greenhouseFormUrl, learnable, leverFormUrl, loadApplicant, loadRecipe,
+  ashbyFormUrl, endSend, formAnswers, greenhouseFormUrl, learnable, leverFormUrl, loadApplicant, loadRecipe,
   personSends, REFUSED_BY_SITE, resumeFileName, submitMayHaveHappened, transitionApplication, workdayApplyUrl, type ApplicationRow,
 } from "@norinote/apply";
 import { HttpError, notFound } from "../http.js";
@@ -30,14 +30,15 @@ export const sentFromChrome = (receipt: ApplicationRow["receipt"], job: { atsTyp
 /** The address of the form itself, when it can be told from the posting's. */
 const formUrl = (url: string) => ashbyFormUrl(url) ?? leverFormUrl(url);
 
-async function target({ db }: Ctx, app: ApplicationRow) {
+/** The form's address and the job's title. `confirming`: the employer's own answer to a press, which is then no reason to stop. */
+export async function target({ db }: Ctx, app: ApplicationRow, confirming = false) {
   // A positive rejection keeps the click marker to prevent automated retries, but permits manual local completion.
   const [job] = await db.select({ url: jobs.applyUrl, title: jobs.title, atsType: jobs.atsType, externalId: jobs.externalId, token: companies.atsToken })
     .from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, app.jobId));
   if (!job) throw notFound("Job not found");
   const { kind, reason } = (app.receipt?.needsUser ?? {}) as { kind?: string; reason?: string };
   const rejected = app.status === "needs_user" && (kind === "blocked" || (!!reason?.startsWith(REFUSED_BY_SITE) && personSends({ atsType: job.atsType, applyUrl: job.url })));
-  if (!["ready_to_finish", "needs_user", "failed"].includes(app.status) || (!rejected && submitMayHaveHappened(app))) {
+  if (!["ready_to_finish", "needs_user", "failed"].includes(app.status) || (!rejected && !confirming && submitMayHaveHappened(app))) {
     throw new HttpError(409, "Check the application status before filling again");
   }
   const { url } = job;
@@ -84,7 +85,7 @@ export async function bundle(ctx: Ctx, app: ApplicationRow) {
 
 export async function complete(ctx: Ctx, app: ApplicationRow, body: z.output<typeof Completion>) {
   if (app.status === "submitted" && app.receipt?.extensionConfirmed) return;
-  const job = await target(ctx, app);
+  const job = await target(ctx, app, body.detected === true && app.receipt?.sentByNori === true);
   const url = new URL(body.confirmationUrl);
   // Greenhouse answers for one posting on two hosts.
   const site = (u: URL) => u.origin.replace(/^https:\/\/boards\.((eu\.)?greenhouse\.io)$/, "https://job-boards.$1");
@@ -94,7 +95,7 @@ export async function complete(ctx: Ctx, app: ApplicationRow, body: z.output<typ
   delete receipt.needsUser;
   delete receipt.handoff;
   delete receipt.captchaHeld;
-  const said = body.detected ? "Sent from your Chrome: the employer's page confirmed it" : "You confirmed submission in Chrome";
+  const said = body.detected ? app.receipt?.sentByNori ? "Nori sent it from your Chrome: the employer's page confirmed it" : "Sent from your Chrome: the employer's page confirmed it" : "You confirmed submission in Chrome";
   const result = await transitionApplication(ctx.db, app.id, "submitted", {
     from: app.status, by: "user", now, message: said, data: { confirmed: true },
     receipt: { ...receipt, dryRun: false, submitted: true, summary: said, finishedAt: now.toISOString(),
@@ -103,6 +104,7 @@ export async function complete(ctx: Ctx, app: ApplicationRow, body: z.output<typ
   });
   if (!result.ok) throw new HttpError(409, "Application status changed", result.reason);
   if (result.noop) return;
+  await endSend(ctx.db, app.id, now);
   for (const { label, value, kind } of body.changes) {
     if (!safeCorrection(label, value) || !learnable({ label, kind, required: false, selector: "" })) continue;
     await rememberCorrection(ctx.db, app.userId, label, value).catch(() => ctx.log("Could not save an extension correction"));

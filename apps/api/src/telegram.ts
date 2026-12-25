@@ -1,13 +1,13 @@
 import { notifyApplyObserver } from "./apply-observer.js";
 import { and, applications, companies, eq, isNull, jobs, users } from "@norinote/db";
-import { approveBeforePrepared, dailyCapReached, transitionApplication } from "@norinote/apply";
+import { approveBeforePrepared, dailyCapReached, putInLine, transitionApplication } from "@norinote/apply";
 import {
   createBotClient, createUpdateHandler, recordApplyIntent, SendQueue, webhookSecret,
   type BotClient, type TelegramActions, type TgUpdate,
 } from "@norinote/telegram";
 import { SKIP_REASON_LABELS } from "@norinote/shared";
 import { HttpError } from "./http.js";
-import { answerApplication, approveApplication, CANCELLED, ownedApplication, startApplication } from "./routes/applications.js";
+import { answerApplication, approveApplication, CANCELLED, checkLine, ownedApplication, startApplication } from "./routes/applications.js";
 import { dismissShortlistJob } from "./routes/shortlist.js";
 import type { Ctx } from "./types.js";
 
@@ -45,8 +45,10 @@ export function telegramActions(ctx: Ctx): TelegramActions {
           case "preparing": {
             // The tap is the approval: it counts against today's cap now, and the worker sends it once it is prepared.
             const now = ctx.now();
+            await checkLine(ctx, userId, app.id);
             const res = await approveBeforePrepared(ctx.db, app.id, { now, message: "Approved from Telegram; it will be sent once prepared", data: { approvedBy: "user", via: "telegram" } });
             if (!res.ok) return { ok: false, message: `Today's limit of ${res.cap.cap} applications is used up. Raise it in Settings, or apply in the app.` };
+            await putInLine(ctx.db, userId, [app.id], now);
             await recordApplyIntent(ctx.db, userId, app.id, now);
             notifyApplyObserver(ctx, userId, app.id);
             return { ok: true, message: `Preparing ${label}. You will hear when it is ready to send.` };

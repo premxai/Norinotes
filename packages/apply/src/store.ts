@@ -375,10 +375,12 @@ export async function markSent(db: Db, applicationId: string, opts: { now?: Date
 export async function clearSubmitClick(db: Db, applicationId: string, opts: { now?: Date } = {}): Promise<{ ok: boolean; reason?: string; application: ApplicationRow | null }> {
   const row = await loadApplication(db, applicationId);
   if (!row) return { ok: false, reason: "application not found", application: null };
-  if (row.status !== "needs_user" && row.status !== "failed") return { ok: false, reason: `this application is ${row.status}`, application: row };
-  if (!submitMayHaveHappened(row)) return { ok: false, reason: "no submit click is marked on this application", application: row };
+  // Pressed by the person in their own Chrome: that mark alone never moved the application on.
+  const inChrome = typeof row.receipt?.chromeClickedAt === "string";
+  if (row.status !== "needs_user" && row.status !== "failed" && !(row.status === "ready_to_finish" && inChrome)) return { ok: false, reason: `this application is ${row.status}`, application: row };
+  if (!submitMayHaveHappened(row) && !inChrome) return { ok: false, reason: "no submit click is marked on this application", application: row };
   const now = opts.now ?? new Date();
-  const { submitClicked: _clicked, awaitingCode: _code, codeMissing: _missing, captchaHeld: _held, ...rest } = (row.receipt ?? {}) as Record<string, unknown>;
+  const { submitClicked: _clicked, awaitingCode: _code, codeMissing: _missing, captchaHeld: _held, chromeClickedAt: _chrome, ...rest } = (row.receipt ?? {}) as Record<string, unknown>;
   const [updated] = await db.transaction(async (tx) => {
     const [owner] = await tx.select({ version: users.evidenceVersion }).from(users)
       .where(eq(users.id, row.userId)).for("update");

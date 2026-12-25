@@ -9,7 +9,8 @@
  * person answered), applying -> prepared (a dry run filled the form and stopped before submit), failed -> queued (the
  * person asked to retry), ready_to_finish -> applying (the person pressed Finish: Nori fills the form again and hands
  * the captcha or sign-in to them in the live view), and ready_to_finish | needs_user | failed -> submitted: the person says it reached
- * the employer after all ("Marked as sent by you").
+ * the employer after all ("Marked as sent by you"). ready_to_finish -> needs_user: the form in the person's own Chrome asked something new,
+ * refused, or gave no clear answer to Submit (sending.ts).
  *
  * An application whose submit click may have gone through is the one case the worker cannot resolve: someone has to say
  * whether the employer has it. `clearSubmitClick` (store.ts) is the other answer, "it didn't go through": it clears the
@@ -28,7 +29,7 @@ export const TRANSITIONS: Readonly<Record<ApplicationStatus, readonly Applicatio
   applying: ["awaiting_code", "submitted", "needs_user", "ready_to_finish", "failed", "prepared"],
   awaiting_code: ["applying", "submitted", "needs_user", "failed"],
   needs_user: ["preparing", "applying", "failed", "submitted"],
-  ready_to_finish: ["applying", "failed", "submitted"],
+  ready_to_finish: ["applying", "needs_user", "failed", "submitted"],
   submitted: [],
   failed: ["queued", "submitted"],
 };

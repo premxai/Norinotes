@@ -560,6 +560,25 @@ export const applyLocks = pgTable("apply_locks", {
   freeAt: ts("free_at").notNull(),
 });
 
+/**
+ * Automatic sending (docs/applying.md): one row for each application the person asked Nori to send from their own Chrome. `lease` is
+ * the computer that has it open now. A press is marked in the application's receipt as well (submitClicked), before it happens.
+ */
+export const applicationSends = pgTable("application_sends", {
+  applicationId: uuid("application_id").primaryKey().references(() => applications.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  step: text("step").$type<"waiting" | "filling" | "captcha" | "page" | "question" | "code" | "coded" | "pressed" | "done">().notNull().default("waiting"),
+  stepAt: ts("step_at").notNull().defaultNow(),
+  /** The place in line. */
+  queuedAt: ts("queued_at").notNull().defaultNow(),
+  lease: uuid("lease"),
+  leaseUntil: ts("lease_until"),
+  pressedAt: ts("pressed_at"),
+  codeSince: ts("code_since"),
+  /** What the open page waits for, in words for the person. Never an answer. */
+  message: text("message"),
+}, (t) => [index("application_sends_user_step_idx").on(t.userId, t.step)]);
+
 export const resumes = pgTable("resumes", {
   evidenceVersion: integer("evidence_version").notNull().default(0),
   id: id(),
@@ -793,7 +812,7 @@ export const schema = {
   atsAccounts,
   companies, jobs, jobSpecs, jobEmbeddings, users, sessions, authTokens, profiles, lanes, careerPoints, careerEdges,
   careerPointEmbeddings, shortlist, applications, resumes, answerBank, formRecipes, runEvents, inboxAddresses, inboxMessages,
-  channels, channelMessages, firecrawlUsage, llmUsage, systemLlmUsage, outcomes, outcomeEvents, applyLocks,
+  channels, channelMessages, firecrawlUsage, llmUsage, systemLlmUsage, outcomes, outcomeEvents, applyLocks, applicationSends,
 };
 
 /** Sources explicitly named by the person, including provider-specific opt-ins. */
