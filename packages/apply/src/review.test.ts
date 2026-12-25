@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LEAVE_BLANK, type FormPlan, type PlanField } from "@norinote/answers";
-import { leftBlank, preparedQuestions, reviewAnswers, storedCorrections } from "./review.js";
+import { answerNotes, answersRead, leftBlank, preparedQuestions, reviewAnswers, storedCorrections } from "./review.js";
 
 const field = (key: string, over: Partial<PlanField> = {}): PlanField => ({ key, label: key, type: "text", required: true, options: [], ...over });
 const fields = [
@@ -28,6 +28,43 @@ describe("answers to check before sending", () => {
 
   it("no longer calls an answer Nori's once the person rewrote it", () => {
     expect(reviewAnswers({ receipt, answers: { "field:why": "My own words." } })![4]!.noriWrote).toBeUndefined();
+  });
+
+  it("says where each answer is from, and calls it the person's once they changed it", () => {
+    const entry = (key: string, over: object) => ({ key, label: key, type: "text", required: true, slot: "custom", status: "ready", ...over });
+    const made = { entries: [
+      entry("why", { source: "large", group: "drafted", value: "Because.", basis: ["Engineer at Acme"] }), entry("sponsor", { source: "resume", group: "resume", value: "No", basis: ["B"] }),
+      entry("more1", { status: "pending", group: "ask", suggestion: "3", reason: "Close to the edge" }), entry("gender", { slot: "eeo_gender", source: "eeo", group: "known", value: "Woman" }),
+    ] } as unknown as FormPlan;
+    const notes = answerNotes(made);
+    expect(notes["field:gender"]).toBeUndefined();
+    const list = (answers: Record<string, string>) => Object.fromEntries(reviewAnswers({ receipt: { prepared: { ...receipt.prepared, notes } }, answers })!.map((x) => [x.id, x]));
+    expect(list({ "field:why": "Because." })["field:why"]).toMatchObject({ group: "drafted", basis: ["Engineer at Acme"] });
+    expect(list({ "field:why": "My own words." })["field:why"]).toMatchObject({ group: "known" });
+    expect(list({ "field:why": "My own words." })["field:why"]!.basis).toBeUndefined();
+    expect(list({})["field:more1"]).toMatchObject({ group: "ask", suggestion: "3", reason: "Close to the edge", value: "" });
+    // Prepared again, the same text comes back as an answer on the application: still Nori's.
+    const again = (value: string) => answerNotes({ entries: [entry("why", { source: "answers", group: "known", value })] } as unknown as FormPlan, notes)["field:why"];
+    expect([again("Because.")!.group, again("Mine.")!.group]).toEqual(["drafted", "known"]);
+    // The same, on a form that renamed its field in between.
+    expect(answerNotes({ entries: [entry("why_2", { source: "answers", group: "known", value: "Because." })] } as unknown as FormPlan, notes)["field:why_2"]!.group).toBe("drafted");
+  });
+
+  it("makes a draft the person read theirs for this application, and only that one", () => {
+    const answers = { "field:why": "Because.", "field:sponsor": "No" };
+    const noted = { prepared: { ...receipt.prepared, notes: { "field:why": { group: "drafted", value: "Because.", basis: ["B"] }, "field:sponsor": { group: "resume", value: "No" } } } };
+    const groups = (r: Record<string, unknown> | null, a: Record<string, string> = answers) => reviewAnswers({ receipt: r, answers: a })!.filter((x) => x.group).map((x) => [x.id, x.group]);
+    expect(groups(noted)).toEqual([["field:sponsor", "resume"], ["field:why", "drafted"]]);
+    const read = answersRead({ receipt: noted, answers }, ["field:why"]);
+    expect(groups(read)).toEqual([["field:sponsor", "resume"], ["field:why", "known"]]);
+    // It holds when the form is prepared again with that text; a new text of Nori's is a draft again.
+    const notes = (read!.prepared as { notes: Parameters<typeof answerNotes>[1] }).notes;
+    const next = (over: object) => answerNotes({ entries: [{ key: "why", slot: "custom", status: "ready", ...over }] } as unknown as FormPlan, notes)["field:why"]!;
+    expect(next({ source: "answers", group: "known", value: "Because." })).toMatchObject({ group: "known", read: true });
+    expect(next({ source: "large", group: "drafted", value: "Other." })).toEqual({ group: "drafted", value: "Other." });
+    // Prepared before groups were kept: what is on the list of drafts still counts as one.
+    expect(groups(receipt)).toEqual([["field:why", "drafted"]]);
+    expect(groups(answersRead({ receipt, answers }))).toEqual([["field:why", "known"]]);
   });
 
   it("has nothing to show when the form was not read ahead of time", () => {

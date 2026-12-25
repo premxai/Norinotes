@@ -14,4 +14,4 @@ export { SLOTS, LEGAL_SLOTS, EEO_SLOTS, STANDING_SLOTS, ATTESTATIONS, attestatio
 export type { SlotContext, Attestation, Slot, SlotField, SlotValue, FieldType, CareerFacts } from "./slots.js";
 export { planForm, notApplicable, fieldAnswerKey, LEAVE_BLANK, toPending, questionSlug, ungroundedTokens, unsupportedSentences, isLongText, isCandidateClaim, questionKind, draftProblem, MAX_DRAFTS_PER_FORM, draftSimilarity, nearCopyOf, NEAR_COPY, RECENT_DRAFT_DAYS } from "./plan.js";
 export type { QuestionKind, EarlierDraft } from "./plan.js";
-export type { FormPlan, PlanEntry, PlanField, PlanFormInput, PlanSource, PlanUsage } from "./plan.js";
+export type { AnswerGroup, FormPlan, PlanEntry, PlanField, PlanFormInput, PlanSource, PlanUsage } from "./plan.js";
