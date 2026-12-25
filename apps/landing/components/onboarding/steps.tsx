@@ -420,7 +420,7 @@ export function DoneStep() {
             <Link href="/settings/profile" className="font-medium text-ink underline">Profile settings</Link>.
           </p>
           {s.skipped.includes("preferences") && <Link href={STEPS[2].path} className="underline">Set search preferences</Link>}
-          <Link href="/queue" className={buttonClass("primary", "min-h-12 self-start max-tablet:w-full")}>
+          <Link href="/dashboard" className={buttonClass("primary", "min-h-12 self-start max-tablet:w-full")}>
             Open my dashboard
           </Link>
         </>
@@ -449,7 +449,7 @@ export function OnboardingRedirect() {
     } catch {
       // Storage blocked: show the done page.
     }
-    router.replace(seen ? "/queue" : DONE_PATH);
+    router.replace(seen ? "/dashboard" : DONE_PATH);
   }, [s.status, s.progress, router]);
   if (s.status === "failed") return <StepLoading />;
   return (

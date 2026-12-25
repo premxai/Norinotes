@@ -194,7 +194,7 @@ export function authRoutes(ctx: Ctx): Hono<AppEnv> {
       const onboarded = readOnboarding(await ensureProfile(db, user.id)).step === "done";
       const destination = saved.next?.startsWith("/") ? new URL(saved.next, site) : null;
       const next = destination?.origin === new URL(site).origin
-        ? destination.pathname + destination.search + destination.hash : "/queue";
+        ? destination.pathname + destination.search + destination.hash : "/dashboard";
       return c.redirect(site + (onboarded ? next : "/onboarding"));
     } catch {
       return fail();
