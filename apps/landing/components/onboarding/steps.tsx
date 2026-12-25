@@ -377,7 +377,7 @@ export function DoneStep() {
                   "Confirmed. Nori can submit applications as soon as you approve them."
                 ) : (
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                    <span>Confirm {user.email} before Nori sends applications.</span>
+                    <span>Confirm {user.email} before you send your first application.</span>
                     <button
                       type="button"
                       onClick={async () => {
