@@ -256,10 +256,12 @@ export async function handleDevPreview<T>(path: string, method = "GET", body?: u
     if (second === "batches") {
       if (fourth === "stop") { if (store.batch) Object.assign(store.batch, { status: "stopped", finishedAt: iso(), waitingFor: null }); return ok({ ok: true }); }
       if (method === "POST") {
-        const chosen = picks().filter((x) => !x.applicationStatus && (b.jobIds as string[]).includes(x.job.id));
+        const asked = picks().filter((x) => !x.applicationStatus && (b.jobIds as string[]).includes(x.job.id));
+        const chosen = asked.filter((x) => ["greenhouse", "lever", "ashby", "workable", "rippling"].includes(x.job.atsType ?? ""));
+        if (!chosen.length) return no(409, "Nori could not get any of these ready together");
         chosen.forEach((x) => start(x.job.id));
         store.batch = { id: "batch-1", status: "running", createdAt: iso(), finishedAt: null, lastStartedAt: iso(), counts: { total: chosen.length, sent: 0, working: 0, preparing: chosen.length, ready: 0, needsYou: 0, cancelled: 0, failed: 0 }, waitingFor: "preparing", nextAt: null };
-        return ok({ batch: store.batch, added: chosen.length, skipped: [] });
+        return ok({ batch: store.batch, added: chosen.length, skipped: asked.filter((x) => !chosen.includes(x)).map((x) => ({ jobId: x.job.id, reason: "not_supported" })) });
       }
       return ok({ batches: store.batch ? [store.batch] : [] });
     }

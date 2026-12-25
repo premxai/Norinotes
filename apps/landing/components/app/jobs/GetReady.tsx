@@ -22,6 +22,17 @@ const WAITING: Record<NonNullable<Batch["waitingFor"]>, string> = {
   you: "Some need you.",
   paused: "Nori is paused.",
 };
+/** Why Nori left a job out (`BatchSkip`, packages/apply/src/batch.ts). */
+const WHY: Record<string, string> = {
+  not_supported: "Nori does this site one at a time. Press Apply on the job.",
+  applied_recently: "You applied at this company in the last 60 days.",
+  skipped_company: "You asked Nori to leave this company out.",
+  same_company: "Another job at this company is in this group.",
+  already_applied: "You already have this one on your Tracker.",
+  duplicate_recent: "You applied to the same job not long ago.",
+  not_a_fit: "Nori does not think it fits you.",
+  not_found: "This job is not open any more.",
+};
 const doneOf = ({ counts: c }: Batch) => c.total - c.preparing - c.working;
 
 /** What Nori is getting ready now, if anything. */
@@ -85,7 +96,7 @@ function Several({ jobs, running, refresh, onClose }: { jobs: JobListItem[]; run
   const { applications } = useDesk();
   const [many, setMany] = useState("5");
   const [error, setError] = useState<string | null>(null);
-  const [left, setLeft] = useState(0);
+  const [left, setLeft] = useState<{ name: string; why: string }[]>([]);
   const today = status.data ? Math.max(0, status.data.dailyCap - status.data.usedToday) : null;
   const most = Math.min(jobs.length, today ?? 5);
   const options = [1, 3, 5, 10, 20].filter((n) => n < most).concat(most > 0 ? [most] : []);
@@ -94,7 +105,18 @@ function Several({ jobs, running, refresh, onClose }: { jobs: JobListItem[]; run
     return (
       <Dialog title="Nori is getting them ready" onClose={onClose}>
         <ReadyProgress batch={running} refresh={refresh} />
-        {left > 0 && <p className="text-sm text-ink-2">Nori left out {left}, for example because you applied at that company not long ago. You can press Apply on {left === 1 ? "it" : "them"} yourself.</p>}
+        {left.length > 0 && (
+          <div className="border-t border-line pt-4 text-sm">
+            <p className="font-semibold text-ink">Nori left out {left.length}</p>
+            <ul className="flex flex-col gap-1.5 pt-1.5 text-ink-2">
+              {left.map((x, i) => (
+                <li key={i} className="[overflow-wrap:anywhere]">
+                  <span className="text-ink">{x.name}:</span> {x.why}
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
       </Dialog>
     );
   return (
@@ -122,7 +144,7 @@ function Several({ jobs, running, refresh, onClose }: { jobs: JobListItem[]; run
               setError(null);
               const r = await api.startBatch(jobs.slice(0, chosen).map((x) => x.job.id));
               if (!r.ok) return setError([r.error, r.detail].filter(Boolean).join(". ").replace("..", "."));
-              setLeft(r.data.skipped.length);
+              setLeft(r.data.skipped.map((s) => ({ name: jobs.find((x) => x.job.id === s.jobId)?.job.companyName ?? "One job", why: WHY[s.reason] ?? "Nori could not add it." })));
               await Promise.all([refresh(), applications.refresh(), status.refresh()]);
             }}
           >

@@ -58,7 +58,7 @@ export async function chatHistory(db: Db, userId: string, opts: { before?: Date;
 }
 
 /** What Nori knows when it answers: settings, roles, counts and the latest applications. No secrets, no other people. */
-async function contextFor(db: Db, userId: string, now: Date): Promise<string> {
+async function contextFor(db: Db, userId: string, now: Date, atsTypes: readonly string[] | null): Promise<string> {
   const settings = await getNoriSettings(db, userId);
   const roles = await db.select({ name: lanes.name, titles: lanes.titles, enabled: lanes.enabled }).from(lanes).where(eq(lanes.userId, userId)).orderBy(asc(lanes.createdAt));
   const [counts] = await db.select({
@@ -76,7 +76,8 @@ async function contextFor(db: Db, userId: string, now: Date): Promise<string> {
     `Companies skipped: ${settings.skipCompanies.length ? settings.skipCompanies.join(", ") : "none"}.`,
     `Matches waiting: ${counts?.matches ?? 0}, of which close enough to pick by itself: ${counts?.recommended ?? 0}. Sent in the last 24 hours: ${sentToday[0]?.n ?? 0}.`,
     `Latest applications: ${recent.length ? recent.map((a) => `${a.title} at ${a.company}: ${a.status}`).join("; ") : "none"}.`,
-    `Getting several ready at once covers Greenhouse jobs only for now.`,
+    // The job systems a batch may use (BATCH_ATS); none listed means all of them.
+    ...(atsTypes?.length ? [`Getting several ready at once covers only jobs on ${atsTypes.map((a) => a.charAt(0).toUpperCase() + a.slice(1)).join(", ")}. For a job anywhere else they press Apply on that job.`] : []),
     await scheduleLine(db, userId, now),
     (await isNoriPaused(db, userId)) ? "Nori is paused: it prepares nothing on its own until they resume." : "Nori is not paused.",
   ].join("\n");
@@ -203,7 +204,7 @@ export async function chatTurn(db: Db, userId: string, message: string, deps: De
   const actions: ChatAction[] = [];
   try {
     const res = await complete({
-      tier: "small", system: SYSTEM, prefix: `CONTEXT\n${await contextFor(db, userId, deps.now)}`,
+      tier: "small", system: SYSTEM, prefix: `CONTEXT\n${await contextFor(db, userId, deps.now, deps.atsTypes)}`,
       input: `${history.map((m) => `${m.role === "user" ? "Person" : "Nori"}: ${m.text}`).join("\n")}\nPerson: ${message}`.trim(),
       schema: Intent, schemaName: "nori_chat", strict: true, userId, db, maxOutputTokens: 600,
     });

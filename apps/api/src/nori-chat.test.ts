@@ -85,6 +85,22 @@ describe("the Nori chat", () => {
     expect((await api.call("POST", `/api/nori/chat/undo/${action.undoId}`, { cookie })).json.summary).toBe('Which jobs it may pick by itself: back to "Most that fit"');
   });
 
+  it("tells the model which job systems several at once covers, and nothing when it is all of them", async () => {
+    const seen = async (batchAts: string[]) => {
+      const own = await makeApi({ config: { batchAts } });
+      try {
+        const { cookie } = await own.signup("chat-systems@example.com");
+        const p = says("Hello.");
+        await own.call("POST", "/api/nori/chat", { cookie, body: { message: "Which jobs can you do together?" } });
+        return JSON.stringify(p.calls[0]);
+      } finally {
+        await own.close();
+      }
+    };
+    expect(await seen(["greenhouse", "lever", "ashby"])).toContain("covers only jobs on Greenhouse, Lever, Ashby.");
+    expect(await seen([])).not.toContain("Getting several ready at once covers");
+  });
+
   it("ignores changes it can't make, and says so when AI is unavailable", async () => {
     const { cookie } = await api.signup("chat-odd@example.com");
     says("Okay.", [{ kind: "set_threshold", value: "250" }, { kind: "remove_role", value: "Nothing Here" }]);

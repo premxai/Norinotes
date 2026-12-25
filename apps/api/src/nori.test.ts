@@ -78,7 +78,7 @@ describe("the Nori page API", () => {
     const { job } = await seedJob(api.db, { company: "Skipped Co" });
     const res = await api.call("POST", "/api/nori/batches", { cookie: u.cookie, body: { jobIds: [job.id] } });
     expect(res.status).toBe(409);
-    expect(res.json.error).toBe("None of these jobs can be added to a batch");
+    expect(res.json.error).toBe("Nori could not get any of these ready together");
     // A sentence for the person, never the raw list of codes.
     expect(res.json.detail).toBe("Left out: 1 at a company you skip.");
   });

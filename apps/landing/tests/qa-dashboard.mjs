@@ -235,6 +235,17 @@ const flows = {
     await start.waitFor({ state: "hidden" });
     ok("only over Best Picks", true);
   },
+  async "jobs: one Nori cannot do with others says why"({ page, ok }) {
+    await go(page, "/jobs");
+    await page.getByRole("button", { name: "Get several ready" }).click();
+    const many = page.getByLabel("How many");
+    // Today's limit comes a moment later, and the list grows to it.
+    await page.waitForFunction(() => document.querySelectorAll("#ready-many option").length > 3);
+    await many.selectOption(await many.locator("option").last().getAttribute("value"));
+    await page.getByRole("button", { name: "Get them ready" }).click();
+    await page.getByText("Nori left out 1", { exact: true }).waitFor();
+    ok("it names the job and what to do", await page.getByRole("dialog").getByText("Nori does this site one at a time. Press Apply on the job.").isVisible());
+  },
   async "jobs: a full list of picks says it is the best 50"({ page, ok }) {
     await go(page, "/jobs", "many");
     ok("it does not say 50 is all there is", await page.getByText(/^The 50 best jobs/).isVisible());
