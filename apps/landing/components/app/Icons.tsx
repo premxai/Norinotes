@@ -277,3 +277,69 @@ export const RefreshIcon = (p: IconProps) => (
     <path d="M21 3v6h-6" />
   </Base>
 );
+
+export const ChevronLeftIcon = (p: IconProps) => (
+  <Base {...p}>
+    <path d="m15 6-6 6 6 6" />
+  </Base>
+);
+
+export const ChevronDownIcon = (p: IconProps) => (
+  <Base {...p}>
+    <path d="m6 9 6 6 6-6" />
+  </Base>
+);
+
+export const AlertIcon = (p: IconProps) => (
+  <Base {...p}>
+    <circle cx="12" cy="12" r="9" />
+    <path d="M12 7.5v5.5M12 16.4v.1" />
+  </Base>
+);
+
+export const BoardIcon = ({ filled = false, ...p }: IconProps & { filled?: boolean }) => (
+  <Base {...p}>
+    <rect x="3" y="4" width="4.6" height="16" rx="1.4" fill={filled ? "currentColor" : "none"} />
+    <rect x="9.7" y="4" width="4.6" height="10" rx="1.4" fill={filled ? "currentColor" : "none"} />
+    <rect x="16.4" y="4" width="4.6" height="6.5" rx="1.4" fill={filled ? "currentColor" : "none"} />
+  </Base>
+);
+
+export const HomeFilledIcon = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M12 3 3 10.5V20a1 1 0 0 0 1 1h5.2v-6h5.6v6H20a1 1 0 0 0 1-1v-9.5z" fill="currentColor" />
+  </Base>
+);
+
+export const BriefcaseFilledIcon = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+    <path d="M3 11.4V9a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2.4z" fill="currentColor" />
+    <path d="M3 14.4h18V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="currentColor" />
+  </Base>
+);
+
+export const InboxFilledIcon = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M3.4 6A2 2 0 0 1 5 5h14a2 2 0 0 1 1.6 1L12 11.8z" fill="currentColor" />
+    <path d="M3 9.2 12 15l9-5.8V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="currentColor" />
+  </Base>
+);
+
+export const NetworkFilledIcon = (p: IconProps) => (
+  <Base {...p}>
+    <g fill="currentColor">
+      <circle cx="6" cy="12" r="2.75" />
+      <circle cx="18" cy="5.5" r="2.75" />
+      <circle cx="18" cy="18.5" r="2.75" />
+    </g>
+    <path d="M8.4 10.7 15.5 6.8M8.4 13.3l7.1 3.9" />
+  </Base>
+);
+
+/** Three dots: more to do with this one. */
+export const MoreIcon = (p: IconProps) => (
+  <Base {...p}>
+    <path d="M5 12h.01M12 12h.01M19 12h.01" strokeWidth={2.6} />
+  </Base>
+);

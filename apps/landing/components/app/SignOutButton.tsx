@@ -4,7 +4,7 @@ import { useState } from "react";
 import { api } from "@/lib/api";
 import { isDevPreview, setDevPreview } from "@/lib/dev-preview";
 
-export function SignOutButton({ className }: { className: string }) {
+export function SignOutButton({ className, role }: { className: string; role?: string }) {
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -27,10 +27,10 @@ export function SignOutButton({ className }: { className: string }) {
 
   return (
     <>
-      <button type="button" disabled={busy} onClick={signOut} className={className}>
+      <button type="button" role={role} disabled={busy} onClick={signOut} className={className}>
         {busy ? "Signing out…" : "Sign out"}
       </button>
-      {failed && <p role="alert" className="p-2 text-[13px] text-danger">Couldn’t confirm sign-out. Please try again.</p>}
+      {failed && <p role="alert" className="p-2 text-sm text-danger">You may still be signed in. Try again.</p>}
     </>
   );
 }

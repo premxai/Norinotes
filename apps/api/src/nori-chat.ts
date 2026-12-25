@@ -1,7 +1,7 @@
 /**
  * The Nori chat (dashboard v2, the Nori page). The person talks to Nori; Nori answers about their matches and
- * applications and can change how it works for them: the threshold, how much Nori sends on its own, the daily limit, roles, companies to skip, and
- * "apply now" (a batch of Recommended jobs). One small-model call per message, charged to the person's daily AI budget.
+ * applications and can change how it works for them: which jobs it may pick, how much Nori sends on its own, the daily limit, roles, companies to skip, and
+ * "apply now" (a batch of its own matches). One small-model call per message, charged to the person's daily AI budget.
  * Every change comes back as an action with an undo id; nothing is changed silently. The schedule (autopilot) is
  * switching it on and off; the one pause (`noriPaused`) stops everything Nori does on its own.
  */
@@ -9,6 +9,7 @@ import { z } from "zod";
 import { AiUnavailableError, BudgetExceededError, complete } from "@norinote/ai";
 import { and, applications, asc, companies, desc, eq, gte, jobs, lanes, lt, noriChatMessages, noriChatUndo, shortlist, sql, type Db } from "@norinote/db";
 import { AGGRESSIVENESS, type Aggressiveness } from "@norinote/match";
+import { FIT_CHOICES, amountWords, fitWords } from "@norinote/shared";
 import { getNoriSettings, getSchedule, isNoriPaused, nextRunOn, recommendedJobIds, saveNoriSettings, saveSchedule, setNoriPaused, startBatch, stopBatch, type NoriSchedule } from "@norinote/apply";
 
 export type ChatAction = { kind: string; summary: string; undoId: string | null };
@@ -24,24 +25,27 @@ const Intent = z.object({
 });
 
 const SYSTEM = `You are Nori, a friendly job-application agent. You talk with one person about their job search.
-You can answer questions from the CONTEXT (their roles, threshold, daily limit, skipped companies, matches, applications).
+You can answer questions from the CONTEXT (their roles, which jobs you may pick, daily limit, skipped companies, matches, applications).
 You can change things only through actions; list each change the person clearly asked for, nothing they did not ask for:
-- set_threshold: value = the minimum match percent 0-100 for the Recommended list.
-- set_aggressiveness: value = "cautious" (Nori gets only strong matches ready on its own, 10 a week), "balanced" (also good
+- set_threshold: value = how close a job must be before Nori picks it by itself, 0-100. The app calls it "Which jobs it may
+  pick by itself" and offers three: ${FIT_CHOICES.map((c) => `"${c.label}" = ${c.minFit * 100}`).join(", ")}.
+- set_aggressiveness: the app calls it "How many it gets ready by itself". value = "cautious" (Nori gets only strong matches ready on its own, 10 a week), "balanced" (also good
   matches posted in the last 2 days, 20 a week) or "wide" (asks less of those, 30 a week). Anything else Nori asks about first.
 - set_daily_limit: value = how many applications a day (1-100).
 - add_role: value = a job title to look for (adds a role).
 - remove_role: value = the role name exactly as listed in CONTEXT.
 - skip_company / unskip_company: value = the company name.
-- apply_now: value = how many Recommended jobs to get ready now (1-50, default 10). Only when they ask to apply or send now.
+- apply_now: value = how many new matches to get ready now (1-50, default 10). Only when they ask to apply or send now.
 - schedule_on: value = the time "HH:MM" (24-hour) from which Nori works on each chosen day (until midnight), or "" to keep the current time. Turns the schedule on.
 - schedule_off: value = "". Pauses the schedule (preparing on its own on the chosen days); a running batch carries on.
 - pause: value = "". Stops everything Nori does on its own, now: the schedule, a running batch, strong fits, answering
   questions and preparing. Only when they ask Nori to stop, hold off or pause everything.
 - resume: value = "". Lets Nori work on its own again. Only when they ask Nori to carry on.
 Nori never submits an application itself: it prepares each one, and the person sends it from their own Chrome on a computer
-with the Norinote extension (Start on the Queue page opens several, filled in). Nothing goes out while the computer is off.
+with the Norinote extension (Start on the Tracker opens several, filled in). Nothing goes out while the computer is off.
 Never invent facts, jobs, numbers or applications that are not in CONTEXT.
+People may still say threshold, a percent, Recommended or "Apply for me": understand those, but reply in the app's own names
+above, and never state a percent or a score.
 Keep "reply" short (1-3 sentences), plain words, no markdown. Don't claim a change happened; the app lists the changes.`;
 
 const view = (m: typeof noriChatMessages.$inferSelect): ChatMessageView => ({ id: m.id, role: m.role, text: m.text, actions: m.actions, createdAt: m.createdAt.toISOString() });
@@ -54,7 +58,7 @@ export async function chatHistory(db: Db, userId: string, opts: { before?: Date;
 }
 
 /** What Nori knows when it answers: settings, roles, counts and the latest applications. No secrets, no other people. */
-async function contextFor(db: Db, userId: string, now: Date): Promise<string> {
+async function contextFor(db: Db, userId: string, now: Date, atsTypes: readonly string[] | null): Promise<string> {
   const settings = await getNoriSettings(db, userId);
   const roles = await db.select({ name: lanes.name, titles: lanes.titles, enabled: lanes.enabled }).from(lanes).where(eq(lanes.userId, userId)).orderBy(asc(lanes.createdAt));
   const [counts] = await db.select({
@@ -67,12 +71,13 @@ async function contextFor(db: Db, userId: string, now: Date): Promise<string> {
   const sentToday = await db.select({ n: sql<number>`count(*)::int` }).from(applications)
     .where(and(eq(applications.userId, userId), gte(applications.submittedAt, new Date(now.getTime() - 86_400_000))));
   return [
-    `Threshold: ${Math.round(settings.minFit * 100)}%. Prepares on its own: ${settings.aggressiveness}. Daily limit: ${settings.dailyLimit}. Minutes between applications: ${settings.spacingMinutes}.`,
+    `Which jobs it may pick by itself: ${fitWords(settings.minFit)} (${Math.round(settings.minFit * 100)} of 100). How many it gets ready by itself: ${amountWords(settings.aggressiveness)} (${settings.aggressiveness}). Daily limit: ${settings.dailyLimit}. Minutes between applications: ${settings.spacingMinutes}.`,
     `Roles: ${roles.length ? roles.map((r) => `${r.name} (${r.titles.join(", ")})${r.enabled ? "" : " [off]"}`).join("; ") : "none"}.`,
     `Companies skipped: ${settings.skipCompanies.length ? settings.skipCompanies.join(", ") : "none"}.`,
-    `Matches waiting: ${counts?.matches ?? 0}, of which Recommended (at or above the threshold): ${counts?.recommended ?? 0}. Sent in the last 24 hours: ${sentToday[0]?.n ?? 0}.`,
+    `Matches waiting: ${counts?.matches ?? 0}, of which close enough to pick by itself: ${counts?.recommended ?? 0}. Sent in the last 24 hours: ${sentToday[0]?.n ?? 0}.`,
     `Latest applications: ${recent.length ? recent.map((a) => `${a.title} at ${a.company}: ${a.status}`).join("; ") : "none"}.`,
-    `Apply for me covers Greenhouse jobs only for now.`,
+    // The job systems a batch may use (BATCH_ATS); none listed means all of them.
+    ...(atsTypes?.length ? [`Getting several ready at once covers only jobs on ${atsTypes.map((a) => a.charAt(0).toUpperCase() + a.slice(1)).join(", ")}. For a job anywhere else they press Apply on that job.`] : []),
     await scheduleLine(db, userId, now),
     (await isNoriPaused(db, userId)) ? "Nori is paused: it prepares nothing on its own until they resume." : "Nori is not paused.",
   ].join("\n");
@@ -93,6 +98,13 @@ const CONFIRM_FIRST = "Confirm your email first: you can send applications once 
 
 type Deps = { now: Date; emailConfirmed: boolean; atsTypes: readonly string[] | null; enqueuePrepare: (applicationId: string) => Promise<unknown>; enqueueMatch: () => Promise<unknown> };
 
+/** What changed, in the words of Settings. A small step can stay within the same choice. */
+function fitChange(before: number, after: number): string {
+  const words = fitWords(after);
+  const still = words === fitWords(before) && after !== before;
+  return `Which jobs it may pick by itself: ${still ? `still "${words}", a little ${after > before ? "stricter" : "wider"}` : `"${words}"`}`;
+}
+
 /** Carries out one action; returns what it did (with its undo id), or null when there was nothing to do. */
 async function act(db: Db, userId: string, a: z.infer<typeof Intent>["actions"][number], deps: Deps): Promise<ChatAction | null> {
   const settings = await getNoriSettings(db, userId);
@@ -104,14 +116,14 @@ async function act(db: Db, userId: string, a: z.infer<typeof Intent>["actions"][
       const undoId = await remember(db, userId, a.kind, { minFit: settings.minFit });
       await saveNoriSettings(db, userId, { minFit: Math.round(pct) / 100 });
       await deps.enqueueMatch();
-      return { kind: a.kind, summary: `Threshold set to ${Math.round(pct)}% (was ${Math.round(settings.minFit * 100)}%)`, undoId };
+      return { kind: a.kind, summary: fitChange(settings.minFit, Math.round(pct) / 100), undoId };
     }
     case "set_aggressiveness": {
       const next = value.toLowerCase() as Aggressiveness;
       if (!AGGRESSIVENESS.includes(next) || next === settings.aggressiveness) return null;
       const undoId = await remember(db, userId, a.kind, { aggressiveness: settings.aggressiveness });
       await saveNoriSettings(db, userId, { aggressiveness: next });
-      return { kind: a.kind, summary: `Nori is now ${next} (was ${settings.aggressiveness})`, undoId };
+      return { kind: a.kind, summary: `How many it gets ready by itself: "${amountWords(next)}"`, undoId };
     }
     case "set_daily_limit": {
       const n = Number.parseInt(value, 10);
@@ -151,12 +163,12 @@ async function act(db: Db, userId: string, a: z.infer<typeof Intent>["actions"][
       if (!deps.emailConfirmed) return { kind: a.kind, summary: CONFIRM_FIRST, undoId: null };
       const n = Math.min(Math.max(Number.parseInt(value, 10) || 10, 1), 50);
       const ids = await recommendedJobIds(db, userId, { now: deps.now, limit: n, atsTypes: deps.atsTypes });
-      if (!ids.length) return { kind: a.kind, summary: "No Recommended jobs to apply to right now", undoId: null };
+      if (!ids.length) return { kind: a.kind, summary: "No new jobs to get ready right now", undoId: null };
       const res = await startBatch(db, userId, ids, { now: deps.now, atsTypes: deps.atsTypes });
-      if (!res.batchId) return { kind: a.kind, summary: "None of the Recommended jobs could be added", undoId: null };
+      if (!res.batchId) return { kind: a.kind, summary: "None of the new jobs could be added", undoId: null };
       for (const x of res.added) if (x.created) await deps.enqueuePrepare(x.applicationId);
       const undoId = await remember(db, userId, a.kind, { batchId: res.batchId });
-      return { kind: a.kind, summary: `Started Apply for me with ${res.added.length} Recommended job${res.added.length === 1 ? "" : "s"}`, undoId };
+      return { kind: a.kind, summary: `Getting ${res.added.length} new job${res.added.length === 1 ? "" : "s"} ready`, undoId };
     }
     case "pause":
     case "resume": {
@@ -192,7 +204,7 @@ export async function chatTurn(db: Db, userId: string, message: string, deps: De
   const actions: ChatAction[] = [];
   try {
     const res = await complete({
-      tier: "small", system: SYSTEM, prefix: `CONTEXT\n${await contextFor(db, userId, deps.now)}`,
+      tier: "small", system: SYSTEM, prefix: `CONTEXT\n${await contextFor(db, userId, deps.now, deps.atsTypes)}`,
       input: `${history.map((m) => `${m.role === "user" ? "Person" : "Nori"}: ${m.text}`).join("\n")}\nPerson: ${message}`.trim(),
       schema: Intent, schemaName: "nori_chat", strict: true, userId, db, maxOutputTokens: 600,
     });
@@ -222,11 +234,11 @@ export async function undoChatAction(db: Db, userId: string, undoId: string, dep
     case "set_threshold":
       await saveNoriSettings(db, userId, { minFit: Number(b.minFit) });
       await deps.enqueueMatch();
-      summary = `Threshold back to ${Math.round(Number(b.minFit) * 100)}%`;
+      summary = `Which jobs it may pick by itself: back to "${fitWords(Number(b.minFit))}"`;
       break;
     case "set_aggressiveness":
       await saveNoriSettings(db, userId, { aggressiveness: b.aggressiveness as Aggressiveness });
-      summary = `Back to ${String(b.aggressiveness)}`;
+      summary = `How many it gets ready by itself: back to "${amountWords(b.aggressiveness as Aggressiveness)}"`;
       break;
     case "set_daily_limit":
       await saveNoriSettings(db, userId, { dailyLimit: Number(b.dailyLimit) });

@@ -31,7 +31,7 @@ elsewhere.
 | **Your career graph:** your roles, projects, skills and achievements, and facts you add | Matching you to jobs, and writing only from what's true about you | Until you remove them or delete the account |
 | **Your profile:** contact details, work authorisation, salary, start date, notice period, relocation, clearance, and that you're over 18 | Filling in application forms | Until you change them or delete the account |
 | **Voluntary self-identification:** gender, race or ethnicity, veteran status, disability, only if you give them | Answering these questions where an application asks, the way you chose (including "decline to answer") | Until you change them or delete the account |
-| **Your job search:** your lanes, places, salary floor and other preferences | Finding jobs that fit | Until you change them or delete the account |
+| **Your job search:** your roles, places, salary floor and other preferences | Finding jobs that fit | Until you change them or delete the account |
 | **Answers Nori remembered:** your answers to application questions | Reusing them on later forms, so you're not asked twice | Until you edit or delete them, or delete the account |
 | **Applications:** each job, what was sent, the tailored resume, screenshots of the filled-in form, and a log of what Nori did | Your record of what was sent in your name | Until you delete the account |
 | **Nori's private inbox:** a dedicated `@in.norinote.xyz` address used on your applications by default (so we never ask for access to your personal Gmail or mailbox). We keep the sender, subject and text; for attachments, only their names and sizes (never the files) | Showing you the codes employers email, tracking employer replies, and forwarding recruiter messages to your personal email | 90 days by default; you can choose 1 to 365 |
@@ -93,7 +93,7 @@ already received stays with that employer.
 You can:
 
 - **See and correct** your data: most of it is on the You and Applications pages, where you can change it.
-- **Delete** it: remove any fact, answer or lane in the app, or delete your account.
+- **Delete** it: remove any fact, answer or role in the app, or delete your account.
 - **Get a copy** of it in a machine-readable form: email us and we'll send it.
 - **Stop** an optional use: remove your voluntary self-identification, or disconnect Telegram.
 

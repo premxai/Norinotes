@@ -2,55 +2,48 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
+import { Page } from "../ui/Page";
 
-export const SETTINGS_TABS = [
-  { href: "/settings", label: "Account", hint: "Email, password, devices, theme" },
-  { href: "/settings/profile", label: "Profile & Work Auth", hint: "Contact, authorization, screening" },
-  { href: "/settings/search", label: "Job Lanes & Search", hint: "Target lanes, places, salary, skips" },
-  { href: "/settings/connections", label: "Connections", hint: "Private Nori Inbox & Telegram" },
+export const SECTIONS = [
+  { href: "/settings", label: "Account" },
+  { href: "/settings/profile", label: "About you" },
+  { href: "/settings/search", label: "Job search" },
+  { href: "/settings/nori", label: "Nori" },
+  { href: "/settings/connections", label: "Mail and Telegram" },
 ] as const;
 
+/** Settings: the sections on the left on a computer, in a row that scrolls on a phone. */
 export function SettingsFrame({ children }: { children: ReactNode }) {
   const path = usePathname();
-  const current = SETTINGS_TABS.find((t) => t.href === path) ?? SETTINGS_TABS[0];
-
+  const row = useRef<HTMLUListElement>(null);
+  useEffect(() => {
+    const on = row.current?.querySelector<HTMLElement>("[aria-current]");
+    if (on) row.current!.scrollLeft = on.offsetLeft - row.current!.offsetLeft - 24;
+  }, [path]);
   return (
-    <main id="main" className="mx-auto flex w-full max-w-[1160px] flex-col gap-5 px-4 py-5 tablet:px-6 laptop:px-8 laptop:py-6">
-      <div>
-        <h1 className="text-[22px] font-semibold tracking-[-0.02em] text-ink">Settings</h1>
-        <p className="mt-0.5 text-[13px] text-ink-2">
-          Manage your profile, work authorization, target job lanes, Private Inbox, and Telegram sync.
-        </p>
-      </div>
-
-      <div className="flex flex-col gap-5 laptop:grid laptop:grid-cols-[240px_minmax(0,1fr)] laptop:items-start laptop:gap-6">
-        <nav aria-label="Settings" className="-mx-4 overflow-x-auto px-4 [scrollbar-width:none] tablet:mx-0 tablet:px-0 laptop:sticky laptop:top-6 laptop:overflow-visible">
-          <ul className="flex gap-1.5 laptop:flex-col">
-            {SETTINGS_TABS.map((t) => {
-              const on = t === current;
+    <Page title="Settings">
+      <div className="grid min-w-0 grid-cols-1 items-start gap-(--gap) laptop:grid-cols-[200px_minmax(0,760px)] laptop:gap-12">
+        <nav aria-label="Settings" className="min-w-0 border-b border-line laptop:sticky laptop:top-6 laptop:border-b-0">
+          <ul ref={row} className="-mb-px flex gap-6 overflow-x-auto [scrollbar-width:none] laptop:mb-0 laptop:-ml-3 laptop:flex-col laptop:gap-1">
+            {SECTIONS.map((s) => {
+              const on = s.href === path;
               return (
-                <li key={t.href} className="flex-none">
+                <li key={s.href} className="flex-none">
                   <Link
-                    href={t.href}
+                    href={s.href}
                     aria-current={on ? "page" : undefined}
-                    className={`flex flex-col rounded-[8px] border px-3 py-2 no-underline transition-colors ${
-                      on
-                        ? "border-line bg-surface font-medium text-ink shadow-[0_1px_2px_rgb(0_0_0/0.04)]"
-                        : "border-transparent text-ink-2 hover:bg-tint/60 hover:text-ink"
-                    }`}
+                    className={`flex min-h-11 min-w-11 items-center justify-center border-b-[3px] laptop:justify-start text-sm no-underline focus-visible:-outline-offset-3 laptop:rounded-input laptop:border-b-0 laptop:px-3 laptop:text-md ${on ? "border-grass font-semibold text-ink laptop:bg-soft-2" : "border-transparent font-medium text-ink-2 hover:text-ink laptop:hover:bg-soft"}`}
                   >
-                    <span className="text-[13px]">{t.label}</span>
-                    <span className="hidden text-[12px] font-normal text-ink-2 laptop:block">{t.hint}</span>
+                    {s.label}
                   </Link>
                 </li>
               );
             })}
           </ul>
         </nav>
-
-        <div className="flex min-w-0 flex-col gap-4">{children}</div>
+        <div className="flex min-w-0 flex-col gap-(--gap)">{children}</div>
       </div>
-    </main>
+    </Page>
   );
 }

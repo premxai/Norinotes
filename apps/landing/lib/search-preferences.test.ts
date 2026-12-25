@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { searchUpdates } from "./search-preferences";
+import { rolesOf, searchUpdates, withRoles } from "./search-preferences";
 
 const data = {
   lanes: ["Austin", "Seattle"].map((city, i) => ({
@@ -30,4 +30,20 @@ it.each(["95k", "12,34", "-5", "abc", "1.2.3"])("rejects %s before any role chan
 
 it("allows clearing salary explicitly", () => {
   expect(searchUpdates(data, { salary: true }, { ...values, salary: "" }).preferences).toEqual({ salaryMin: 0 });
+});
+
+it("puts a new role in the first search that is on, and takes a removed one out of every search", () => {
+  const lanes = [
+    { ...data.lanes[0]!, name: "Engineer", titles: ["Engineer", "Tester"] },
+    { ...data.lanes[1]!, titles: ["engineer"] },
+    { ...data.lanes[1]!, id: "off", titles: ["Cook"], enabled: false },
+  ];
+  expect(rolesOf(lanes)).toEqual(["Engineer", "Tester"]);
+  expect(withRoles(lanes, ["Tester", "Designer"], [], true)).toEqual([{ ...lanes[0], name: "Tester", titles: ["Tester", "Designer"] }, lanes[2]]);
+});
+
+it("makes the first search for someone who has none, and needs at least one role", () => {
+  const none = { lanes: [], prefs: {} };
+  expect(searchUpdates(none, { roles: true }, { ...values, roles: ["Designer"] }).lanes).toEqual([{ id: null, name: "Designer", titles: ["Designer"], locations: values.places, remote: true, enabled: true }]);
+  expect(searchUpdates(none, { roles: true }, { ...values, roles: [] }).error).toBeTruthy();
 });

@@ -1,166 +1,204 @@
 "use client";
 
-import Link from "next/link";
-import { useEffect, useState } from "react";
-import { api, type InboxSettings, type TelegramState } from "@/lib/api";
-import { CARD, H2, HINT, LINEAR_BTN, LINEAR_INPUT, LINEAR_OUTLINE, Status } from "../you/YouTabs";
-import { Telegram } from "../you/NoriSettings";
+import { useState } from "react";
+import { TelegramPairing } from "@/components/TelegramPairing";
+import { Field } from "@/components/auth/fields";
+import { SelectField } from "@/components/onboarding/controls";
+import { api, type TelegramEvents, type TelegramSettings, type TelegramState } from "@/lib/api";
+import { usePolling } from "@/lib/use-polling";
+import { count, day } from "@/lib/words";
+import { MailSettings } from "../inbox/MailSettings";
+import { CopyButton } from "../send/ChromeSend";
+import { Chip, Switch } from "../ui/Bits";
+import { Button, ButtonLink, buttonLook } from "../ui/Button";
+import { Confirm } from "../ui/Over";
+import { Card } from "../ui/Page";
+import { ErrorState, Loading, Skeleton } from "../ui/States";
+import { useToast } from "../ui/Toast";
+import { zoneOptions } from "./NoriControls";
+import { SaveRow, useSave } from "./parts";
 
-/* /settings/connections: Private Nori Inbox (zero Gmail access) and Telegram for questions and updates. */
-
-type InboxAddressState = { address: string | null; configured: boolean; settings: InboxSettings; replyDomains: string[] };
+/* /settings/connections: the mail address Nori gives the person, and Telegram. */
 
 export function Connections() {
-  const [inbox, setInbox] = useState<InboxAddressState | string | null>(null);
-  const [telegram, setTelegram] = useState<TelegramState | string | null>(null);
-  useEffect(() => {
-    void Promise.all([api.inboxAddress(), api.telegram()]).then(([i, t]) => {
-      setInbox(i.ok ? i.data : i.error);
-      setTelegram(t.ok ? t.data : t.error);
-    });
-  }, []);
-  if (inbox === null || telegram === null) return <div aria-hidden="true" className="h-[420px] animate-pulse rounded-[10px] border border-line bg-surface" />;
   return (
     <>
-      <PrivateInbox initial={inbox} />
-      <Telegram initial={telegram} />
+      <Mail />
+      <Telegram />
     </>
   );
 }
 
-function PrivateInbox({ initial }: { initial: InboxAddressState | string }) {
-  const data = typeof initial === "string" ? null : initial;
-  const error = typeof initial === "string" ? initial : null;
-  const [useInboxEmail, setUseInboxEmail] = useState(data?.settings.useInboxEmail !== false);
-  const [forwardEnabled, setForwardEnabled] = useState(data?.settings.forwardEnabled ?? true);
-  const [forwardTo, setForwardTo] = useState(data?.settings.forwardTo ?? "");
-  const [copied, setCopied] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [msg, setMsg] = useState<{ text: string; tone: "ok" | "error" } | null>(null);
-
-  async function copyAddress(address: string) {
-    try {
-      await navigator.clipboard.writeText(address);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2000);
-    } catch {
-      // Clipboard unavailable; address is selectable on screen.
-    }
-  }
-
-  async function save(e: React.FormEvent) {
-    e.preventDefault();
-    if (busy) return;
-    if (forwardEnabled && !forwardTo.trim()) {
-      setMsg({ text: "Add the personal email address to forward employer replies to.", tone: "error" });
-      return;
-    }
-    setBusy(true);
-    setMsg(null);
-    const r = await api.inboxSettings({
-      useInboxEmail,
-      forwardEnabled,
-      forwardTo: forwardTo.trim() || null,
-    });
-    setBusy(false);
-    if (!r.ok) return setMsg({ text: r.error, tone: "error" });
-    setUseInboxEmail(r.data.settings.useInboxEmail !== false);
-    setForwardEnabled(r.data.settings.forwardEnabled);
-    setForwardTo(r.data.settings.forwardTo ?? "");
-    setMsg({ text: "Inbox settings saved.", tone: "ok" });
-  }
-
+function Mail() {
+  const inbox = usePolling("inbox-address", api.inboxAddress, 600_000);
+  const [open, setOpen] = useState(false);
+  const d = inbox.data;
   return (
-    <section aria-labelledby="private-inbox-h" className={CARD}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="private-inbox-h" className={H2}>
-          Private Nori Inbox
-        </h2>
-        <span className="inline-flex items-center gap-1.5 rounded-full bg-info-tint px-2.5 py-0.5 font-mono text-[12px] font-medium text-info">
-          Zero Gmail access
-        </span>
-      </div>
-      {error && !data ? (
-        <p className={HINT}>{error}</p>
-      ) : !data?.configured || !data.address ? (
-        <p className="text-[13px] text-ink-2">Private inbox isn&rsquo;t configured on this server yet.</p>
+    <Card title="Your Nori mail address" id="mail">
+      {!d ? (
+        inbox.error ? (
+          <ErrorState what="your mail address" error={inbox.error} retry={inbox.refresh} />
+        ) : (
+          <>
+            <Loading what="your mail address" />
+            <Skeleton className="h-28 w-full" />
+          </>
+        )
+      ) : !d.configured || !d.address ? (
+        <p className="text-md text-ink-2">Nori mail is not switched on yet.</p>
       ) : (
         <>
-          <p className="max-w-[64ch] text-[13px] leading-[1.5] text-ink-2">
-            Nori never asks for access to your personal Gmail or email account. Instead, you get a dedicated private
-            address for job applications: verification codes are read automatically so Nori finishes applying, and
-            recruiter replies are tracked and forwarded straight to your personal email.
-          </p>
-          <div className="flex flex-wrap items-center gap-2.5 rounded-[8px] border border-line bg-bg px-3.5 py-2.5">
-            <span className="min-w-0 flex-1 font-mono text-[13px] font-medium break-all text-ink">{data.address}</span>
-            <button
-              type="button"
-              onClick={() => void copyAddress(data.address!)}
-              className={LINEAR_OUTLINE}
-            >
-              {copied ? "Copied" : "Copy"}
-            </button>
-            <Link href="/inbox" className="text-[13px] font-medium text-info no-underline hover:underline">
-              Open Inbox
-            </Link>
+          <p className="text-md text-ink-2">Employers write to this address, so Nori finds the codes they send and their replies. It never sees your own mail.</p>
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-row bg-soft py-2 pr-2 pl-4">
+            <span className="text-md font-semibold text-ink [overflow-wrap:anywhere]">{d.address}</span>
+            <CopyButton text={d.address} label="Copy" />
           </div>
-          <form noValidate onSubmit={(e) => void save(e)} className="flex flex-col gap-3.5 pt-1">
-            <label className="flex min-h-11 cursor-pointer items-start gap-3 text-ink">
-              <input
-                type="checkbox"
-                checked={useInboxEmail}
-                onChange={(e) => {
-                  const next = e.target.checked;
-                  setUseInboxEmail(next);
-                  if (!next) setForwardEnabled(false);
-                  else if (forwardTo.trim()) setForwardEnabled(true);
-                }}
-                className="mt-1 size-5 flex-none accent-accent"
-              />
-              <span className="flex flex-col gap-0.5">
-                <span className="font-semibold">Use my private Nori inbox on applications (Recommended)</span>
-                <span className="text-small text-ink-2">
-                  Auto-enters verification codes and tracks employer replies automatically without connecting Gmail.
-                </span>
-              </span>
-            </label>
-            <label className="flex min-h-11 cursor-pointer items-start gap-3 text-ink">
-              <input
-                type="checkbox"
-                checked={forwardEnabled}
-                onChange={(e) => setForwardEnabled(e.target.checked)}
-                className="mt-1 size-5 flex-none accent-accent"
-              />
-              <span className="flex flex-col gap-0.5">
-                <span className="font-semibold">Forward employer replies to my personal email</span>
-                <span className="text-small text-ink-2">
-                  Interviews, offers, and recruiter messages go straight to your inbox with Reply-To preserved (codes and spam are never forwarded).
-                </span>
-              </span>
-            </label>
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor="conn-forward-to" className="font-semibold text-ink">
-                Forward replies to
-              </label>
-              <input
-                id="conn-forward-to"
-                type="email"
-                autoComplete="email"
-                value={forwardTo}
-                onChange={(e) => setForwardTo(e.target.value)}
-                placeholder="you@example.com"
-                className={`${LINEAR_INPUT} max-w-[360px]`}
-              />
-            </div>
-            <div className="flex items-center gap-3">
-              <button type="submit" aria-disabled={busy || undefined} className={LINEAR_BTN}>
-                {busy ? "Saving…" : "Save inbox settings"}
-              </button>
-            </div>
-          </form>
+          <dl className="divide-y divide-line pt-2 text-md">
+            <Line label="Used on applications" value={d.settings.useInboxEmail === false ? "No, your own email is" : "Yes"} />
+            <Line label="Replies also go to" value={d.settings.forwardEnabled && d.settings.forwardTo ? d.settings.forwardTo : "Nowhere else"} />
+          </dl>
+          <div className="flex flex-wrap gap-3 pt-3">
+            <Button onClick={() => setOpen(true)}>Change this</Button>
+            <ButtonLink look="plain" href="/inbox">
+              Open your Inbox
+            </ButtonLink>
+          </div>
         </>
       )}
-      {msg && <Status tone={msg.tone}>{msg.text}</Status>}
-    </section>
+      {open && d && <MailSettings initial={d.settings} address={d.address} domains={d.replyDomains} onClose={() => setOpen(false)} onSaved={() => void inbox.refresh()} />}
+    </Card>
+  );
+}
+
+const Line = ({ label, value }: { label: string; value: string }) => (
+  <div className="flex flex-wrap justify-between gap-x-6 py-3">
+    <dt className="text-ink-2">{label}</dt>
+    <dd className="text-ink [overflow-wrap:anywhere]">{value}</dd>
+  </div>
+);
+
+const EVENTS: [keyof TelegramEvents, string][] = [
+  ["digest", "Your jobs, each morning"],
+  ["strongFit", "A job that fits you very well"],
+  ["questions", "Questions from Nori"],
+  ["needsUser", "Something needs you"],
+  ["submitted", "An application was sent"],
+  ["inbox", "New mail from an employer"],
+  ["summary", "What happened, each evening"],
+];
+
+function Telegram() {
+  const telegram = usePolling("telegram", api.telegram, 600_000);
+  const say = useToast();
+  const d = telegram.data;
+  return (
+    <Card title="Telegram" id="telegram" action={d?.linked ? <Chip tone="good">Connected{d.linkedAt ? ` ${day(d.linkedAt)}` : ""}</Chip> : undefined}>
+      {!d ? (
+        telegram.error ? (
+          <ErrorState what="Telegram" error={telegram.error} retry={telegram.refresh} />
+        ) : (
+          <>
+            <Loading what="Telegram" />
+            <Skeleton className="h-28 w-full" />
+          </>
+        )
+      ) : !d.configured ? (
+        <p className="text-md text-ink-2">Telegram is not switched on yet.</p>
+      ) : !d.linked ? (
+        <div className="flex flex-col gap-4">
+          <TelegramPairing
+            botUsername={d.botUsername}
+            buttonStyle={buttonLook("main", "self-start")}
+            onConnected={() => {
+              void telegram.refresh();
+              say("Telegram is connected.");
+            }}
+          />
+        </div>
+      ) : (
+        <Linked key={d.linkedAt} d={d} refresh={telegram.refresh} />
+      )}
+    </Card>
+  );
+}
+
+function Linked({ d, refresh }: { d: TelegramState; refresh: () => Promise<unknown> }) {
+  const [v, setV] = useState<TelegramSettings>(d.settings);
+  const [leaving, setLeaving] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const s = useSave();
+  const say = useToast();
+  const set = (patch: Partial<TelegramSettings>) => {
+    setV({ ...v, ...patch });
+    s.clear();
+  };
+  const quiet = (patch: Partial<TelegramSettings["quietHours"]>) => set({ quietHours: { ...v.quietHours, ...patch } });
+  return (
+    <form
+      noValidate
+      className="flex flex-col gap-6"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!v.dailyTime || !v.summaryTime || (v.quietHours.enabled && !(v.quietHours.start && v.quietHours.end))) return s.fail("Fill in every time.");
+        void s.save(() => api.saveTelegram(v), refresh);
+      }}
+    >
+      {d.botUsername && <p className="text-md text-ink-2">Messages come from @{d.botUsername}.</p>}
+      <fieldset>
+        <legend className="pb-1 text-md font-semibold text-ink">Messages you get</legend>
+        <div className="divide-y divide-line">
+          {EVENTS.map(([k, label]) => (
+            <div key={k} className="py-1.5">
+              <Switch on={v.events[k]} onChange={(x) => set({ events: { ...v.events, [k]: x } })} label={label} />
+            </div>
+          ))}
+        </div>
+      </fieldset>
+      <div className="grid grid-cols-1 gap-5 tablet:grid-cols-2">
+        <Field id="tg-morning" type="time" label="Morning message" value={v.dailyTime} onChange={(e) => set({ dailyTime: e.target.value })} />
+        <SelectField id="tg-count" label="Jobs in it" value={String(v.count)} onChange={(n) => set({ count: Number(n) })} options={Array.from({ length: 10 }, (_, i) => ({ value: String(i + 1), label: count(i + 1, "job") }))} />
+        <Field id="tg-evening" type="time" label="Evening message" value={v.summaryTime} onChange={(e) => set({ summaryTime: e.target.value })} />
+        <SelectField id="tg-zone" label="Time zone" value={v.timezone} onChange={(timezone) => set({ timezone })} options={zoneOptions(v.timezone)} />
+      </div>
+      <div className="flex flex-col gap-4">
+        <Switch on={v.quietHours.enabled} onChange={(enabled) => quiet({ enabled })} label="Quiet hours" hint="No messages in this time." />
+        {v.quietHours.enabled && (
+          <div className="grid grid-cols-2 gap-5">
+            <Field id="tg-quiet-from" type="time" label="From" value={v.quietHours.start} onChange={(e) => quiet({ start: e.target.value })} />
+            <Field id="tg-quiet-to" type="time" label="Until" value={v.quietHours.end} onChange={(e) => quiet({ end: e.target.value })} />
+          </div>
+        )}
+      </div>
+      <SaveRow s={s}>
+        <Button
+          look="plain"
+          onClick={() => {
+            setError(null);
+            setLeaving(true);
+          }}
+        >
+          Disconnect
+        </Button>
+      </SaveRow>
+      {leaving && (
+        <Confirm
+          title="Disconnect Telegram?"
+          yes="Disconnect"
+          look="danger"
+          busyText="Disconnecting…"
+          error={error}
+          onClose={() => setLeaving(false)}
+          onYes={async () => {
+            const r = await api.unlinkTelegram();
+            if (!r.ok) return setError(r.error);
+            setLeaving(false);
+            await refresh();
+            say("Telegram is disconnected.");
+          }}
+        >
+          <p>Messages stop. To connect again you scan a new code.</p>
+        </Confirm>
+      )}
+    </form>
   );
 }

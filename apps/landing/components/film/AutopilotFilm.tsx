@@ -49,14 +49,14 @@ type Beat = { at: number; chapter: string; caption: string; lid?: Frame; ws?: Fr
 // ws: the floating dashboard shown above the closed laptop while Nori works.
 const beats: Beat[] = [
   { at: 0, chapter: "Start", caption: "Close your laptop. Nori keeps working.", lid: { src: "/film/20.webp", x: 93, y: 6 } },
-  { at: 8, chapter: "1 · Set your rules", caption: "Elena opens the Auto-Apply page in Nori.", lid: { src: "/film/20.webp", x: 93, y: 6 } },
+  { at: 8, chapter: "1 · Set your rules", caption: "Elena opens Nori’s settings.", lid: { src: "/film/20.webp", x: 93, y: 6 } },
   { at: 13, chapter: "1 · Set your rules", caption: "She asks for up to 20 applications a day.", lid: { src: "/tour/autopilot.webp", x: 80, y: 35 } },
   { at: 18, chapter: "1 · Set your rules", caption: "She sets how picky Nori is and blocks two companies.", lid: { src: "/tour/autopilot.webp", x: 84, y: 55 } },
-  { at: 23, chapter: "2 · Turn on Autopilot", caption: "One click, and Nori starts getting applications ready.", lid: { src: "/tour/autopilot.webp", x: 93, y: 6 } },
+  { at: 23, chapter: "2 · Turn Nori on", caption: "One click, and Nori starts getting applications ready.", lid: { src: "/tour/autopilot.webp", x: 93, y: 6 } },
   { at: 31, chapter: "3 · Walk away", caption: "Elena closes her laptop for the night." },
   { at: 37, chapter: "Overnight", caption: "Nori keeps working on its own, on the schedule she set." },
   { at: 42, chapter: "Finds jobs", caption: "Nori scans employers’ career pages and finds a role at Linear.", ws: { src: "/tour/dashboard-jobs.webp", x: 28, y: 44 } },
-  { at: 47, chapter: "Checks the fit", caption: "A 94% match. Nori shows exactly which of her skills fit.", ws: { src: "/tour/workflow-fit-desktop.webp", x: 67, y: 31 } },
+  { at: 47, chapter: "Checks the fit", caption: "A close match. Nori shows exactly which of her skills fit.", ws: { src: "/tour/workflow-fit-desktop.webp", x: 67, y: 31 } },
   { at: 52, chapter: "Checks the facts", caption: "It backs each skill with proof from Elena’s past projects.", ws: { src: "/tour/dashboard-graph.webp", x: 50, y: 47 } },
   { at: 57, chapter: "Answers the form", caption: "Nori has 17 of 18 answers ready. The personal one waits for Elena.", ws: { src: "/film/form.webp", x: 80, y: 89 } },
   { at: 62, chapter: "Tailors the resume", caption: "Every resume starts from Elena’s real one. Nothing is made up.", ws: { src: "/film/resume.webp", x: 38, y: 12 } },
@@ -77,7 +77,7 @@ type Pose = NoriPose;
 function noriLine(p: number) {
   if (p < 8) return "Hi, I’m Nori! Scroll down and I’ll show you how I get your applications ready.";
   if (p < 23) return "You set the rules. I stick to them.";
-  if (p < 31) return "Autopilot’s on. I’ve got it from here.";
+  if (p < 31) return "I’m on. I’ve got it from here.";
   if (p < 40) return "Go rest. I’ll keep working tonight.";
   if (p < 47) return "Looking through today’s openings…";
   if (p < 57) return "Checking every skill against Elena’s real work.";

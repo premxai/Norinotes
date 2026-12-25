@@ -1,4 +1,4 @@
-import { handleDevPreview, isDevPreview } from "./dev-preview";
+import { isDevPreview } from "./dev-preview";
 
 /**
  * The `apps/api` calls the app makes (auth spec section 9, onboarding spec section 8). The browser talks to the API
@@ -648,7 +648,9 @@ export type OpsOverview = {
 export type Result<T> = { ok: true; status: number; data: T } | { ok: false; status: number; error: string; detail?: string; code?: string; retryAfter?: number };
 
 async function call<T>(path: string, { method, json, form, headers }: { method?: string; json?: unknown; form?: FormData; headers?: Record<string, string> } = {}): Promise<Result<T>> {
-  if (isDevPreview()) {
+  // The sample data is a file of its own, and production builds leave this branch and that file out.
+  if (process.env.NODE_ENV === "development" && isDevPreview()) {
+    const { handleDevPreview } = await import("./dev-handler");
     return handleDevPreview<T>(path, method ?? (json === undefined && !form ? "GET" : "POST"), json);
   }
   let res: Response;
@@ -695,6 +697,18 @@ export const api = {
   onboarding: () => call<{ step: Progress; profile: Profile; skipped: StepId[] }>("/onboarding"),
   saveStep: (step: StepId, data: Record<string, unknown>, skip = false) => call<{ step: Progress; profile: Profile; skipped: StepId[] }>("/onboarding", { method: "PUT", json: { step, data, skip } }),
   originals: () => call<{ id: string; version: number; filename: string; byteSize: number; createdAt: string }[]>("/profile/originals"),
+  /** The file itself when it is a PDF, else null. The API sends every original as a plain download, so its first bytes say what it is. */
+  originalPdf: async (id: string): Promise<Blob | null> => {
+    if (process.env.NODE_ENV === "development" && isDevPreview()) return new Blob([(await import("./dev-sample")).PDF], { type: "application/pdf" });
+    try {
+      const res = await fetch(`${API_URL}/api/profile/originals/${encodeURIComponent(id)}`, { credentials: "include", cache: "no-store" });
+      if (!res.ok) return null;
+      const bytes = await res.arrayBuffer();
+      return new TextDecoder("latin1").decode(bytes.slice(0, 5)) === "%PDF-" ? new Blob([bytes], { type: "application/pdf" }) : null;
+    } catch {
+      return null;
+    }
+  },
   deleteOriginal: (id: string) => call<{ ok: true }>(`/profile/originals/${encodeURIComponent(id)}`, { method: "DELETE" }),
   resumeFile: (file: File) => {
     const form = new FormData();
@@ -816,7 +830,7 @@ export const api = {
   addGraphSource: (kind: GraphSource["kind"], value: string) => call<{ source: GraphSource }>("/graph/sources", { json: { kind, value } }),
   refreshGraphSource: (id: string) => call<{ source: GraphSource }>(`/graph/sources/${encodeURIComponent(id)}/refresh`, { json: {} }),
   removeGraphSource: (id: string) => call<{ ok: true; factsRemoved: number }>(`/graph/sources/${encodeURIComponent(id)}`, { method: "DELETE" }),
-  saveLanes: (lanes: (Omit<Lane, "id"> & { id: string | null })[]) => call<Lane[]>("/lanes", { method: "PUT", json: lanes }),
+  saveLanes: (lanes: (Omit<Lane, "id" | "minFit"> & { id: string | null; minFit?: number })[]) => call<Lane[]>("/lanes", { method: "PUT", json: lanes }),
   saveProfile: (patch: Record<string, unknown>) => call<Profile>("/profile", { method: "PUT", json: patch }),
   answers: () => call<BankAnswer[]>("/profile/answers"),
   editAnswer: (id: string, answer: string) => call<BankAnswer>(`/profile/answers/${encodeURIComponent(id)}`, { method: "PATCH", json: { answer } }),
@@ -836,7 +850,8 @@ export const api = {
   sendNori: (message: string) => call<{ message: NoriMessage; reply: NoriMessage }>("/nori/chat", { json: { message } }),
   undoNori: (undoId: string) => call<{ ok: boolean; summary: string }>(`/nori/chat/undo/${encodeURIComponent(undoId)}`, { json: {} }),
   noriSchedule: () => call<{ schedule: NoriSchedule }>("/nori/schedule"),
-  applyRecommended: (limit?: number) => call<{ reused?: boolean; batch: Batch; added: number; skipped: BatchSkip[] }>("/nori/batches", { json: { recommended: true, ...(limit ? { limit } : {}) } }),
+  /** Turning it on needs a confirmed email. */
+  saveNoriSchedule: (patch: Partial<Pick<NoriSchedule, "enabled" | "days" | "time" | "timezone">>) => call<{ schedule: NoriSchedule }>("/nori/schedule", { method: "PUT", json: patch }),
   /** Recommended: matches in the person's roles at or above the threshold (GET /jobs?view=best&minScore=). */
   recommended: (minScore: number) => call<JobListItem[]>(`/jobs?view=best&lanes=true&limit=200&minScore=${minScore}`),
   saveTelegram: (settings: Partial<TelegramSettings>) => call<TelegramState>("/channels/telegram", { method: "PUT", json: settings }),

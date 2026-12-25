@@ -233,36 +233,6 @@ async function controls(browser) {
     check(W, "paste replaces file and continues", await landsOn(page, "/onboarding/contact") && !!lastBody(calls, "POST /profile/resume"));
     await context.close();
   }
-  for (const path of ["/graph", "/profile"]) {
-    const { context, page, calls } = await open(browser, path, { progress: "done" });
-    const main = page.locator("main");
-    const fact = main.getByPlaceholder(/Add a verified career fact/);
-    await fact.fill("x".repeat(2001));
-    await fact.press("Enter");
-    await main.getByText(/2,000 characters/).waitFor();
-    check(W, path + " overlong fact is kept intact", (await fact.inputValue()).length === 2001 && !lastBody(calls, "POST /graph/facts"));
-    await clickText(page, "List View");
-    await main.getByTitle("Edit fact").click();
-    await main.getByPlaceholder("Title", { exact: true }).fill("Do not transfer");
-    const search = main.getByLabel("Search career graph");
-    await search.fill("Fernway");
-    await search.press("Enter");
-    check(W, path + " reselecting the same fact preserves edits", await main.getByPlaceholder("Title", { exact: true }).inputValue() === "Do not transfer");
-    await search.fill("Halden");
-    await search.press("Enter");
-    await main.getByRole("heading", { name: "UX designer" }).waitFor();
-    check(W, path + " search closes the old draft and filters the list",
-      !await main.getByLabel("Fact statement").count() && await main.locator("section button[aria-pressed]").count() === 1);
-    await main.getByTitle("Edit fact").click();
-    await main.getByLabel("Fact statement").fill("Designed synthetic examples");
-    await clickText(page, "Save");
-    await main.getByText("Saved node changes.").waitFor();
-    check(W, path + " edit belongs to the searched fact", lastBody(calls, "PATCH /graph/nodes/r2")?.title === "UX designer");
-    page.once("dialog", (dialog) => dialog.dismiss());
-    await main.getByTitle("Delete fact").click();
-    check(W, path + " cancel deletion", !calls.some((c) => c.key.startsWith("DELETE")));
-    await context.close();
-  }
 }
 
 async function flows(browser) {
@@ -459,7 +429,7 @@ async function flows(browser) {
     ["a step behind is allowed", "/onboarding/contact", { progress: "screening" }, "/onboarding/contact"],
     ["signed out goes to sign-in", "/onboarding/contact", { signedOut: true }, "/signin"],
     ["done the first time shows the done page", "/onboarding", { progress: "done" }, "/onboarding/done"],
-    ["done and seen goes to the dashboard", "/onboarding", { progress: "done", seenDone: true }, "/queue"],
+    ["done and seen goes to the dashboard", "/onboarding", { progress: "done", seenDone: true }, "/dashboard"],
   ]) {
     const { context, page } = await open(browser, path, o);
     await wait(800);

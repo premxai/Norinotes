@@ -122,7 +122,7 @@ export function SignInForm() {
           {form.failure && <FormError link={form.failure.link}>{form.failure.text}</FormError>}
           {form.failure && unconfirmed && <ResendLink key={unconfirmed} email={unconfirmed} />}
           <SubmitButton busy={form.busy} label="Sign in" busyLabel="Signing in…" />
-          <StatusLine done={form.phase === "done"} text={form.busy ? "Signing in…" : form.phase === "done" ? `Signed in. Opening ${home === "/onboarding" ? "onboarding" : home === "/queue" || home === "/dashboard" ? "your dashboard" : "your page"}…` : ""} />
+          <StatusLine done={form.phase === "done"} text={form.busy ? "Signing in…" : form.phase === "done" ? `Signed in. Opening ${home === "/onboarding" ? "onboarding" : home === "/dashboard" ? "your dashboard" : "your page"}…` : ""} />
         </div>
       </form>
       <SwitchLink className="-mt-2 text-center tablet:hidden" />

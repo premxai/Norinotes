@@ -25,11 +25,11 @@ out your other devices on the Account page, and tell us.
 - **Finds jobs** that fit your career graph and your job search, and explains each match.
 - **Tailors your resume and answers** for each job, using only facts from your own resume and what you've told Nori.
   It doesn't invent experience.
-- **Gets applications ready.** You pick jobs one by one, in a batch with **Apply for me**, or through an Auto Apply
-  schedule you enable and can pause at any time. Nori prepares the resume and answers for each, within your daily limit.
+- **Gets applications ready.** You pick jobs one by one with **Apply**, in a batch with **Get several ready**, or
+  through **Get new jobs ready by itself**, a schedule you enable and can pause at any time. Nori prepares the resume and answers for each, within your daily limit.
 - **Leaves sending to you.** Nori's Chrome extension fills in the employer's form in your own browser. You check it and
   press Submit. Some forms save what is filled in before you press Submit.
-- **Separate consent for accounts.** Neither applying nor enabling Auto Apply authorizes account creation on
+- **Separate consent for accounts.** Neither applying nor enabling the schedule authorizes account creation on
   employer sites. That would require a separate opt-in.
 - **Applies through the application systems it supports** (such as Greenhouse, Lever and Ashby). Where it can't, it
   tells you and leaves the application to you.

@@ -1,4 +1,4 @@
-// Run from apps/landing with the local development app on :3400, Chrome and ffmpeg.
+// Run from apps/landing with the local development app on :3400, Chrome and ffmpeg: node tests/capture-job-tour.mjs [out.mp4]
 import { chromium } from "playwright";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -7,8 +7,8 @@ const browser = await chromium.launch({ channel: "chrome" });
 try {
   const page = await browser.newPage({ viewport: { width: 1280, height: 820 } });
   await page.goto("http://localhost:3400/jobs?demo=1");
-  await page.getByText("Elena Vance", { exact: true }).first().waitFor();
-  await page.getByText("Senior Product Engineer", { exact: true }).first().waitFor();
+  const job = page.locator("main").getByRole("button", { name: "Senior Product Designer", exact: true }).first();
+  await job.waitFor();
   await page.addStyleTag({ content: "nextjs-portal { display: none !important }" });
   await page.evaluate(() => document.fonts.ready);
   // Chrome screenshots omit the hardware pointer. Give the recorded pointer a halo.
@@ -21,7 +21,7 @@ try {
   const encoder = spawn("ffmpeg", [
     "-y", "-loglevel", "error", "-f", "image2pipe", "-framerate", "12", "-i", "-",
     "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "16", "-pix_fmt", "yuv420p",
-    "-movflags", "+faststart", "public/tour/job-search.mp4",
+    "-movflags", "+faststart", process.argv[2] ?? "public/tour/job-search.mp4",
   ], { stdio: ["pipe", "inherit", "inherit"] });
   const result = once(encoder, "close");
   async function frame() {
@@ -41,22 +41,23 @@ try {
     y = nextY;
   }
   try {
-    await moveTo(387, 349, 21);
-    for (const name of ["Details", "Fit Breakdown", "Form Preview"]) {
-      const control = page.getByText(name, { exact: true }).first();
-      await control.waitFor();
-      const rect = await control.boundingBox();
-      await moveTo(rect.x + rect.width / 2, rect.y + rect.height / 2, 15);
-      await control.click();
-      await frame();
-      await moveTo(1090, name === "Details" ? 388 : 503, 26);
-      if (name === "Form Preview") {
-        const question = page.getByText("What excites you about this team?", { exact: true });
-        await question.scrollIntoViewIfNeeded();
-        const box = await question.boundingBox();
-        await moveTo(box.x + 80, box.y + 20, 20);
-        await moveTo(x, y, 20);
+    const card = await job.boundingBox();
+    await moveTo(card.x + 90, card.y + card.height / 2, 21);
+    await job.click();
+    const panel = page.getByRole("dialog", { name: "Job", exact: true });
+    await panel.waitFor();
+    for (const part of ["Why it fits you", "About the job", "Their form"]) {
+      const section = panel.getByRole("region", { name: part });
+      await section.waitFor();
+      const box = await section.boundingBox();
+      const top = box.y > 620 ? box.y - 180 : 0;
+      for (let i = 0; i < 18 && top; i++) {
+        await page.mouse.wheel(0, top / 18);
+        await frame();
       }
+      const now = await section.boundingBox();
+      await moveTo(now.x + 120, Math.min(now.y + 60, 700), 20);
+      await moveTo(x, y, 14);
     }
   } finally {
     encoder.stdin.end();
