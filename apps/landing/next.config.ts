@@ -36,16 +36,21 @@ const nextConfig: NextConfig = {
   // jobs.norinote.xyz (docs/deploy.md). The old /jobs?job=<id> needs none: the Jobs page opens that job.
   async redirects() {
     return [
-      { source: "/dashboard", destination: "/queue", permanent: false },
-      // Today is retired: its page is Queue now. A Telegram link from before that (/today?job=…) still opens its job.
+      // Pages from before the new dashboard. Links in old emails, Telegram messages and bookmarks still lead somewhere.
+      ...["/overview", "/queue"].map((source) => ({ source, destination: "/dashboard", permanent: false })),
+      { source: "/applications", destination: "/tracker", permanent: false },
+      // Telegram's "Batch finished" opens /nori: what Nori got ready is on the Tracker.
+      { source: "/nori", destination: "/tracker", permanent: false },
+      { source: "/profile", destination: "/graph", permanent: false },
+      // A Telegram link to one job (/today?job=…) still opens that job.
       { source: "/today", has: [{ type: "query", key: "job" }], destination: "/jobs", permanent: false },
-      { source: "/today", destination: "/queue", permanent: false },
+      { source: "/today", destination: "/dashboard", permanent: false },
       { source: "/login", destination: "/signin", permanent: false },
       { source: "/you", destination: "/graph", permanent: false },
       { source: "/you/search", destination: "/settings/search", permanent: false },
       { source: "/you/nori", destination: "/settings/profile", permanent: false },
       { source: "/you/account", destination: "/settings", permanent: false },
-      { source: "/resume/:id", destination: "/applications", permanent: false },
+      { source: "/resume/:id", destination: "/tracker", permanent: false },
     ];
   },
   async headers() {

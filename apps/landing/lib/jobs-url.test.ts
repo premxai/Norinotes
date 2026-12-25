@@ -3,8 +3,8 @@ import { readJobsView, writeJobsView } from "./jobs-url";
 
 const plain = readJobsView("");
 
-it("keeps every filter, the page and the open job across a refresh", () => {
-  const view = { tab: "all", search: "data analyst", place: "Austin, TX", roles: ["Data Analyst", "BI Analyst"], places: [], within: true, mode: "remote", age: 24, fit: 80, source: "workday", sort: "newest", page: 3, job: "abc" } as const;
+it("keeps every filter, how many are out and the open job across a refresh", () => {
+  const view = { tab: "all", search: "data analyst", roles: ["Data Analyst", "BI Analyst"], places: [], within: true, mode: "remote", age: 24, sort: "newest", show: 36, job: "abc" } as const;
   expect(readJobsView(writeJobsView(view))).toEqual(view);
 });
 
@@ -20,5 +20,10 @@ it("tells the person's own roles from cleared ones and from a list", () => {
 });
 
 it("ignores values the page doesn't know", () => {
-  expect(readJobsView("?tab=nope&mode=1&age=5&fit=999&source=indeed&sort=pay&page=-2")).toEqual(plain);
+  expect(readJobsView("?tab=nope&mode=1&age=5&sort=pay&show=-2")).toEqual(plain);
+});
+
+it("opens links from the older page", () => {
+  expect(readJobsView("?tab=all&place=Austin%2C+TX&fit=80&source=lever&page=3")).toEqual({ ...plain, tab: "all", places: ["Austin, TX"] });
+  expect(writeJobsView({ ...plain, tab: "all" }, "?place=Austin&fit=80&source=lever&page=3")).toBe("?tab=all");
 });

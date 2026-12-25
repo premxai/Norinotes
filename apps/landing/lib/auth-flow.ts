@@ -49,7 +49,7 @@ export function safeNext(raw: string | null): string | null {
 /** Where a signed-in person goes: `next` if given, the dashboard once onboarding is done, onboarding before that. */
 export async function signedInHome(next: string | null = null): Promise<string> {
   if (next) return next;
-  return (await api.onboardingStep()) === "done" ? "/queue" : "/onboarding";
+  return (await api.onboardingStep()) === "done" ? "/dashboard" : "/onboarding";
 }
 
 /** Human-readable error for `?oauth_error=` returned from `/api/auth/google/callback`. */

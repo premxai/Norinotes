@@ -583,7 +583,7 @@ export function OpsDashboard() {
         {/* Footer quick link */}
         <div className="border-t p-2.5" style={{ borderColor: p.border }}>
           <Link
-            href="/overview"
+            href="/dashboard"
             title="Back to User App"
             className="flex items-center justify-center gap-2 rounded-[6px] border px-2.5 py-1.5 text-[12px] font-medium"
             style={{ borderColor: p.border, backgroundColor: p.card, color: p.secondary }}

@@ -581,7 +581,7 @@ describe("Google OAuth", () => {
         const { location, params, cookie } = await start(g, next);
         g.provider.authorize(location);
         const done = await callback(g, { code: "abc", state: params.get("state")! }, cookie);
-        expect(done.headers.get("location")).toBe("https://site.example" + (next.startsWith("/jobs") ? next : "/queue"));
+        expect(done.headers.get("location")).toBe("https://site.example" + (next.startsWith("/jobs") ? next : "/dashboard"));
         expect((await g.call("GET", "/api/auth/session", { cookie: cookieOf(done.headers)! })).json.user.id).toBe(owner.user.id);
       }
       const login = await g.call("POST", "/api/auth/login", { body: { email: owner.user.email, password: owner.password } });
