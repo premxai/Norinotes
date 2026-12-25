@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { applications, authTokens, channelMessages, channels, companies, eq, inboxAddresses, jobs, profiles, shortlist, users, type Db } from "@norinote/db";
+import { applications, applicationSends, authTokens, channelMessages, channels, companies, eq, inboxAddresses, jobs, profiles, shortlist, users, type Db } from "@norinote/db";
 import { selectDigest } from "./digest.js";
 import { flushOutbox, queueMessage } from "./outbox.js";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
@@ -323,6 +323,12 @@ describe("events and quiet hours", () => {
     const all = fake.sent().filter((m) => m.text.includes("ready to send"));
     expect(all).toHaveLength(2);
     expect(all[1]!.text).toContain("3 applications ready to send");
+    // One Nori sends itself is not the person's to press.
+    const d = await job({ title: "Queued Engineer", company: "India" });
+    const [own] = await db.insert(applications).values({ userId: u.id, jobId: d.id, status: "ready_to_finish", approvedAt: new Date() }).returning();
+    await db.insert(applicationSends).values({ applicationId: own!.id, userId: u.id });
+    await runTelegramTick(deps(fake, () => new Date()));
+    expect(fake.sent().filter((m) => m.text.includes("ready to send"))).toHaveLength(2);
   });
 
   it("pauses a chat that blocked/deleted the bot and remembers it when the user taps /start again", async () => {

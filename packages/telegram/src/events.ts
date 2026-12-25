@@ -1,4 +1,4 @@
-import { and, applications, channelMessages, companies, desc, eq, freshJobSql, gte, inArray, inboxMessages, isNull, jobs, lte, profiles, runEvents, shortlist, sql, type Db } from "@norinote/db";
+import { and, applications, applicationSends, channelMessages, companies, desc, eq, freshJobSql, gte, inArray, inboxMessages, isNull, jobs, lte, ne, profiles, runEvents, shortlist, sql, type Db } from "@norinote/db";
 import { applicationInbox } from "@norinote/answers";
 import { APPLY_DECISION_STEP, STRONG_FIT, STRONG_FIT_STEP, isNoriPaused } from "@norinote/apply";
 import { decideApplies } from "@norinote/match";
@@ -64,11 +64,13 @@ export async function needsUserEvents(db: Db, userId: string, since: Date, webUr
 /**
  * Applications with one step left (status ready_to_finish): the person sends them from their own Chrome. One message for
  * all of them, sent again only when a new one joins the set. Urgent when any of them was approved, like the other walls.
+ * Not the ones in the sending line (docs/applying.md, "Automatic sending"): there Nori presses Submit.
  */
 export async function finishEvents(db: Db, userId: string, since: Date, webUrl: string): Promise<EventMessage[]> {
   const rows = await db.select({ app: applications, title: jobs.title, company: companies.name })
     .from(applications).innerJoin(jobs, eq(jobs.id, applications.jobId)).innerJoin(companies, eq(companies.id, jobs.companyId))
-    .where(and(eq(applications.userId, userId), eq(applications.status, "ready_to_finish"))).limit(50);
+    .leftJoin(applicationSends, and(eq(applicationSends.applicationId, applications.id), ne(applicationSends.step, "done")))
+    .where(and(eq(applications.userId, userId), eq(applications.status, "ready_to_finish"), isNull(applicationSends.applicationId))).limit(50);
   if (!rows.some(({ app }) => app.updatedAt >= since)) return [];
   const n = rows.length;
   const list = rows.slice(0, 5).map(({ title, company }) => `• ${esc(clip(title, 70))} at ${esc(clip(company, 50))}`);

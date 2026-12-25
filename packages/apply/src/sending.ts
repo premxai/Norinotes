@@ -363,7 +363,7 @@ export async function wantsCode(db: Db, userId: string, held: Held, now: Date): 
 export const codeGiven = (db: Db, applicationId: string, now: Date) => setStep(db, applicationId, "coded", now);
 
 /** Words of a site that took the sender for a program. */
-export const BOT_REFUSAL_RE = /spam|captcha|robot|\bbots?\b|automated|suspicious|unusual (activity|traffic)|verify(ing)? (that )?you('| a)re (a )?human|access denied/i;
+export const BOT_REFUSAL_RE = /spam|captcha|robot|\bbots?\b|automated|suspicious|unusual (activity|traffic)|verify(ing)? (that )?you('| a)re (a )?human|(error|problem) verifying|access denied/i;
 
 /** What the site said after the press. */
 export async function reportResult(db: Db, userId: string, held: Held, result: "refused" | "unsure", message: string, now: Date): Promise<boolean> {

@@ -78,6 +78,10 @@ Change a machine here first, then in code.
   refuses the browser outright (Access Denied, 403) is `needs_user` with kind `blocked`, not `failed` and not one step left.
   An explicit Ashby rejection after submit also parks as `blocked`, even after a human CAPTCHA handoff.
   Keep the click recorded; never automatically retry or treat this as a held challenge.
+- **Automatic sending** (docs/applying.md): an application in the sending line stays `ready_to_finish` while its form is open in the person's Chrome.
+  `ready_to_finish → needs_user` when that form asks something new (pending questions; answered, it goes `applying → ready_to_finish` again), refuses
+  (`blocked`), or gives no clear answer to Submit. The press is recorded (`submitClicked`, `sentByNori`) before it happens; only the employer's
+  confirmation or the person moves it on after that.
 - **Finish session, not used by the app since 24 Dec 2026** (`apply.finish`, `finishApplications`): up to 5 applications in order. Consecutive local runs share
   one fresh context; managed runs get one session each. Each moves `ready_to_finish → applying` when its turn comes, never earlier. While the person is at the wall the
   receipt holds `handoff`; afterwards the usual `applying` exits apply. A wall the person did not get past, or a run that

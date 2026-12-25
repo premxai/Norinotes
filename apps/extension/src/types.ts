@@ -14,14 +14,20 @@ export type Bundle = {
   resume: { url: string; filename: string } | null;
   pdf?: string;
 };
+/** A question of the form for the board (PendingQuestion in @norinote/shared). */
+export type Asked = { id: string; text: string; type: "text" | "textarea" | "select" | "multiselect" | "boolean"; options: string[]; required: boolean };
 export type Handoff = {
   id: string;
+  /** Automatic sending: the server's word that this tab, and no other, sends the application. Gone once it ended or the person took over. */
+  lease?: string;
+  /** The form is in a frame of the company's own page, and a script of ours runs there. */
+  framed?: true;
   dashboard: number;
   origin: string;
   applyUrl: string;
   title: string;
   expires: number;
-  /** The person pressed Submit in this tab. `seen`: receipt-like messages already on the page then, never proof. */
+  /** Submit was pressed in this tab, by the person or by Nori. `seen`: receipt-like messages already on the page then, never proof. */
   clicked?: { seen: string[] };
 };
 /** What the employer page's script asks the worker. */
@@ -32,7 +38,14 @@ export type Ask =
   | { form: true }
   | { clicked: { seen: string[] } }
   | { confirmed: { text: string; url: string } }
-  | { change: Change };
+  | { change: Change }
+  // Automatic sending (send.ts).
+  | { auto: "filling" | "needs_captcha" | "needs_page"; message?: string }
+  | { questions: Asked[] }
+  | { press: { seen: string[] } }
+  | { code: true }
+  | { result: "refused" | "unsure"; message: string }
+  | { sleep: number };
 
 /** Sites the extension may fill without its popup: the ones in the manifest's host_permissions. */
 export const AUTO = /^https:\/\/(jobs(\.eu)?\.lever\.co|jobs\.ashbyhq\.com|(job-)?boards(\.eu)?\.greenhouse\.io)$/;

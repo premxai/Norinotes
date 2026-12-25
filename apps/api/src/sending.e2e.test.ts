@@ -1,0 +1,461 @@
+/**
+ * Automatic sending, whole: the built extension in a real Chromium, Nori's real API on a database in memory, and made-up job sites
+ * answered from this file. The browser can reach nothing else. Tabs Nori opens stay in the background unless a test says otherwise.
+ */
+import { execFileSync } from "node:child_process";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { chromium, type BrowserContext, type Page, type Route } from "playwright";
+import { applications, eq, inboxMessages, jobs, resumes } from "@norinote/db";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { makeApi, seedApplication, seedJob, type Api } from "./testkit.js";
+import { ASHBY_CHECK, ASHBY_GATE, ASHBY_PLACES, AshbyServer, type AshbyPage } from "../../../packages/apply/src/ashby-page.js";
+import { LEVER_CHECK, LEVER_THANKS, leverPage } from "../../../packages/apply/src/lever-page.js";
+import { chromiumInstalled } from "../../../packages/apply/src/test-helpers.js";
+
+type Lever = { captcha?: boolean; refuse?: boolean; more?: string; dead?: boolean };
+type Item = { applicationId: string; state: string; reason: string | null; message: string | null; tab: boolean; questions: { id: string; text: string; type: string; options: string[] }[] };
+
+const SLOW = 60_000, LONG = 240_000;
+const cors = { "access-control-allow-origin": "https://norinote.xyz", "access-control-allow-credentials": "true", "access-control-allow-headers": "content-type" };
+const html = (route: Route, body: string, status = 200) => route.fulfill({ status, contentType: "text/html; charset=utf-8", body });
+const asks = (name: string, question: string, answer = `<textarea name="${name}" required></textarea>`) =>
+  `<li class="application-question custom-question"><div><div class="application-label full-width"><div class="text">${question}<span class="required">✱</span></div></div><div class="application-field">${answer}</div></div></li>`;
+
+/** Greenhouse's page: a code asked for after the first press, and a menu that shows its choices only when opened. */
+const greenhousePage = (o: { code?: string; menu?: boolean }) => `<title>Acme</title><form id="application-form">
+  <label for="first_name">First Name*</label><input id="first_name" required>
+  <label for="last_name">Last Name*</label><input id="last_name" required>
+  <label for="email">Email*</label><input id="email" type="email" required>
+  <div role="group" aria-labelledby="r"><span id="r">Resume/CV*</span><input id="resume" type="file"></div>
+  ${o.menu ? `<div id="menu"><label id="q-label" for="q">Favourite colour?*</label><div class="select__control"><span></span><input class="select__input" id="q" type="text" role="combobox" aria-required="true" aria-labelledby="q-label"></div></div>` : ""}
+  <div id="extra"></div><button type="submit">Submit application</button></form>
+  <script>window.pressed = 0;
+  const box = document.querySelector("#menu"), input = box && box.querySelector("input"), close = () => { const m = box.querySelector(".select__menu"); if (m) m.remove(); };
+  if (box) { box.querySelector(".select__control").addEventListener("mousedown", e => { e.preventDefault(); input.focus(); close();
+    const menu = document.createElement("div"); menu.className = "select__menu"; box.append(menu);
+    for (const text of ["Red", "Blue"]) { const o = document.createElement("div"); o.className = "select__option"; o.textContent = text; menu.append(o);
+      o.addEventListener("click", () => { const v = document.createElement("div"); v.className = "select__single-value"; v.textContent = text; box.querySelector("span").replaceChildren(v); close(); }); } });
+    input.addEventListener("blur", close); }
+  document.querySelector("form").addEventListener("submit", e => { e.preventDefault(); window.pressed++;
+    fetch("/pressed", { method: "POST" });
+    const typed = [...document.querySelectorAll("#extra input")].map(i => i.value).join("");
+    if (${JSON.stringify(o.code ?? "")} && typed !== ${JSON.stringify(o.code ?? "")}) document.querySelector("#extra").innerHTML = '<p>A verification code was sent to your email.</p>' + ${JSON.stringify(o.code ?? "")}.split("").map((c, i) => '<input id="security-input-' + i + '" maxlength="1">').join("");
+    else location.href = location.pathname + "/confirmation"; });</script>`;
+
+describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real API, nothing leaves the machine)", () => {
+  let api: Api, context: BrowserContext, dir: string;
+  let shift = 0, n = 0;
+  let cookie: string, userId: string;
+  let lever: Record<string, Lever>, ashby: Record<string, AshbyPage>, greenhouse: Record<string, { code?: string; menu?: boolean }>;
+  /** What each company got: the posted forms, or the presses. */
+  let got: Record<string, string[]>;
+  let site: AshbyServer;
+  let apiDown: boolean;
+
+  const count = (company: string, what: string) => void (got[company] ??= []).push(what);
+
+  async function launch() {
+    const dist = path.resolve("apps/extension/dist");
+    context = await chromium.launchPersistentContext(dir, {
+      channel: "chromium", viewport: { width: 1280, height: 900 },
+      args: [`--disable-extensions-except=${dist}`, `--load-extension=${dist}`, "--host-resolver-rules=MAP * ~NOTFOUND"],
+    });
+    context.setDefaultTimeout(SLOW);
+    // A tab opened behind the others can ask for its page before this file can answer it: load it again.
+    context.on("page", (page) => void (async () => {
+      for (let i = 0; i < 60 && !page.isClosed(); i++) {
+        if (page.url().startsWith("chrome-error")) await page.reload().catch(() => {});
+        await new Promise((r) => setTimeout(r, 250));
+      }
+    })());
+    await context.route("**/*", async (route) => {
+      const req = route.request(), url = new URL(req.url());
+      if (url.host === "norinote.xyz") return html(route, `<button data-nori-tab="${url.searchParams.get("tab") ?? ""}">Open the tab</button><script>window.said = []; window.news = 0;
+        document.addEventListener("nori-news", () => news++); document.querySelector("button").addEventListener("nori-status", e => said.push(e.detail));</script>`);
+      if (url.host === "api.norinote.xyz") {
+        if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
+        if (apiDown) return route.abort();
+        const res = await api.app.request(url.pathname + url.search, { method: req.method(), headers: { cookie, ...(req.postData() ? { "content-type": "application/json" } : {}) }, body: req.postData() ?? undefined });
+        return route.fulfill({ status: res.status, headers: { ...cors, "content-type": res.headers.get("content-type") ?? "application/json" }, body: Buffer.from(await res.arrayBuffer()) });
+      }
+      const company = url.pathname.split("/")[1]!;
+      if (url.host === "jobs.ashbyhq.com") {
+        const own = ashby[company] ?? {};
+        if (url.pathname === "/turnstile-box.html") return html(route, ASHBY_CHECK);
+        if (req.method() !== "POST") return html(route, own.gate && !(await req.allHeaders()).cookie?.includes("human") ? ASHBY_GATE : site.open(own));
+        const op = url.searchParams.get("op")!;
+        const v = (req.postDataJSON() as { variables: { form: string; path: string; text: string; filename: string } }).variables;
+        if (op === "ApiAutocompleteGeoLocation") return route.fulfill({ json: { data: { places: ASHBY_PLACES.filter((p) => p.toLowerCase().startsWith(v.text.toLowerCase())) } } });
+        if (op === "ApiCreateFileUploadHandle") return route.fulfill({ json: { data: { handle: v.filename } } });
+        if (op.startsWith("ApiSetFormValue")) {
+          if (own.slow) await new Promise((r) => setTimeout(r, own.slow));
+          return route.fulfill({ json: site.save(op, v, own) });
+        }
+        if (op !== "ApiSubmitSingleApplicationFormAction") return route.fulfill({ json: {} });
+        count(company, JSON.stringify(site.stored(v.form)));
+        const corrections = site.missing(v.form);
+        return route.fulfill({ json: corrections.length ? { corrections } : own.says?.error ? { error: own.says.error } : own.says?.blocked ? { blocked: own.says.blocked } : { sent: "Your application was successfully submitted." } });
+      }
+      if (url.host === "boards.greenhouse.io") {
+        if (req.method() === "POST") { count("greenhouse", "pressed"); return route.fulfill({ json: {} }); }
+        return html(route, url.pathname.endsWith("/confirmation") ? "<h1>All done</h1>" : greenhousePage(greenhouse[company] ?? {}));
+      }
+      if (url.host !== "jobs.lever.co") return route.abort();
+      if (url.pathname === "/hcaptcha-enclave.html") return html(route, LEVER_CHECK);
+      if (url.pathname === "/parseResume") return route.fulfill({ json: { ok: true } });
+      if (url.pathname.endsWith("/thanks")) return html(route, LEVER_THANKS);
+      const own = lever[company] ?? {};
+      if (req.method() !== "POST") {
+        const page = leverPage({ captcha: own.captcha }).replace('<div id="sign">', (own.more ?? "") + '<div id="sign">');
+        return html(route, own.dead ? page.replace("function solved() {", "function solved() { return;") : page);
+      }
+      count(company, req.postDataBuffer()?.toString("latin1") ?? "");
+      if (own.refuse) return html(route, leverPage({ error: "There was an error verifying your application. Please try again." }), 400);
+      return html(route, `<script>location.replace(${JSON.stringify(url.pathname.replace(/\/apply$/, "/thanks"))})</script>`);
+    });
+  }
+
+  beforeAll(async () => {
+    execFileSync(process.execPath, ["build.mjs"], { cwd: "apps/extension" });
+    dir = await mkdtemp(path.join(os.tmpdir(), "norinote-sending-"));
+    api = await makeApi({ now: () => new Date(Date.now() + shift), config: { allowRealSubmit: true } }); // the sites are this file
+    await launch();
+  }, 120_000);
+  afterAll(async () => {
+    await context?.close();
+    await api?.close();
+    await rm(dir, { recursive: true, force: true }).catch(() => {});
+  });
+  beforeEach(async () => {
+    for (const page of context.pages().slice(1)) await page.close();
+    [lever, ashby, greenhouse, got, site, apiDown] = [{}, {}, {}, {}, new AshbyServer(), false];
+    const person = await api.signup(`send-e2e-${++n}@example.com`);
+    cookie = person.cookie;
+    userId = person.user.id;
+    expect((await call("PUT", "/api/sending", { mode: "on" })).status).toBe(200);
+  }, 60_000);
+
+  const call = (method: string, url: string, body?: unknown) => api.call(method, url, { cookie, ...(body ? { body } : {}) });
+  const item = async (id: string): Promise<Item> => (await call("GET", "/api/sending")).json.items.find((i: Item) => i.applicationId === id);
+  const state = (id: string, want: string, timeout = SLOW) => expect.poll(async () => (await item(id)).state, { timeout, interval: 300 }).toBe(want);
+  const row = async (id: string) => (await api.db.select().from(applications).where(eq(applications.id, id)))[0]!;
+
+  /** An approved, prepared application at a made-up company. */
+  async function ready(company: string, ats: "lever" | "ashby" | "greenhouse" = "lever", answers: Record<string, string> = {}): Promise<string> {
+    const { job } = await seedJob(api.db);
+    const applyUrl = { lever: `https://jobs.lever.co/${company}/${job.externalId}/apply`, ashby: `https://jobs.ashbyhq.com/${company}/${job.externalId}/application`, greenhouse: `https://boards.greenhouse.io/${company}/jobs/${1000 + n}` }[ats];
+    await api.db.update(jobs).set({ atsType: ats, applyUrl }).where(eq(jobs.id, job.id));
+    const app = await seedApplication(api.db, userId, job.id, {
+      status: "ready_to_finish", approvedAt: new Date(), receipt: { needsUser: { kind: "own_chrome" } },
+      answers: { ...(ats === "lever" ? { "field:cards[1][field0]": "I like the work." } : ats === "ashby" ? { "field:q-why": "I like the work.", "field:q-onsite": "No", "field:q-team": "Platform", "field:q-pay": "165,000" } : {}), ...answers },
+    });
+    const pdfPath = path.join(api.artifactsDir, "resumes", userId, `${app.id}.pdf`);
+    mkdirSync(path.dirname(pdfPath), { recursive: true });
+    writeFileSync(pdfPath, "%PDF-fixture");
+    const [pdf] = await api.db.insert(resumes).values({ applicationId: app.id, content: {}, pdfPath }).returning();
+    await api.db.update(applications).set({ resumeId: pdf!.id }).where(eq(applications.id, app.id));
+    return app.id;
+  }
+  async function board(tab = ""): Promise<Page> {
+    const nori = await context.newPage();
+    await nori.goto(`https://norinote.xyz/jobs?tab=${tab}`);
+    await nori.waitForTimeout(1000); // the dashboard script starts when the page is idle
+    return nori;
+  }
+  const look = (nori: Page) => nori.evaluate('void document.dispatchEvent(new Event("nori-look"))');
+  /** The person's Send on the board. */
+  async function send(nori: Page, ...ids: string[]) {
+    expect((await call("POST", "/api/sending/start", { applicationIds: ids })).status).toBe(200);
+    await look(nori);
+  }
+  const tabs = () => context.pages().filter((p) => /^https:\/\/(jobs|boards)\./.test(p.url()));
+  const tab = async (company: string): Promise<Page> => {
+    await expect.poll(() => tabs().filter((p) => p.url().includes(`/${company}/`)).length, { timeout: SLOW }).toBe(1);
+    return tabs().find((p) => p.url().includes(`/${company}/`))!;
+  };
+  const note = (page: Page, words: RegExp) => page.getByText(words).first().waitFor({ timeout: SLOW }).catch(async () => {
+    throw new Error(`No note ${words}: ${JSON.stringify([await page.locator("[role=status]").allInnerTexts(), page.url()])}`);
+  });
+
+  it("Lever, Ashby and Greenhouse: fills and sends in tabs nobody looks at, marks them sent and closes them", async () => {
+    const [a, b, c] = [await ready("one"), await ready("two", "ashby"), await ready("three", "greenhouse")];
+    ashby.two = { slow: 1500 };
+    const nori = await board();
+    await send(nori, a, b, c);
+    await tab("one");
+    for (const id of [a, b, c]) await state(id, "sent", 120_000);
+    expect(got.one).toHaveLength(1);
+    expect(got.one![0]).toContain("I like the work.");
+    expect(got.two).toHaveLength(1);
+    expect(JSON.parse(got.two![0]!)).toMatchObject({ "q-why": "I like the work.", "q-onsite": "false", "q-pay": "165000", _systemfield_name: "Ada Lovelace" });
+    expect(got.greenhouse).toEqual(["pressed"]);
+    await expect.poll(() => tabs().length, { timeout: SLOW }).toBe(0);
+    expect((await row(a)).receipt).toMatchObject({ submitted: true, extensionConfirmed: true, sentByNori: true });
+    expect(await nori.evaluate("news")).toBeGreaterThan(0);
+  }, LONG);
+
+  it("two Nori tabs and a page that asks again and again: one tab and one press for each", async () => {
+    const [a, b] = [await ready("one"), await ready("two")];
+    const [x, y] = [await board(), await board()];
+    await send(x, a, b);
+    let most = 0;
+    for (let i = 0; i < 20; i++) { await Promise.all([look(x), look(y)]); most = Math.max(most, tabs().length); await x.waitForTimeout(100); }
+    for (const id of [a, b]) await state(id, "sent");
+    expect(most).toBeLessThanOrEqual(2);
+    expect([got.one!.length, got.two!.length]).toEqual([1, 1]);
+  }, LONG);
+
+  it("off, nothing opens and nothing is pressed", async () => {
+    const id = await ready("one");
+    await call("PUT", "/api/sending", { mode: "off" });
+    const nori = await board();
+    expect((await call("POST", "/api/sending/start", { applicationIds: [id] })).status).toBe(409);
+    await look(nori);
+    await nori.waitForTimeout(3000);
+    expect(tabs()).toHaveLength(0);
+  }, LONG);
+
+  it("questions only the page knows are answered on the board and filled in the open tab", async () => {
+    lever.one = { more: asks("cards[2][field0]", "What is your favourite tool?")
+      + asks("cards[2][field1]", "Which shift suits you?", `<ul>${["Day", "Night"].map((o) => `<li><label><input type="radio" name="cards[2][field1]" value="${o}" required><span class="application-answer-alternative">${o}</span></label></li>`).join("")}</ul>`) };
+    greenhouse.two = { menu: true };
+    const [a, b] = [await ready("one"), await ready("two", "greenhouse")];
+    const nori = await board();
+    await send(nori, a, b);
+    await state(a, "needs_answers");
+    await state(b, "needs_answers");
+    const [qa, qb] = [(await item(a)).questions, (await item(b)).questions];
+    expect(qa).toMatchObject([{ text: "What is your favourite tool?", type: "textarea" }, { text: "Which shift suits you?", type: "select", options: ["Day", "Night"] }]);
+    expect(qb).toMatchObject([{ text: "Favourite colour?", type: "select", options: ["Red", "Blue"] }]);
+    expect(got).toEqual({});
+    expect((await call("POST", `/api/applications/${a}/answer`, { answers: { [qa[0]!.id]: "A pencil.", [qa[1]!.id]: "Night" } })).status).toBe(200);
+    expect((await call("POST", `/api/applications/${b}/answer`, { answers: { [qb[0]!.id]: "Blue" } })).status).toBe(200);
+    await look(nori);
+    await state(a, "sent");
+    await state(b, "sent");
+    expect(got.one).toHaveLength(1);
+    expect(got.one![0]).toContain("A pencil.");
+    expect(got.one![0]).toContain("Night");
+    expect(got.greenhouse).toEqual(["pressed"]);
+  }, LONG);
+
+  it("a check for humans in front of the form and one after the press wait for the person", async () => {
+    ashby.one = { gate: true };
+    lever.two = { captcha: true };
+    const [a, b] = [await ready("one", "ashby"), await ready("two")];
+    const nori = await board();
+    await send(nori, a, b);
+    await state(a, "needs_captcha");
+    await state(b, "needs_captcha");
+    await nori.waitForTimeout(3000);
+    expect(got).toEqual({});
+    expect((await call("POST", `/api/applications/${b}/cancel`)).status).toBe(409); // pressed already
+    for (const company of ["two", "one"]) {
+      const page = await tab(company);
+      await page.bringToFront();
+      await page.frameLocator("iframe").locator("#ok").click();
+    }
+    await state(b, "sent");
+    await state(a, "sent", 120_000);
+    expect([got.one!.length, got.two!.length]).toEqual([1, 1]);
+  }, LONG);
+
+  it("types the emailed code, from the inbox or from the board, and presses once more", async () => {
+    greenhouse.one = { code: "481516" };
+    greenhouse.two = { code: "2342" };
+    const [a, b] = [await ready("one", "greenhouse"), await ready("two", "greenhouse")];
+    const nori = await board();
+    await send(nori, a, b);
+    await state(a, "awaiting_code");
+    await state(b, "awaiting_code");
+    expect(got.greenhouse).toHaveLength(2);
+    await api.db.insert(inboxMessages).values({ userId, applicationId: a, kind: "verification_code", code: "481516", fromAddress: "no-reply@greenhouse.io", messageId: `e2e-${n}`, subject: "Your code", meta: { trusted: true }, receivedAt: new Date() });
+    await state(a, "sent");
+    expect((await call("POST", `/api/applications/${b}/code`, { code: "2342" })).status).toBe(200);
+    await state(b, "sent");
+    expect(got.greenhouse).toHaveLength(4);
+  }, LONG);
+
+  it("a refusal is shown in the site's words, never pressed again, and one about bots pauses that system", async () => {
+    lever.one = { refuse: true };
+    ashby.three = { says: { blocked: "You can apply to two jobs every 90 days." } };
+    const [a, b, c] = [await ready("one"), await ready("two"), await ready("three", "ashby")];
+    const nori = await board();
+    await send(nori, a, c);
+    await state(a, "refused");
+    await state(c, "refused");
+    expect((await item(a)).message).toContain("There was an error verifying your application");
+    expect((await item(c)).message).toContain("two jobs every 90 days");
+    expect((await call("GET", "/api/sending")).json.pausedSystems).toMatchObject([{ ats: "lever" }]);
+    await send(nori, b);
+    await nori.waitForTimeout(4000);
+    expect(await item(b)).toMatchObject({ state: "waiting", reason: "system_paused" });
+    expect([got.one!.length, got.three!.length, got.two]).toEqual([1, 1, undefined]);
+
+    // The form is filled again, for the person's own try.
+    const page = await tab("one");
+    await page.bringToFront();
+    await note(page, /did not take your application.*Check everything, then press the site's Submit button yourself/);
+    lever.one = {};
+    await page.click("#btn-submit");
+    await state(a, "sent");
+    expect(got.one).toHaveLength(2);
+  }, LONG);
+
+  it("a site that ignores the press: unsure, in words, and not pressed again", async () => {
+    lever.one = { dead: true };
+    const id = await ready("one");
+    const nori = await board();
+    await send(nori, id);
+    await state(id, "sending");
+    await state(id, "unsure", 120_000);
+    expect((await item(id)).message).toContain("did not react");
+    await look(nori);
+    await nori.waitForTimeout(3000);
+    expect(got).toEqual({});
+    expect(tabs()).toHaveLength(1);
+  }, LONG);
+
+  it("cancelled on the board while the tab waits: the tab stops", async () => {
+    lever.one = { more: asks("cards[2][field0]", "What is your favourite tool?") };
+    ashby.two = { gate: true };
+    const [a, b] = [await ready("one"), await ready("two", "ashby")];
+    const nori = await board();
+    await send(nori, a, b);
+    await state(a, "needs_answers");
+    await state(b, "needs_captcha");
+    for (const id of [a, b]) expect((await call("POST", `/api/applications/${id}/cancel`)).status).toBe(200);
+    await look(nori);
+    await note(await tab("one"), /Nori has stopped/);
+    const page = await tab("two");
+    await page.bringToFront();
+    await page.frameLocator("iframe").locator("#ok").click();
+    await page.waitForTimeout(6000);
+    for (const id of [a, b]) expect(await item(id)).toMatchObject({ state: "stopped" });
+    expect(got).toEqual({});
+  }, LONG);
+
+  it("a closed tab before the press leaves the line; after it nobody can say", async () => {
+    lever.one = { more: asks("cards[2][field0]", "What is your favourite tool?") };
+    lever.two = { captcha: true };
+    const [a, b] = [await ready("one"), await ready("two")];
+    const nori = await board();
+    await send(nori, a, b);
+    await state(a, "needs_answers");
+    await state(b, "needs_captcha");
+    await (await tab("one")).close();
+    await (await tab("two")).close();
+    await expect.poll(async () => (await item(a)).tab, { timeout: SLOW }).toBe(false);
+    await state(b, "unsure");
+    await look(nori);
+    await nori.waitForTimeout(3000);
+    expect(tabs()).toHaveLength(0);
+    expect(got).toEqual({});
+  }, LONG);
+
+  it("paused before the press: filled, it waits, and goes out when sending is on again", async () => {
+    ashby.one = { gate: true };
+    const id = await ready("one", "ashby");
+    const nori = await board();
+    await send(nori, id);
+    await state(id, "needs_captcha");
+    await call("PUT", "/api/sending", { mode: "paused" });
+    const page = await tab("one");
+    await page.bringToFront();
+    await page.frameLocator("iframe").locator("#ok").click();
+    await note(page, /Sending is paused/);
+    expect(await item(id)).toMatchObject({ state: "waiting", reason: "paused" });
+    expect(got).toEqual({});
+    await call("PUT", "/api/sending", { mode: "on" });
+    await state(id, "sent");
+    expect(got.one).toHaveLength(1);
+  }, LONG);
+
+  it("a page the person works on is theirs: Nori does not press, and their own press is followed", async () => {
+    lever.one = { more: asks("cards[2][field0]", "What is your favourite tool?") };
+    const id = await ready("one");
+    const nori = await board();
+    await send(nori, id);
+    await state(id, "needs_answers");
+    const page = await tab("one");
+    await page.bringToFront();
+    await page.fill('[name="cards[2][field0]"]', "A hammer.");
+    await page.locator('[name="cards[2][field0]"]').press("Tab");
+    await note(page, /You're working on this page/);
+    await page.waitForTimeout(4000);
+    expect(got).toEqual({});
+    await page.click("#btn-submit");
+    await state(id, "sent");
+    expect(got.one).toHaveLength(1);
+  }, LONG);
+
+  it("five tabs wait for the person: nothing more opens until one is done, and the board brings a tab to the front", async () => {
+    const names = ["a1", "a2", "a3", "a4", "a5", "a6"];
+    for (const name of names) lever[name] = { more: asks("cards[2][field0]", "What is your favourite tool?") };
+    const ids = [];
+    for (const name of names) ids.push(await ready(name));
+    const nori = await board(ids[1]);
+    await send(nori, ...ids);
+    for (const id of ids.slice(0, 5)) await state(id, "needs_answers", 120_000);
+    await look(nori);
+    await nori.waitForTimeout(3000);
+    expect(tabs()).toHaveLength(5);
+    expect(await item(ids[5]!)).toMatchObject({ state: "waiting", reason: "tabs_waiting" });
+
+    await nori.bringToFront();
+    await nori.click("[data-nori-tab]");
+    const worker = context.serviceWorkers()[0]!;
+    const front = () => worker.evaluate(async () => (await (globalThis as unknown as { chrome: { tabs: { query(q: object): Promise<{ url?: string }[]> } } }).chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.url);
+    await expect.poll(front, { timeout: SLOW }).toContain("/a2/");
+
+    const [q] = (await item(ids[0]!)).questions;
+    await call("POST", `/api/applications/${ids[0]}/answer`, { answers: { [q!.id]: "A pencil." } });
+    await look(nori);
+    await state(ids[0]!, "sent");
+    await state(ids[5]!, "needs_answers");
+    expect(Object.keys(got)).toEqual(["a1"]);
+  }, LONG);
+
+  it("Nori cannot be reached at the moment of the press: nothing is pressed until it can", async () => {
+    ashby.one = { gate: true };
+    const id = await ready("one", "ashby");
+    const nori = await board();
+    await send(nori, id);
+    await state(id, "needs_captcha");
+    const page = await tab("one");
+    await page.bringToFront();
+    await page.frameLocator("iframe").locator("#ok").click();
+    await note(page, /I filled/);
+    apiDown = true;
+    await note(page, /can't be reached/);
+    expect(got).toEqual({});
+    apiDown = false;
+    await state(id, "sent");
+    expect(got.one).toHaveLength(1);
+  }, LONG);
+
+  it("Chrome closed midway: what was not pressed opens again, what was pressed does not", async () => {
+    lever.one = { more: asks("cards[2][field0]", "What is your favourite tool?") };
+    lever.two = { captcha: true };
+    const [a, b] = [await ready("one"), await ready("two")];
+    await send(await board(), a, b);
+    await state(a, "needs_answers");
+    await state(b, "needs_captcha");
+    await context.close();
+    shift = 200_000; // the computer's hold on them has run out
+    try {
+      const [q] = (await item(a)).questions;
+      expect(await item(b)).toMatchObject({ state: "unsure" });
+      await call("POST", `/api/applications/${a}/answer`, { answers: { [q!.id]: "A pencil." } });
+      expect(await item(a)).toMatchObject({ state: "waiting", reason: "chrome_closed" });
+      await launch();
+      await look(await board());
+      await state(a, "sent");
+      expect(await item(b)).toMatchObject({ state: "unsure" });
+      expect([got.one!.length, got.two]).toEqual([1, undefined]);
+    } finally { shift = 0; }
+  }, LONG);
+});

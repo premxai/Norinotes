@@ -16,6 +16,26 @@ const bundle = async (id: string): Promise<Bundle> =>
 
 /** Applications the person's Start has yet to open: some now, the next ones as these are sent. */
 let waiting: string[] = [];
+
+/** Automatic sending: the worker decides nothing itself, it asks the API through this tab (docs/applying.md). */
+async function sending(path: string, body: unknown): Promise<{ status: number; json: unknown } | null> {
+  if (!/^\/api\/sending\/(next|[a-f0-9-]{36}\/(state|press|code|result))$/i.test(path)) return null;
+  const response = await fetch(api + path, {
+    method: "POST", credentials: "include", redirect: "error", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  return { status: response.status, json: await response.json().catch(() => null) };
+}
+// The page only ever says "look again": what may be opened or sent is the API's word alone.
+document.addEventListener("nori-look", () => void chrome.runtime.sendMessage({ look: true }).catch(() => {}));
+document.addEventListener("click", async event => {
+  const button = event.isTrusted && event.target instanceof Element && event.target.closest<HTMLElement>("[data-nori-tab]");
+  const show = button && button.dataset.noriTab;
+  if (!button || !show) return;
+  if (!await chrome.runtime.sendMessage({ show }).catch(() => null)) {
+    button.dispatchEvent(new CustomEvent("nori-status", { detail: "Its tab is not open in this Chrome." }));
+  }
+}, true);
+
 let opening: Promise<number> = Promise.resolve(0);
 const openMore = (front: boolean) => (opening = opening.then(async () => {
   let opened = 0;
@@ -65,8 +85,11 @@ document.addEventListener("click", async event => {
 /** The page shows the news at once instead of on its next look. */
 const tell = (id: string) => document.querySelectorAll(`button[data-nori-fill*="${id}"]`).forEach(b => b.dispatchEvent(new CustomEvent("nori-news")));
 
-async function receive({ id, completion, clicked, ping, moved, next }: { id: string; completion?: unknown; clicked?: true; ping?: true; moved?: string; next?: true }) {
+type News = { id: string; completion?: unknown; clicked?: true; ping?: true; moved?: string; next?: true; news?: true; api?: string; body?: unknown };
+async function receive({ id, completion, clicked, ping, moved, next, news, api: path, body }: News) {
   if (ping) return true;
+  if (path) return sending(path, body);
+  if (news) return void document.dispatchEvent(new Event("nori-news"));
   if (next) return void openMore(false);
   if (moved) {
     const detail = `“${moved}” opened on the company’s own site. Nori fills the form there if it is Greenhouse’s. If nothing is filled, use the resume and answers on the application’s page in Nori, then mark it as sent.`;
@@ -75,6 +98,7 @@ async function receive({ id, completion, clicked, ping, moved, next }: { id: str
   if (completion || clicked) {
     const result = await (await request(`/api/applications/${id}/${completion ? "extension-complete" : "extension-clicked"}`, completion ?? {})).json();
     tell(id);
+    document.dispatchEvent(new Event("nori-news"));
     return result;
   }
   const data = await bundle(id);

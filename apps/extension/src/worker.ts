@@ -7,13 +7,103 @@ const MAX_OPEN = 5;
 const dashboards = ["https://norinote.xyz", "https://www.norinote.xyz"];
 async function clear(tab: number) {
   const keys = Object.keys(await storage.get(null));
-  await storage.remove(keys.filter(key => key === String(tab) || key.startsWith(tab + ":")));
+  await storage.remove(keys.filter(key => key === String(tab) || key === "nori:" + tab || key.startsWith(tab + ":")));
   await chrome.alarms.clear(String(tab));
   await chrome.action.setBadgeText({ tabId: tab, text: "" }).catch(() => {});
 }
 
-chrome.tabs.onRemoved.addListener(tab => void clear(tab));
-chrome.alarms.onAlarm.addListener(alarm => void clear(Number(alarm.name)));
+chrome.tabs.onRemoved.addListener(async (tab, { isWindowClosing }) => {
+  const session = await handoff(tab);
+  await clear(tab);
+  if (!session?.lease) return;
+  // Chrome itself closing is not the person's no: the application opens again next time, unless Submit was pressed.
+  if (!isWindowClosing) await api(session.id + "/state", { lease: session.lease, state: "closed" });
+  news();
+  void round();
+});
+chrome.alarms.onAlarm.addListener(alarm => void (alarm.name === LOOK ? round() : clear(Number(alarm.name))));
+
+// ---- Automatic sending. What to open and whether to press is the API's word, asked through a signed-in Nori tab.
+
+const LOOK = "look";
+/** Nori tabs, the newest first. One that went elsewhere or was closed does not answer. */
+async function noris(first?: number): Promise<number[]> {
+  const all: [number, number][] = Object.entries(await storage.get(null)).filter(([key]) => key.startsWith("nori:")).map(([key, at]) => [Number(key.slice(5)), at as number]);
+  const tabs = all.sort((a, b) => b[1] - a[1]).map(([tab]) => tab);
+  return first === undefined ? tabs : [first, ...tabs.filter(tab => tab !== first)];
+}
+async function api(path: string, body: unknown): Promise<{ status: number; json: any } | null> { // eslint-disable-line @typescript-eslint/no-explicit-any -- each path has its own answer
+  for (const tab of await noris()) {
+    // Chrome can put a tab to sleep: one that does not answer must not hold up the rest.
+    const answer = await Promise.race([chrome.tabs.sendMessage(tab, { api: "/api/sending/" + path, body }).catch(() => null), new Promise<null>(resolve => setTimeout(resolve, 20_000, null))]);
+    if (answer) return answer;
+  }
+  return null;
+}
+const news = () => void noris().then(tabs => tabs.forEach(tab => chrome.tabs.sendMessage(tab, { news: true }).catch(() => {})));
+
+const leased = async () => Object.entries(await storage.get(null)).filter(([key, value]) => /^\d+$/.test(key) && (value as Handoff).lease).map(([key, value]) => ({ tab: Number(key), session: value as Handoff }));
+/** The application is not this tab's to send any more; the person may still finish it there. */
+async function release(tab: number) {
+  const session = await handoff(tab);
+  if (session) await storage.set({ [tab]: { ...session, lease: undefined } });
+}
+
+/** One after the other, so two events never open the same thing twice. */
+let running: Promise<unknown> = Promise.resolve(), queued = false;
+function round() {
+  if (queued) return running;
+  queued = true;
+  return (running = running.then(() => { queued = false; return look(); }).catch(() => {}));
+}
+async function look() {
+  if (!(await noris()).length) return void await chrome.alarms.clear(LOOK);
+  const open = new Set((await chrome.tabs.query({})).map(tab => tab.id));
+  const held = [];
+  for (const { tab, session } of await leased()) {
+    if (open.has(tab)) held.push({ tab, session });
+    else await clear(tab);
+  }
+  const answer = await api("next", { version: chrome.runtime.getManifest().version, held: held.map(({ session }) => ({ id: session.id, lease: session.lease })) });
+  if (answer?.status !== 200) return;
+  for (const { id, do: what, answered } of answer.json.held as { id: string; do: "go" | "stop"; answered?: true }[]) {
+    const tab = held.find(h => h.session.id === id)?.tab;
+    if (!tab || (what === "go" && !answered)) continue;
+    if (what === "stop") await release(tab);
+    await chrome.tabs.sendMessage(tab, { auto: what === "stop" ? "stop" : "answered" }).catch(() => {});
+  }
+  const [dashboard] = await noris();
+  for (const { id, lease, applyUrl, title } of answer.json.open as { id: string; lease: string; applyUrl: string; title: string }[]) {
+    const url = new URL(applyUrl);
+    if (url.protocol !== "https:" || !AUTO.test(url.origin)) {
+      await api(id + "/state", { lease, state: "needs_page", message: "This form is on a site Nori does not fill by itself. Send it from your Chrome." });
+      continue;
+    }
+    const tab = (await chrome.tabs.create({ url: url.href, active: false })).id!;
+    const data: Handoff = { id, lease, dashboard: dashboard!, title, origin: url.origin, applyUrl: url.href, expires: Date.now() + 12 * 3600000 };
+    await storage.set({ [tab]: data });
+    void fill(tab).catch(() => {});
+    await chrome.alarms.create(String(tab), { when: data.expires });
+  }
+  if (answer.json.open.length) news();
+}
+
+/** An open tab that no script of ours can speak for. */
+async function stuck(tab: number, before: Handoff, message: string) {
+  if (!before.lease) return;
+  await new Promise(resolve => setTimeout(resolve, 3000)); // a frame with the form may still speak up
+  const session = await handoff(tab);
+  if (!session?.lease || session.framed) return;
+  if (session.clicked) {
+    // It may still be on its way to the receipt.
+    await new Promise(resolve => setTimeout(resolve, 5000));
+    const now = await chrome.tabs.get(tab).catch(() => null);
+    if (!now || (now.url && samePosting(now.url, session.applyUrl))) return;
+    await api(session.id + "/result", { lease: session.lease, result: "unsure", message: "After Submit the site opened another page, which Nori cannot read. Check the tab and your email, then tell Nori whether it was sent." });
+    await release(tab);
+  } else await api(session.id + "/state", { lease: session.lease, state: "needs_page", message });
+  news();
+}
 
 // Only tabs opened from Nori, only on the posting they were opened for, only on the hosts in the manifest.
 async function fill(tabId: number) {
@@ -22,9 +112,12 @@ async function fill(tabId: number) {
   const tab = await chrome.tabs.get(tabId);
   if (tab.status !== "complete") return;
   // Without a host permission there is no address to read: the job site sent the person on to the company's own site.
-  if (!tab.url) return void chrome.tabs.sendMessage(session.dashboard, { id: session.id, moved: session.title }).catch(() => {});
-  if (!samePosting(tab.url, session.applyUrl)) return;
-  await inject({ tabId });
+  if (!tab.url) {
+    if (session.lease) return stuck(tabId, session, "This form is on the company's own site. Open the tab and send it there.");
+    return void chrome.tabs.sendMessage(session.dashboard, { id: session.id, moved: session.title }).catch(() => {});
+  }
+  if (!samePosting(tab.url, session.applyUrl)) return stuck(tabId, session, "The form did not open. The job may be closed.");
+  await inject({ tabId }).catch(error => { if (session.lease) return stuck(tabId, session, "Nori could not open this page. Check the tab."); throw error; });
 }
 const inject = (target: chrome.scripting.InjectionTarget) => chrome.scripting.executeScript({ target, files: ["receipts.js", "employer.js"] });
 // A failure means site access was turned off for the extension: the popup still works.
@@ -33,7 +126,8 @@ chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.status === "comple
 /** News for Nori goes through its tab. With none open it waits here until one is. */
 async function report(session: Handoff, news: { clicked: true } | { completion: object }) {
   const key = "out:" + session.id;
-  const result = await chrome.tabs.sendMessage(session.dashboard, { id: session.id, ...news }).catch(() => null);
+  let result = null;
+  for (const tab of await noris(session.dashboard)) if ((result = await chrome.tabs.sendMessage(tab, { id: session.id, ...news }).catch(() => null))) break;
   if (result?.ok) await storage.remove(key);
   else await storage.set({ [key]: { id: session.id, ...news } });
   return !!result?.ok;
@@ -43,7 +137,11 @@ async function report(session: Handoff, news: { clicked: true } | { completion: 
 async function sent(tab: number) {
   const session = await handoff(tab);
   await clear(tab);
-  if (session) await chrome.tabs.sendMessage(session.dashboard, { next: true }).catch(() => {});
+  if (session?.lease) {
+    // Nori opened this tab and is done with it. One the person looks at stays.
+    if (!(await chrome.tabs.get(tab).catch(() => null))?.active) await chrome.tabs.remove(tab).catch(() => {});
+    void round();
+  } else if (session) await chrome.tabs.sendMessage(session.dashboard, { next: true }).catch(() => {});
 }
 
 async function resend(dashboard: number) {
@@ -62,8 +160,47 @@ async function resend(dashboard: number) {
 
 async function ask(msg: Exclude<Ask, { frame: true }>, tab: number, session: Handoff) {
   const auto = AUTO.test(session.origin);
-  if ("hello" in msg) return auto ? { applyUrl: session.applyUrl, clicked: session.clicked ?? null } : null;
-  if ("need" in msg) return chrome.tabs.sendMessage(session.dashboard, { id: session.id });
+  if ("hello" in msg) return auto ? { applyUrl: session.applyUrl, clicked: session.clicked ?? null, auto: !!session.lease } : null;
+  if ("need" in msg) {
+    for (const nori of await noris(session.dashboard)) {
+      const bundle = await chrome.tabs.sendMessage(nori, { id: session.id }).catch(() => null);
+      if (bundle) return bundle;
+    }
+    return null;
+  }
+  if ("sleep" in msg) {
+    await new Promise(resolve => setTimeout(resolve, Math.min(msg.sleep, 10_000)));
+    return true;
+  }
+  const lease = session.lease;
+  if ("auto" in msg || "questions" in msg || "press" in msg || "code" in msg || "result" in msg) {
+    if (!lease) return "press" in msg ? { press: false, why: "gone" } : null;
+    if ("press" in msg) {
+      // Kept before the server is asked: Submit may load another page at once, and that page has to know.
+      await storage.set({ [tab]: { ...session, clicked: msg.press } });
+      const answer = await api(session.id + "/press", { lease });
+      const said = answer?.status === 200 ? answer.json : !answer || answer.status === 401 || answer.status >= 500 ? null : { press: false, why: "gone" };
+      if (!said?.press) await storage.set({ [tab]: session });
+      news();
+      return said;
+    }
+    if ("code" in msg) {
+      const answer = await api(session.id + "/code", { lease });
+      return answer?.status === 200 ? answer.json : null;
+    }
+    if ("result" in msg) {
+      const answer = await api(session.id + "/result", { lease, result: msg.result, message: msg.message.slice(0, 500) });
+      if (answer?.status === 200) await release(tab);
+      news();
+      void round();
+      return answer?.status === 200;
+    }
+    const answer = await api(session.id + "/state", "questions" in msg ? { lease, state: "needs_answers", questions: msg.questions.slice(0, 30) }
+      : { lease, state: msg.auto, ...(msg.message ? { message: msg.message } : {}) });
+    news();
+    if ("auto" in msg && msg.auto !== "filling") void round(); // the next one may take its place
+    return answer?.status === 200;
+  }
   // A form in a freshly loaded page: whatever was pressed before, the site did not take it.
   if ("form" in msg) return storage.set({ [tab]: { ...session, clicked: undefined } });
   if ("clicked" in msg) {
@@ -96,7 +233,19 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (!source) return;
     const framed = sender.frameId !== 0;
     if (!framed && dashboards.includes(sender.origin ?? "")) {
-      if (msg.ready) return resend(source);
+      if (msg.ready) {
+        await storage.set({ ["nori:" + source]: Date.now() });
+        await chrome.alarms.create(LOOK, { periodInMinutes: 0.5 });
+        void round();
+        return resend(source);
+      }
+      if (msg.look) return void round();
+      if (msg.show) {
+        const [found] = Object.entries(await storage.get(null)).filter(([key, value]) => /^\d+$/.test(key) && (value as Handoff).id === msg.show);
+        const shown = found && await chrome.tabs.update(Number(found[0]), { active: true }).catch(() => null);
+        if (shown) await chrome.windows.update(shown.windowId, { focused: true }).catch(() => {});
+        return !!shown;
+      }
       if (!msg.open) return;
       const url = new URL(msg.applyUrl);
       if (url.protocol !== "https:" || url.username || url.password) return;
@@ -119,6 +268,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
     if (!session) return;
     // In a frame, only a form about the job this tab was opened for.
     if (!samePosting(sender.url ?? "", session.applyUrl) && (framed || session.origin !== sender.origin)) return;
+    if (msg.frame && !session.framed) await storage.set({ [source]: { ...session, framed: true } });
     if (msg.frame) return void await inject({ tabId: source, frameIds: [sender.frameId!] });
     return ask(msg, source, session);
   }

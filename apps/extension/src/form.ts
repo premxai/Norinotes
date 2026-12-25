@@ -3,7 +3,10 @@ import { pickLocation } from "../../../packages/apply/src/place.js";
 import { matchOption } from "../../../packages/answers/src/text.js";
 import { asksFuturePlace, classifySlot, labelKey, onlyTheirs, type FieldType } from "../../../packages/answers/src/slots.js";
 import { demographicAnswer, isAiTrap, privateField, safeCorrection, unsafeControl, withoutIds } from "@norinote/shared/autofill";
-import type { Bundle, Change } from "./types.js";
+import type { Asked, Bundle, Change } from "./types.js";
+import { until } from "./wait.js";
+
+export { until };
 
 /** Around what is left for the person. */
 const OPEN = "2px solid #d97706";
@@ -77,7 +80,7 @@ function describe(el: Control) {
   const keys = [workdayKey(el), el.name, el.id, path, label, together.length ? option(el) : ""].filter((s): s is string => !!s);
   const type = el instanceof HTMLSelectElement ? "select" : el.type as FieldType;
   const required = el.required || el.getAttribute("aria-required") === "true" || group?.getAttribute("aria-required") === "true"
-    || !!title?.className.includes("_required") || /[*✱＊]/.test(option(el) + title?.textContent);
+    || !!title?.className.includes("_required") || /[*✱＊]/.test(option(el) + title?.textContent) || /[*✱＊]$/.test(asks);
   // A box's own name may be its answer ("LinkedIn"), which says nothing about the question.
   const name = together.some(b => b.name !== el.name) ? "" : el.name;
   const asked = { key: (name ? keys[0] : path) ?? "", label, type, required, options: [], name, id: el.id, autocomplete: el.autocomplete, placeholder };
@@ -172,10 +175,6 @@ function fill(el: Control, field: NonNullable<ReturnType<typeof describe>>, data
 /** Lever empties its location box unless a place is chosen from its own list, so it is filled apart (fillLever). */
 const leverPlace = (el: Control) => el.name === "location" ? el.form?.querySelector<HTMLInputElement>('input[name="selectedLocation"]') ?? null : null;
 const shown = (selector: string) => !!document.querySelector(selector)?.getClientRects().length;
-export async function until(done: () => boolean, ms: number) {
-  for (const end = Date.now() + ms; !done() && Date.now() < end;) await new Promise(resolve => setTimeout(resolve, 150));
-  return done();
-}
 
 /**
  * What Lever's page does after the first pass: it reads the resume and types its own guesses into the boxes left empty,
@@ -405,4 +404,75 @@ export async function fillForm(data: Bundle, changed: (change: Change) => void, 
     }, { signal });
   }
   return { filled, missing, controls };
+}
+
+/** What a menu offers. It is opened for a moment to see. */
+async function choicesOf(el: Control): Promise<string[]> {
+  const list = el.matches(MENU) ? ".select__menu .select__option" : '[role="listbox"] [role="option"]';
+  const texts = () => Array.from(document.querySelectorAll<HTMLElement>(list)).filter(o => o.getClientRects().length).map(o => normalize(o.innerText)).filter(Boolean);
+  const target = el.matches(MENU) ? el.closest(".select__control") : el;
+  if (!target || texts().length) return [];
+  el.focus();
+  for (const type of ["mousedown", "mouseup", "click"]) target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 }));
+  await until(() => texts().length > 0, 1500);
+  const found = texts();
+  if (found.length) el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  el.blur();
+  return found;
+}
+
+/**
+ * The required questions that are still open: the ones the person can answer on Nori's board, and, in words, what only the page
+ * can take (a file, a school, something private, an answer the site does not accept). `look`: open menus to read their choices.
+ */
+export async function openQuestions(look = true): Promise<{ questions: Asked[]; rest: string[]; controls: Element[] }> {
+  const questions: Asked[] = [], rest = new Set<string>(), controls: Element[] = [];
+  if (login()) return { questions, rest: ["This page asks you to sign in or to enter a code."], controls };
+  const add = (el: Element, text: string, type: Asked["type"], options: string[] = []) => {
+    controls.push(el);
+    const id = "field:" + text;
+    if (!questions.some(q => q.id === id)) questions.push({ id, text, type, options: [...new Set(options.filter(Boolean))].slice(0, 300), required: true });
+  };
+  for (const el of document.querySelectorAll<Control>("input,textarea,select")) {
+    if (el.closest("[hidden],[inert],[aria-hidden=true]") || el.closest(AUTOFILL) || (el.type !== "file" && !el.getClientRects().length)) continue;
+    const field = describe(el);
+    if (!field) {
+      if (el.required && el.validity.valueMissing && !el.matches(":disabled")) rest.add("The form asks something Nori leaves to you.");
+      continue;
+    }
+    const { label, together, type, required } = field;
+    const group = type === "radio" ? sameName(el) : together;
+    const empty = group.length ? !group.some(b => b.checked) : type === "checkbox" || type === "radio" ? !(el as HTMLInputElement).checked
+      : type === "file" ? !(el as HTMLInputElement).files?.length : el.matches(MENU) ? !chosen(el) : !el.value.trim();
+    if (!empty) {
+      if (!el.validity.valid && !el.validity.valueMissing) rest.add(`The site does not accept the answer to “${label}”.`);
+      continue;
+    }
+    if (!required && !el.validity.valueMissing) continue;
+    if (type === "file") {
+      // A site that takes the file away once it is uploaded shows its name instead.
+      const box = el.closest(".file-upload, .application-question, [data-field-path], [role=group]");
+      if (el.validity.valueMissing || !/\.(pdf|docx?|txt|rtf)\b/i.test(box?.textContent ?? "")) rest.add(`Attach a file: “${label || "Resume"}”.`);
+    } else if (el.closest(EDUCATION)) rest.add("Choose your school on the page.");
+    else if (leverPlace(el)) rest.add("Choose your location from the list on the page.");
+    else if (!label || label.length > 500) rest.add("The form asks something Nori can't read.");
+    else if (el instanceof HTMLSelectElement) add(el, label, el.multiple ? "multiselect" : "select", Array.from(el.options).filter(o => o.value && !o.disabled).map(o => normalize(o.text)));
+    else if (el.matches(`${MENU}, ${LIST}`)) {
+      const options = look && field.slot !== "location" ? await choicesOf(el) : [];
+      add(el, label, options.length ? el.closest(".select__control")?.querySelector(".select__value-container--is-multi") ? "multiselect" : "select" : "text", options);
+    } else if (group.length) for (const b of group) add(b, label, type === "radio" ? "select" : "multiselect", group.map(g => normalize(option(g)) || g.value));
+    else if (type === "checkbox") add(el, label, "boolean", ["Yes", "No"]);
+    else add(el, label, type === "textarea" ? "textarea" : "text");
+  }
+  // Ashby's yes/no buttons.
+  for (const entry of document.querySelectorAll<HTMLElement>("[data-field-path]")) {
+    const title = entry.querySelector(".ashby-application-form-question-title, label");
+    const buttons = Array.from(entry.querySelectorAll<HTMLButtonElement>("button:enabled")).filter(b => /^(yes|no)$/i.test(b.innerText.trim()));
+    if (buttons.length !== 2 || !entry.getClientRects().length || buttons.some(b => b.matches('[aria-pressed="true"],[aria-checked="true"]'))) continue;
+    if (!title?.className.includes("_required") && !/[*✱]/.test(title?.textContent ?? "")) continue;
+    const label = normalize(title?.textContent ?? "");
+    if (!label || blocked(entry.textContent ?? "")) rest.add("The form asks something Nori leaves to you.");
+    else add(entry, label, "select", ["Yes", "No"]);
+  }
+  return { questions, rest: [...rest], controls };
 }

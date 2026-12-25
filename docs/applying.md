@@ -456,11 +456,25 @@ person), `daily_limit` (goes on at `today.resetsAt`), `chrome_closed` (no Nori t
   `{ lease, state: "needs_answers", questions }`. `closed`: the person closed the tab; before the press the application is `ready` again, after it `unsure`.
 - `POST /api/sending/:id/press` `{ lease }` → `{ press: true }` or `{ press: false, why }`.
 - `POST /api/sending/:id/code` `{ lease }` → `{ code }` or `{ code: null, waiting }`.
-- `POST /api/sending/:id/result` `{ lease, result: "refused" | "unsure" | "captcha", message }`. Sent is `extension-complete`, as today.
+- `POST /api/sending/:id/result` `{ lease, result: "refused" | "unsure", message }`. Sent is `extension-complete`, as today.
 
 **Stored**: `applications.status` stays what it was (`ready_to_finish` until sent; `needs_user` for questions, refused and unsure; docs/state-machines.md).
 The line itself is one row per application in `application_sends` (migration 0038): step, lease, press time. The mode and paused systems
 are in `profiles.preferences.sending`.
+
+**In the tab** (apps/extension/src/send.ts). Fill, and fill again while answers bring up questions; then, in this order: a check for humans, what
+is still required and empty, the press, and what the page says to it.
+
+- The press is a plain `click()` on the site's own button. A site that does not react to one within a minute is `unsure`, and the message says so:
+  Nori has no other way to press.
+- A page the person types or clicks on is theirs: Nori does not press there (`needs_page`), and follows their own Submit.
+- An answer the form did not take is asked once on the board, then left to the page.
+- Ashby stores each answer as it is given and ignores Submit meanwhile, so Nori waits until its saves have been quiet. A save that failed
+  without a word shows as Ashby's own "needs corrections" after the press: `refused`, for the person to finish.
+- Chrome slows the timers of tabs nobody looks at. The extension's worker is not slowed, so the tab asks it to do the waiting.
+- When Nori cannot be reached there is no press. A yes that got lost on the way counts as a press: `unsure`, never a second one.
+
+`apps/api/src/sending.e2e.test.ts` runs the built extension against the real API and made-up sites, in background tabs.
 
 ## Lever
 
