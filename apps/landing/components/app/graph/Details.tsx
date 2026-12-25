@@ -9,7 +9,7 @@ import { ChevronDownIcon } from "../Icons";
 import { Switch } from "../ui/Bits";
 import { Button } from "../ui/Button";
 import { Confirm, Dialog } from "../ui/Over";
-import { TextArea } from "../ui/TextArea";
+import { TextArea, tooLong } from "../ui/TextArea";
 import { useToast } from "../ui/Toast";
 import { GRAPH_KIND_MAP, kindOfNode, titleOfNode } from "./GraphCanvas";
 import { Dot } from "./Dot";
@@ -202,6 +202,7 @@ function Edit({ node, onClose, onSaved }: { node: GraphNode; onClose: () => void
   const skills = node.props.skills ?? [];
   async function save() {
     if (untitled ? !text.trim() : !title.trim()) return setError(untitled ? "Write what you did." : "Give it a name.");
+    if (tooLong(text)) return setError(null); // the box says it
     if (to && !from) return setError("Add when it started too.");
     if (from && to && to < from) return setError("The end is before the start.");
     if (periods.some((p) => p.endDate && !p.startDate)) return setError("Add when you started using each skill that has an end.");
@@ -238,7 +239,7 @@ function Edit({ node, onClose, onSaved }: { node: GraphNode; onClose: () => void
             <Field id="edit-to" type="month" label="Ended" hint="Leave empty if you still do it" value={to} onChange={(e) => setTo(e.target.value)} />
           </div>
         )}
-        <TextArea id="edit-text" label="What you did" maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} />
+        <TextArea id="edit-text" label="What you did" most={2000} value={text} onChange={(e) => setText(e.target.value)} />
         {skills.length > 0 && (
           <details className="group">
             <summary className={fold}>

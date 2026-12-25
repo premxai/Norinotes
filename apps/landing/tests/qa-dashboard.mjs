@@ -292,6 +292,9 @@ const flows = {
     await page.getByRole("button", { name: "Add something" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Add it" }).click();
     ok("an empty one is asked for", await page.getByText("Write a few words about it.").isVisible());
+    await page.getByLabel("What did you do?").fill("x".repeat(2001));
+    await page.getByRole("dialog").getByRole("button", { name: "Add it" }).click();
+    ok("one too long is kept whole, and says so", (await page.getByLabel("What did you do?").inputValue()).length === 2001 && (await page.getByText("This is 1 character too long. It can have 2,000.").isVisible()));
     await page.getByLabel("What did you do?").fill("Ran a sewing club for five years.");
     await page.getByRole("dialog").getByRole("button", { name: "Add it" }).click();
     await page.getByRole("button", { name: /^Ran a sewing club/ }).waitFor();

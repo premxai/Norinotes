@@ -7,7 +7,7 @@ import { count } from "@/lib/words";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Page";
 import { Note } from "../ui/States";
-import { TextArea } from "../ui/TextArea";
+import { TextArea, tooLong } from "../ui/TextArea";
 
 const MOST = 1;
 
@@ -37,6 +37,7 @@ function Point({ point: p, first, onChanged }: { point: ReviewPoint; first: bool
   async function decide(yes: boolean) {
     const words = text.trim();
     if (yes && p.text && !words) return setError("Write what you did, or leave this one out.");
+    if (yes && tooLong(words)) return setError(null); // the box says it
     setError(null);
     const r = await (!yes ? api.decidePoint(p.id, "reject") : words === p.text ? api.decidePoint(p.id, "approve") : api.decidePoint(p.id, "edit", { statement: words }));
     if (!r.ok) return setError(r.error);
@@ -51,7 +52,7 @@ function Point({ point: p, first, onChanged }: { point: ReviewPoint; first: bool
         </p>
       </div>
       {p.sourceQuote && p.sourceQuote !== p.text && <blockquote className="border-l-2 border-line-strong pl-3 text-sm text-ink-2 [overflow-wrap:anywhere]">{p.sourceQuote}</blockquote>}
-      {p.text && <TextArea id={`review-${p.id}`} label={<span className="sr-only">What Nori will use for {p.title}</span>} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} />}
+      {p.text && <TextArea id={`review-${p.id}`} label={<span className="sr-only">What Nori will use for {p.title}</span>} most={2000} value={text} onChange={(e) => setText(e.target.value)} />}
       {error && <Note tone="error">{error}</Note>}
       <div className="flex gap-3">
         <Button look={first ? "main" : "outline"} busyText="Adding…" onClick={() => decide(true)} aria-label={`Yes, use it: ${p.title}`}>

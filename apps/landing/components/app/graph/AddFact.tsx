@@ -5,7 +5,7 @@ import { FormError } from "@/components/auth/fields";
 import { api } from "@/lib/api";
 import { Button } from "../ui/Button";
 import { Dialog } from "../ui/Over";
-import { TextArea } from "../ui/TextArea";
+import { TextArea, tooLong } from "../ui/TextArea";
 import { useToast } from "../ui/Toast";
 
 const MOST = 2000;
@@ -18,6 +18,7 @@ export function AddFact({ onClose, onAdded }: { onClose: () => void; onAdded: ()
   async function add() {
     const words = text.trim();
     if (words.length < 3) return setError("Write a few words about it.");
+    if (tooLong(words, MOST)) return setError(null); // the box says it
     setBusy(true);
     setError(null);
     const r = await api.addFact(words);
@@ -41,7 +42,7 @@ export function AddFact({ onClose, onAdded }: { onClose: () => void; onAdded: ()
           id="fact"
           autoFocus
           label="What did you do?"
-          maxLength={MOST}
+          most={MOST}
           value={text}
           placeholder="I ran weekly user interviews at my last job and turned them into a shorter sign-up."
           hint="One thing at a time. Say what you did and what came of it. Nori uses it as you write it."

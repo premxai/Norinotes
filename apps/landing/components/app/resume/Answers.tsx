@@ -10,7 +10,7 @@ import { Search } from "../ui/Bits";
 import { Button } from "../ui/Button";
 import { Confirm, Dialog } from "../ui/Over";
 import { Empty, ErrorState, Loading, Skeleton } from "../ui/States";
-import { TextArea } from "../ui/TextArea";
+import { TextArea, tooLong } from "../ui/TextArea";
 import { useToast } from "../ui/Toast";
 
 const FROM: Record<BankAnswer["source"], string> = { user: "You wrote it", default: "Your usual answer", model: "Nori wrote it" };
@@ -140,6 +140,7 @@ function Edit({ row, onClose, onSaved }: { row: BankAnswer; onClose: () => void;
           e.preventDefault();
           if (busy) return;
           if (!text.trim()) return setError("Write an answer, or delete this one.");
+          if (tooLong(text)) return setError(null); // the box says it
           setBusy(true);
           const r = await api.editAnswer(row.id, text.trim());
           if (r.ok) await onSaved();
@@ -147,7 +148,7 @@ function Edit({ row, onClose, onSaved }: { row: BankAnswer; onClose: () => void;
           setBusy(false);
         }}
       >
-        <TextArea id="answer" autoFocus label={<span className="[overflow-wrap:anywhere]">{row.questionText}</span>} maxLength={2000} value={text} onChange={(e) => setText(e.target.value)} />
+        <TextArea id="answer" autoFocus label={<span className="[overflow-wrap:anywhere]">{row.questionText}</span>} most={2000} value={text} onChange={(e) => setText(e.target.value)} />
         {error && <FormError>{error}</FormError>}
         <div className="flex gap-3">
           <Button type="submit" look="main" busy={busy} busyText="Saving…">
