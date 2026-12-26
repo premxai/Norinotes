@@ -243,6 +243,23 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     expect(tabs()).toHaveLength(0);
   }, LONG);
 
+  it("what Nori wrote opens no tab before it is read, and goes out as the person changed it", async () => {
+    const id = await ready("one"), why = "field:cards[1][field0]";
+    const text = { id: why, text: "Why do you want this job?", type: "textarea", options: [], required: true };
+    await api.db.update(applications).set({ receipt: { needsUser: { kind: "own_chrome" }, prepared: { questions: [text], notes: { [why]: { group: "drafted", value: "I like the work." } } } } }).where(eq(applications.id, id));
+    const nori = await board();
+    await send(nori, id);
+    await nori.waitForTimeout(3000);
+    expect((await item(id)).state).toBe("needs_check");
+    expect(tabs()).toHaveLength(0);
+    expect((await call("POST", `/api/applications/${id}/approve`, { answers: { [why]: "My own words." } })).status).toBe(200);
+    await look(nori);
+    await state(id, "sent");
+    expect(got.one).toHaveLength(1);
+    expect(got.one![0]).toContain("My own words.");
+    expect(got.one![0]).not.toContain("I like the work.");
+  }, LONG);
+
   it("questions only the page knows are answered on the board and filled in the open tab", async () => {
     lever.one = { more: asks("cards[2][field0]", "What is your favourite tool?")
       + asks("cards[2][field1]", "Which shift suits you?", `<ul>${["Day", "Night"].map((o) => `<li><label><input type="radio" name="cards[2][field1]" value="${o}" required><span class="application-answer-alternative">${o}</span></label></li>`).join("")}</ul>`) };
