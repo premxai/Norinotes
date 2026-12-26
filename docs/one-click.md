@@ -47,6 +47,10 @@ stays the person's own (25 unless they set one, up to 100).
 
 An answer that a check throws out is written once more with the reason. Only when that fails too is it the person's.
 
+A required question Nori first sees on the page itself (a site nobody could read beforehand, a question that only comes up there) is answered
+the same way, once, and kept on the application (packages/apply/src/page-answers.ts). Someone who chose to read what Nori writes first gets no
+text there: those questions wait for them.
+
 **Pay.** One figure in the posting: that figure. A range: two thirds of the way up, rounded to a thousand (or to the dollar for hourly
 pay). No pay in the posting: the person's own figure if they saved one; else "Negotiable" where text is taken; else, where a number is
 required, the middle pay of similar open jobs in the same country; else the person. A choice of ranges: the one that holds the figure.

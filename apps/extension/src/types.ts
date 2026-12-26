@@ -40,6 +40,8 @@ export type Ask =
   | { frame: true }
   | { need: true }
   | { form: true }
+  /** Questions Nori had not seen before this page. */
+  | { answers: Asked[] }
   /** `code`: the page was asking for an emailed code. */
   | { clicked: { seen: string[]; code: boolean } }
   | { confirmed: { text: string; url: string } }

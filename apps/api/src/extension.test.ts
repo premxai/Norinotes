@@ -1,9 +1,11 @@
 /** The extension's Apply on any job page (docs/one-click.md). */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { applications, applicationSends, eq, jobs, savedJobs } from "@norinote/db";
+import { createFakeProvider, setProvider, type ChatRequest } from "@norinote/ai";
+import { applications, applicationSends, careerPoints, eq, jobs, profiles, savedJobs } from "@norinote/db";
+import { reviewAnswers } from "@norinote/apply";
 import { PRIVATE_JOB, UnsupportedJobUrlError } from "@norinote/ingest";
 import { postingOf } from "./routes/extension.js";
-import { makeApi, seedJob, type Api } from "./testkit.js";
+import { makeApi, seedApplication, seedJob, type Api } from "./testkit.js";
 
 const ID = "33333333-3333-4333-8333-333333333333", LEVER = `https://jobs.lever.co/acme/${ID}`;
 let api: Api, cookie: string, userId: string, n = 0;
@@ -111,5 +113,65 @@ describe("Apply on a job page", () => {
 
   it("is only for someone signed in", async () => {
     expect((await api.call("POST", "/api/extension/apply", { body: { url: LEVER } })).status).toBe(401);
+  });
+});
+
+describe("questions Nori first sees on the employer's page", () => {
+  const FACT = "Built payment APIs in TypeScript serving 2 million requests per day", SAID = "I built payment APIs in TypeScript serving 2 million requests per day.";
+  const q = (text: string, type = "textarea", options: string[] = []) => ({ text, type, options });
+  const BUILT = q("What did you build most recently?"), VISA = q("What is your visa status?", "text"), PAY = q("What are your salary expectations?", "text");
+  let written = 0;
+  beforeEach(() => {
+    written = 0;
+    setProvider(createFakeProvider({ chat: (req: ChatRequest) => {
+      if (req.jsonSchema?.name !== "long_answers") return { fields: [] };
+      written++;
+      const { questions } = JSON.parse(req.messages.at(-1)!.content) as { questions: { key: string }[] };
+      return { answers: questions.map(({ key }) => ({ key, answerable: true, need: { text: "", support: "" }, examples: [{ text: SAID, support: FACT }], tie: { text: "", support: "" } })) };
+    } }));
+  });
+  afterAll(() => setProvider(null));
+
+  async function open(preferences: object = {}) {
+    const { job } = await seedJob(api.db, { title: "Backend Engineer", company: "Acme" });
+    await api.db.update(jobs).set({ atsType: "careers-site", externalId: `page:${n}`, applyUrl: `https://acme.example/jobs/${n}` }).where(eq(jobs.id, job.id));
+    await api.db.insert(careerPoints).values({ userId, kind: "role", title: "Engineer", org: "Globex", text: FACT, startDate: "2022-01" });
+    await api.db.insert(profiles).values({ userId, preferences }).onConflictDoUpdate({ target: profiles.userId, set: { preferences } });
+    return (await seedApplication(api.db, userId, job.id, { status: "needs_user", answers: {} })).id;
+  }
+  const answers = (id: string, questions: object[], more: object = {}, as = cookie) => api.call("POST", "/api/extension/answers", { cookie: as, body: { id, questions, ...more } });
+  const app = async (id: string) => (await api.db.select().from(applications).where(eq(applications.id, id)))[0]!;
+
+  it("are answered once, kept on the application, and what is the person's stays theirs", async () => {
+    const id = await open();
+    const res = await answers(id, [BUILT, VISA, PAY, q("Enter your password", "text")]);
+    expect(res).toMatchObject({ status: 200, json: { answers: { [`field:${BUILT.text}`]: SAID, [`field:${PAY.text}`]: "Negotiable" } } });
+    expect(Object.keys(res.json.answers)).toHaveLength(2);
+    const kept = await app(id);
+    expect(kept.answers).toMatchObject(res.json.answers);
+    expect(reviewAnswers(kept)).toEqual([
+      expect.objectContaining({ text: BUILT.text, value: SAID, group: "drafted", noriWrote: true }),
+      expect.objectContaining({ text: VISA.text, value: "", group: "ask" }), expect.objectContaining({ text: PAY.text, value: "Negotiable" }),
+    ]);
+    expect(kept.status).toBe("needs_user");
+    // The page loads again: the same words, and nothing is written twice.
+    expect((await answers(id, [BUILT])).json.answers).toEqual({ [`field:${BUILT.text}`]: SAID });
+    expect(written).toBe(1);
+  });
+
+  it("someone who reads what Nori writes first gets no text here", async () => {
+    const id = await open({ sending: { mode: "on", showWritten: true } });
+    expect((await answers(id, [BUILT, PAY])).json.answers).toEqual({ [`field:${PAY.text}`]: "Negotiable" });
+    expect(written).toBe(0);
+  });
+
+  it("only for the person's own application, and for the tab that sends it", async () => {
+    const id = await open(), other = await api.signup(`extension-asks-${n}@example.com`);
+    expect((await answers(id, [BUILT], {}, other.cookie)).status).toBe(404);
+    expect((await answers(id, [BUILT], { lease: "44444444-4444-4444-8444-444444444444" })).status).toBe(409);
+    await api.db.update(applications).set({ status: "ready_to_finish", approvedAt: new Date() }).where(eq(applications.id, id));
+    await api.db.insert(applicationSends).values({ applicationId: id, userId });
+    expect((await answers(id, [BUILT])).status).toBe(409);
+    expect(written).toBe(0);
   });
 });

@@ -1,6 +1,6 @@
 import { ASHBY_RECEIPT_BOX, ASHBY_REFUSAL_BOX, ASHBY_REJECTION } from "../../../packages/apply/src/dom.js";
 import { followPress } from "./follow.js";
-import { fillForm, fillLever, fillMenus, until } from "./form.js";
+import { fillForm, fillLever, fillMenus, openQuestions, until } from "./form.js";
 import { after, personPressed, reached, send, stop, tellResult, watchPerson, type SendPage } from "./send.js";
 import { samePosting, type Ask, type Bundle } from "./types.js";
 import { ask, wait } from "./wait.js";
@@ -27,7 +27,10 @@ chrome.runtime.onMessage.addListener((msg, sender) => {
 chrome.runtime.onMessage.addListener(function receive(msg, sender, reply) {
   if (sender.url !== chrome.runtime.getURL("popup.html") || !mine(msg.bundle.applyUrl)) return;
   chrome.runtime.onMessage.removeListener(receive);
-  void fillAll(msg.bundle, new Set(), fresh()).then(reply);
+  void fillAll(msg.bundle, new Set(), fresh()).then(result => {
+    if (!result.login) note(`I filled ${result.filled} answers. ${result.missing > 0 ? "What is outlined in orange needs you. " : ""}Check everything, then send it yourself on this page.`);
+    reply(result);
+  });
   return true;
 });
 
@@ -35,11 +38,46 @@ chrome.runtime.onMessage.addListener(function receive(msg, sender, reply) {
 async function fillAll(bundle: Bundle, typed: Set<EventTarget>, signal: AbortSignal, seen = new WeakSet<Element>(), again = false) {
   // Greenhouse's file box breaks for good when a file arrives before its own page is ready for one.
   if (typeof noriUploadReady === "function") await until(noriUploadReady, 8000);
-  const { filled, missing, controls, login } = await fillForm(bundle, learn, signal, seen, again);
-  if (login) return { filled, missing, login };
-  const lever = again ? 0 : await fillLever(bundle, typed);
-  const menus = await fillMenus(bundle, typed, controls);
-  return { filled: filled + lever + menus.filled, missing: missing - lever - menus.required };
+  const first = await pass();
+  if (first.login || !await askNori(bundle, seen, signal)) return first;
+  // The questions Nori answered just now were counted as missing before.
+  const second = await pass(true);
+  return { filled: first.filled + second.filled, missing: (await openQuestions()).questions.length };
+
+  async function pass(later = again) {
+    const { filled, missing, controls, login } = await fillForm(bundle, learn, signal, seen, later);
+    if (login) return { filled, missing, login };
+    const lever = later ? 0 : await fillLever(bundle, typed);
+    const menus = await fillMenus(bundle, typed, controls);
+    return { filled: filled + lever + menus.filled, missing: missing - lever - menus.required };
+  }
+}
+
+/** Asked about once on this page, whatever came of it. */
+const asked = new Set<string>();
+/** Nori reads most forms before it opens them. What it had not seen it answers now. True: there is something new to fill in. */
+async function askNori(bundle: Bundle, seen: WeakSet<Element>, signal: AbortSignal): Promise<boolean> {
+  const { questions, controls } = await openQuestions();
+  const news = questions.filter(q => !asked.has(q.id)).slice(0, 40);
+  if (!news.length) return false;
+  news.forEach(q => asked.add(q.id));
+  note(`Nori is answering ${news.length === 1 ? "a question" : `${news.length} questions`} it has not seen before…`);
+  let answers: Record<string, string> | null = null;
+  for (let i = 0; i < 3 && !answers && !signal.aborted; i++) {
+    if (i) await wait(3000);
+    let over = false;
+    const reply = ask({ answers: news }).finally(() => { over = true; });
+    // Chrome puts an idle worker to sleep in the middle of a long answer: these keep it awake.
+    while (!over) await Promise.race([reply, ask({ sleep: 5000 }).then(ok => ok || new Promise(resolve => setTimeout(resolve, 1000)))]);
+    answers = await reply;
+  }
+  if (!answers || signal.aborted || !Object.keys(answers).length) return false;
+  Object.assign(bundle.answers, answers);
+  for (const { el, id } of controls) if (answers[id]) {
+    seen.delete(el);
+    (el as HTMLElement).style.outline = ""; // drawn again if the answer does not fit
+  }
+  return true;
 }
 
 /** Nori's note in the corner of the page: what it did, and what is the person's. */

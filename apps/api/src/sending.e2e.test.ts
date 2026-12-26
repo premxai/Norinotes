@@ -8,7 +8,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { chromium, type BrowserContext, type Page, type Route } from "playwright";
-import { applications, eq, inboxMessages, jobs, resumes } from "@norinote/db";
+import { createFakeProvider, setProvider } from "@norinote/ai";
+import { applications, careerPoints, eq, inboxMessages, jobs, resumes } from "@norinote/db";
 import { approveAndSubmit, transitionApplication } from "@norinote/apply";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { makeApi, seedApplication, seedJob, type Api } from "./testkit.js";
@@ -350,6 +351,32 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     await two.click(".select__option >> text=Blue");
     await state(b, "sent");
     expect(got.greenhouse).toEqual(["pressed"]);
+  }, LONG);
+
+  it("a question Nori first sees on the page is answered there, and the application goes out by itself", async () => {
+    const fact = "Built payment APIs in TypeScript serving 2 million requests per day", said = "I built payment APIs in TypeScript serving 2 million requests per day.";
+    await api.db.insert(careerPoints).values({ userId, kind: "role", title: "Engineer", org: "Globex", text: fact, startDate: "2022-01" });
+    setProvider(createFakeProvider({ chat: (req) => {
+      if (req.jsonSchema?.name !== "long_answers") return { fields: [] };
+      const { questions } = JSON.parse(req.messages.at(-1)!.content) as { questions: { key: string }[] };
+      return { answers: questions.map(({ key }) => ({ key, answerable: true, need: { text: "", support: "" }, examples: [{ text: said, support: fact }], tie: { text: "", support: "" } })) };
+    } }));
+    try {
+      lever.one = { more: asks("cards[2][field0]", "What did you build most recently?") };
+      const id = await ready("one");
+      const nori = await board();
+      // The first answer gets lost on the way: the page asks again.
+      let lost = 0;
+      hold = async (path) => { if (path.endsWith("/extension/answers") && !lost++) throw new Error("lost"); };
+      await send(nori, id);
+      await state(id, "sent");
+      expect(lost).toBe(2);
+      expect(got.one).toHaveLength(1);
+      expect(got.one![0]).toContain(said);
+      expect((await row(id)).answers["field:What did you build most recently?"]).toBe(said);
+    } finally {
+      setProvider(null);
+    }
   }, LONG);
 
   it("Stop holds it, a change starts the count again, and Send it now sends it", async () => {

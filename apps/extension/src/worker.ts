@@ -51,10 +51,10 @@ async function noris(first?: number): Promise<number[]> {
   return first === undefined ? tabs : [first, ...tabs.filter(tab => tab !== first)];
 }
 /** Chrome can put a tab to sleep: one that does not answer must not hold up the rest. */
-const tell = (tab: number, msg: object) => Promise.race([chrome.tabs.sendMessage(tab, msg).catch(() => null), new Promise<null>(resolve => setTimeout(resolve, 20_000, null))]);
-async function api(path: string, body: unknown, under = "/api/sending/"): Promise<{ status: number; json: any } | null> { // eslint-disable-line @typescript-eslint/no-explicit-any -- each path has its own answer
+const tell = (tab: number, msg: object, ms = 20_000) => Promise.race([chrome.tabs.sendMessage(tab, msg).catch(() => null), new Promise<null>(resolve => setTimeout(resolve, ms, null))]);
+async function api(path: string, body: unknown, under = "/api/sending/", ms?: number): Promise<{ status: number; json: any } | null> { // eslint-disable-line @typescript-eslint/no-explicit-any -- each path has its own answer
   for (const tab of await noris()) {
-    const answer = await tell(tab, { api: under + path, body });
+    const answer = await tell(tab, { api: under + path, body }, ms);
     if (answer) return answer;
   }
   return null;
@@ -255,6 +255,11 @@ async function ask(msg: Exclude<Ask, { frame: true }>, tab: number, session: Han
   const auto = AUTO.test(session.origin);
   if ("hello" in msg) return auto ? { applyUrl: session.applyUrl, clicked: session.clicked ?? null, auto: !!session.lease } : null;
   if ("need" in msg) return bundleFor(session);
+  if ("answers" in msg) {
+    // Writing takes its time. The page asks again when nothing came back.
+    const answer = await api("answers", { id: session.id, lease: session.lease, questions: msg.answers.map(({ text, type, options }) => ({ text, type, options })) }, "/api/extension/", 90_000);
+    return answer?.status === 200 ? answer.json.answers : !answer || answer.status >= 500 ? null : {};
+  }
   if ("sleep" in msg) {
     await new Promise(resolve => setTimeout(resolve, Math.min(msg.sleep, 10_000)));
     return true;

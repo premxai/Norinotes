@@ -410,12 +410,12 @@ export async function fillForm(data: Bundle, changed: (change: Change) => void, 
  * The required questions that are still open: the ones Nori can name, and, in words, what else the page
  * can take (a file, a school, something private, an answer the site does not accept).
  */
-export async function openQuestions(): Promise<{ questions: Asked[]; rest: string[]; controls: Element[] }> {
-  const questions: Asked[] = [], rest = new Set<string>(), controls: Element[] = [];
+export async function openQuestions(): Promise<{ questions: Asked[]; rest: string[]; controls: { el: Element; id: string }[] }> {
+  const questions: Asked[] = [], rest = new Set<string>(), controls: { el: Element; id: string }[] = [];
   if (login()) return { questions, rest: ["This page asks you to sign in or to enter a code."], controls };
   const add = (el: Element, text: string, type: Asked["type"], options: string[] = []) => {
-    controls.push(el);
     const id = "field:" + text;
+    controls.push({ el, id });
     if (!questions.some(q => q.id === id)) questions.push({ id, text, type, options: [...new Set(options.filter(Boolean))].slice(0, 300), required: true });
   };
   for (const el of document.querySelectorAll<Control>("input,textarea,select")) {

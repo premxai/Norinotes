@@ -1,13 +1,13 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { companies, eq, profiles } from "@norinote/db";
-import { readSending, SENDING_ATS, setSendingMode } from "@norinote/apply";
+import { answerFromPage, holdsLease, isInLine, readSending, SENDING_ATS, setSendingMode } from "@norinote/apply";
 import { matchJobUrl } from "@norinote/ingest";
 import { notifyApplyObserver } from "../apply-observer.js";
 import { requireConfirmedEmail, requireUser } from "../auth/session.js";
 import { HttpError, parseBody } from "../http.js";
 import { limitUser, type AppEnv, type Ctx } from "../types.js";
-import { applyNow } from "./applications.js";
+import { applyNow, ownedApplication } from "./applications.js";
 import { target } from "./autofill.js";
 import { addByLink } from "./jobs.js";
 
@@ -17,6 +17,12 @@ const text = (max: number) => z.string().trim().min(1).max(max);
 const Page = z.object({
   url: link, links: z.array(link).max(60).default([]), title: z.string().max(500).default(""), agreed: z.boolean().default(false),
   posting: z.object({ title: text(300), company: text(200), description: text(30_000), location: text(300).optional() }).strict().optional(),
+}).strict();
+
+/** What a form still asks once it is filled in. `lease`: from the tab that sends it. */
+const Questions = z.object({
+  id: z.uuid(), lease: z.uuid().optional(),
+  questions: z.array(z.object({ text: text(500), type: z.enum(["text", "textarea", "select", "multiselect", "boolean"]), options: z.array(z.string().max(500)).max(300) }).strict()).min(1).max(40),
 }).strict();
 
 /** Never read (docs/one-click.md). The extension says the same before it looks at the page. */
@@ -69,6 +75,20 @@ export function extensionRoutes(ctx: Ctx): Hono<AppEnv> {
     notifyApplyObserver(ctx, user.id, application.id);
     const [company] = await db.select({ name: companies.name }).from(companies).where(eq(companies.id, job.companyId)).limit(1);
     return c.json({ state: created ? "added" : "already", id: application.id, status: application.status, auto, title: job.title, company: company?.name ?? "", applyUrl: await target(ctx, application).then((t) => t.applyUrl, () => job.applyUrl) });
+  });
+
+  /** Nori answers what it first sees on the page. What it leaves out is the person's. */
+  r.post("/answers", auth, async (c) => {
+    const user = c.get("user"), { id, lease, questions } = await parseBody(c, Questions);
+    const app = await ownedApplication(ctx.db, user.id, id);
+    if (lease ? !await holdsLease(ctx.db, user.id, { id, lease }) : await isInLine(ctx.db, id)) throw new HttpError(409, "This application is not open in this tab any more");
+    await target(ctx, app);
+    limitUser(ctx, "page-answers", user.id, 60, 3_600_000, "Too many forms at once. Try again in an hour.");
+    const [person] = await ctx.db.select({ preferences: profiles.preferences }).from(profiles).where(eq(profiles.userId, user.id)).limit(1);
+    const answers = await answerFromPage(ctx.db, id, questions, { noDrafts: readSending(person?.preferences).showWritten || app.receipt?.toRead === true });
+    notifyApplyObserver(ctx, user.id, id);
+    c.header("Cache-Control", "private, no-store");
+    return c.json({ answers });
   });
 
   return r;

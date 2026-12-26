@@ -180,7 +180,7 @@ export async function send(page: SendPage): Promise<void> {
 async function left(): Promise<{ words: string | null; first?: Element }> {
   const { questions, rest, controls } = await openQuestions();
   const words = [questions.length ? needs(questions.map(q => q.text)) : [], rest].flat().join(" ");
-  return { words: words || null, first: controls[0] };
+  return { words: words || null, first: controls[0]?.el };
 }
 /** The first missing answer comes into view when the person opens the tab. */
 function show(first?: Element) {
