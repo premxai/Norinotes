@@ -1,7 +1,8 @@
 /** Automatic sending over the API: who is in line, who holds what, and that Submit is allowed once (docs/applying.md). */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { applications, applicationSends, careerPoints, eq, inboxMessages, jobs, profiles, resumes, runEvents } from "@norinote/db";
-import { approveAndSubmit, retryApplication, SENDING, transitionApplication } from "@norinote/apply";
+import { JOBS } from "@norinote/queue";
+import { and, applications, applicationSends, applyBatches, careerPoints, eq, inboxMessages, jobs, profiles, resumes, runEvents } from "@norinote/db";
+import { approveAndSubmit, maybeSentSql, retryApplication, SENDING, submitMayHaveHappened, transitionApplication } from "@norinote/apply";
 import { makeApi, seedApplication, seedJob, type Api } from "./testkit.js";
 
 type Item = { applicationId: string; state: string; reason: string | null; message: string | null; tab: boolean; canCancel: boolean; fromPage: boolean; questions: { id: string }[] };
@@ -274,7 +275,7 @@ describe("the press", () => {
 
   it("the person's own Submit in the tab counts as the press", async () => {
     const h = await opened();
-    expect((await post(`/api/applications/${h.id}/extension-clicked`)).status).toBe(200);
+    expect((await post(`/api/applications/${h.id}/extension-clicked`, { lease: h.lease })).status).toBe(200);
     expect(await press(h)).toEqual({ press: false, why: "pressed" });
     expect(await item(h.id)).toMatchObject({ state: "sending" });
     later(SENDING.leaseMs + 1);
@@ -630,7 +631,7 @@ describe("never twice, never by accident, never stuck", () => {
 
   it("the person types the code and presses Submit: that is a press, also when Nori asks for the code a moment later", async () => {
     const h = await asked();
-    expect((await post(`/api/applications/${h.id}/extension-clicked`)).status).toBe(200);
+    expect((await post(`/api/applications/${h.id}/extension-clicked`, { lease: h.lease })).status).toBe(200);
     expect((await code(h)).status).toBe(409);
     expect(await press(h)).toEqual({ press: false, why: "pressed" });
     expect((await post(`/api/applications/${h.id}/cancel`)).status).toBe(409);
@@ -674,7 +675,7 @@ describe("never twice, never by accident, never stuck", () => {
     const h = await opened();
     const other = await ready();
     await start(other.id);
-    expect((await post(`/api/applications/${h.id}/extension-clicked`)).status).toBe(200);
+    expect((await post(`/api/applications/${h.id}/extension-clicked`, { lease: h.lease })).status).toBe(200);
     const own = await ready("lever", { receipt: { needsUser: { kind: "own_chrome" }, chromeClickedAt: new Date(clock).toISOString() } });
     await api.db.insert(careerPoints).values({ userId, kind: "skill", title: "Go", text: "Go", source: "user", reviewStatus: "verified" } as typeof careerPoints.$inferInsert);
     expect((await row(h.id)).status).toBe("ready_to_finish");
@@ -725,7 +726,7 @@ describe("never twice, never by accident, never stuck", () => {
 
   it("the employer's own confirmation counts, however late, also after the person's own press", async () => {
     const h = await opened();
-    await post(`/api/applications/${h.id}/extension-clicked`);
+    await post(`/api/applications/${h.id}/extension-clicked`, { lease: h.lease });
     expect((await post(`/api/sending/${h.id}/result`, { lease: h.lease, result: "unsure", message: "No answer" })).status).toBe(200);
     expect(await item(h.id)).toMatchObject({ state: "unsure" });
     const url = (await api.db.select().from(jobs).where(eq(jobs.id, (await row(h.id)).jobId)))[0]!.applyUrl!;
@@ -749,5 +750,237 @@ describe("never twice, never by accident, never stuck", () => {
     expect(open.map((o) => o.id)).toEqual([a.id]);
     await post(`/api/sending/${a.id}/state`, { lease: open[0]!.lease, state: "needs_captcha" });
     expect(await item(b.id)).toMatchObject({ state: "waiting", reason: "daily_limit" });
+  });
+});
+
+/** A press in a form that stayed open after the application left it: no tab of the line is there to follow it. */
+describe("a press in a tab the line has let go", () => {
+  const fact = () => api.db.insert(careerPoints).values({ userId, kind: "skill", title: "Go", text: "Go", source: "user", reviewStatus: "verified" } as typeof careerPoints.$inferInsert);
+  const clicked = (id: string, lease?: string) => post(`/api/applications/${id}/extension-clicked`, lease ? { lease } : {});
+  const act = async (id: string, what: string) => (await post(`/api/applications/${id}/${what}`)).status;
+  const detail = async (id: string) => (await api.call("GET", `/api/applications/${id}`, { cookie })).json.application;
+  const confirm = async (id: string) => {
+    const [job] = await api.db.select().from(jobs).where(eq(jobs.id, (await row(id)).jobId));
+    return post(`/api/applications/${id}/extension-complete`, { submitted: true, detected: true, confirmationText: "Thank you for applying", confirmationUrl: job!.applyUrl, changes: [] });
+  };
+  /** The form was open, the person cancelled and pressed Try again: how far the new preparation got. */
+  async function triedAgain(status: "queued" | "preparing" | "prepared" | "needs_user", h?: { id: string; lease: string }) {
+    h ??= await opened();
+    expect(await act(h.id, "cancel")).toBe(200);
+    expect(await act(h.id, "retry")).toBe(200);
+    if (status !== "queued") await transitionApplication(api.db, h.id, "preparing");
+    if (status === "prepared") await transitionApplication(api.db, h.id, "prepared");
+    if (status === "needs_user") await transitionApplication(api.db, h.id, "needs_user", { pendingQuestions: [{ id: "q1", text: "Why us?", type: "text", options: [], required: true }] });
+    expect((await row(h.id)).status).toBe(status);
+    return h;
+  }
+  /** Nobody knows what became of it: said everywhere, for as long as it takes, and nothing sends it again. */
+  async function onlyThePersonKnows(id: string) {
+    for (const days of [0, 3]) {
+      later(days * 86_400_000);
+      expect(await item(id)).toMatchObject({ state: "unsure", canCancel: false, tab: false });
+      expect(await detail(id)).toMatchObject({ outcomeUnknown: true });
+    }
+    for (const what of ["cancel", "retry"]) expect(await act(id, what)).toBe(409);
+    await post(`/api/applications/${id}/approve`);
+    await start(id);
+    expect((await next()).open).toEqual([]);
+    expect(await item(id)).toMatchObject({ state: "unsure" });
+  }
+
+  it.each(["queued", "preparing", "prepared", "needs_user"] as const)("cancelled, tried again and %s when they press Submit in the old tab: never a second one", async (status) => {
+    const h = await triedAgain(status);
+    expect((await clicked(h.id, h.lease)).status).toBe(200);
+    await onlyThePersonKnows(h.id);
+    expect((await confirm(h.id)).status).toBe(200);
+    expect(await item(h.id)).toMatchObject({ state: "sent" });
+    expect(await detail(h.id)).toMatchObject({ outcomeUnknown: false });
+  });
+
+  it("the database and the code agree on which receipts may mean that it was sent", async () => {
+    const app = await ready(), marks = ["submitClicked", "awaitingCode", "codePressed", "codeMissing", "captchaHeld", "chromeClickedAt"];
+    for (let bits = 0; bits < 2 ** marks.length; bits++) {
+      const receipt = Object.fromEntries(marks.filter((_, i) => bits & (1 << i)).map((k) => [k, k === "chromeClickedAt" ? new Date(clock).toISOString() : true]));
+      await api.db.update(applications).set({ receipt }).where(eq(applications.id, app.id));
+      const found = await api.db.select({ id: applications.id }).from(applications).where(and(eq(applications.id, app.id), maybeSentSql));
+      expect(found.length === 1, JSON.stringify(receipt)).toBe(submitMayHaveHappened({ receipt }));
+    }
+  });
+
+  it("the preparation that was running then does not bring it back", async () => {
+    const h = await triedAgain("preparing");
+    await clicked(h.id);
+    expect((await transitionApplication(api.db, h.id, "prepared", { from: "preparing" })).ok).toBe(false);
+    expect((await transitionApplication(api.db, h.id, "failed", { from: "preparing", error: "x" })).ok).toBe(false);
+    await onlyThePersonKnows(h.id);
+  });
+
+  it("cancelled, pressed in the old tab, and a career fact changed: Try again asks first", async () => {
+    const h = await opened();
+    expect(await act(h.id, "cancel")).toBe(200);
+    await clicked(h.id, h.lease);
+    await fact();
+    await onlyThePersonKnows(h.id);
+  });
+
+  it("the employer's confirmation comes without word of the press before it: it counts, whatever the new preparation does", async () => {
+    const h = await triedAgain("prepared");
+    expect((await confirm(h.id)).status).toBe(200);
+    expect(await item(h.id)).toMatchObject({ state: "sent" });
+  });
+
+  it("a code was awaited, cancelled, tried again, and entered in the old tab: the person can settle it either way", async () => {
+    for (const word of ["marked-sent", "not-sent"]) {
+      const h = await opened("greenhouse");
+      await press(h);
+      expect((await post(`/api/sending/${h.id}/code`, { lease: h.lease })).json).toMatchObject({ code: null });
+      await triedAgain("prepared", h);
+      await clicked(h.id, h.lease);
+      await onlyThePersonKnows(h.id);
+      expect(await act(h.id, word)).toBe(200);
+      expect((await item(h.id)).state).toBe(word === "marked-sent" ? "sent" : "stopped");
+      if (word === "not-sent") {
+        expect((await item(h.id)).message).toMatch(/not sent/);
+        expect(await act(h.id, "retry")).toBe(200);
+      }
+    }
+  });
+
+  it("two tabs wait for a code and the person enters it in the old one: the new one never presses", async () => {
+    const old = await opened("greenhouse");
+    await press(old);
+    await post(`/api/sending/${old.id}/code`, { lease: old.lease });
+    later(SENDING.leaseMs + 1);
+    const [tab] = (await next()).open;
+    expect(await press(tab!)).toEqual({ press: true });
+    await post(`/api/sending/${tab!.id}/code`, { lease: tab!.lease });
+    await clicked(old.id, old.lease);
+    expect(await item(old.id)).toMatchObject({ state: "unsure", tab: false });
+    later(11_000);
+    await api.db.insert(inboxMessages).values({ userId, applicationId: old.id, kind: "verification_code", code: "4321", fromAddress: "no-reply@greenhouse.io", messageId: `m${++n}`, subject: "Code", meta: { trusted: true }, receivedAt: new Date(clock) });
+    expect((await post(`/api/sending/${tab!.id}/code`, { lease: tab!.lease })).status).toBe(409);
+    expect(await press(tab!)).toEqual({ press: false, why: "gone" });
+    expect((await next([tab!])).held).toEqual([{ id: tab!.id, do: "stop" }]);
+  });
+
+  it("the code entered in the tab Nori holds: Nori never types one after it, however long the page takes", async () => {
+    const h = await opened("greenhouse");
+    await press(h);
+    await post(`/api/sending/${h.id}/code`, { lease: h.lease });
+    await clicked(h.id, h.lease);
+    expect(await item(h.id)).toMatchObject({ state: "sending" });
+    later(30_000);
+    expect((await post(`/api/sending/${h.id}/code`, { lease: h.lease })).status).toBe(409);
+    expect(await press(h)).toEqual({ press: false, why: "pressed" });
+  });
+
+  it.each(["off", "off after the press"])("sending %s, a career fact changed, and it was not sent: stopped with the reason, not gone", async (how) => {
+    if (how !== "off") await mode({ mode: "on" });
+    const app = await ready(), own = (await row(app.id)).resumeId!;
+    await api.db.insert(resumes).values({ id: own, applicationId: app.id, content: {} });
+    if (how !== "off") { await start(app.id); await next(); await mode({ mode: "off" }); }
+    await clicked(app.id);
+    await fact();
+    expect(await act(app.id, "not-sent")).toBe(200);
+    expect(await item(app.id)).toMatchObject({ state: "stopped", message: expect.stringContaining("Career evidence changed") });
+    expect(await act(app.id, "retry")).toBe(200);
+  });
+
+  it("pressed in their own Chrome with sending off: Cancel and Try again ask first there too", async () => {
+    const app = await ready();
+    await clicked(app.id);
+    // The form may still be filled once more, as before.
+    expect((await api.call("GET", `/api/applications/${app.id}/autofill-bundle`, { cookie })).status).toBe(200);
+    expect(await item(app.id)).toMatchObject({ state: "unsure", canCancel: false });
+    for (const what of ["cancel", "retry"]) expect(await act(app.id, what)).toBe(409);
+    expect(await act(app.id, "not-sent")).toBe(200);
+    expect(await item(app.id)).toMatchObject({ state: "ready" });
+    expect(await detail(app.id)).toMatchObject({ outcomeUnknown: false });
+    expect(await act(app.id, "cancel")).toBe(200);
+  });
+
+  it("refused, and then the person pressed Submit themselves: nobody knows again", async () => {
+    const h = await opened();
+    await press(h);
+    await post(`/api/sending/${h.id}/result`, { lease: h.lease, result: "refused", message: "Phone: enter a valid number" });
+    expect(await detail(h.id)).toMatchObject({ outcomeUnknown: false });
+    await clicked(h.id);
+    expect(await item(h.id)).toMatchObject({ state: "unsure" });
+    expect(await detail(h.id)).toMatchObject({ outcomeUnknown: true });
+  });
+
+  it("the person pressed Apply on one of a paused batch: it goes on when Nori does", async () => {
+    await mode({ mode: "on" });
+    const app = await ready("lever", { status: "preparing" });
+    const [batch] = await api.db.insert(applyBatches).values({ userId }).returning();
+    await api.db.update(applications).set({ batchId: batch!.id }).where(eq(applications.id, app.id));
+    const asked = () => api.queuedOf(JOBS.prepareApplication).filter((q) => q.payload.applicationId === app.id).length;
+    await api.call("PUT", "/api/nori/settings", { cookie, body: { paused: true } });
+    expect(asked()).toBe(0);
+    expect((await api.call("PUT", "/api/nori/settings", { cookie, body: { paused: false } })).status).toBe(200);
+    expect(asked()).toBe(1);
+  });
+
+  it("a changed career fact is no news for one that had failed long before", async () => {
+    await mode({ mode: "on" });
+    const app = await ready("lever"), before = new Date(clock - 5 * 86_400_000);
+    await start(app.id);
+    await transitionApplication(api.db, app.id, "failed", { error: "The form changed", now: before });
+    await fact();
+    expect(await row(app.id)).toMatchObject({ status: "failed", approvedAt: null, updatedAt: before });
+    expect(await item(app.id)).toBeUndefined();
+  });
+});
+
+describe("cleared from the queue", () => {
+  const clear = async (id: string) => (await post(`/api/sending/${id}/clear`)).status;
+
+  it("one the site refused, one that was not sent and one that stopped go, and nothing says they were sent", async () => {
+    const refused = await opened();
+    await press(refused);
+    expect(await clear(refused.id)).toBe(409);
+    await post(`/api/sending/${refused.id}/result`, { lease: refused.lease, result: "refused", message: "Phone: enter a valid number" });
+    expect(await item(refused.id)).toMatchObject({ state: "refused", canClear: true });
+
+    const lost = await opened();
+    await press(lost);
+    await post(`/api/sending/${lost.id}/state`, { lease: lost.lease, state: "closed" });
+    // Nobody knows yet: that comes first.
+    expect(await item(lost.id)).toMatchObject({ state: "unsure", canClear: false });
+    expect(await clear(lost.id)).toBe(409);
+    await post(`/api/applications/${lost.id}/not-sent`);
+    expect(await item(lost.id)).toMatchObject({ state: "ready", canClear: true });
+
+    const stopped = await ready();
+    await transitionApplication(api.db, stopped.id, "failed", { error: "The form changed", now: new Date(clock) });
+    expect(await item(stopped.id)).toMatchObject({ state: "stopped", canClear: true });
+
+    for (const { id } of [refused, lost, stopped]) {
+      expect(await clear(id)).toBe(200);
+      expect(await item(id)).toBeUndefined();
+      expect(await row(id)).toMatchObject({ status: "failed", submittedAt: null });
+    }
+    expect((await view()).today.sent).toBe(0);
+    // Not for ever: tried again and stopped again, it is news again.
+    later(60_000);
+    expect((await post(`/api/applications/${refused.id}/retry`)).status).toBe(200);
+    await transitionApplication(api.db, refused.id, "failed", { error: "The form changed", now: new Date(clock) });
+    expect(await item(refused.id)).toBeUndefined(); // no longer approved, so not of the queue
+    await start(lost.id);
+    expect((await next()).open).toEqual([]);
+  });
+
+  it("not one in line, open, or already sent, and not another person's; a press in its old tab brings it back", async () => {
+    const h = await opened();
+    expect(await item(h.id)).toMatchObject({ canClear: false });
+    expect(await clear(h.id)).toBe(409);
+    await post(`/api/sending/${h.id}/state`, { lease: h.lease, state: "closed" });
+    const other = await api.signup(`sending-${++n}@example.com`);
+    expect((await post(`/api/sending/${h.id}/clear`, {}, other.cookie)).status).toBe(404);
+    expect(await clear(h.id)).toBe(200);
+    await post(`/api/applications/${h.id}/extension-clicked`);
+    expect(await item(h.id)).toMatchObject({ state: "unsure" });
+    expect((await post(`/api/applications/${h.id}/marked-sent`)).status).toBe(200);
+    expect(await clear(h.id)).toBe(409);
   });
 });

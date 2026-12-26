@@ -217,8 +217,10 @@ export { capDayStart, DEFAULT_DAILY_CAP, effectiveDailyCap } from "./day.js";
 
 /** Pressed, and the page then asked for an emailed code that nobody has entered: the site holds the form, so it is not sent. */
 const heldForCode = sql`(${applications.receipt}->>'awaitingCode' is not distinct from 'true' and ${applications.receipt}->>'codePressed' is distinct from 'true')`;
-/** The same rule as `submitMayHaveHappened`, for a form in the person's Chrome. */
-export const maybeSentSql = sql`(${applications.receipt}->>'submitClicked' is not distinct from 'true' and not ${heldForCode})`;
+const mark = (key: string) => sql`(${applications.receipt}->>${sql.raw(`'${key}'`)} is not distinct from 'true')`;
+/** The same rule as `submitMayHaveHappened` (state.ts); sending.test.ts holds the two together. */
+export const maybeSentSql = sql`((${mark("submitClicked")} and (${mark("codePressed")} or not (${mark("awaitingCode")} or ${mark("codeMissing")} or ${mark("captchaHeld")})))
+  or (${applications.receipt}->>'chromeClickedAt' is not null and not ${mark("awaitingCode")}))`;
 /**
  * When an application went out, for the day it counts in: the press of Submit, else the moment it was marked as sent. One moment, so a
  * send counts once. A form whose tab was lost while it waited for a code never went out.
@@ -392,7 +394,7 @@ export async function markSent(db: Db, applicationId: string, opts: { now?: Date
  * The person says it did not reach the employer: the submit-click mark goes, so Retry may send it again and Cancel is
  * allowed. Only a parked application with a marked click can be cleared, and only by the person.
  */
-export async function clearSubmitClick(db: Db, applicationId: string, opts: { now?: Date } = {}): Promise<{ ok: boolean; reason?: string; application: ApplicationRow | null }> {
+export async function clearSubmitClick(db: Db, applicationId: string, opts: { now?: Date } = {}): Promise<{ ok: boolean; reason?: string; /** A career fact changed since: the resume, the answers and the approval are gone. */ stale?: boolean; application: ApplicationRow | null }> {
   const row = await loadApplication(db, applicationId);
   if (!row) return { ok: false, reason: "application not found", application: null };
   // Pressed by the person in their own Chrome: that mark alone never moved the application on.
@@ -400,13 +402,14 @@ export async function clearSubmitClick(db: Db, applicationId: string, opts: { no
   if (row.status !== "needs_user" && row.status !== "failed" && !(row.status === "ready_to_finish" && inChrome)) return { ok: false, reason: `this application is ${row.status}`, application: row };
   if (!submitMayHaveHappened(row) && !inChrome) return { ok: false, reason: "no submit click is marked on this application", application: row };
   const now = opts.now ?? new Date();
-  const { submitClicked: _clicked, awaitingCode: _code, codeMissing: _missing, captchaHeld: _held, chromeClickedAt: _chrome, codePressed: _entered, personPressed: _theirs, sentByNori: _nori, ...rest } = (row.receipt ?? {}) as Record<string, unknown>;
+  const { submitClicked: _clicked, awaitingCode: _code, codeMissing: _missing, captchaHeld: _held, chromeClickedAt: _chrome, codePressed: _entered, personPressed: _theirs, pressedAfterRefusal: _again, sentByNori: _nori, ...rest } = (row.receipt ?? {}) as Record<string, unknown>;
+  let stale = false;
   const [updated] = await db.transaction(async (tx) => {
     const [owner] = await tx.select({ version: users.evidenceVersion }).from(users)
       .where(eq(users.id, row.userId)).for("update");
     const [attachment] = row.resumeId ? await tx.select({ version: resumes.evidenceVersion }).from(resumes)
       .where(and(eq(resumes.id, row.resumeId), eq(resumes.applicationId, applicationId))) : [];
-    const stale = attachment && attachment.version !== owner?.version;
+    stale = !!attachment && attachment.version !== owner?.version;
     return tx.update(applications).set({
       ...(stale ? {
         resumeId: null, approvedAt: null, pendingQuestions: [], answers: {},
@@ -417,7 +420,7 @@ export async function clearSubmitClick(db: Db, applicationId: string, opts: { no
   });
   if (!updated) return { ok: false, reason: "status changed concurrently", application: await loadApplication(db, applicationId) };
   await logEvent(db, applicationId, "click_cleared", "You said it did not go through; the submit mark is cleared", { level: "warn", data: { from: row.status } });
-  return { ok: true, application: updated };
+  return { ok: true, stale, application: updated };
 }
 
 /** The user asks to try again: a failed application goes back to the queue, a parked one resumes. */

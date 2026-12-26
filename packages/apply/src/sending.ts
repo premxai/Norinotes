@@ -9,13 +9,14 @@
  */
 import { and, applications, applicationSends, applyLocks, asc, companies, eq, gte, inArray, jobs, ne, or, profiles, sql, type Db } from "@norinote/db";
 import type { PendingQuestion } from "@norinote/shared";
+import { BATCH_CANCELLED } from "./batch.js";
 import { capDayStart, effectiveDailyCap, readTimeZone } from "./day.js";
 import { stampLock } from "./locks.js";
 import { readNoriPaused } from "./pause.js";
 import { markChromeClick, parkForChrome } from "./person-sends.js";
 import { answersRead, reviewAnswers } from "./review.js";
-import { submitMayHaveHappened, unansweredQuestions } from "./state.js";
-import { JOB_CLOSED_PARK_REASON, logEvent, maybeSentSql, saveAnswers, sentAtSql, transitionApplication, withUserLock, type ApplicationRow } from "./store.js";
+import { outcomeUnknown, submitMayHaveHappened as clicked, unansweredQuestions } from "./state.js";
+import { clearSubmitClick, JOB_CLOSED_PARK_REASON, loadApplication, logEvent, maybeSentSql, saveAnswers, sentAtSql, transitionApplication, withUserLock, type ApplicationRow } from "./store.js";
 
 /** Every number of automatic sending. */
 export const SENDING = {
@@ -49,6 +50,9 @@ export type SendingSettings = { mode: SendingMode; showWritten: boolean; pausedS
 export type SendRow = typeof applicationSends.$inferSelect;
 
 export const UNSURE_REASON = "Nori pressed Submit, and the employer's page did not say whether your application arrived. Check your email, then tell Nori whether it was sent.";
+/** The same after the person's own press. */
+export const PRESSED_REASON = "You pressed Submit, and Nori could not see whether your application arrived. Check your email, then tell Nori whether it was sent.";
+const unsureReason = (app: Pick<ApplicationRow, "receipt">) => app.receipt?.sentByNori === true && app.receipt.personPressed !== true ? UNSURE_REASON : PRESSED_REASON;
 
 const rec = (v: unknown): Record<string, unknown> => (v && typeof v === "object" && !Array.isArray(v) ? (v as Record<string, unknown>) : {});
 const text = (v: unknown): string => (typeof v === "string" ? v : "");
@@ -106,7 +110,10 @@ type Item = { app: ApplicationRow; send: SendRow | null; job: { id: string; titl
 const DAY_MS = 86_400_000;
 const FINISHED = ["submitted", "failed"] as const;
 
-/** The person's approved applications that are on their way, in line order, and the ones that ended in the last day. */
+/**
+ * The person's approved applications that are on their way, in line order, and the ones that ended in the last day. One that was pressed
+ * and never settled stays until they say what became of it, approved or not and however old.
+ */
 async function loadItems(db: Db, userId: string, now: Date): Promise<Item[]> {
   const rows = await db.select({
     app: applications, send: applicationSends, companyName: companies.name,
@@ -114,18 +121,18 @@ async function loadItems(db: Db, userId: string, now: Date): Promise<Item[]> {
   }).from(applications)
     .innerJoin(jobs, eq(jobs.id, applications.jobId)).innerJoin(companies, eq(companies.id, jobs.companyId))
     .leftJoin(applicationSends, eq(applicationSends.applicationId, applications.id))
-    .where(and(eq(applications.userId, userId), or(sql`${applications.approvedAt} is not null`,
+    .where(and(eq(applications.userId, userId), or(
+      and(sql`${applications.status} <> 'submitted'`, maybeSentSql),
+      and(sql`${applications.status} not in ('submitted', 'failed')`, sql`${applications.approvedAt} is not null`),
       // Stopped while it was in line (a career fact changed): the approval is gone, and the person still has to hear of it.
-      and(eq(applications.status, "failed"), sql`${applicationSends.applicationId} is not null`)),
-      or(sql`${applications.status} not in ('submitted', 'failed')`, gte(applications.updatedAt, new Date(now.getTime() - DAY_MS)))))
+      and(inArray(applications.status, [...FINISHED]), sql`(${applications.approvedAt} is not null or ${applicationSends.applicationId} is not null)`,
+        gte(applications.updatedAt, new Date(now.getTime() - DAY_MS)),
+        // Cleared by the person, and nothing has happened since.
+        sql`coalesce((${applications.receipt}->>'clearedAt')::timestamptz < ${applications.updatedAt}, true)`))))
     .orderBy(sql`${applicationSends.step} is not null and ${applicationSends.step} <> 'done' desc`, asc(sql`coalesce(${applicationSends.queuedAt}, ${applications.approvedAt})`), asc(applications.id)).limit(300);
   const over = (i: Item) => (FINISHED as readonly string[]).includes(i.app.status);
   return [...rows.filter((r) => !over(r)), ...rows.filter(over).sort((a, b) => b.app.updatedAt.getTime() - a.app.updatedAt.getTime())];
 }
-
-const pressed = (app: Pick<ApplicationRow, "receipt">) => submitMayHaveHappened(app);
-/** Pressed by the person or by Nori, and nobody has said yet what became of it. */
-const clicked = (app: Pick<ApplicationRow, "receipt">) => pressed(app) || (typeof app.receipt?.chromeClickedAt === "string" && app.receipt.awaitingCode !== true);
 
 /**
  * Nori wrote something in it that the person has not read. An answer without a source was made before Nori kept that, so any text
@@ -164,7 +171,7 @@ const setReceipt = (db: Db, id: string, add: Record<string, unknown>, drop: stri
     .where(eq(applications.id, id));
 
 /** Pressed, and no clear answer: the person's to settle. Never pressed again by Nori. */
-async function unsure(db: Db, app: ApplicationRow, now: Date, message = UNSURE_REASON): Promise<void> {
+async function unsure(db: Db, app: ApplicationRow, now: Date, message = unsureReason(app)): Promise<void> {
   if (app.status === "ready_to_finish") {
     await transitionApplication(db, app.id, "needs_user", {
       from: "ready_to_finish", now, error: message, message, receipt: { ...app.receipt, awaitingCode: undefined, submitClicked: true, needsUser: { kind: "other", reason: message } },
@@ -175,7 +182,7 @@ async function unsure(db: Db, app: ApplicationRow, now: Date, message = UNSURE_R
 
 /** A press whose tab went silent. Nobody will hear the answer any more. */
 async function settleSilent(db: Db, items: Item[], now: Date, held: ReadonlySet<string> = new Set()): Promise<boolean> {
-  const lost = items.filter((i) => i.send && i.send.step !== "done" && i.app.status === "ready_to_finish" && pressed(i.app) && !live(i.send, now) && !held.has(i.app.id));
+  const lost = items.filter((i) => i.send && i.send.step !== "done" && i.app.status === "ready_to_finish" && clicked(i.app) && !live(i.send, now) && !held.has(i.app.id));
   for (const i of lost) await unsure(db, i.app, now);
   return lost.length > 0;
 }
@@ -350,7 +357,7 @@ export async function reportStep(db: Db, userId: string, held: Held, step: "fill
     const row = await holding(tx, userId, held);
     if (!row || row.app.status !== "ready_to_finish") return false;
     // Once pressed, only a check for humans is news; the press itself stays what it is.
-    const now_ = pressed(row.app) && step === "filling" ? "pressed" : step;
+    const now_ = clicked(row.app) && step === "filling" ? "pressed" : step;
     if (row.send.step !== now_ || row.send.message !== (message ?? null)) await setStep(tx, held.id, now_, now, { message: message ?? null });
     if (step === "captcha" && row.send.step !== "captcha") await logEvent(tx, held.id, "captcha", "A check for humans is waiting for you in the tab", { level: "warn" });
     return true;
@@ -361,7 +368,7 @@ export async function reportStep(db: Db, userId: string, held: Held, step: "fill
 export async function askFromPage(db: Db, userId: string, held: Held, questions: PendingQuestion[], now: Date): Promise<boolean> {
   return withUserLock(db, userId, async (tx) => {
     const row = await holding(tx, userId, held);
-    if (!row || pressed(row.app)) return false;
+    if (!row || clicked(row.app)) return false;
     if (row.app.status === "needs_user" && row.send.step === "question") return true;
     const reason = `The form asks ${questions.length === 1 ? "one more question" : `${questions.length} more questions`}. Answer ${questions.length === 1 ? "it" : "them"} in Nori.`;
     const moved = await transitionApplication(tx, held.id, "needs_user", {
@@ -428,8 +435,8 @@ export async function wantsCode(db: Db, userId: string, held: Held, now: Date): 
   return withUserLock(db, userId, async (tx) => {
     const row = await holding(tx, userId, held);
     if (!row || row.app.status !== "ready_to_finish") return null;
-    // The person entered the code and pressed Submit: the page that still shows its box is answering that press, not asking again.
-    if (row.app.receipt?.personPressed === true && now.getTime() - row.send.stepAt.getTime() < 10_000) return null;
+    // The person entered a code and pressed Submit themselves: whatever the page shows now, there is no other press after theirs.
+    if (row.app.receipt?.personPressed === true) return null;
     const at = Date.parse(text(row.app.receipt?.chromeClickedAt)) || now.getTime();
     let since = row.send.codeSince;
     if (row.send.step !== "code") {
@@ -475,19 +482,47 @@ export async function reportResult(db: Db, userId: string, held: Held, result: "
   });
 }
 
-/** The person pressed Submit in the tab themselves: Nori does not press as well, and it counts like Nori's own press. */
-export async function personPressed(db: Db, userId: string, applicationId: string, now: Date): Promise<void> {
+/** A row that takes no place: the board still lists its application, and the press keeps its day. */
+async function outOfLine(db: Db, app: Pick<ApplicationRow, "id" | "userId">, now: Date, pressedAt: Date | null): Promise<void> {
+  const over = { step: "done" as const, stepAt: now, lease: null, leaseUntil: null, message: null, pressedAt };
+  await db.insert(applicationSends).values({ applicationId: app.id, userId: app.userId, queuedAt: now, ...over }).onConflictDoUpdate({ target: applicationSends.applicationId, set: over });
+}
+
+/**
+ * The person pressed Submit in a form themselves: it counts like Nori's own press, whatever has become of the application since that
+ * form was opened. `lease`: what the pressed tab holds. The tab that has the application goes on and says what the page answers; a press
+ * in any other one (cancelled, turned off, tried again, opened anew) has nobody to follow it, so only the person can say.
+ */
+export async function personPressed(db: Db, userId: string, applicationId: string, now: Date, lease?: string): Promise<void> {
   await withUserLock(db, userId, async (tx) => {
-    await markChromeClick(tx, applicationId, now);
-    const [row] = await tx.select({ app: applications, send: applicationSends }).from(applications).leftJoin(applicationSends, eq(applicationSends.applicationId, applications.id))
-      .where(eq(applications.id, applicationId)).limit(1);
-    if (!row || row.app.status === "submitted") return;
-    const { app, send } = row, inLine = !!send && send.step !== "done";
-    if (send) await tx.update(applicationSends).set({ pressedAt: now }).where(eq(applicationSends.applicationId, applicationId));
-    if (inLine) await setStep(tx, applicationId, "pressed", now);
-    // The page asked for a code and they entered it: a press, also when it was cancelled or taken out of the line while its tab stayed open.
-    const code = app.receipt?.awaitingCode === true || app.receipt?.codePressed === true;
-    if (code || (inLine && app.status === "ready_to_finish")) await setReceipt(tx, applicationId, { submitClicked: true, ...(code ? { personPressed: true, codePressed: true } : {}) }, ["awaitingCode"]);
+    // The worker prepares without the person's lock: it waits for this row, and then finds the press.
+    const [app] = await tx.select().from(applications).where(and(eq(applications.id, applicationId), eq(applications.userId, userId))).limit(1).for("update");
+    if (!app || app.status === "submitted") return;
+    const [send] = await tx.select().from(applicationSends).where(eq(applicationSends.applicationId, applicationId)).limit(1);
+    const inLine = !!send && send.step !== "done", { status } = app;
+    // The page asked for a code, and this is the press with it.
+    const code = app.receipt?.awaitingCode === true || app.receipt?.codePressed === true ? { submitClicked: true, codePressed: true, personPressed: true } : {};
+    const holds = inLine && status === "ready_to_finish" && !!lease && send.lease === lease;
+    // Outside the line, on a form they were asked to finish: noted, and the application stays where it is.
+    if (holds || (!inLine && (status === "ready_to_finish" || (status === "needs_user" && !app.pendingQuestions.length)))) {
+      await markChromeClick(tx, applicationId, now);
+      const refused = status === "needs_user" && rec(app.receipt?.needsUser).kind === "blocked" ? { pressedAfterRefusal: true } : {};
+      await setReceipt(tx, applicationId, { ...code, ...refused, ...(holds ? { submitClicked: true } : {}) }, code.codePressed ? ["awaitingCode"] : []);
+      if (holds) await setStep(tx, applicationId, "pressed", now, { pressedAt: now });
+      else if (send) await tx.update(applicationSends).set({ pressedAt: now }).where(eq(applicationSends.applicationId, applicationId));
+      return;
+    }
+    const { awaitingCode: _code, codeMissing: _missing, captchaHeld: _held, ...kept } = app.receipt ?? {};
+    const receipt = { ...kept, ...code, submitClicked: true, chromeClickedAt: now.toISOString(), needsUser: { kind: "other", reason: PRESSED_REASON } };
+    if (status === "needs_user") {
+      await tx.update(applications).set({ receipt, pendingQuestions: [], error: PRESSED_REASON, updatedAt: now }).where(eq(applications.id, applicationId));
+      await logEvent(tx, applicationId, "press_unknown", PRESSED_REASON, { level: "warn" });
+    } else {
+      const moved = await transitionApplication(tx, applicationId, "needs_user", { from: status, by: "user", now, error: PRESSED_REASON, message: PRESSED_REASON, pendingQuestions: [], receipt });
+      // Never lost: the extension keeps its word and says it again.
+      if (!moved.ok) throw new Error(`the press could not be stored: ${moved.reason}`);
+    }
+    await outOfLine(tx, app, now, now);
   });
 }
 
@@ -498,28 +533,59 @@ export async function answerPending(db: Db, applicationId: string, now: Date): P
   return !!row && clicked(row.app) && live(row.send, now);
 }
 
-/** The person says it was not sent: out of the line, and `ready` for their Send again. */
-export async function notSent(db: Db, applicationId: string, now: Date): Promise<void> {
-  const [row] = await db.select({ app: applications }).from(applicationSends).innerJoin(applications, eq(applications.id, applicationSends.applicationId))
-    .where(eq(applicationSends.applicationId, applicationId)).limit(1);
-  if (!row) return;
-  // clearSubmitClick took the approval away: a career fact changed after the press. Its row stays, so the board can say so.
-  if (!row.app.approvedAt && (row.app.status === "needs_user" || row.app.status === "ready_to_finish")) {
-    const reason = "Career evidence changed. Retry to prepare a fresh application.";
-    await transitionApplication(db, applicationId, "failed", { from: row.app.status, now, error: reason, message: reason });
-    await db.update(applicationSends).set({ step: "done", lease: null, leaseUntil: null, pressedAt: null }).where(eq(applicationSends.applicationId, applicationId));
-    return;
+export const NOT_SENT_REASON = "It was not sent. Try again to prepare it anew.";
+
+/**
+ * The person said it was not sent, and clearSubmitClick took the mark away. Out of the line, and `ready` for their Send again. With no
+ * approval or resume left to send it is stopped, so the board shows it with Try again. `stale`: a career fact changed since.
+ */
+export async function notSent(db: Db, applicationId: string, now: Date, stale = false): Promise<void> {
+  const app = await loadApplication(db, applicationId);
+  if (!app) return;
+  const [send] = await db.select().from(applicationSends).where(eq(applicationSends.applicationId, applicationId)).limit(1);
+  const reason = stale ? "Career evidence changed. Retry to prepare a fresh application." : NOT_SENT_REASON;
+  if (app.status === "failed") {
+    if (stale) await db.update(applications).set({ error: reason }).where(eq(applications.id, applicationId));
+    return outOfLine(db, app, now, null);
   }
+  if ((!app.approvedAt || !app.resumeId) && (stale || send || app.status === "ready_to_finish")) {
+    await transitionApplication(db, applicationId, "failed", { from: app.status, by: "user", now, error: reason, message: reason });
+    return outOfLine(db, app, now, null);
+  }
+  if (!send) return;
   await leaveLine(db, applicationId);
-  if (row.app.status !== "needs_user" || !row.app.resumeId) return;
+  if (app.status !== "needs_user") return;
   const moved = await transitionApplication(db, applicationId, "applying", { from: "needs_user", by: "user", now, message: "It was not sent: ready for another try" });
   if (moved.ok) await parkForChrome(db, applicationId);
+}
+
+/**
+ * The person takes one off the board that is not going out: the site refused it, it stopped, or it waits for a Send they do not want.
+ * It is cancelled, not sent; Try again on its own page brings it back. False while it is in line, or while nobody knows what became of a press.
+ */
+export async function clearItem(db: Db, userId: string, applicationId: string, now: Date): Promise<boolean> {
+  return withUserLock(db, userId, async (tx) => {
+    const app = await loadApplication(tx, applicationId);
+    if (!app || app.userId !== userId || outcomeUnknown(app)) return false;
+    const [send] = await tx.select().from(applicationSends).where(eq(applicationSends.applicationId, applicationId)).limit(1);
+    if (send && send.step !== "done" && app.status !== "failed") return false;
+    const refused = clicked(app);
+    if (app.status !== "failed" && !refused && app.status !== "ready_to_finish") return false;
+    if (refused && !(await clearSubmitClick(tx, applicationId, { now })).ok) return false;
+    if (app.status !== "failed" && !(await transitionApplication(tx, applicationId, "failed", { from: app.status, by: "user", now, error: BATCH_CANCELLED, message: "Cleared from the queue" })).ok) return false;
+    await leaveLine(tx, applicationId);
+    const left = await loadApplication(tx, applicationId);
+    await setReceipt(tx, applicationId, { clearedAt: left!.updatedAt.toISOString() });
+    return true;
+  });
 }
 
 export type SendingItem = {
   applicationId: string; jobId: string; title: string; companyName: string; atsType: string;
   state: SendState; reason: SendReason | null; message: string | null; since: string;
   questions: unknown[]; fromPage: boolean; tab: boolean; canCancel: boolean;
+  /** It can be taken off the board without saying that it was sent (clearItem). */
+  canClear: boolean;
   /** Not in line, so it takes no place: autopilot or a batch started it, or it was approved before sending was turned on. */
   outside?: true;
 };
@@ -535,7 +601,7 @@ export type SendingView = {
 export async function sendingView(db: Db, userId: string, args: { now: Date; sends: boolean }): Promise<SendingView> {
   const { now } = args;
   let items = await loadItems(db, userId, now);
-  if (items.some((i) => i.send && i.send.step !== "done" && pressed(i.app) && !live(i.send, now))) {
+  if (items.some((i) => i.send && i.send.step !== "done" && clicked(i.app) && !live(i.send, now))) {
     await withUserLock(db, userId, async (tx) => settleSilent(tx, await loadItems(tx, userId, now), now));
     items = await loadItems(db, userId, now);
   }
@@ -562,16 +628,16 @@ export async function sendingView(db: Db, userId: string, args: { now: Date; sen
     const { app, send } = i;
     const kind = rec(app.receipt?.needsUser).kind;
     if (app.status === "submitted") return { state: "sent" };
-    if (app.status === "failed") return clicked(app) ? { state: "unsure", message: app.error } : { state: "stopped", message: app.error };
+    if (app.status === "failed") return outcomeUnknown(app) ? { state: "unsure", message: unsureReason(app) } : { state: "stopped", message: app.error };
     if (app.status === "needs_user") {
       if (app.pendingQuestions.length) return { state: "needs_answers", message: app.error };
-      if (kind === "blocked") return { state: "refused", message: app.error };
-      return { state: clicked(app) ? "unsure" : "needs_page", message: app.error };
+      if (outcomeUnknown(app)) return { state: "unsure", message: kind === "blocked" ? unsureReason(app) : app.error };
+      return { state: kind === "blocked" ? "refused" : "needs_page", message: app.error };
     }
     if (app.status !== "ready_to_finish") return { state: "preparing" };
     if (person.mode !== "off" && waitsToBeRead(app, person)) return { state: "needs_check" };
-    if (!send || send.step === "done" || person.mode === "off" && !live(send, now)) return clicked(app) ? { state: "unsure", message: UNSURE_REASON } : { state: "ready" };
-    if (!live(send, now)) return clicked(app) ? { state: "unsure", message: UNSURE_REASON } : { state: "waiting", reason: waitsFor(i) };
+    if (!send || send.step === "done" || person.mode === "off" && !live(send, now)) return clicked(app) ? { state: "unsure", message: unsureReason(app) } : { state: "ready" };
+    if (!live(send, now)) return clicked(app) ? { state: "unsure", message: unsureReason(app) } : { state: "waiting", reason: waitsFor(i) };
     switch (send.step) {
       case "captcha": return { state: "needs_captcha", message: send.message };
       case "page": return { state: "needs_page", message: send.message };
@@ -601,6 +667,7 @@ export async function sendingView(db: Db, userId: string, args: { now: Date; sen
         fromPage: i.send?.step === "question", tab: live(i.send, now),
         ...((!i.send || i.send.step === "done") && ["preparing", "needs_answers", "needs_check", "needs_page", "ready"].includes(state) ? { outside: true as const } : {}),
         canCancel: !["submitted", "failed", "applying", "awaiting_code"].includes(i.app.status) && !clicked(i.app),
+        canClear: ["refused", "stopped", "ready"].includes(state),
       };
     }),
   };

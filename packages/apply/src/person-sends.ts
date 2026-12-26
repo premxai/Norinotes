@@ -32,7 +32,7 @@ export async function parkForChrome(db: Db, applicationId: string, receipt?: Rec
   });
 }
 
-/** The person pressed Submit in their Chrome. Not proof of anything: kept so a second try is never made unknowingly. */
+/** Only the mark, for personPressed (sending.ts), which knows every status. Not proof of anything: kept so a second try is never made unknowingly. */
 export async function markChromeClick(db: Db, applicationId: string, at: Date): Promise<void> {
   await db.update(applications)
     .set({ receipt: sql`coalesce(${applications.receipt}, '{}'::jsonb) || ${JSON.stringify({ chromeClickedAt: at.toISOString() })}::jsonb`, updatedAt: at })

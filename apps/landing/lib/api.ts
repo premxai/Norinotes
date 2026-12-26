@@ -206,6 +206,8 @@ export type Application = {
   /** The Apply now batch it belongs to, if any (backend audit fix; absent until that backend is deployed). */
   batchId?: string | null;
   /** True when the worker sends it by itself once its spacing slot comes up: it doesn't wait for the person's OK. */
+  /** Submit was pressed and nobody knows what became of it. Never say "nothing was sent" then: ask whether it was sent. */
+  outcomeUnknown?: boolean;
   sendsOnItsOwn?: boolean;
   /** Every question and its answer, to check before sending. Only on one prepared application; null: the form could not be read yet. */
   review?: ReviewAnswer[] | null;

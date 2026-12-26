@@ -12,21 +12,23 @@ Change a machine here first, then in code.
 
 | From | May move to |
 |---|---|
-| `queued` | `preparing`, `failed` |
+| `queued` | `preparing`, `needs_user`, `failed` |
 | `preparing` | `prepared`, `needs_user`, `failed` |
-| `prepared` | `applying`, `failed` |
+| `prepared` | `applying`, `needs_user`, `failed` |
 | `applying` | `awaiting_code`, `submitted`, `needs_user`, `ready_to_finish`, `failed`, `prepared` |
 | `awaiting_code` | `applying`, `submitted`, `needs_user`, `failed` |
 | `needs_user` | `preparing`, `applying`, `failed`, `submitted` |
 | `ready_to_finish` | `applying`, `needs_user`, `failed`, `submitted` (user only) |
 | `submitted` | — (final) |
-| `failed` | `queued`, `submitted` |
+| `failed` | `queued`, `needs_user`, `submitted` |
 
 - **What each move needs** (`checkTransition`): `preparing → prepared` needs a resume; `applying` needs
   `approvedAt` (the person's click, a batch's turn, or autopilot); `ready_to_finish → applying` only for the person
   (`by: "user"`, Finish or Retry); `failed → queued` only for the person (Retry), which clears the old approval;
   `needs_user → applying` and `needs_user → preparing` need every required question answered; `applying → prepared` only
-  for a dry run (it resets the attempts); no move into `applying` while `submitMayHaveHappened` (the click was recorded
+  for a dry run (it resets the attempts); `queued`, `prepared` and `failed → needs_user` only when the person pressed Submit in a form
+  that was still open (`personPressed`); no move into `applying`, `preparing` or `failed` while the outcome of a press is unknown, a run on
+  the page excepted; no move into `applying` or `queued` while `submitMayHaveHappened` (the click was recorded, Nori's or the person's,
   and no code or captcha held the form), and none once the worker's 3 attempts are used up (the person's own answers and
   Retry start a fresh set).
 

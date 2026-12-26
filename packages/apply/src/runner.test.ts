@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Page } from "playwright";
-import { applications, companies, eq, jobs, profiles, resumes, runEvents, users } from "@norinote/db";
+import { applications, applyBatches, companies, eq, jobs, profiles, resumes, runEvents, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { ATS_TYPES } from "@norinote/shared";
 import {
@@ -861,6 +861,16 @@ describe("attempts, retries and lost runs", () => {
     const found = (await staleRuns(t.db, { now })).filter((r) => Object.values(ids).includes(r.applicationId));
     // `prepare.application` carries both on: the worker sends an approved one as soon as it is prepared.
     expect(found.map((r) => [r.applicationId, r.status]).sort()).toEqual([[ids.queued, "preparing"], [ids.approved, "preparing"]].sort());
+  });
+
+  it("one of a batch that the person approved themselves is work like any other", async () => {
+    const old = new Date(Date.now() - (STALE_RUN_MS + 60_000));
+    const { app } = await seedApp();
+    const [batch] = await t.db.insert(applyBatches).values({ userId: app.userId }).returning();
+    await t.db.update(applications).set({ status: "prepared", approvedAt: old, batchId: batch!.id, updatedAt: old }).where(eq(applications.id, app.id));
+    expect((await staleRuns(t.db)).map((r) => r.applicationId)).toContain(app.id);
+    await setNoriPaused(t.db, app.userId, true);
+    expect((await staleRuns(t.db)).map((r) => r.applicationId)).not.toContain(app.id);
   });
 
   it("never picks up a finished dry run by itself", async () => {

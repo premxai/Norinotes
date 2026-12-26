@@ -4,6 +4,7 @@ import path from "node:path";
 import { companies, sql, type applications, type jobs, type resumes, type runEvents } from "@norinote/db";
 import { widenedByOf, withoutWidenedReasons } from "@norinote/match";
 import { AnswerGroup, postingReference, type JobSpec } from "@norinote/shared";
+import { outcomeUnknown } from "@norinote/apply";
 import { iso } from "./http.js";
 
 type Rec = Record<string, unknown>;
@@ -160,6 +161,8 @@ export function toApplication(a: AppRow, artifactsDir: string, opts: { batchRunn
     pendingQuestions: pendingQuestions(a.pendingQuestions),
     receipt,
     error: stopReason(a),
+    // Submit was pressed and nobody knows what became of it, until the employer's page or the person says.
+    outcomeUnknown: outcomeUnknown(a),
     attempts: a.attempts,
     batchId: a.batchId,
     sendsOnItsOwn: sendsOnItsOwn(a, opts.batchRunning === true && a.batchId !== null),

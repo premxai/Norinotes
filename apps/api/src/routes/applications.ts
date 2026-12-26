@@ -24,6 +24,8 @@ const Create = z.object({ jobId: z.uuid(), send: z.boolean().optional() });
 const answerMap = z.record(z.string().min(1).max(2000), z.string().max(5000)).refine((o) => Object.keys(o).length <= 100, "Too many answers");
 const Approve = z.object({ answers: answerMap.optional() });
 const Answer = z.object({ answers: answerMap });
+/** The person's press in their Chrome, with the lease when its tab has the application in the sending line. */
+const Pressed = z.object({ lease: z.uuid().optional().catch(undefined) });
 /** The error an application carries once the person cancelled it. */
 export const CANCELLED = "Cancelled by you";
 // An emailed verification code as the person typed it: letters, digits, spaces and dashes (some sites print "123 456").
@@ -225,7 +227,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const [resume] = app.resumeId ? await db.select().from(resumes).where(and(eq(resumes.id, app.resumeId), eq(resumes.applicationId, app.id))).limit(1) : [];
     const events = await db.select().from(runEvents).where(eq(runEvents.applicationId, app.id)).orderBy(asc(runEvents.ts), asc(runEvents.id)).limit(500);
     // The employer may email a code after the person's Submit in their Chrome. Older than their click when they press twice.
-    const clicked = app.status === "ready_to_finish" ? Date.parse(String(app.receipt?.chromeClickedAt)) : NaN;
+    const clicked = app.status === "ready_to_finish" || app.status === "needs_user" ? Date.parse(String(app.receipt?.chromeClickedAt)) : NaN;
     const mail = clicked > ctx.now().getTime() - CODE_SHOWN_MS
       ? await findVerification(db, { applicationId: app.id, since: new Date(clicked - CODE_SHOWN_MS), accept: "code" }) : null;
     return {
@@ -354,7 +356,9 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
   r.post("/:id/extension-clicked", auth, async (c) => {
     const app = await ownedApplication(db, c.get("user").id, uuidParam(c));
     if (app.status !== "submitted") {
-      await personPressed(db, app.userId, app.id, ctx.now());
+      // The tab that has the application in the sending line says so. An older extension sends nothing.
+      const { lease } = Pressed.parse(await c.req.json().catch(() => ({})));
+      await personPressed(db, app.userId, app.id, ctx.now(), lease);
       await logEvent(db, app.id, "chrome_submit", "You pressed Submit in your Chrome");
       notifyApplyObserver(ctx, app.userId, app.id);
     }
@@ -408,7 +412,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
       if (await answerPending(tx, app.id, ctx.now())) throw new HttpError(409, "It is being sent right now", "Wait for the employer's page to answer, or close its tab first.");
       const res = await clearSubmitClick(tx, app.id, { now: ctx.now() });
       if (!res.ok || !res.application) throw new HttpError(409, "Could not clear the submit mark", res.ok ? "application not found" : res.reason);
-      await notSent(tx, app.id, ctx.now()); // Nori sends it again only when they say so
+      await notSent(tx, app.id, ctx.now(), res.stale); // Nori sends it again only when they say so
       return (await loadApplication(tx, app.id))?.status ?? res.application.status;
     });
     notifyApplyObserver(ctx, app.userId, app.id);
@@ -424,7 +428,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
   r.post("/:id/cancel", auth, async (c) => withUserLock(db, c.get("user").id, async (tx) => {
     const app = await ownedApplication(tx, c.get("user").id, uuidParam(c));
     if (app.status === "submitted") throw new HttpError(409, "This application was already sent", app.status);
-    if (submitMayHaveHappened(app)) throw new HttpError(409, "Nori clicked submit on this one and could not confirm it", "If it did not reach the employer, say so first; then you can cancel or try again.");
+    if (submitMayHaveHappened(app)) throw new HttpError(409, "You or Nori clicked Submit on this one, and nobody could confirm it", "If it did not reach the employer, say so first; then you can cancel or try again.");
     const lastSeen = app.status === "applying" || app.status === "awaiting_code" ? await runLastSeen(tx, app.id) : null;
     const live = !!lastSeen && (applicationInFlight(app.id) || ctx.now().getTime() - lastSeen.getTime() < RUN_FRESH_MS);
     if (live) throw new HttpError(409, "Nori is on the employer's page right now; cancel once this run finishes", app.status);
@@ -499,7 +503,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
 
   r.post("/:id/retry", auth, async (c) => {
     const app = await ownedApplication(db, c.get("user").id, uuidParam(c));
-    const res = await retryApplication(db, app.id);
+    const res = await withUserLock(db, app.userId, (tx) => retryApplication(tx, app.id));
     if (!res.ok) throw new HttpError(409, "Nothing to retry on this application", res.reason);
     if (!res.noop) {
       await queueFor(res.application);

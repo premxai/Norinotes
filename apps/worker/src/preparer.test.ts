@@ -247,3 +247,15 @@ it("does not pair answers from a code timeout with a new resume", async () => {
   });
   expect(await preparer.prepare(id)).toEqual({ outcome: "prepared" });
 });
+
+it("a press of Submit in the old form, while an outdated preparation is made anew, is not wiped away", async () => {
+  const id = await seedApp("00000000-0000-4000-8000-000000000006");
+  const chromeClickedAt = new Date().toISOString();
+  const [app] = await t.db.update(applications).set({ receipt: { submitClicked: true, chromeClickedAt } }).where(eq(applications.id, id)).returning();
+  await t.db.update(users).set({ evidenceVersion: 1 }).where(eq(users.id, app!.userId));
+  let tailored = false;
+  const preparer = createPreparer(t.db, { tailor: (async () => { tailored = true; return {}; }) as never, answer: noAnswers, checkLiveness: alwaysLive, form: (async () => ({ outcome: "prepared" })) as never });
+  expect(await preparer.prepare(id)).toMatchObject({ outcome: "failed" });
+  expect(tailored).toBe(false);
+  expect((await t.db.select().from(applications).where(eq(applications.id, id)))[0]).toMatchObject({ receipt: { chromeClickedAt }, resumeId: "00000000-0000-4000-8000-000000000006" });
+});

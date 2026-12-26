@@ -124,7 +124,7 @@ const inject = (target: chrome.scripting.InjectionTarget) => chrome.scripting.ex
 chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.status === "complete") void fill(tabId).catch(() => {}); });
 
 /** News for Nori goes through its tab. With none open it waits here until one is. */
-async function report(session: Handoff, news: { clicked: true } | { completion: object }) {
+async function report(session: Handoff, news: { clicked: true; lease?: string } | { completion: object }) {
   const key = "out:" + session.id;
   let result = null;
   for (const tab of await noris(session.dashboard)) if ((result = await chrome.tabs.sendMessage(tab, { id: session.id, ...news }).catch(() => null))) break;
@@ -205,7 +205,7 @@ async function ask(msg: Exclude<Ask, { frame: true }>, tab: number, session: Han
   if ("form" in msg) return storage.set({ [tab]: { ...session, clicked: undefined } });
   if ("clicked" in msg) {
     await storage.set({ [tab]: { ...session, clicked: msg.clicked } });
-    await report(session, { clicked: true });
+    await report(session, { clicked: true, lease: session.lease });
     return true;
   }
   if ("confirmed" in msg) {
@@ -236,8 +236,10 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (msg.ready) {
         await storage.set({ ["nori:" + source]: Date.now() });
         await chrome.alarms.create(LOOK, { periodInMinutes: 0.5 });
-        void round();
-        return resend(source);
+        // First what happened while no Nori tab was open: a press the API has not heard of must not be made twice.
+        const told = resend(source).catch(() => {});
+        await Promise.race([told, new Promise(resolve => setTimeout(resolve, 10_000))]);
+        return void round();
       }
       if (msg.look) return void round();
       if (msg.show) {

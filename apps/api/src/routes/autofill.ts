@@ -3,8 +3,8 @@ import { and, companies, eq, evidenceState, jobs, resumes } from "@norinote/db";
 import { asAsked, LEAVE_BLANK, rememberCorrection } from "@norinote/answers";
 import { isAiTrap, safeCorrection, unsafeControl, withoutIds } from "@norinote/shared/autofill";
 import {
-  ashbyFormUrl, endSend, formAnswers, greenhouseFormUrl, learnable, leverFormUrl, loadApplicant, loadRecipe,
-  personSends, REFUSED_BY_SITE, resumeFileName, submitMayHaveHappened, transitionApplication, workdayApplyUrl, type ApplicationRow,
+  ashbyFormUrl, endSend, formAnswers, greenhouseFormUrl, learnable, leverFormUrl, loadApplicant, loadApplication, loadRecipe,
+  personSends, REFUSED_BY_SITE, resumeFileName, personPressed, submitMarked, transitionApplication, workdayApplyUrl, type ApplicationRow,
 } from "@norinote/apply";
 import { HttpError, notFound } from "../http.js";
 import type { Ctx } from "../types.js";
@@ -38,7 +38,7 @@ export async function target({ db }: Ctx, app: ApplicationRow, confirming = fals
   if (!job) throw notFound("Job not found");
   const { kind, reason } = (app.receipt?.needsUser ?? {}) as { kind?: string; reason?: string };
   const rejected = app.status === "needs_user" && (kind === "blocked" || (!!reason?.startsWith(REFUSED_BY_SITE) && personSends({ atsType: job.atsType, applyUrl: job.url })));
-  if (!["ready_to_finish", "needs_user", "failed"].includes(app.status) || (!rejected && !confirming && submitMayHaveHappened(app))) {
+  if (!["ready_to_finish", "needs_user", "failed"].includes(app.status) || (!rejected && !confirming && submitMarked(app))) {
     throw new HttpError(409, "Check the application status before filling again");
   }
   const { url } = job;
@@ -85,6 +85,11 @@ export async function bundle(ctx: Ctx, app: ApplicationRow) {
 
 export async function complete(ctx: Ctx, app: ApplicationRow, body: z.output<typeof Completion>) {
   if (app.status === "submitted" && app.receipt?.extensionConfirmed) return;
+  // The employer has it, and here it was being prepared again: the word of the press never came. This is that word.
+  if (body.detected && ["queued", "preparing", "prepared", "applying"].includes(app.status)) {
+    await personPressed(ctx.db, app.userId, app.id, ctx.now());
+    app = (await loadApplication(ctx.db, app.id)) ?? app;
+  }
   const job = await target(ctx, app, body.detected === true && (app.receipt?.sentByNori === true || typeof app.receipt?.chromeClickedAt === "string"));
   const url = new URL(body.confirmationUrl);
   // Greenhouse answers for one posting on two hosts.

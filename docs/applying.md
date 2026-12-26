@@ -388,11 +388,18 @@ tab. Greenhouse, Lever and Ashby; every other system stays "Send from my Chrome"
   the same one. A claim that runs out before the press goes back in line.
 - **The press.** `POST /press` stores the marker and only then says yes; no yes, no press. It says no when the person cancelled, paused or
   turned it off, when an answer waits to be read, when today's limit is used, when the lease is gone, or when a press was already allowed. It says yes a second time
-  only after the page asked for an emailed code. The person's own Submit in the tab counts as the press, also after Cancel or off. A form that only waits for its code was
+  only after the page asked for an emailed code. The person's own Submit counts as the press, in whatever tab and whatever became of the application since: cancelled, turned off, tried again.
+  Only the tab that holds the lease is followed to the page's answer; after a press in any other one it is `unsure` at once. Once they entered a code themselves Nori
+  never enters one. A form that only waits for its code was
   not sent, so it starts again when its tab is lost; once a code was entered and Submit pressed again, that is `unsure` like any press. `ALLOW_REAL_SUBMIT` must be `true` on the API; otherwise the form is filled and stays.
-- **No clear result is `unsure`**, also when the tab or Chrome closes after the press. Never pressed again by Nori. The person says "It was sent"
-  (`/marked-sent`) or "It was not" (`/not-sent`): then it is `ready` and waits for Send. While the tab is still open after the press, `/not-sent` is 409. A confirmation page that shows up later still counts as sent.
-- **Cancel** (`POST /api/applications/:id/cancel`) works until the press, and the open tab stops. After it: 409.
+- **No clear result is `unsure`**, also when the tab or Chrome closes after the press. Never pressed again by Nori. It stays in `items` until the employer's
+  page or the person says what became of it, however old. Every `application` of the API says the same as `outcomeUnknown: true`: while it is, no page says "nothing was sent", and
+  it offers "It was sent" and "It was not". The person says "It was sent"
+  (`/marked-sent`) or "It was not" (`/not-sent`): then it is `ready` and waits for Send, or `stopped` with Try again when its approval or resume is gone. While the tab is still open after the press, `/not-sent` is 409. A confirmation page that shows up later still counts as sent.
+- **Cancel** (`POST /api/applications/:id/cancel`) works until the press, and the open tab stops. After it: 409, until the person has said it was not sent. While a code is awaited the form is not
+  sent, so Cancel works. `canCancel` is the word on it, in every state.
+- **Clear** (`POST /api/sending/:id/clear`) takes one off the board that is not going out, without saying it was sent: `refused`, `stopped` or `ready`
+  (`canClear`). It becomes a cancelled application, a `stopped` one keeps its reason; Try again on its own page brings it back. `unsure` ones first need the person's answer.
 - **Daily limit** (25 unless the person set one, up to 100). In line it counts once, at the press: Apply never answers 429 for it, and what is over
   the limit goes out the next day. Outside the line it counts at the approval, as always.
 - **A check for humans** is the person's. Nori looks for it, stops and says so. Nothing imitates a person or hides from the site.
@@ -405,17 +412,17 @@ tab. Greenhouse, Lever and Ashby; every other system stays "Send from my Chrome"
 | `preparing` | resume and answers being made | Cancel |
 | `needs_answers` | `questions` wait, from the preparation or found on the page (`fromPage`) | answer (`POST /api/applications/:id/answer`), Cancel |
 | `needs_check` | Nori wrote an answer the person has not read | read and approve (`POST /api/applications/:id/approve` `{ answers }`; several that wait in line: `/start`), Cancel |
-| `ready` | prepared, not in line | Send (`POST /api/sending/start`), Cancel |
+| `ready` | prepared, not in line | Send (`POST /api/sending/start`), Cancel, Clear |
 | `waiting` | in line; `reason` says for what | Cancel |
 | `filling` | a tab is being filled | Cancel |
-| `needs_captcha` | a check for humans shows, before or after the press | Open the tab |
-| `needs_page` | something only the page can take: a sign-in, a file, a private question, a Submit that did not react. `message` says what | Open the tab |
-| `awaiting_code` | Nori looks in the inbox. `reason: "no_code"` after 3 minutes | type the code (`POST /api/applications/:id/code`) |
+| `needs_captcha` | a check for humans shows, before or after the press | Open the tab, Cancel while `canCancel` |
+| `needs_page` | something only the page can take: a sign-in, a file, a private question, a Submit that did not react. `message` says what | Open the tab, Cancel while `canCancel` |
+| `awaiting_code` | Nori looks in the inbox. `reason: "no_code"` after 3 minutes | type the code (`POST /api/applications/:id/code`), Cancel |
 | `sending` | pressed, waiting for the employer's page | nothing |
 | `sent` | the employer's page confirmed it, or the person said so | |
-| `refused` | the site said no; `message` has its own words | Send from my Chrome |
-| `unsure` | pressed, no clear answer | It was sent / It was not |
-| `stopped` | cancelled, the job closed, or it could not be prepared; `message` | Try again (`/retry`) |
+| `refused` | the site said no; `message` has its own words | Send from my Chrome, Clear |
+| `unsure` | pressed, by Nori or the person, no clear answer | It was sent / It was not |
+| `stopped` | cancelled, the job closed, or it could not be prepared; `message` | Try again (`/retry`), Clear |
 
 `reason` for `waiting`: `next` (its turn comes), `company` (another at the same company is open), `tabs_waiting` (5 tabs wait for the
 person), `daily_limit` (goes on at `today.resetsAt`), `chrome_closed` (no Nori tab with the extension in the last 90 seconds),
@@ -440,14 +447,16 @@ person), `daily_limit` (goes on at `today.resetsAt`), `chrome_closed` (no Nori t
       questions: PendingQuestion[]; fromPage: boolean;
       tab: boolean;                            // a tab is open: show "Open the tab"
       canCancel: boolean;
+      canClear: boolean;                       // refused, stopped or ready: `/clear` takes it off the board
       outside?: true;                          // not in line, so it takes no place
-    }[];                                       // the ones on their way, in line order, then those finished in the last 24 hours
+    }[];                                       // the ones on their way, in line order, then those finished in the last 24 hours; `unsure` ones until they are answered
   };
   ```
 - `PUT /api/sending` `{ mode: "on" | "paused" | "off" }` , `{ showWritten: boolean }` or `{ resume: "<ats>" }` → the same body as GET. `on` needs a confirmed email.
 - `POST /api/sending/start` `{ applicationIds: string[] }` (up to 25) → the same body. Puts `ready` ones in line, and lets the ones go that
   wait in line in `needs_check`. One that was not in line and holds an unread answer goes to `needs_check` first. 409 when sending is off, 429 past 25, and then none of them.
 - `POST /api/applications/:id/approve` `{ answers? }`: read, changed or not, and in line. 409 when the form is open already and a change comes too late.
+- `POST /api/sending/:id/clear` → the same body as GET. 409 when it is in line, open, sent or `unsure`.
 - `questions` carry `group`, `basis`, `suggestion` and `reason` where the preparation has them. The answers to read are `review` of `GET /api/applications/:id`.
 - Apply stays `POST /api/applications` `{ jobId, send: true }`. New: 429 "25 applications are already waiting" while sending is on.
 - `POST /api/applications/:id/code` now also works in `awaiting_code` here.

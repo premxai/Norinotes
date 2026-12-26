@@ -29,9 +29,12 @@ export type ClosedRoleItem = {
   isGhost: boolean;
 };
 
+const mark = (key: string) => sql`(${applications.receipt}->>${sql.raw(`'${key}'`)} is not distinct from 'true')`;
+
 /**
  * Auto-closes unsubmitted applications pointing to newly closed job postings so users and workers
- * never waste effort on dead roles. Never touches submitted or in-flight applications.
+ * never waste effort on dead roles. Never touches submitted or in-flight applications, nor one whose Submit was pressed:
+ * the employer may have it, and only the person can say (submitMayHaveHappened in @norinote/apply).
  */
 export async function autoCloseDeadApplications(
   db: Db,
@@ -51,6 +54,8 @@ export async function autoCloseDeadApplications(
         inArray(applications.jobId, [...closedJobIds]),
         inArray(applications.status, [...AUTO_CLOSE_STATUSES]),
         isNull(applications.submittedAt),
+        sql`not ((${mark("submitClicked")} and (${mark("codePressed")} or not (${mark("awaitingCode")} or ${mark("codeMissing")} or ${mark("captchaHeld")})))
+          or (${applications.receipt}->>'chromeClickedAt' is not null and not ${mark("awaitingCode")}))`,
       ),
     )
     .returning({ id: applications.id });

@@ -305,6 +305,15 @@ describe("sending a batch", () => {
     expect(await stopBatch(t.db, await user(), res.batchId!)).toEqual({ ok: false, cancelled: 0 });
   });
 
+  it("leaves one whose Submit the person pressed: only they can say what became of it", async () => {
+    const u = await user();
+    const res = await startBatch(t.db, u, [await job("Pressed Co")]);
+    const id = res.added[0]!.applicationId;
+    await setStatus(id, "needs_user", { receipt: { submitClicked: true, chromeClickedAt: new Date().toISOString() } });
+    expect(await stopBatch(t.db, u, res.batchId!)).toEqual({ ok: true, cancelled: 0 });
+    expect(await statusOf(id)).toMatchObject({ status: "needs_user" });
+  });
+
   it("treats a failure after the submit click as an application, and a failure before it as none", async () => {
     const u = await user();
     const clicked = await job("Clicked Co", "Software Engineer");

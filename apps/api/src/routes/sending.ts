@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { eq, inboxMessages } from "@norinote/db";
 import {
-  allowPress, askFromPage, codeGiven, nextToSend, putInLine, readAnswers, reportResult, reportStep, resumeSystem, SENDING, SENDING_ATS, sendingView, setSendingMode, setShowWritten, tabClosed, wantsCode,
+  allowPress, askFromPage, clearItem, codeGiven, nextToSend, putInLine, readAnswers, reportResult, reportStep, resumeSystem, SENDING, SENDING_ATS, sendingView, setSendingMode, setShowWritten, tabClosed, wantsCode,
 } from "@norinote/apply";
 import { findVerification } from "@norinote/inbox";
 import { PendingQuestion } from "@norinote/shared";
@@ -72,6 +72,14 @@ export function sendingRoutes(ctx: Ctx): Hono<AppEnv> {
       else if (!res.added.includes(app.id)) await readAnswers(db, userId, app.id, ctx.now(), { onlyWaiting: true });
       notifyApplyObserver(ctx, userId, app.id);
     }
+    return c.json(await view(userId));
+  });
+
+  // Off the board, without a word that it was sent.
+  r.post("/:id/clear", auth, async (c) => {
+    const userId = c.get("user").id, app = await ownedApplication(db, userId, uuidParam(c));
+    if (!await clearItem(db, userId, app.id, ctx.now())) throw new HttpError(409, "This one cannot be cleared now", "Cancel it if it has not gone out. If Submit was pressed, say first whether it was sent.");
+    notifyApplyObserver(ctx, userId, app.id);
     return c.json(await view(userId));
   });
 

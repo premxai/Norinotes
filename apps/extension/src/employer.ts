@@ -1,4 +1,5 @@
-import { ASHBY_RECEIPT_BOX, ASHBY_REFUSAL_BOX, ASHBY_REJECTION, UNSURE_RE } from "../../../packages/apply/src/dom.js";
+import { ASHBY_RECEIPT_BOX, ASHBY_REFUSAL_BOX, ASHBY_REJECTION } from "../../../packages/apply/src/dom.js";
+import { followPress } from "./follow.js";
 import { fillForm, fillLever, fillMenus, until } from "./form.js";
 import { after, heard, personPressed, reached, send, watchPerson, type SendPage } from "./send.js";
 import { samePosting, type Ask, type Bundle } from "./types.js";
@@ -114,40 +115,17 @@ async function auto() {
     },
   };
   // The person's own press starts this watch. Nori's press, if they asked for it, has its own (send.ts).
-  let watch: ReturnType<typeof setInterval> | undefined;
+  let unfollow: (() => void) | undefined;
   document.addEventListener("click", event => {
     if (!event.isTrusted || !(event.target instanceof Element) || !isSubmit(event.target) || !samePosting(location.href, start.applyUrl)) return;
     const before = receipts();
-    let no = refusal();
+    const no = refusal();
     personPressed();
     void ask({ clicked: { seen: before } });
-    clearInterval(watch);
-    let told = false, noted = false;
-    // A code box that was there already belongs to this press. One that comes up now holds the form, and gets time for the mail.
-    const at = Date.now(), entered = askedForCode();
-    // Only an application of the sending line has someone waiting for this (docs/applying.md).
-    const say = (result: "refused" | "unsure", message: string) => { if (start.auto) void ask({ result, message }); };
-    watch = setInterval(() => {
-      const now = refusal();
-      if (!told && Date.now() - at > (askedForCode() && !entered ? 600_000 : 60_000)) {
-        told = true;
-        say("unsure", "You pressed Submit, and the page did not say whether your application arrived. Check your email, then tell Nori whether it was sent.");
-      }
-      if (now && now !== no) {
-        say(UNSURE_RE.test(now) ? "unsure" : "refused", now);
-        note(UNSURE_RE.test(now) ? `The site could not say whether it took your application: “${now}”. Check your email before you send it again.`
-          : `The site did not take your application: “${now}”. It is not marked as sent.`);
-      }
-      no = now;
-      if (!noted && askedForCode()) {
-        noted = true;
-        note("The employer emailed you a code. If the form has your Nori address, the code shows on this application's page in Nori. Type it here, then press Submit again.");
-      }
-      const text = confirmation(start.applyUrl, before);
-      if (!text) return;
-      clearInterval(watch);
-      void confirmed(text);
-    }, 500);
+    unfollow?.();
+    // Only an application of the sending line has someone waiting for the result (docs/applying.md).
+    unfollow = followPress({ refusal, askedForCode, note, confirmed, confirmation: () => confirmation(start.applyUrl, before) }, no,
+      (result, message) => { if (start.auto) void ask({ result, message }); });
   }, { capture: true, signal });
 
   // What the page says after Nori's press comes first. Whatever is left after a no is the person's.

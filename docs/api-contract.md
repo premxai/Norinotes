@@ -273,7 +273,10 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
     story answers remain examples only. Returns `{ ok: true, status: "submitted" }`, including on replay.
     Does not submit a form or enqueue a worker.
   - POST `/api/applications/:id/extension-clicked`: the person pressed Submit in their Chrome. Sets
-    `receipt.chromeClickedAt`; never changes the status.
+    `receipt.chromeClickedAt`. Body `{ lease? }`: what the tab holds in the sending line. The status stays for an application the person was asked
+    to finish. One that was cancelled, or is being prepared again, moves to `needs_user` with `outcomeUnknown` (docs/applying.md, "Automatic sending").
+- Every `application` carries `outcomeUnknown` (boolean): Submit was pressed and nobody knows what became of it. True from the press until the
+  employer's page confirms it, the site refuses it, or the person answers; never by time. While it is true Approve, Retry and Cancel are 409.
 - POST `/api/applications/:id/approve` answers `status: "ready_to_finish"` for a job the person sends from their own Chrome.
   GET `/api/applications/:id` adds `emailedCode` for 15 minutes after `chromeClickedAt`, when the employer emailed one to the Nori address.
   `/api/nori/needs-you` calls every `ready_to_finish` application `chrome`. POST `/api/applications/finish` skips them (409 when nothing else was asked for).

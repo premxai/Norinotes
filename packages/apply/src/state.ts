@@ -23,15 +23,16 @@ import { TERMINAL_APPLICATION_STATUSES } from "@norinote/shared";
 export const MAX_ATTEMPTS = 3;
 
 export const TRANSITIONS: Readonly<Record<ApplicationStatus, readonly ApplicationStatus[]>> = {
-  queued: ["preparing", "failed"],
+  // queued, prepared and failed go to needs_user only when the person pressed Submit in a form that was still open (sending.ts).
+  queued: ["preparing", "needs_user", "failed"],
   preparing: ["prepared", "needs_user", "failed"],
-  prepared: ["applying", "failed"],
+  prepared: ["applying", "needs_user", "failed"],
   applying: ["awaiting_code", "submitted", "needs_user", "ready_to_finish", "failed", "prepared"],
   awaiting_code: ["applying", "submitted", "needs_user", "failed"],
   needs_user: ["preparing", "applying", "failed", "submitted"],
   ready_to_finish: ["applying", "needs_user", "failed", "submitted"],
   submitted: [],
-  failed: ["queued", "submitted"],
+  failed: ["queued", "needs_user", "submitted"],
 };
 
 /** The part of an application row the state machine looks at. */
@@ -84,10 +85,24 @@ export function unansweredQuestions(app: Pick<AppSnapshot, "pendingQuestions" | 
  * stopped on an emailed code that never arrived (`codeMissing`) did not go through: the site holds the application
  * until the code is entered, so starting again is safe. The same goes for a submit the site stopped with a visible
  * captcha challenge (`captchaHeld`): the challenge holds the form until it is solved. Once a code was entered and Submit pressed again
- * (`codePressed`), a page that still asks for one proves nothing any more.
+ * (`codePressed`), a page that still asks for one proves nothing any more. The person's own press in their Chrome
+ * (`chromeClickedAt`) counts like Nori's.
+ *
+ * The one place for this: ask it before any move that sends, prepares again, stops or clears an application.
  */
 export function submitMayHaveHappened(app: Pick<AppSnapshot, "receipt">): boolean {
+  return submitMarked(app) || (typeof app.receipt?.chromeClickedAt === "string" && app.receipt.awaitingCode !== true);
+}
+
+/** Without the person's own press outside the sending line: after that one they may still have the form filled again themselves. */
+export function submitMarked(app: Pick<AppSnapshot, "receipt">): boolean {
   return app.receipt?.submitClicked === true && (app.receipt.codePressed === true || (app.receipt.awaitingCode !== true && app.receipt.codeMissing !== true && app.receipt.captchaHeld !== true));
+}
+
+/** Submit was pressed and nobody knows what became of it: the person's to say. Not so when the site refused it, until they press again. */
+export function outcomeUnknown(app: Pick<AppSnapshot, "status" | "receipt">): boolean {
+  const refused = (app.receipt?.needsUser as { kind?: unknown } | undefined)?.kind === "blocked" && app.receipt?.pressedAfterRefusal !== true;
+  return app.status !== "submitted" && submitMayHaveHappened(app) && !refused;
 }
 
 /** Legal move? Returns the reason when not. */
@@ -125,7 +140,15 @@ export function checkTransition(app: AppSnapshot, to: ApplicationStatus, opts: T
       if (from === "needs_user") {
         const open = unansweredQuestions(app);
         if (open.length) return no(`${open.length} required question(s) still unanswered`);
+        if (submitMayHaveHappened(app)) return no("submit was already clicked; say whether it reached the employer first");
       }
+      return { ok: true };
+    case "needs_user":
+      if ((from === "queued" || from === "prepared" || from === "failed") && !submitMayHaveHappened({ receipt: opts.receipt ?? null })) return no("only a press of Submit brings it here");
+      return { ok: true };
+    case "failed":
+      // A run that is on the page reports its own end. Anywhere else the person has to say first what became of the press.
+      if (from !== "applying" && from !== "awaiting_code" && outcomeUnknown(app)) return no("submit was already clicked; say whether it reached the employer first");
       return { ok: true };
     default:
       return { ok: true };
