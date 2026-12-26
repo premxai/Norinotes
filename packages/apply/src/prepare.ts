@@ -195,7 +195,7 @@ export async function prepareForm(db: Db, applicationId: string, deps: PrepareFo
     const before = latest?.receipt?.prepared as { drafted?: DraftedAnswer[]; notes?: Record<string, AnswerNote> } | undefined;
     const earlier = keptDrafts(before?.drafted, row.answers);
     const drafted: DraftedAnswer[] = [...earlier, ...plan.entries.filter((e) => e.group === "drafted" && e.value !== undefined && !earlier.some((d) => d.key === e.key)).map((e) => ({ key: e.key, label: e.label, value: e.value! }))];
-    const prepared = { fingerprint, ats: schema.ats, schemaSource: schema.source, recipeHit, ...counts, sources, usage: plan.usage, timings, drafted, at: new Date().toISOString() };
+    const prepared = { fingerprint, ats: schema.ats, schemaSource: schema.source, recipeHit, ...counts, sources, usage: plan.usage, timings, drafted, ...(plan.noAi ? { noAi: true } : {}), at: new Date().toISOString() };
     const questions = preparedQuestions(schema.fields, plan);
     await tx.update(applications).set({ receipt: { ...(latest?.receipt ?? {}), prepared: { ...prepared, questions, notes: answerNotes(plan, before?.notes) } }, updatedAt: new Date() }).where(eq(applications.id, applicationId));
     await logEvent(tx, applicationId, "prepare_form", `Form read (${schema.source}${recipeHit ? ", recipe hit" : recipeStale ? ", recipe refreshed" : ""}): ${counts.ready} of ${counts.fields} fields ready, ${counts.pending} pending`, { data: prepared });

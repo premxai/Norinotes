@@ -497,7 +497,7 @@ person), `daily_limit` (goes on at `today.resetsAt`), `chrome_closed` (no Nori t
   for an emailed code. The answer names those that were heard: one that belongs to another account is not, and waits until that person is signed in. The extension
   keeps them on the computer (`chrome.storage.local`: id, lease, time and `code`) until the API has them, also when Chrome is closed.
 - `POST /api/sending/:id/bundle` `{ lease }` → what `autofill-bundle` gives, for the tab that holds it.
-- `POST /api/sending/:id/state` `{ lease, state: "filling" | "needs_captcha" | "needs_page" | "closed", message? }`. `closed`: the person closed the tab; before the press the application is `ready` again, after it `unsure`.
+- `POST /api/sending/:id/state` `{ lease, state: "filling" | "needs_captcha" | "needs_page" | "stopped" | "resumed" | "cannot_open" | "closed", message? }`. `stopped`: the person pressed Stop. It holds, whatever the tab says next, until `resumed` ("Send it now"); `press` answers `stopped`; when the tab goes, the application is `ready` and opens only after a new Send. `cannot_open`: no tab can open the form; out of the line, with the reason. `closed`: the person closed the tab; before the press the application is `ready` again, after it `unsure`.
 - `POST /api/sending/:id/press` `{ lease }` → `{ press: true }` or `{ press: false, why }`.
 - `POST /api/sending/:id/code` `{ lease }` → `{ code }` or `{ code: null, waiting }`. 409 when the last press was the person's: the code is theirs to type.
 - `POST /api/sending/:id/result` `{ lease, result: "refused" | "unsure", message }`. Sent is `extension-complete`, as today.
@@ -516,7 +516,9 @@ is still required and empty, the press, and what the page says to it.
 
 - The press is a plain `click()` on the site's own button. A site that does not react to one within a minute is `unsure`, and the message says so:
   Nori has no other way to press.
-- Something required is empty: `needs_page`, with the questions in `message`. The person fills it in there; menus and answers of Nori's stay as they are.
+- Stop works up to the click itself. When the server had said yes already, nothing is pressed and the item is `unsure`: the person says that it was not sent, or presses Submit.
+- A tab in line keeps its place however long it waits. One whose page does not answer for three rounds while Nori is busy with it: `needs_page`. A closed tab the API did not hear of is told again before anything opens.
+- Something required, or the resume box, is empty: `needs_page`, with the questions in `message`. The person fills it in there; menus and answers of Nori's stay as they are.
 - After the person did anything on the page, Nori waits until they have stopped (2.5 seconds, 8 in a text box), counts down 5 seconds and presses. Whatever they do
   meanwhile starts it again; Stop holds it until they press "Send it now"; their own Submit is followed instead. A page nobody touched is sent at once.
 - Sent: the tab says so and closes. When the person is looking at it, Nori's tab comes to the front first.

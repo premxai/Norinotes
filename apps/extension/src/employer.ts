@@ -1,7 +1,7 @@
 import { ASHBY_RECEIPT_BOX, ASHBY_REFUSAL_BOX, ASHBY_REJECTION } from "../../../packages/apply/src/dom.js";
 import { followPress } from "./follow.js";
-import { fillForm, fillLever, fillMenus, openQuestions, until } from "./form.js";
-import { after, personPressed, reached, send, stop, tellResult, watchPerson, type SendPage } from "./send.js";
+import { fillForm, fillLever, fillMenus, forbidsAi, openQuestions, until } from "./form.js";
+import { after, personPressed, reached, send, startStopped, stop, tellResult, watchPerson, type SendPage } from "./send.js";
 import { samePosting, type Ask, type Bundle } from "./types.js";
 import { ask, wait } from "./wait.js";
 
@@ -21,8 +21,10 @@ function fresh() {
 }
 const learn = (change: Extract<Ask, { change: unknown }>["change"]) => void ask({ change });
 
-chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (sender.id === chrome.runtime.id && !sender.tab && msg.auto === "stop") stop();
+chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  if (sender.id !== chrome.runtime.id || sender.tab) return;
+  if (msg.auto === "stop") stop();
+  if (msg.auto === "ping") reply(true);
 });
 chrome.runtime.onMessage.addListener(function receive(msg, sender, reply) {
   if (sender.url !== chrome.runtime.getURL("popup.html") || !mine(msg.bundle.applyUrl)) return;
@@ -66,7 +68,7 @@ async function askNori(bundle: Bundle, seen: WeakSet<Element>, signal: AbortSign
   for (let i = 0; i < 3 && !answers && !signal.aborted; i++) {
     if (i) await wait(3000);
     let over = false;
-    const reply = ask({ answers: news }).finally(() => { over = true; });
+    const reply = ask({ answers: news, noAi: forbidsAi() }).finally(() => { over = true; });
     // Chrome puts an idle worker to sleep in the middle of a long answer: these keep it awake.
     while (!over) await Promise.race([reply, ask({ sleep: 5000 }).then(ok => ok || new Promise(resolve => setTimeout(resolve, 1000)))]);
     answers = await reply;
@@ -132,13 +134,19 @@ function confirmation(applyUrl: string, seen: string[]): string | null {
 }
 
 const SUBMIT = "#btn-submit, .ashby-application-form-submit-button, button[type=submit], input[type=submit]";
-const isSubmit = (target: Element) => !!target.closest(SUBMIT) || /\bsubmit\b|^\s*(send|apply)\b/i.test(target.closest("button")?.innerText ?? "");
+function isSubmit(target: Element): boolean {
+  if (target.closest(SUBMIT)) return true;
+  const button = target.closest("button"), words = button?.innerText ?? "";
+  // "Apply" above the form only leads to it.
+  return /\bsubmit\b/i.test(words) || (/^\s*(send|apply)\b/i.test(words) && !!button!.closest("form")?.querySelector("input[type=file], input[type=email]"));
+}
 const hasForm = () => !!document.querySelector("input[type=file], input[type=email]");
 
 async function auto() {
-  const start: { applyUrl: string; clicked: { seen: string[] } | null; auto: boolean } | null = await ask({ hello: true });
+  const start: { applyUrl: string; clicked: { seen: string[] } | null; auto: boolean; stopped: boolean } | null = await ask({ hello: true });
   if (!start) return;
   if (start.auto) watchPerson();
+  if (start.stopped) startStopped();
   let over = false;
   const confirmed = async (text: string) => {
     if (over) return;

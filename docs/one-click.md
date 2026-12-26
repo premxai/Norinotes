@@ -28,6 +28,9 @@ stays the person's own (25 unless they set one, up to 100).
   person and does not press again by itself.
 - **True.** Every fact in a resume or an answer comes from the person. Better wording is Nori's work, new facts are not.
 - **The person's own address, always.** Nori may write that they are open to moving to the job's city, only when they said so.
+- **Stop holds.** Nori's server keeps it: no reload, closed Chrome or second computer undoes it. Only "Send it now" on the form, or Send in Nori, does.
+- **Never without the resume.** A form with a box for it and nothing in it waits for the person, also where the site would take it empty.
+- **An employer that wants no AI gets none.** Then the form gets facts and the person's own words only; the rest waits for them.
 - **Checks for humans** are passed by the person. Nothing imitates a person or hides from a site.
 - `ALLOW_REAL_SUBMIT` must be `true` on the API, else the form is filled and stays.
 
@@ -70,7 +73,7 @@ The extension's button works on any page with a job on it, also when no Nori tab
   as Apply in Nori.
 - Another site: Nori takes the job, makes the resume and the answers, and fills in the form in the tab the person has open. They check
   it and press Submit there. Nori reads the job from the site itself when it may; else from what the person's own Chrome shows.
-- A page with several jobs, or whose link leads to a job with another name: nothing happens, and the person is told to open the job itself.
+- A page with several jobs, or whose link leads to a job with another name or level (unless the page's own address holds the job's number): nothing happens, and the person is told to open the job itself.
 - LinkedIn, Indeed and Glassdoor are never read. The extension asks the person to open the job on the company's own site.
 - A job taken from what the person's Chrome shows belongs to that person alone: nobody else ever sees it. The page's text goes to Nori only
   when they press Apply, and never what is typed into a form.

@@ -42,7 +42,7 @@ export const SENDING = {
 export const SENDING_ATS = ["greenhouse", "lever", "ashby"] as const;
 
 export type SendingMode = "off" | "on" | "paused";
-export type SendStep = "waiting" | "filling" | "captcha" | "page" | "code" | "coded" | "pressed" | "done";
+export type SendStep = "waiting" | "filling" | "captcha" | "page" | "stopped" | "code" | "coded" | "pressed" | "done";
 export type SendState = "preparing" | "needs_answers" | "needs_check" | "ready" | "waiting" | "filling" | "needs_captcha" | "needs_page" | "awaiting_code"
   | "sending" | "sent" | "refused" | "unsure" | "stopped";
 export type SendReason = "next" | "company" | "tabs_waiting" | "daily_limit" | "chrome_closed" | "paused" | "system_paused" | "limit_off" | "no_code";
@@ -156,7 +156,9 @@ const live = (send: SendRow | null, now: Date): send is SendRow => !!send && sen
 const overdue = (send: SendRow, now: Date) => send.step === "pressed" && now.getTime() - send.stepAt.getTime() > SENDING.silentMs;
 const noCode = (send: SendRow, now: Date) => send.step === "code" && !!send.codeSince && now.getTime() - send.codeSince.getTime() >= SENDING.codeMs;
 /** Open tabs that wait for the person, and open tabs Nori is busy with. */
-const waitsForPerson = (send: SendRow, now: Date) => ["captcha", "page"].includes(send.step) || noCode(send, now);
+const waitsForPerson = (send: SendRow, now: Date) => ["captcha", "page", "stopped"].includes(send.step) || noCode(send, now);
+/** The person pressed Stop on the form, and that tab is gone. Only their own Send lets it go out. */
+const stoppedAway = (send: SendRow | null, now: Date) => send?.step === "stopped" && !live(send, now);
 
 /** Applications sent, or pressed, in the person's own day. Each once. */
 async function sentToday(db: Db, userId: string, zone: string, now: Date, except?: string): Promise<number> {
@@ -215,7 +217,8 @@ async function placesUsed(db: Db, userId: string, now: Date, except: readonly st
     .where(and(eq(applicationSends.userId, userId),
       // A place is taken a moment before the approval. One whose approval never came is not on its way.
       sql`(${applications.approvedAt} is not null or ${applicationSends.queuedAt} > ${new Date(now.getTime() - 60_000).toISOString()}::timestamptz)`,
-      sql`${applicationSends.step} not in ('done', 'pressed')`, sql`${applications.status} not in ('submitted', 'failed')`,
+      sql`${applicationSends.step} not in ('done', 'pressed')`,
+      sql`not (${applicationSends.step} = 'stopped' and coalesce(${applicationSends.leaseUntil} <= ${now.toISOString()}::timestamptz, true))`, sql`${applications.status} not in ('submitted', 'failed')`,
       sql`not (${applications.status} = 'needs_user' and ${applications.pendingQuestions} = '[]'::jsonb)`,
       // Pressed, a check for humans came, and then the tab went silent: nobody knows, so it is not on its way any more.
       sql`not (${pressOpenSql} and coalesce(${applicationSends.leaseUntil} <= ${now.toISOString()}::timestamptz, true))`,
@@ -249,7 +252,7 @@ export async function putInLine(db: Db, userId: string, ids: readonly string[], 
       .where(and(eq(applications.userId, userId), inArray(applications.id, [...ids]), inArray(jobs.atsType, [...SENDING_ATS]))) : [];
     // One that stopped with nothing to answer has nowhere to go from here.
     const can = rows.filter(({ app }) => !(FINISHED as readonly string[]).includes(app.status) && !clicked(app) && !stuck(app));
-    const add = can.filter(({ send }) => !send || send.step === "done");
+    const add = can.filter(({ send }) => !send || send.step === "done" || stoppedAway(send, now));
     if (add.length > room) return { ok: false, why: "full" };
     // In the order the person gave them.
     add.sort((a, b) => ids.indexOf(a.app.id) - ids.indexOf(b.app.id));
@@ -340,7 +343,7 @@ export async function nextToSend(db: Db, userId: string, args: { held: readonly 
       for (const i of items) {
         if (busy >= SENDING.filling || waitingTabs >= SENDING.tabs || left <= 0) break;
         const { app, send, job } = i;
-        if (!send || send.step === "done" || live(send, now) || app.status !== "ready_to_finish" || clicked(app) || waitsToBeRead(app, person)) continue;
+        if (!send || send.step === "done" || send.step === "stopped" || live(send, now) || app.status !== "ready_to_finish" || clicked(app) || waitsToBeRead(app, person)) continue;
         if (companiesOpen.has(job.companyId) || person.pausedSystems.some((p) => p.ats === job.atsType)) continue;
         if (job.closedAt) {
           await transitionApplication(tx, app.id, "failed", { from: "ready_to_finish", now, error: JOB_CLOSED_PARK_REASON, message: JOB_CLOSED_PARK_REASON });
@@ -367,17 +370,38 @@ async function holding(db: Db, userId: string, { id, lease }: Held): Promise<{ a
   return row ?? null;
 }
 
-/** What the open tab waits for. False when the application is no longer this computer's. */
-export async function reportStep(db: Db, userId: string, held: Held, step: "filling" | "captcha" | "page", now: Date, message?: string): Promise<boolean> {
+/**
+ * What the open tab waits for. False when the application is no longer this computer's. `stopped` is the person's Stop: it holds, whatever
+ * the tab says after a reload, until their "Send it now" there (`resumed`) or a Send in Nori.
+ */
+export async function reportStep(db: Db, userId: string, held: Held, step: "filling" | "captcha" | "page" | "stopped" | "resumed", now: Date, message?: string): Promise<boolean> {
   return withUserLock(db, userId, async (tx) => {
     const row = await holding(tx, userId, held);
     if (!row || row.app.status !== "ready_to_finish") return false;
     // Once pressed, only a check for humans is news; the press itself stays what it is.
-    const now_ = clicked(row.app) && step === "filling" ? "pressed" : step;
+    if (clicked(row.app) ? step === "stopped" || step === "resumed" : row.send.step === "stopped" && step !== "resumed") return true;
+    const now_ = step === "resumed" ? "filling" : clicked(row.app) && step === "filling" ? "pressed" : step;
     if (row.send.step !== now_ || row.send.message !== (message ?? null)) await setStep(tx, held.id, now_, now, { message: message ?? null });
     if (step === "captcha" && row.send.step !== "captcha") await logEvent(tx, held.id, "captcha", "A check for humans is waiting for you in the tab", { level: "warn" });
     return true;
   });
+}
+
+/** No tab can open this form: out of the line, with the reason. Tried again only when the person asks for it. */
+export async function cannotOpen(db: Db, userId: string, held: Held, reason: string, now: Date): Promise<boolean> {
+  return withUserLock(db, userId, async (tx) => {
+    const row = await holding(tx, userId, held);
+    if (!row || clicked(row.app) || row.app.status !== "ready_to_finish") return false;
+    await transitionApplication(tx, held.id, "needs_user", { from: "ready_to_finish", now, error: reason, message: reason, receipt: { ...row.app.receipt, needsUser: { kind: "other", reason } } });
+    await endSend(tx, held.id, now);
+    return true;
+  });
+}
+
+/** A tab has it open now: what it holds is what goes out. */
+export async function openInTab(db: Db, applicationId: string, now: Date): Promise<boolean> {
+  const [send] = await db.select().from(applicationSends).where(eq(applicationSends.applicationId, applicationId)).limit(1);
+  return live(send ?? null, now);
 }
 
 /** The tab is gone. Before the press the application waits for the person's Send again; after it nobody knows. */
@@ -394,7 +418,7 @@ export async function tabClosed(db: Db, userId: string, held: Held, now: Date): 
   });
 }
 
-export type PressResult = { press: true } | { press: false; why: "gone" | "off" | "check" | "paused" | "system_paused" | "daily_limit" | "pressed" | "limit_off" };
+export type PressResult = { press: true } | { press: false; why: "gone" | "off" | "check" | "paused" | "system_paused" | "daily_limit" | "pressed" | "limit_off" | "stopped" };
 
 /**
  * May the extension press Submit now? The gate is takePress (press.ts): yes once, and the record is stored in the same transaction that says so.
@@ -409,6 +433,7 @@ export async function allowPress(db: Db, userId: string, held: Held, args: { now
     const { app, send } = row;
     const again = send.step === "coded" && waitsForCode(app);
     if (clicked(app) && !again) return no("pressed");
+    if (send.step === "stopped") return no("stopped");
     if (!args.sends) return no("limit_off");
     const person = await loadPerson(tx, userId);
     if (person.mode === "off") return no("off");
@@ -574,7 +599,7 @@ export async function clearItem(db: Db, userId: string, applicationId: string, n
     const app = await loadApplication(tx, applicationId);
     if (!app || app.userId !== userId || outcomeUnknown(app)) return false;
     const [send] = await tx.select().from(applicationSends).where(eq(applicationSends.applicationId, applicationId)).limit(1);
-    if (send && send.step !== "done" && app.status !== "failed") return false;
+    if (send && send.step !== "done" && !stoppedAway(send, now) && app.status !== "failed") return false;
     if (app.status !== "failed" && !clicked(app) && app.status !== "ready_to_finish") return false;
     if (app.status !== "failed" && !(await transitionApplication(tx, applicationId, "failed", { from: app.status, by: "user", now, error: BATCH_CANCELLED, message: "Cleared from the queue" })).ok) return false;
     await leaveLine(tx, applicationId);
@@ -641,10 +666,11 @@ export async function sendingView(db: Db, userId: string, args: { now: Date; sen
     if (app.status !== "ready_to_finish") return { state: "preparing" };
     if (person.mode !== "off" && waitsToBeRead(app, person)) return { state: "needs_check" };
     if (!send || send.step === "done" || person.mode === "off" && !live(send, now)) return clicked(app) ? { state: "unsure", message: unsureReason(app) } : { state: "ready" };
+    if (stoppedAway(send, now) && !clicked(app)) return { state: "ready" };
     if (!live(send, now)) return clicked(app) ? { state: "unsure", message: unsureReason(app) } : { state: "waiting", reason: waitsFor(i) };
     switch (send.step) {
       case "captcha": return { state: "needs_captcha", message: send.message };
-      case "page": return { state: "needs_page", message: send.message };
+      case "stopped": case "page": return { state: "needs_page", message: send.message };
       case "coded": return { state: "awaiting_code" };
       case "code": return { state: "awaiting_code", ...(noCode(send, now) ? { reason: "no_code" as const } : {}) };
       case "pressed": return { state: "sending" };
@@ -669,7 +695,7 @@ export async function sendingView(db: Db, userId: string, args: { now: Date; sen
         since: (i.send && live(i.send, now) ? i.send.stepAt : i.app.updatedAt).toISOString(),
         questions: i.app.status === "needs_user" ? i.app.pendingQuestions : [],
         tab: live(i.send, now),
-        ...((!i.send || i.send.step === "done" || stuck(i.app)) && ["preparing", "needs_answers", "needs_check", "needs_page", "ready"].includes(state) ? { outside: true as const } : {}),
+        ...((!i.send || i.send.step === "done" || stoppedAway(i.send, now) || stuck(i.app)) && ["preparing", "needs_answers", "needs_check", "needs_page", "ready"].includes(state) ? { outside: true as const } : {}),
         canCancel: !["submitted", "failed", "applying", "awaiting_code"].includes(i.app.status) && (!clicked(i.app) || (waitsForCode(i.app) && live(i.send, now))),
         canClear: ["refused", "stopped", "ready"].includes(state),
       };

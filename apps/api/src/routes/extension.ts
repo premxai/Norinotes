@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { companies, eq, profiles } from "@norinote/db";
-import { answerFromPage, holdsLease, isInLine, readSending, SENDING_ATS, setSendingMode } from "@norinote/apply";
+import { answerFromPage, holdsLease, isInLine, normalizeTitle, readSending, SENDING_ATS, setSendingMode } from "@norinote/apply";
 import { matchJobUrl } from "@norinote/ingest";
 import { notifyApplyObserver } from "../apply-observer.js";
 import { requireConfirmedEmail, requireUser } from "../auth/session.js";
@@ -22,6 +22,8 @@ const Page = z.object({
 /** What a form still asks once it is filled in. `lease`: from the tab that sends it. */
 const Questions = z.object({
   id: z.uuid(), lease: z.uuid().optional(),
+  /** The page asks for answers without AI. */
+  noAi: z.boolean().default(false),
   questions: z.array(z.object({ text: text(500), type: z.enum(["text", "textarea", "select", "multiselect", "boolean"]), options: z.array(z.string().max(500)).max(300) }).strict()).min(1).max(40),
 }).strict();
 
@@ -44,9 +46,19 @@ export function postingOf(url: string, links: readonly string[]) {
   throw new HttpError(422, "This page has several jobs", "Open the one you want, then press Nori again.");
 }
 
-const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\p{N}]{3,}/gu) ?? []);
-/** A link on somebody else's page may lead to another job than the one the person reads. */
-const sameJob = (page: string, title: string) => { const on = words(page); return !on.size || [...words(title)].some((w) => on.has(w)); };
+const LEVELS = new Set("intern internship junior associate mid senior staff principal lead head director manager vp chief i ii iii iv v 1 2 3 4 5".split(" "));
+const SMALL = new Set("a an and at for in of on or the to with we us our is are how join job jobs role position career careers opening remote hybrid onsite".split(" "));
+const words = (s: string) => normalizeTitle(s).split(" ").filter((w) => w && !SMALL.has(w));
+/**
+ * A link on somebody else's page may lead to another job than the one the person reads. The same job: one name holds all words of the
+ * other, at the same level ("Backend Engineer" and "Backend Engineer at Acme", not "Software Engineer, Android" and "Software Engineer, Payments").
+ */
+export function sameJob(page: string, title: string): boolean {
+  const [a, b] = [words(page), words(title)], level = (x: string[]) => x.filter((w) => LEVELS.has(w)).sort().join(" ");
+  if (!a.length || !b.length || level(a) !== level(b)) return false;
+  const [few, many] = a.length < b.length ? [a, b] : [b, a];
+  return few.some((w) => !LEVELS.has(w)) && few.every((w) => many.includes(w));
+}
 
 export function extensionRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
@@ -70,7 +82,8 @@ export function extensionRoutes(ctx: Ctx): Hono<AppEnv> {
     }
     limitUser(ctx, "job-url", user.id, 30, 3_600_000, "Too many links added. Try again in an hour.");
     const { job } = await addByLink(ctx, user.id, posting?.url ?? url, posting ? undefined : seen);
-    if (posting && posting.url !== url && !sameJob(title, job.title)) throw new HttpError(422, "Nori could not tell which job this page is about", "Open the job's own page, then press Nori again.");
+    // The page names the job itself when its address holds the job's number (?gh_jid=).
+    if (posting && posting.url !== url && !(posting.id.length > 4 && url.includes(posting.id)) && !sameJob(title, job.title)) throw new HttpError(422, "Nori could not tell which job this page is about", "Open the job's own page, then press Nori again.");
     const { application, created } = await applyNow(ctx, user, job.id);
     notifyApplyObserver(ctx, user.id, application.id);
     const [company] = await db.select({ name: companies.name }).from(companies).where(eq(companies.id, job.companyId)).limit(1);
@@ -79,13 +92,13 @@ export function extensionRoutes(ctx: Ctx): Hono<AppEnv> {
 
   /** Nori answers what it first sees on the page. What it leaves out is the person's. */
   r.post("/answers", auth, async (c) => {
-    const user = c.get("user"), { id, lease, questions } = await parseBody(c, Questions);
+    const user = c.get("user"), { id, lease, noAi, questions } = await parseBody(c, Questions);
     const app = await ownedApplication(ctx.db, user.id, id);
     if (lease ? !await holdsLease(ctx.db, user.id, { id, lease }) : await isInLine(ctx.db, id)) throw new HttpError(409, "This application is not open in this tab any more");
     await target(ctx, app);
     limitUser(ctx, "page-answers", user.id, 60, 3_600_000, "Too many forms at once. Try again in an hour.");
     const [person] = await ctx.db.select({ preferences: profiles.preferences }).from(profiles).where(eq(profiles.userId, user.id)).limit(1);
-    const answers = await answerFromPage(ctx.db, id, questions, { noDrafts: readSending(person?.preferences).showWritten || app.receipt?.toRead === true });
+    const answers = await answerFromPage(ctx.db, id, questions, { noAi, noDrafts: readSending(person?.preferences).showWritten || app.receipt?.toRead === true });
     notifyApplyObserver(ctx, user.id, id);
     c.header("Cache-Control", "private, no-store");
     return c.json({ answers });

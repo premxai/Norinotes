@@ -4,7 +4,7 @@ import { createFakeProvider, setProvider, type ChatRequest } from "@norinote/ai"
 import { applications, applicationSends, careerPoints, eq, jobs, profiles, savedJobs } from "@norinote/db";
 import { reviewAnswers } from "@norinote/apply";
 import { PRIVATE_JOB, UnsupportedJobUrlError } from "@norinote/ingest";
-import { postingOf } from "./routes/extension.js";
+import { postingOf, sameJob } from "./routes/extension.js";
 import { makeApi, seedApplication, seedJob, type Api } from "./testkit.js";
 
 const ID = "33333333-3333-4333-8333-333333333333", LEVER = `https://jobs.lever.co/acme/${ID}`;
@@ -56,6 +56,16 @@ describe("which job a page is about", () => {
   });
 });
 
+describe("the page and the link name the same job", () => {
+  it.each([
+    ["Backend Engineer at Acme (Remote)", "Backend Engineer"], ["Sr. Backend Engineer", "Senior Backend Engineer, Payments"], ["Head of People", "Head of People"],
+  ])("%s / %s", (page, title) => expect(sameJob(page, title)).toBe(true));
+  it.each([
+    ["Senior Software Engineer, Payments", "Software Engineer, Android"], ["Software Engineer, Payments", "Software Engineer, Android"], ["Software Engineer", "Senior Software Engineer"],
+    ["How we hire engineers: the interview guide", "Head of the People team"], ["", "Backend Engineer"], ["Senior", "Senior Backend Engineer"], ["Join us", "Backend Engineer"],
+  ])("not %s / %s", (page, title) => expect(sameJob(page, title)).toBe(false));
+});
+
 describe("Apply on a job page", () => {
   it("asks once, makes nothing before the yes, and is then one press", async () => {
     expect((await apply({ url: LEVER, title: "Backend Engineer" })).json).toEqual({ state: "agree" });
@@ -89,7 +99,7 @@ describe("Apply on a job page", () => {
     const res = await apply({ url: "https://acme.example/careers/chef", links: [LEVER], title: "Pastry Chef" });
     expect(res).toMatchObject({ status: 422, json: { error: expect.stringContaining("which job") } });
     expect(await mine()).toEqual([]);
-    expect((await apply({ url: "https://acme.example/careers/backend", links: [LEVER], title: "Senior Backend Engineer (Remote)" })).status).toBe(200);
+    expect((await apply({ url: "https://acme.example/careers/backend", links: [LEVER], title: "Backend Engineer (Remote) at Acme" })).status).toBe(200);
   });
 
   it("does not read LinkedIn, Indeed or Glassdoor, and says so for a page that is no job", async () => {
@@ -108,6 +118,9 @@ describe("Apply on a job page", () => {
     const [app] = await mine();
     expect((await api.call("GET", `/api/jobs/${app!.jobId}`, { cookie })).status).toBe(200);
     const other = await api.signup(`extension-other-${n}@example.com`);
+    expect((await api.call("GET", `/api/jobs/${app!.jobId}/preview`, { cookie: other.cookie })).status).toBe(404);
+    expect((await api.call("POST", `/api/jobs/${app!.jobId}/save`, { cookie: other.cookie })).status).toBe(404);
+    expect((await api.call("POST", `/api/jobs/${app!.jobId}/description`, { cookie: other.cookie })).status).toBe(404);
     expect((await api.call("GET", `/api/jobs/${app!.jobId}`, { cookie: other.cookie })).status).toBe(404);
   });
 
@@ -132,7 +145,7 @@ describe("questions Nori first sees on the employer's page", () => {
   });
   afterAll(() => setProvider(null));
 
-  async function open(preferences: object = {}) {
+  async function open(preferences: Record<string, unknown> = {}) {
     const { job } = await seedJob(api.db, { title: "Backend Engineer", company: "Acme" });
     await api.db.update(jobs).set({ atsType: "careers-site", externalId: `page:${n}`, applyUrl: `https://acme.example/jobs/${n}` }).where(eq(jobs.id, job.id));
     await api.db.insert(careerPoints).values({ userId, kind: "role", title: "Engineer", org: "Globex", text: FACT, startDate: "2022-01" });
@@ -162,6 +175,16 @@ describe("questions Nori first sees on the employer's page", () => {
   it("someone who reads what Nori writes first gets no text here", async () => {
     const id = await open({ sending: { mode: "on", showWritten: true } });
     expect((await answers(id, [BUILT, PAY])).json.answers).toEqual({ [`field:${PAY.text}`]: "Negotiable" });
+    expect(written).toBe(0);
+  });
+
+  it("no text where the employer wants none from an AI, nor for what the preparation left to the person", async () => {
+    const onPage = await open();
+    expect((await answers(onPage, [BUILT, PAY], { noAi: true })).json.answers).toEqual({ [`field:${PAY.text}`]: "Negotiable" });
+    for (const receipt of [{ prepared: { noAi: true } }, { leftForPage: [BUILT.text + "*"] }]) {
+      const [app] = await api.db.update(applications).set({ receipt, answers: {} }).where(eq(applications.id, onPage)).returning();
+      expect((await answers(app!.id, [BUILT, PAY])).json.answers).toEqual({ [`field:${PAY.text}`]: "Negotiable" });
+    }
     expect(written).toBe(0);
   });
 

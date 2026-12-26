@@ -3,10 +3,11 @@
  * only came up on the page. Answered once like a prepared form (docs/one-click.md), and kept on the application, so its page
  * shows exactly what went out.
  */
-import { fieldAnswerKey, LEAVE_BLANK, planForm, type PlanField } from "@norinote/answers";
+import { asAsked, fieldAnswerKey, LEAVE_BLANK, planForm, type FormPlan, type PlanField } from "@norinote/answers";
 import { applications, eq, evidenceState, type Db } from "@norinote/db";
 import type { PendingQuestion } from "@norinote/shared";
 import { isAiTrap, unsafeControl } from "@norinote/shared/autofill";
+import { questionId } from "./form.js";
 import type { DraftedAnswer } from "./receipt.js";
 import { answerNotes, keptDrafts, preparedQuestions, type AnswerNote, type PreparedQuestion } from "./review.js";
 import { loadApplication, logEvent, saveAnswers } from "./store.js";
@@ -16,8 +17,11 @@ export type PageQuestion = Pick<PendingQuestion, "text" | "type" | "options">;
 /** The page asks again when its answer got lost on the way: the same questions are not written twice at the same time. */
 const writing = new Map<string, Promise<Record<string, string>>>();
 
-/** `noDrafts`: the person wants to read what Nori writes before it goes out. The answers, by `field:<question>`. */
-export function answerFromPage(db: Db, applicationId: string, asked: readonly PageQuestion[], opts: { noDrafts?: boolean } = {}): Promise<Record<string, string>> {
+/**
+ * The answers, by `field:<question>`. `noDrafts`: the person wants to read what Nori writes before it goes out. `noAi`: the page asks for
+ * answers without AI.
+ */
+export function answerFromPage(db: Db, applicationId: string, asked: readonly PageQuestion[], opts: { noDrafts?: boolean; noAi?: boolean } = {}): Promise<Record<string, string>> {
   const key = JSON.stringify([applicationId, asked.map((q) => q.text)]);
   const same = writing.get(key);
   if (same) return same;
@@ -26,7 +30,7 @@ export function answerFromPage(db: Db, applicationId: string, asked: readonly Pa
   return run;
 }
 
-async function answer(db: Db, applicationId: string, asked: readonly PageQuestion[], opts: { noDrafts?: boolean }): Promise<Record<string, string>> {
+async function answer(db: Db, applicationId: string, asked: readonly PageQuestion[], opts: { noDrafts?: boolean; noAi?: boolean }): Promise<Record<string, string>> {
   const row = await loadApplication(db, applicationId);
   if (!row) return {};
   const fields: PlanField[] = [...new Map(asked.map((q) => [q.text, q])).values()]
@@ -34,7 +38,15 @@ async function answer(db: Db, applicationId: string, asked: readonly PageQuestio
     .map((q) => ({ key: q.text, label: q.text, type: q.type, options: q.options, required: true }));
   if (!fields.length) return {};
   const { version } = await evidenceState(db, row.userId);
-  const plan = await planForm(db, { userId: row.userId, jobId: row.jobId, explicit: row.answers, fields, ownDataOnly: opts.noDrafts });
+  // What the preparation left to the person was tried then, or its form said no to AI. Only what they have told Nori since may answer it.
+  const same = (label: string) => questionId(asAsked(label)), left = new Set(((row.receipt?.leftForPage ?? []) as string[]).map(same));
+  const own = opts.noDrafts || opts.noAi || (row.receipt?.prepared as { noAi?: true } | undefined)?.noAi === true;
+  const known = fields.filter((f) => own || left.has(same(f.label))), open = fields.filter((f) => !known.includes(f));
+  const plans: FormPlan[] = [];
+  for (const [part, ownDataOnly] of [[known, true], [open, false]] as const) {
+    if (part.length) plans.push(await planForm(db, { userId: row.userId, jobId: row.jobId, explicit: row.answers, fields: part, ownDataOnly }));
+  }
+  const plan = { entries: plans.flatMap((p) => p.entries) };
   // What a person says about themselves for the statistics is never sent by itself here.
   const ready = plan.entries.filter((e) => e.status === "ready" && !!e.value && e.value !== LEAVE_BLANK && e.source !== "eeo");
   const answers = Object.fromEntries(ready.map((e) => [fieldAnswerKey(e.key), e.value!]));
@@ -57,7 +69,7 @@ async function answer(db: Db, applicationId: string, asked: readonly PageQuestio
       notes: { ...before.notes, ...answerNotes(plan, before.notes) },
     };
     await tx.update(applications).set({ receipt: { ...(latest.receipt ?? {}), prepared }, updatedAt: new Date() }).where(eq(applications.id, applicationId));
-    await logEvent(tx, applicationId, "page_questions", `The form asked ${fields.length} more: ${ready.length} answered`, { data: { asked: fields.length, answered: ready.length, usage: plan.usage } });
+    await logEvent(tx, applicationId, "page_questions", `The form asked ${fields.length} more: ${ready.length} answered`, { data: { asked: fields.length, answered: ready.length, usage: plans.map((p) => p.usage) } });
   });
   return answers;
 }

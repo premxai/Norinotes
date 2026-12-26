@@ -146,11 +146,19 @@ export async function addFirecrawlJob(db: Db, userId: string, raw: string, opts:
 /** What the person's own Chrome read on the page they pressed the icon on. */
 export type PagePosting = { title: string; company: string; description: string; location?: string };
 
+const MAX_PAGE = 5_000_000;
 /** The one open posting the page's own markup describes; `closed` when that is all there is. */
 async function readPosting(url: URL, title: string | undefined, opts: AddJobOptions): Promise<PagePosting | "closed" | null> {
   const res = await safeFetch(url.href, { headers: { accept: "text/html", "user-agent": USER_AGENT }, signal: AbortSignal.timeout(10_000) }, opts);
   if (!res.ok || !/html/.test(res.headers.get("content-type") ?? "html")) { void res.body?.cancel().catch(() => {}); return null; }
-  const all = parseJobPostingsJsonLd(await res.text(), url.href, opts.now), named = all.filter((p) => p.title && p.title === title);
+  // Anybody's page: no more of it than a job page needs.
+  let html = "", size = 0;
+  const text = new TextDecoder(), reader = res.body?.getReader();
+  for (let part = await reader?.read(); part && !part.done; part = await reader!.read()) {
+    if ((size += part.value.byteLength) > MAX_PAGE) { void reader!.cancel().catch(() => {}); return null; }
+    html += text.decode(part.value, { stream: true });
+  }
+  const all = parseJobPostingsJsonLd(html, url.href, opts.now), named = all.filter((p) => p.title && p.title === title);
   const [found, second] = named.length ? named : all;
   if (!found?.title || second) return null;
   if (found.closed) return "closed";

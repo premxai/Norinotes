@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { eq, inboxMessages } from "@norinote/db";
 import {
-  allowPress, clearItem, codeGiven, holdsLease, nextToSend, personPressed, putInLine, readAnswers, reportResult, reportStep, resumeSystem, SENDING, SENDING_ATS, sendingView, setSendingMode, setShowWritten, tabClosed, wantsCode,
+  allowPress, cannotOpen, clearItem, codeGiven, holdsLease, nextToSend, personPressed, putInLine, readAnswers, reportResult, reportStep, resumeSystem, SENDING, SENDING_ATS, sendingView, setSendingMode, setShowWritten, tabClosed, wantsCode,
 } from "@norinote/apply";
 import { findVerification } from "@norinote/inbox";
 import { notifyApplyObserver } from "../apply-observer.js";
@@ -20,7 +20,7 @@ const Next = z.object({ version: z.string().max(20).optional(), held: z.array(z.
   // Presses of the person whose word did not get through when they happened.
   pressed: z.array(z.object({ id: z.uuid(), lease: lease.optional(), ago: z.number().min(0).max(30 * 86_400_000), code: z.boolean().optional() }).strict()).max(100).default([]) }).strict();
 const said = z.string().trim().max(500);
-const Step = z.object({ lease, state: z.enum(["filling", "needs_captcha", "needs_page", "closed"]), message: said.optional() }).strict();
+const Step = z.object({ lease, state: z.enum(["filling", "needs_captcha", "needs_page", "stopped", "resumed", "cannot_open", "closed"]), message: said.optional() }).strict();
 const Leased = z.object({ lease }).strict();
 const Result = z.object({ lease, result: z.enum(["refused", "unsure"]), message: said.min(1) }).strict();
 
@@ -94,7 +94,7 @@ export function sendingRoutes(ctx: Ctx): Hono<AppEnv> {
         notifyApplyObserver(ctx, userId, claim.id);
       } catch (err) {
         // No usable address: said on the board instead of being tried again and again.
-        await reportStep(db, userId, claim, "page", ctx.now(), err instanceof HttpError ? err.message : "The address of the form could not be read");
+        await cannotOpen(db, userId, claim, err instanceof HttpError ? err.message : "The address of the form could not be read", ctx.now());
       }
     }
     return c.json({ on: res.on, open, held: res.held, pressed: heard });
@@ -113,7 +113,8 @@ export function sendingRoutes(ctx: Ctx): Hono<AppEnv> {
     const body = await parseBody(c, Step);
     const held = { id, lease: body.lease };
     const ok = body.state === "closed" ? await tabClosed(db, userId, held, now)
-      : await reportStep(db, userId, held, body.state === "needs_captcha" ? "captcha" : body.state === "needs_page" ? "page" : "filling", now, body.message);
+      : body.state === "cannot_open" ? await cannotOpen(db, userId, held, body.message || "Nori cannot open this form", now)
+      : await reportStep(db, userId, held, body.state === "needs_captcha" ? "captcha" : body.state === "needs_page" ? "page" : body.state, now, body.message);
     if (!ok) throw gone();
     notifyApplyObserver(ctx, userId, id);
     return c.json({ ok: true });

@@ -20,6 +20,10 @@ export type Handoff = {
   id: string;
   /** Automatic sending: the server's word that this tab, and no other, sends the application. Gone once it ended or the person took over. */
   lease?: string;
+  /** What this tab said last. `stopped` holds over a reload: only "Send it now" there ends it. */
+  said?: "filling" | "needs_captcha" | "needs_page" | "stopped" | "resumed";
+  /** Rounds in a row in which the page did not answer. */
+  silent?: number;
   /** Nori opened this tab by itself. */
   nori?: true;
   /** Taken from the page the person pressed the icon on. The job's own address, for when they say it was sent. */
@@ -41,13 +45,13 @@ export type Ask =
   | { need: true }
   | { form: true }
   /** Questions Nori had not seen before this page. */
-  | { answers: Asked[] }
+  | { answers: Asked[]; noAi: boolean }
   /** `code`: the page was asking for an emailed code. */
   | { clicked: { seen: string[]; code: boolean } }
   | { confirmed: { text: string; url: string } }
   | { change: Change }
   // Automatic sending (send.ts).
-  | { auto: "filling" | "needs_captcha" | "needs_page"; message?: string }
+  | { auto: "filling" | "needs_captcha" | "needs_page" | "stopped" | "resumed"; message?: string }
   | { press: { seen: string[] } }
   | { code: true }
   | { result: "refused" | "unsure"; message: string }

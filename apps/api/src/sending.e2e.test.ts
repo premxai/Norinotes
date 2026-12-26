@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium, type BrowserContext, type Page, type Route } from "playwright";
 import { createFakeProvider, setProvider } from "@norinote/ai";
-import { applications, careerPoints, eq, inboxMessages, jobs, resumes } from "@norinote/db";
+import { applications, careerPoints, eq, inboxMessages, jobs, resumes, users } from "@norinote/db";
 import { approveAndSubmit, transitionApplication } from "@norinote/apply";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { makeApi, seedApplication, seedJob, type Api } from "./testkit.js";
@@ -191,7 +191,8 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     const pdfPath = path.join(api.artifactsDir, "resumes", userId, `${app.id}.pdf`);
     mkdirSync(path.dirname(pdfPath), { recursive: true });
     writeFileSync(pdfPath, "%PDF-fixture");
-    const [pdf] = await api.db.insert(resumes).values({ applicationId: app.id, content: {}, pdfPath }).returning();
+    const [owner] = await api.db.select({ version: users.evidenceVersion }).from(users).where(eq(users.id, userId));
+    const [pdf] = await api.db.insert(resumes).values({ applicationId: app.id, content: {}, pdfPath, evidenceVersion: owner!.version }).returning();
     await api.db.update(applications).set({ resumeId: pdf!.id }).where(eq(applications.id, app.id));
     return app.id;
   }
@@ -402,6 +403,71 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     await state(id, "sent");
     expect(got.one).toHaveLength(1);
     expect(got.one![0]).toContain("A hammer.");
+  }, LONG);
+
+  it("Stop outlives a reload of the page, and one at the very last moment still counts", async () => {
+    lever.one = { more: asks("cards[2][field0]", "What is your favourite tool?") };
+    lever.two = { more: asks("cards[2][field0]", "What is your favourite tool?") };
+    const [a, b] = [await ready("one"), await ready("two")];
+    const nori = await board();
+    await send(nori, a, b);
+    await state(a, "needs_page");
+    await state(b, "needs_page");
+    const one = await tab("one");
+    await one.bringToFront();
+    await one.fill('[name="cards[2][field0]"]', "A pencil.");
+    await one.getByRole("button", { name: "Stop" }).click({ timeout: SLOW });
+    await note(one, /Stopped\. Nothing was sent/);
+    await one.waitForTimeout(1500);
+    await one.reload();
+    await one.fill('[name="cards[2][field0]"]', "A hammer.");
+    await note(one, /Stopped\. Nothing was sent/);
+    await one.waitForTimeout(8000);
+    expect(got).toEqual({});
+    await one.getByRole("button", { name: "Send it now" }).click();
+    await state(a, "sent");
+    expect(got.one).toHaveLength(1);
+
+    // The server is slow with its yes, and the person presses Stop meanwhile.
+    let asked = () => {}, go = () => {};
+    const asking = new Promise<void>((r) => { asked = r; }), answer = new Promise<void>((r) => { go = r; });
+    hold = async (path) => { if (path.endsWith("/press")) { asked(); await answer; } };
+    const two = await tab("two");
+    await two.bringToFront();
+    await two.fill('[name="cards[2][field0]"]', "A saw.");
+    await asking;
+    await two.getByRole("button", { name: "Stop" }).click({ timeout: SLOW });
+    go();
+    await state(b, "unsure");
+    expect((await item(b)).message).toContain("did not press it");
+    await two.waitForTimeout(3000);
+    expect(got.two).toBeUndefined();
+  }, LONG);
+
+  it("no resume to attach: the form waits for the person, also where the site would take it without", async () => {
+    const id = await ready("one");
+    await api.db.update(applications).set({ resumeId: null }).where(eq(applications.id, id));
+    const nori = await board();
+    await send(nori, id);
+    await state(id, "needs_page");
+    expect((await item(id)).message).toMatch(/Attach a file/);
+    expect(got).toEqual({});
+  }, LONG);
+
+  it("a closed tab the server did not hear of does not open again", async () => {
+    lever.one = { more: asks("cards[2][field0]", "What is your favourite tool?") };
+    const id = await ready("one");
+    const nori = await board();
+    await send(nori, id);
+    await state(id, "needs_page");
+    apiDown = true;
+    await (await tab("one")).close();
+    await nori.waitForTimeout(3000);
+    apiDown = false;
+    await look(nori);
+    await state(id, "ready");
+    await nori.waitForTimeout(3000);
+    expect(tabs().filter((p) => p.url().includes("/one/"))).toHaveLength(0);
   }, LONG);
 
   it("nothing goes out while the person is still typing", async () => {

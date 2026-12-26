@@ -1,7 +1,7 @@
 import { bareNumber } from "../../../packages/apply/src/number.js";
 import { pickLocation } from "../../../packages/apply/src/place.js";
 import { matchOption } from "../../../packages/answers/src/text.js";
-import { asksFuturePlace, classifySlot, labelKey, onlyTheirs, type FieldType } from "../../../packages/answers/src/slots.js";
+import { asksForNoAi, asksFuturePlace, classifySlot, labelKey, onlyTheirs, type FieldType } from "../../../packages/answers/src/slots.js";
 import { demographicAnswer, isAiTrap, privateField, safeCorrection, unsafeControl, withoutIds } from "@norinote/shared/autofill";
 import type { Asked, Bundle, Change } from "./types.js";
 import { until } from "./wait.js";
@@ -406,6 +406,9 @@ export async function fillForm(data: Bundle, changed: (change: Change) => void, 
   return { filled, missing, controls };
 }
 
+/** The page asks for answers no AI wrote: then none of Nori's go in. */
+export const forbidsAi = () => document.body.innerText.split(/[.?!]\s|\n/).some(sentence => asksForNoAi(sentence));
+
 /**
  * The required questions that are still open: the ones Nori can name, and, in words, what else the page
  * can take (a file, a school, something private, an answer the site does not accept).
@@ -433,7 +436,9 @@ export async function openQuestions(): Promise<{ questions: Asked[]; rest: strin
       if (!el.validity.valid && !el.validity.valueMissing) rest.add(`The site does not accept the answer to “${label}”.`);
       continue;
     }
-    if (!required && !el.validity.valueMissing) continue;
+    // A resume box is never left empty, also where the site would let it be.
+    const resume = type === "file" && (field.slot === "resume" || document.querySelectorAll("input[type=file]").length === 1);
+    if (!required && !el.validity.valueMissing && !resume) continue;
     if (type === "file") {
       // A site that takes the file away once it is uploaded shows its name instead.
       const box = el.closest(".file-upload, .application-question, [data-field-path], [role=group]");

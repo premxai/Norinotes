@@ -80,6 +80,8 @@ export type FormPlan = {
   learned: Record<string, Slot>;
   usage: PlanUsage;
   timings: Record<string, number>;
+  /** The form asks for answers without AI: nothing in it was written by one. */
+  noAi?: true;
 };
 
 export type PlanFormInput = {
@@ -766,7 +768,7 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
   const pending = ordered.filter((e) => e.status === "pending").map((e): PendingQuestion => ({ ...toPending(fields.find((f) => f.key === e.key)!), group: "ask", ...(e.suggestion ? { suggestion: e.suggestion } : {}), ...(e.reason ? { reason: e.reason } : {}), ...(e.basis?.length ? { basis: e.basis } : {}) }));
   timings.totalMs = Date.now() - t0;
   await evidenceState(db, input.userId, ctx.version);
-  return { entries: ordered, answers, pending, learned, usage, timings };
+  return { entries: ordered, answers, pending, learned, usage, timings, ...(noAi ? { noAi } : {}) };
 }
 
 /** The candidate facts the small model sees: where they live and their career points. No contact details. */

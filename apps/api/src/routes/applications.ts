@@ -5,7 +5,7 @@ import path from "node:path";
 import { Hono } from "hono";
 import { z } from "zod";
 import { and, applications, applyBatches, asc, companies, desc, eq, inArray, inboxMessages, jobBookmarks, jobs, or, queryRows, resumes, runEvents, shortlist, sql, type Db } from "@norinote/db";
-import { applicationInFlight, runLastSeen, RUN_FRESH_MS, approveAndSubmit, approveBeforePrepared, ashbyFormUrl, clearSubmitClick, createApplication, dailyCapReached, LiveInput, liveFrameKey, logEvent, answerPending, goesInLine, greenhouseFormUrl, isInLine, leaveLine, leverFormUrl, notSent, loadApplication, markSent, MAX_FINISH_BATCH, personPressed, putInLine, readAnswers, retryApplication, roomInLine, reviewAnswers, saveAnswers, SENDING, storedCorrections, submitMayHaveHappened, transitionApplication, unansweredQuestions, waitsForCode, withUserLock, type ApplicationRow, type ApproveResult } from "@norinote/apply";
+import { applicationInFlight, runLastSeen, RUN_FRESH_MS, approveAndSubmit, approveBeforePrepared, ashbyFormUrl, clearSubmitClick, createApplication, dailyCapReached, LiveInput, liveFrameKey, logEvent, answerPending, goesInLine, greenhouseFormUrl, isInLine, leaveLine, leverFormUrl, notSent, openInTab, loadApplication, markSent, MAX_FINISH_BATCH, personPressed, putInLine, readAnswers, retryApplication, roomInLine, reviewAnswers, saveAnswers, SENDING, storedCorrections, submitMayHaveHappened, transitionApplication, unansweredQuestions, waitsForCode, withUserLock, type ApplicationRow, type ApproveResult } from "@norinote/apply";
 import { classifySlot, EEO_SLOTS, saveAnswer } from "@norinote/answers";
 import { findVerification } from "@norinote/inbox";
 import { loadCalibration } from "@norinote/match";
@@ -379,6 +379,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     if (["queued", "preparing", "applying", "awaiting_code", "submitted"].includes(app.status)) {
       throw new HttpError(409, "This application is underway; its resume is not changed now", app.status);
     }
+    if (await openInTab(db, app.id, ctx.now())) throw new HttpError(409, "Its form is open in your Chrome, with the resume it has now", "Close that tab first.");
     await enqueueRequired(ctx, JOBS.prepareResume, { applicationId: app.id });
     return c.json({ ok: true, tailored: app.resumeId !== null }, 202);
   });

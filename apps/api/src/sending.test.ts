@@ -289,6 +289,49 @@ describe("the press", () => {
     expect(await item(h.id)).toMatchObject({ state: "ready" });
   });
 
+  it("Stop holds: over a reload, a press on its way, a closed Chrome and another computer, until the person says so", async () => {
+    const h = await opened(), say = (state: string) => post(`/api/sending/${h.id}/state`, { lease: h.lease, state });
+    expect((await say("stopped")).status).toBe(200);
+    // The page loaded again says it is filling, and might ask to press.
+    expect((await say("filling")).status).toBe(200);
+    expect(await press(h)).toEqual({ press: false, why: "stopped" });
+    expect(await item(h.id)).toMatchObject({ state: "needs_page", tab: true });
+    await say("resumed");
+    expect(await item(h.id)).toMatchObject({ state: "filling" });
+    await say("stopped");
+
+    later(SENDING.leaseMs + 1000);
+    expect((await next()).open).toEqual([]);
+    expect(await item(h.id)).toMatchObject({ state: "ready", tab: false });
+    expect((await view()).limits.used).toBe(0);
+    expect((await row(h.id)).receipt?.submitClicked).toBeUndefined();
+    expect((await start(h.id)).status).toBe(200);
+    expect((await next()).open.map((o) => o.id)).toEqual([h.id]);
+  });
+
+  it("stopped and left: it can be cleared off the board", async () => {
+    const h = await opened();
+    await post(`/api/sending/${h.id}/state`, { lease: h.lease, state: "stopped" });
+    later(SENDING.leaseMs + 1000);
+    expect((await post(`/api/sending/${h.id}/clear`)).status).toBe(200);
+    expect(await item(h.id)).toBeUndefined();
+  });
+
+  it("a form no tab can open leaves the line with the reason, once", async () => {
+    const h = await opened();
+    await post(`/api/sending/${h.id}/state`, { lease: h.lease, state: "cannot_open", message: "On another site." });
+    expect(await item(h.id)).toMatchObject({ state: "needs_page", message: "On another site.", tab: false });
+    later(SENDING.leaseMs + 1000);
+    expect((await next()).open).toEqual([]);
+  });
+
+  it("the resume does not change while its form is open", async () => {
+    const h = await opened();
+    expect((await post(`/api/applications/${h.id}/resume`)).status).toBe(409);
+    await post(`/api/sending/${h.id}/state`, { lease: h.lease, state: "closed" });
+    expect((await post(`/api/applications/${h.id}/resume`)).status).toBe(202);
+  });
+
   it("closing the tab before it takes it out of the line", async () => {
     const h = await opened();
     await post(`/api/sending/${h.id}/state`, { lease: h.lease, state: "closed" });

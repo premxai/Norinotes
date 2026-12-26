@@ -157,10 +157,20 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
     return c.json(summarizeSalaryBenchmarks(rows.map((row) => parsePay(row.payText))));
   });
 
+  /** A job taken from what one person's Chrome showed is theirs alone (docs/one-click.md). */
+  async function mayRead(userId: string, job: { id: string; externalId: string } | undefined) {
+    if (!job) throw notFound("Job not found");
+    if (!job.externalId.startsWith(PRIVATE_JOB)) return;
+    const [own] = await db.select({ id: savedJobs.jobId }).from(savedJobs).where(and(eq(savedJobs.userId, userId), eq(savedJobs.jobId, job.id))).limit(1);
+    if (!own) throw notFound("Job not found");
+  }
+  const jobOf = async (id: string) => (await db.select({ id: jobs.id, externalId: jobs.externalId }).from(jobs).where(eq(jobs.id, id)).limit(1))[0];
+
   /** The Review tab: the form's questions, which Nori can answer and which it would ask. Read only, no AI. */
   r.get("/:id/preview", auth, async (c) => {
     const userId = c.get("user").id;
     limitUser(ctx, "job-preview", userId, 120, 3_600_000, "Too many previews. Try again in a few minutes.");
+    await mayRead(userId, await jobOf(uuidParam(c)));
     const preview = await jobPreview(db, userId, uuidParam(c), { fetch: ctx.previewFetch });
     if (!preview) throw notFound("Job not found");
     return c.json(preview);
@@ -175,6 +185,7 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
   r.post("/:id/description", auth, async (c) => {
     const id = uuidParam(c);
     const load = async () => (await db.select({ text: jobs.descriptionText }).from(jobs).where(eq(jobs.id, id)).limit(1))[0];
+    await mayRead(c.get("user").id, await jobOf(id));
     const before = await load();
     if (!before) throw notFound("Job not found");
     if (before.text.trim()) return c.json({ state: "ready", descriptionText: before.text });
@@ -201,8 +212,7 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
   /** The Save button: bookmarks a job for the Saved tab (it does not add it to the other lists). */
   r.post("/:id/save", auth, async (c) => {
     const id = uuidParam(c);
-    const [job] = await db.select({ id: jobs.id }).from(jobs).where(eq(jobs.id, id)).limit(1);
-    if (!job) throw notFound("Job not found");
+    await mayRead(c.get("user").id, await jobOf(id));
     try {
       await db.insert(jobBookmarks).values({ userId: c.get("user").id, jobId: id, createdAt: ctx.now() }).onConflictDoNothing();
     } catch (err) {
@@ -233,10 +243,7 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
     const [row] = await db.select({ job: jobs, companyName: companies.name, logoDomain: companyLogoDomain }).from(jobs)
       .innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, id)).limit(1);
     if (!row) throw notFound("Job not found");
-    if (row.job.externalId.startsWith(PRIVATE_JOB)) {
-      const [own] = await db.select({ id: savedJobs.jobId }).from(savedJobs).where(and(eq(savedJobs.userId, userId), eq(savedJobs.jobId, id))).limit(1);
-      if (!own) throw notFound("Job not found");
-    }
+    await mayRead(userId, row.job);
     const [spec] = await db.select({ spec: jobSpecs.spec }).from(jobSpecs).where(eq(jobSpecs.jobId, id)).orderBy(desc(jobSpecs.version)).limit(1);
     const [fit] = await db.select().from(shortlist).where(and(eq(shortlist.jobId, id), eq(shortlist.userId, userId))).limit(1);
     const parsedSpec = spec ? JobSpec.safeParse(spec.spec) : null;
