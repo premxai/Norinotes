@@ -369,7 +369,7 @@ tab. Greenhouse, Lever and Ashby; every other system stays "Send from my Chrome"
 
 - **Apply is the approval.** Only a person's own click puts an application in line: Apply or Approve (web or Telegram), or
   Send on one that is `ready`. Autopilot, batches and applications approved before sending was turned on are not in line: they are
-  `ready` and wait for Send.
+  `ready` and wait for Send. An approval that is gone (Try again, a changed career fact) takes the place in line with it.
 - **Off until turned on**, once, by the person. Off is today's behaviour. Pause keeps everybody's place; turning it off empties
   the line (they become `ready`). Pausing Nori altogether (`noriPaused`) pauses this too.
 - **What Nori wrote is read first.** While `showWritten` is on (it is until the person turns it off), an application with an answer
@@ -388,9 +388,10 @@ tab. Greenhouse, Lever and Ashby; every other system stays "Send from my Chrome"
   the same one. A claim that runs out before the press goes back in line.
 - **The press.** `POST /press` stores the marker and only then says yes; no yes, no press. It says no when the person cancelled, paused or
   turned it off, when an answer waits to be read, when today's limit is used, when the lease is gone, or when a press was already allowed. It says yes a second time
-  only after the page asked for an emailed code. `ALLOW_REAL_SUBMIT` must be `true` on the API; otherwise the form is filled and stays.
+  only after the page asked for an emailed code. The person's own Submit in the tab counts as the press. A form that only waits for its code was
+  not sent, so it starts again when its tab is lost; once a code was entered and Submit pressed again, that is `unsure` like any press. `ALLOW_REAL_SUBMIT` must be `true` on the API; otherwise the form is filled and stays.
 - **No clear result is `unsure`**, also when the tab or Chrome closes after the press. Never pressed again by Nori. The person says "It was sent"
-  (`/marked-sent`) or "It was not" (`/not-sent`), as today. A confirmation page that shows up later still counts as sent.
+  (`/marked-sent`) or "It was not" (`/not-sent`): then it is `ready` and waits for Send. While the tab is still open after the press, `/not-sent` is 409. A confirmation page that shows up later still counts as sent.
 - **Cancel** (`POST /api/applications/:id/cancel`) works until the press, and the open tab stops. After it: 409.
 - **Daily limit** (25 unless the person set one, up to 100). In line it counts once, at the press: Apply never answers 429 for it, and what is over
   the limit goes out the next day. Outside the line it counts at the approval, as always.
@@ -473,7 +474,8 @@ person), `daily_limit` (goes on at `today.resetsAt`), `chrome_closed` (no Nori t
 - `POST /api/sending/:id/result` `{ lease, result: "refused" | "unsure", message }`. Sent is `extension-complete`, as today.
 
 **Stored**: `applications.status` stays what it was (`ready_to_finish` until sent; `needs_user` for questions, refused and unsure; docs/state-machines.md).
-The line itself is one row per application in `application_sends` (migration 0038): step, lease, press time. The mode and paused systems
+The line itself is one row per application in `application_sends` (migration 0038, which also replaces the career-fact trigger so that it keeps what the person
+pressed and ends the place in line of what it stops): step, lease, press time. The mode and paused systems
 are in `profiles.preferences.sending`.
 
 **In the tab** (apps/extension/src/send.ts). Fill, and fill again while answers bring up questions; then, in this order: a check for humans, what
