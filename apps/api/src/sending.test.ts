@@ -359,7 +359,9 @@ describe("answers Nori wrote", () => {
   const approve = (id: string, answers?: Record<string, string>) => post(`/api/applications/${id}/approve`, answers ? { answers } : {});
 
   it("nothing waits to be read unless they ask for it, and every other change keeps the switch", async () => {
-    expect(await view()).toMatchObject({ mode: "off", showWritten: false });
+    expect(await view()).toMatchObject({ mode: "off", asked: false, showWritten: false });
+    // Off by choice is an answer: nobody asks again.
+    expect(await mode({ mode: "off" })).toMatchObject({ mode: "off", asked: true });
     expect(await mode({ showWritten: true })).toMatchObject({ mode: "off", showWritten: true });
     expect(await mode({ mode: "on" })).toMatchObject({ mode: "on", showWritten: true });
     await mode({ showWritten: false });

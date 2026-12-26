@@ -3,7 +3,10 @@
 import { useRouter } from "next/navigation";
 import { useSyncExternalStore } from "react";
 import { api, type ApplicationRow, type Job, type JobListItem, type SkipReason } from "@/lib/api";
+import { extensionFills } from "@/lib/app-state";
 import { useDesk } from "@/lib/desk";
+import { sendsItself, type Sending } from "@/lib/sending";
+import { showDialog } from "../send/dialogs";
 import { useToast } from "../ui/Toast";
 
 /*
@@ -44,7 +47,7 @@ export function useJobActions(): JobActions {
     subs.add(fn);
     return () => void subs.delete(fn);
   }, () => state, () => first);
-  const { applications } = useDesk();
+  const { applications, sending } = useDesk();
   const say = useToast();
   const router = useRouter();
   const rowFor = (jobId: string) => applications.data?.find((r) => r.job.id === jobId);
@@ -59,15 +62,37 @@ export function useJobActions(): JobActions {
       const key = `apply:${job.id}`;
       if (state.busy.has(key) || state.started[job.id]) return false;
       hold(key, true);
-      const r = await api.apply(job.id);
+      // Not known yet is not off: the press waits for the answer, so nobody is asked twice or sent for unasked.
+      const known = sending.data ? { ok: true as const, data: sending.data } : await api.sending();
+      if (!known.ok) {
+        hold(key, false);
+        failed(known);
+        return false;
+      }
+      let now: Sending = known.data;
+      if (extensionFills(job) && now.mode === "off" && !now.asked) {
+        const said = await showDialog({ kind: "consent" });
+        if (!said) {
+          hold(key, false);
+          return false;
+        }
+        now = said;
+        void sending.refresh();
+      }
+      const itself = sendsItself(now, job);
+      const r = await (itself ? api.applyAndSend(job.id) : api.apply(job.id));
       hold(key, false);
       if (!r.ok) {
         failed(r);
         return false;
       }
       change({ started: { ...state.started, [job.id]: r.data.id } });
-      say("Nori is getting it ready. You check it before it goes out.", { action: { label: "Open", run: () => router.push(`/applications/${r.data.id}`) } });
-      void applications.refresh();
+      const open = { action: { label: "Open", run: () => router.push(`/applications/${r.data.id}`) } };
+      if (!itself) say("Nori is getting it ready. You check it before it goes out.", open);
+      else if (now.mode === "paused") say("Nori is getting it ready. Sending is paused, so it waits until you turn that back on.", open);
+      else if (!now.lastSeenAt) say("Nori is getting it ready. To send it, Nori needs its Chrome extension.", { action: { label: "Add it", run: () => void showDialog({ kind: "extension" }) } });
+      else say("Nori is on it. It makes your resume, fills in the form and sends it.", open);
+      void Promise.all([applications.refresh(), sending.refresh()]);
       return true;
     },
     async save(job, on) {

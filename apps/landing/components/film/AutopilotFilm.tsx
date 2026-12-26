@@ -66,7 +66,7 @@ const beats: Beat[] = [
   { at: 84, chapter: "Keeps her posted", caption: "Her phone lights up: one is ready, one has a question for her." },
   { at: 90, chapter: "Next morning", caption: "Morning. Nori wakes up with news." },
   { at: 95, chapter: "Next morning", caption: "Elena opens her laptop to see the night’s work.", lid: { src: "/tour/dashboard-applications.webp", x: 50, y: 50 } },
-  { at: 100, chapter: "She sends them", caption: "She checks each one and sends it from her own Chrome, with the form already filled.", lid: { src: "/tour/dashboard-applications.webp", x: 50, y: 50 } },
+  { at: 100, chapter: "She sends them", caption: "She checks each one and sends it from her own Chrome, or lets Nori press Submit.", lid: { src: "/tour/dashboard-applications.webp", x: 50, y: 50 } },
 ];
 // A caption arrives just before its scene starts.
 const LEAD = 1;

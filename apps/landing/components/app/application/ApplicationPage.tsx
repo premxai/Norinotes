@@ -6,8 +6,8 @@ import { CANCELLABLE, isCancelled, isMoving, isSent } from "@/lib/app-state";
 import { noriReact } from "@/lib/auth-flow";
 import { useDesk } from "@/lib/desk";
 import { corrections, emptied, type Edits } from "@/lib/review-answers";
-import { lineOf } from "@/lib/sending";
-import { stageOf } from "@/lib/stage";
+import { lineOf, sendsItself } from "@/lib/sending";
+import { stageNow } from "@/lib/stage";
 import { usePolling } from "@/lib/use-polling";
 import { useJobActions } from "../jobs/actions";
 import { JobPanel } from "../jobs/JobPanel";
@@ -94,7 +94,7 @@ function answersOf({ application: a }: ApplicationDetail): ReviewAnswer[] {
 
 function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => Promise<void> }) {
   const { application: a, job, resume } = detail;
-  const { outcomes: all, me, unverified } = useDesk();
+  const { outcomes: all, me, unverified, sending } = useDesk();
   const outcomes = all.get(a.id);
   const place = usePlace();
   const say = useToast();
@@ -108,9 +108,9 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
   const [cancelling, setCancelling] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const stage = stageOf(a, job, outcomes);
+  const stage = stageNow(a, job, sending.data, outcomes);
   // Nori sends this one by itself: then the page says where that is, and offers no second way to send it.
-  const sending = usePolling(isSent(a) ? null : "sending", api.sending, 5000);
+  const itself = sendsItself(sending.data, job);
   const item = sending.data?.items.find((i) => i.applicationId === a.id);
   const line = isSent(a) ? null : lineOf(sending.data, a.id);
   const step = stage.step;
@@ -118,6 +118,16 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
   const questions = answersOf(detail);
   const checking = step === "check";
   const gaps = checking ? emptied(questions, edits).map((q) => q.id) : [];
+
+  // It moved on in its tab: this page looks again too.
+  const at = item?.state;
+  const look = useRef(refresh);
+  useEffect(() => {
+    look.current = refresh;
+  });
+  useEffect(() => {
+    if (at) void look.current();
+  }, [at]);
 
   // Nori plays each new state once. A cancelled one was their choice: no reaction.
   const played = useRef<string | null>(null);
@@ -139,7 +149,7 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
     if (r.ok) {
       if (done) say(done);
     } else setError([r.error ?? "That did not work. Try again.", r.detail].filter(Boolean).join(" "));
-    await refresh();
+    await Promise.all([refresh(), sending.refresh()]);
     return r.ok;
   };
 
@@ -167,6 +177,12 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
         Save my answers
       </Button>
     );
+  else if (itself && (checking || step === "send"))
+    main = (
+      <Button look="main" disabled={checking && unverified} onClick={() => (checking ? approve() : act(() => api.startSending([a.id])))} busyText="Sending…" className="max-tablet:flex-1">
+        Send
+      </Button>
+    );
   else if (chrome && place === "chrome")
     main = (
       <ChromeButton id={a.id} look={step === "unsure" ? "outline" : "main"} before={checking ? approve : undefined} onNews={() => void refresh()} onSay={setTold} disabled={checking && unverified} className="max-tablet:flex-1">
@@ -186,11 +202,15 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
     : checking
     ? unverified
       ? `Confirm your email first. The link went to ${me.data?.user.email ?? "your email"}.`
+      : itself
+        ? "Nori fills in the form in your Chrome and sends it."
       : place === "chrome"
         ? "It opens in a new tab. Nothing is sent until you press Submit there."
         : "Check it here, then send it from Chrome on your computer."
+    : itself && step === "send"
+      ? "Nori fills in the form in your Chrome and sends it."
     : step === "questions"
-      ? "Then you check it before it is sent."
+      ? itself && a.approvedAt ? "Then Nori sends it." : "Then you check it before it is sent."
       : step === "working"
         ? "Nothing is sent without you."
         : step === "unsure"

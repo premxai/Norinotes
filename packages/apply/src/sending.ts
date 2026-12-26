@@ -64,7 +64,7 @@ const text = (v: unknown): string => (typeof v === "string" ? v : "");
 export function readSending(preferences: unknown): SendingSettings {
   const s = rec(rec(preferences).sending);
   const systems = Object.entries(rec(s.pausedSystems)).map(([ats, v]) => ({ ats, since: text(rec(v).since), message: text(rec(v).message) }));
-  return { mode: s.mode === "on" || s.mode === "paused" ? s.mode : "off", showWritten: s.showWritten === true, pausedSystems: systems };
+  return { mode: s.mode === "on" || s.mode === "paused" ? s.mode : "off", asked: s.mode !== undefined, showWritten: s.showWritten === true, pausedSystems: systems };
 }
 
 const loadPerson = async (db: Db, userId: string) => {
@@ -675,6 +675,8 @@ export async function sendingView(db: Db, userId: string, args: { now: Date; sen
       case "code": return { state: "awaiting_code", ...(noCode(send, now) ? { reason: "no_code" as const } : {}) };
       case "pressed": return { state: "sending" };
       default: {
+        // Pressed by somebody other than the tab: still a press.
+        if (clicked(app)) return { state: "sending" };
         // Filled, and Submit has to wait.
         const reason = waitsFor(i);
         return person.mode !== "off" && ["limit_off", "paused", "system_paused", "daily_limit"].includes(reason) ? { state: "waiting", reason } : { state: "filling" };
@@ -683,7 +685,7 @@ export async function sendingView(db: Db, userId: string, args: { now: Date; sen
   };
 
   return {
-    mode: person.mode, showWritten: person.showWritten, noriPaused: person.noriPaused, connected, lastSeenAt: seen?.toISOString() ?? null,
+    mode: person.mode, asked: person.asked, showWritten: person.showWritten, noriPaused: person.noriPaused, connected, lastSeenAt: seen?.toISOString() ?? null,
     limits: { used: await placesUsed(db, userId, now), waiting: SENDING.waiting, filling: SENDING.filling, perCompany: SENDING.perCompany, tabs: SENDING.tabs },
     today: { sent, limit: person.cap, resetsAt: capDayStart(new Date(capDayStart(now, person.zone).getTime() + 1.5 * DAY_MS), person.zone).toISOString() },
     pausedSystems: person.pausedSystems,

@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Field } from "@/components/auth/fields";
 import { ChoiceGroup, SelectField } from "@/components/onboarding/controls";
 import { api, type NoriSchedule, type NoriSettings } from "@/lib/api";
+import { useDesk } from "@/lib/desk";
 import { usePolling } from "@/lib/use-polling";
 import { AMOUNT_CHOICES, FIT_CHOICES, fitChoiceOf, minFitOf, type FitChoice } from "../../../../../packages/shared/src/nori-choices";
 import { ReadyProgress, useRunningBatch } from "../jobs/GetReady";
@@ -14,7 +15,7 @@ import { Card } from "../ui/Page";
 import { useToast } from "../ui/Toast";
 import { SaveRow, Waiting, useSave } from "./parts";
 
-/* /settings/nori: how much Nori does by itself. It gets applications ready; the person sends every one. */
+/* /settings/nori: how much Nori does by itself. It gets applications ready, and sends the ones they press Apply or Send on once they said it may. */
 
 const DAYS = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]] as const;
 const zones = () => (Intl as unknown as { supportedValuesOf?: (k: string) => string[] }).supportedValuesOf?.("timeZone") ?? ["UTC"];
@@ -33,7 +34,7 @@ export function NoriControls() {
   return (
     <>
       <Card title={s.paused ? "Nori is paused" : "Nori is on"} id="nori-on">
-        <p className="text-md text-ink-2">{s.paused ? "It only gets ready what you ask for." : "It looks for jobs that fit you and gets applications ready. You look at each one and send it yourself."}</p>
+        <p className="text-md text-ink-2">{s.paused ? "It only gets ready what you ask for." : "It looks for jobs that fit you and gets applications ready. You look at those before they are sent."}</p>
         <div className="flex flex-wrap items-center gap-3 pt-5">
           <Button
             busyText={s.paused ? "Turning on…" : "Pausing…"}
@@ -50,11 +51,65 @@ export function NoriControls() {
           </Button>
         </div>
       </Card>
+      <Sending />
       <Ready />
       <When key={`when-${version}`} plan={schedule.data.schedule} saved={schedule.refresh} />
       <Much key={`much-${version}`} s={s} saved={refresh} />
       {chatting && <NoriChat onClose={() => setChatting(false)} onChanged={() => void refresh().then(() => setVersion((n) => n + 1))} />}
     </>
+  );
+}
+
+const SITES: Record<string, string> = { greenhouse: "Greenhouse", lever: "Lever", ashby: "Ashby" };
+const SENDS = {
+  on: { title: "Nori sends for you", text: "Press Apply once. Nori makes the resume, fills in the form in your Chrome and presses Submit. It asks you when something is missing." },
+  paused: { title: "Sending is paused", text: "Nothing goes out. What you apply to waits, and goes on when you turn this back on." },
+  off: { title: "You press Submit yourself", text: "Nori fills in each form in your Chrome, and you press Submit. Turn this on, and one press on Apply is enough." },
+} as const;
+
+/** May Nori press Submit? The same answer as on the first Apply (send/Consent.tsx). */
+function Sending() {
+  const { sending } = useDesk();
+  const say = useToast();
+  const { data, error, refresh } = sending;
+  if (!data) return error ? <Waiting what="how Nori sends" error={error} retry={refresh} /> : null;
+  const save = async (change: Parameters<typeof api.saveSending>[0]) => {
+    const r = await api.saveSending(change);
+    if (!r.ok) say([r.error, r.detail].filter(Boolean).join(". ").replace("..", "."), { tone: "error" });
+    await refresh();
+  };
+  const { title, text } = SENDS[data.mode];
+  return (
+    <Card title={title} id="sending">
+      <p className="text-md text-ink-2">{text} It works on Greenhouse, Lever and Ashby.</p>
+      {data.mode !== "off" &&
+        data.pausedSystems.map((p) => (
+          <div key={p.ats} className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-row bg-soft px-4 py-3">
+            <p className="min-w-0 flex-1 basis-60 text-sm text-ink">
+              <strong className="font-semibold">{SITES[p.ats] ?? p.ats} is paused.</strong> Its site took Nori for a program, so Nori stopped sending there.
+            </p>
+            <Button busyText="Turning on…" onClick={() => save({ resume: p.ats })}>
+              Send there again
+            </Button>
+          </div>
+        ))}
+      <div className="flex flex-wrap items-center gap-3 pt-5">
+        {data.mode === "on" ? (
+          <Button busyText="Pausing…" onClick={() => save({ mode: "paused" })}>
+            Pause sending
+          </Button>
+        ) : (
+          <Button look={data.mode === "off" ? "outline" : "main"} busyText="Turning on…" onClick={() => save({ mode: "on" })}>
+            {data.mode === "off" ? "Let Nori send for me" : "Send again"}
+          </Button>
+        )}
+        {data.mode !== "off" && (
+          <Button look="plain" busyText="Turning off…" onClick={() => save({ mode: "off" })}>
+            I press Submit myself
+          </Button>
+        )}
+      </div>
+    </Card>
   );
 }
 

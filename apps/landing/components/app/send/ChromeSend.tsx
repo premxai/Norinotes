@@ -62,7 +62,7 @@ export function ChromeButton({ id, children, before, onNews, onSay, look = "main
 }
 
 /** Brings the form Nori has open to the front. The extension listens for the click (`data-nori-tab`) and says when it is not in this Chrome. */
-export function TabButton({ id, onSay, className = "" }: { id: string; onSay: (message: string) => void; className?: string }) {
+export function TabButton({ id, onSay, look = "main", label, className = "" }: { id: string; onSay: (message: string) => void; look?: Look; label?: string; className?: string }) {
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     const button = ref.current;
@@ -71,7 +71,7 @@ export function TabButton({ id, onSay, className = "" }: { id: string; onSay: (m
     return () => button?.removeEventListener("nori-status", status);
   }, [onSay]);
   return (
-    <button type="button" ref={ref} data-nori-tab={id} className={buttonLook("main", className)}>
+    <button type="button" ref={ref} data-nori-tab={id} aria-label={label} className={buttonLook(look, className)}>
       Open the form
     </button>
   );
@@ -119,22 +119,22 @@ export function OtherPlace({ place }: { place: Exclude<Place, "chrome"> }) {
   );
 }
 
-function NoExtension({ onClose }: { onClose: () => void }) {
+export function NoExtension({ onClose }: { onClose: () => void }) {
   const steps = [
     STORE ? (
       <>
         <a href={STORE} target="_blank" rel="noopener noreferrer" className="link">
-          Add the Norinote extension
+          Add Nori
         </a>{" "}
         to Chrome on your computer.
       </>
     ) : (
       <>
-        Type <strong className="font-semibold select-all">chrome://extensions</strong> in Chrome&rsquo;s address bar and turn on <strong className="font-semibold">Norinote</strong>.
+        Type <strong className="font-semibold select-all">chrome://extensions</strong> in Chrome&rsquo;s address bar and turn on <strong className="font-semibold">Nori</strong>.
       </>
     ),
     "Come back here and refresh this page.",
-    "Press the button again.",
+    "Press the button again. What Nori sends by itself goes on without that.",
   ];
   return (
     <Dialog title="Nori’s extension is not on" onClose={onClose}>

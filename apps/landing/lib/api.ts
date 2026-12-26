@@ -768,6 +768,9 @@ export const api = {
   saveJob: (id: string, on: boolean) => call<{ saved: boolean }>(`/jobs/${encodeURIComponent(id)}/save`, on ? { json: {} } : { method: "DELETE" }),
   applications: () => call<ApplicationRow[]>("/applications"),
   sending: () => call<Sending>("/sending"),
+  /** `resume`: go on with a job site Nori had stopped sending to. */
+  saveSending: (change: { mode: Sending["mode"] } | { resume: string }) => call<Sending>("/sending", { method: "PUT", json: change }),
+  startSending: (applicationIds: string[]) => call<Sending>("/sending/start", { json: { applicationIds } }),
   applicationActivity: () => call<Pick<Application, "id" | "status" | "sendsOnItsOwn" | "receipt">[]>("/applications?view=activity"),
   application: (id: string) => call<ApplicationDetail>(`/applications/${encodeURIComponent(id)}`),
   apply: (jobId: string) => call<Application>("/applications", { json: { jobId } }),

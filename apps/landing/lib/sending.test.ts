@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { lineOf, type Sending, type SendingItem } from "./sending";
+import type { Application } from "./api";
+import { lineOf, sendsItself, waitsForChrome, type Sending, type SendingItem } from "./sending";
+import { stageNow } from "./stage";
 
-const with_ = (item: Partial<SendingItem>): Sending => ({ mode: "on", items: [{ applicationId: "a", state: "waiting", reason: null, message: null, tab: false, canCancel: true, ...item }] });
+const with_ = (item: Partial<SendingItem>): Sending => ({ mode: "on", asked: true, connected: true, lastSeenAt: "2026-12-26T12:00:00Z", pausedSystems: [], items: [{ applicationId: "a", state: "waiting", reason: null, message: null, tab: false, canCancel: true, ...item }] });
 
 describe("what the page says of one Nori sends", () => {
   it.each(["needs_captcha", "needs_page"])("%s: it waits for the person", (state) => expect(lineOf(with_({ state }), "a")?.needs).toBe(true));
@@ -13,5 +15,29 @@ describe("what the page says of one Nori sends", () => {
     expect(lineOf(with_({}), "another")).toBeNull();
     expect(lineOf(with_({ state: "needs_page", outside: true }), "a")).toBeNull();
     for (const state of ["sent", "refused", "unsure", "stopped", "ready", "needs_answers", "needs_check"]) expect(lineOf(with_({ state }), "a")).toBeNull();
+  });
+});
+
+describe("one-click on Nori's own pages", () => {
+  const greenhouse = { atsType: "greenhouse" };
+  const ready = { id: "a", status: "ready_to_finish", pendingQuestions: [], receipt: null } as unknown as Application;
+
+  it("sends only when they said so, and only where Nori can", () => {
+    expect(sendsItself({ mode: "on" }, greenhouse)).toBe(true);
+    expect(sendsItself({ mode: "paused" }, greenhouse)).toBe(true);
+    for (const [sending, job] of [[{ mode: "off" }, greenhouse], [null, greenhouse], [{ mode: "on" }, { atsType: "workday" }]] as const) expect(sendsItself(sending, job)).toBe(false);
+  });
+  it("one in line is not offered a second way to send it", () => {
+    expect(stageNow(ready, greenhouse, with_({ state: "filling" }))).toMatchObject({ step: "working", needs: false, action: null });
+    expect(stageNow(ready, greenhouse, with_({ state: "needs_captcha", tab: true }))).toMatchObject({ step: "tab", needs: true, action: "Open the form" });
+    expect(stageNow(ready, greenhouse, with_({ state: "ready", outside: true }))).toMatchObject({ step: "send", needs: true });
+    expect(stageNow({ ...ready, status: "submitted" }, greenhouse, with_({ state: "filling" })).step).toBe("sent");
+  });
+  it("tells someone without the extension to add it, and someone who closed Chrome to open Nori", () => {
+    const closed = with_({ reason: "chrome_closed" });
+    expect(waitsForChrome(closed)).toBe(1);
+    expect(waitsForChrome(with_({ reason: "chrome_closed", outside: true }))).toBe(0);
+    expect(lineOf(closed, "a")?.text).toContain("Open Nori in Chrome");
+    expect(lineOf({ ...closed, lastSeenAt: null }, "a")?.text).toContain("Add it to Chrome");
   });
 });

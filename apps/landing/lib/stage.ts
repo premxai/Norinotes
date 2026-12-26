@@ -1,5 +1,6 @@
 import type { Application, Job, Outcomes } from "./api";
 import { isCancelled, isSent, rejectedSubmission } from "./app-state";
+import { lineOf, type Sending } from "./sending";
 import { count, daysSince, on } from "./words";
 
 /*
@@ -18,6 +19,8 @@ export const COLUMNS: { id: Column; label: string; empty: string }[] = [
 export type Step =
   /** Nori is working; nothing to do. */
   | "working"
+  /** Nori has its form open in a tab, and something there is theirs. */
+  | "tab"
   | "questions" | "check" | "send" | "unsure" | "code" | "refused" | "help" | "failed"
   | "cancelled" | "sent" | "quiet" | "reply" | "interview" | "offer" | "no" | "silent";
 
@@ -81,9 +84,16 @@ export function stageOf(a: Application, job: Pick<Job, "atsType">, outcomes?: Ou
   }
 }
 
+/** The same, for one that Nori may be sending right now. */
+export function stageNow(a: Application, job: Pick<Job, "atsType">, sending: Sending | null, outcomes?: Outcomes): Stage {
+  const line = isSent(a) ? null : lineOf(sending, a.id);
+  if (!line) return stageOf(a, job, outcomes);
+  return line.needs ? stage("tab", "ready", line.title, "Open the form", true) : stage("working", "ready", line.title);
+}
+
 /** An offer comes before other news. */
 export const offersFirst = <T extends { kind: string }>(mail: T[]) => [...mail].sort((a, b) => Number(b.kind === "offer") - Number(a.kind === "offer"));
 
 /** What waits longest or ends soonest comes first: a code runs out in minutes, an unclear send blocks a second try. */
-const URGENT: Step[] = ["code", "unsure", "questions", "refused", "help", "check", "send", "failed"];
+const URGENT: Step[] = ["code", "tab", "unsure", "questions", "refused", "help", "check", "send", "failed"];
 export const byUrgency = (a: Stage, b: Stage) => URGENT.indexOf(a.step) - URGENT.indexOf(b.step);

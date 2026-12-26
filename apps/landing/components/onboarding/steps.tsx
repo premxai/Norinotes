@@ -374,7 +374,7 @@ export function DoneStep() {
             {user && (
               <Row done={emailVerified} title={emailVerified ? "Email verified" : "Verify your email"}>
                 {emailVerified ? (
-                  "Confirmed. Nori can submit applications as soon as you approve them."
+                  "Confirmed. You can send your first application."
                 ) : (
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                     <span>Confirm {user.email} before you send your first application.</span>

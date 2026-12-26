@@ -5,7 +5,7 @@ import { api, SKIP_REASON_LABELS, type JobListItem, type JobPreview, type Previe
 import { useDesk } from "@/lib/desk";
 import { allPlaces } from "@/lib/places";
 import { safeHref } from "@/lib/safe-url";
-import { stageOf } from "@/lib/stage";
+import { stageNow } from "@/lib/stage";
 import { usePolling } from "@/lib/use-polling";
 import { ago, count, fullPay, listed, TYPES, WORKPLACES } from "@/lib/words";
 import { BookmarkIcon, ChevronDownIcon } from "../Icons";
@@ -20,7 +20,7 @@ const TEN_MINUTES = 600_000;
 /** The open job, over the list it came from. `at` is its place in that list; -1 when it is not on it. */
 export function JobPanel({ id, item, at, total, onStep, onClose, actions, foot = true }: { id: string; item: JobListItem | null; at: number; total: number; onStep: (by: 1 | -1) => void; onClose: () => void; actions: JobActions; /** Without its buttons: on the application's own page they are already there. */ foot?: boolean }) {
   const detail = usePolling(`job:${id}`, () => api.jobDetail(id), TEN_MINUTES);
-  const { outcomes } = useDesk();
+  const { outcomes, sending } = useDesk();
   const [asking, setAsking] = useState(false);
   const job = detail.data?.job ?? item?.job ?? null;
   const text = detail.data?.job.descriptionText?.trim();
@@ -73,7 +73,7 @@ export function JobPanel({ id, item, at, total, onStep, onClose, actions, foot =
 
   const row = actions.rowFor(id);
   const application = actions.applicationFor(id);
-  const stage = row && stageOf(row.application, row.job, outcomes.get(row.application.id));
+  const stage = row && stageNow(row.application, row.job, sending.data, outcomes.get(row.application.id));
   const saved = actions.isSaved({ job, saved: item?.saved ?? detail.data?.job.saved });
   const place = allPlaces(item?.locationNames?.length ? item.locationNames : [job.location]) ?? (job.remote ? "Remote (US)" : "Place not listed");
   const posted = ago(job.postedAt ?? job.firstSeenAt);

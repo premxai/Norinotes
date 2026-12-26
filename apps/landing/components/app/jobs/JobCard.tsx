@@ -2,7 +2,7 @@
 
 import type { JobListItem } from "@/lib/api";
 import { shortPlace } from "@/lib/places";
-import { stageOf } from "@/lib/stage";
+import { stageNow } from "@/lib/stage";
 import { useDesk } from "@/lib/desk";
 import { ago, listed, shortPay } from "@/lib/words";
 import { BookmarkIcon, CheckIcon, ChevronRightIcon } from "../Icons";
@@ -25,11 +25,11 @@ export function reasonOf(item: Pick<JobListItem, "pick" | "match">): string | nu
 /** A job as a card. The whole card opens the job; Save and Apply sit above that. */
 export function JobCard({ item, actions, onOpen, heading: Heading = "h2" }: { item: JobListItem; actions: JobActions; onOpen: () => void; heading?: "h2" | "h3" }) {
   const { job } = item;
-  const { outcomes } = useDesk();
+  const { outcomes, sending } = useDesk();
   const saved = actions.isSaved(item);
   const row = actions.rowFor(job.id);
   const application = actions.applicationFor(job.id);
-  const stage = row && stageOf(row.application, row.job, outcomes.get(row.application.id));
+  const stage = row && stageNow(row.application, row.job, sending.data, outcomes.get(row.application.id));
   const pay = shortPay(job.pay);
   const reason = reasonOf(item);
   const closed = !!job.closedAt;
@@ -79,7 +79,7 @@ export function JobCard({ item, actions, onOpen, heading: Heading = "h2" }: { it
             Details
             <ChevronRightIcon size={16} />
           </span>
-          {application && stage?.step === "send" ? (
+          {application && (stage?.step === "send" || stage?.step === "tab") ? (
             <SendButton row={row!} className="relative z-10" />
           ) : application ? (
             <ButtonLink href={`/applications/${application}`} className="relative z-10 min-w-23" aria-label={`${stage?.action ?? "See it"}: your application for ${job.title} at ${job.companyName}`}>
