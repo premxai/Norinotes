@@ -8,6 +8,7 @@ CREATE TABLE "application_sends" (
 	"lease_until" timestamp with time zone,
 	"pressed_at" timestamp with time zone,
 	"code_since" timestamp with time zone,
+	"to_read" boolean DEFAULT false NOT NULL,
 	"message" text
 );
 --> statement-breakpoint

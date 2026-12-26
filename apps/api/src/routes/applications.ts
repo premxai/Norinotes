@@ -5,7 +5,7 @@ import path from "node:path";
 import { Hono } from "hono";
 import { z } from "zod";
 import { and, applications, applyBatches, asc, companies, desc, eq, inArray, inboxMessages, jobBookmarks, jobs, or, queryRows, resumes, runEvents, shortlist, sql, type Db } from "@norinote/db";
-import { applicationInFlight, runLastSeen, RUN_FRESH_MS, approveAndSubmit, approveBeforePrepared, clearSubmitClick, createApplication, dailyCapReached, LiveInput, liveFrameKey, logEvent, markChromeClick, leaveLine, loadApplication, markSent, MAX_FINISH_BATCH, personPressed, putInLine, retryApplication, roomInLine, reviewAnswers, saveAnswers, SENDING, storedCorrections, submitMayHaveHappened, transitionApplication, unansweredQuestions, withUserLock, type ApplicationRow, type ApproveResult } from "@norinote/apply";
+import { applicationInFlight, runLastSeen, RUN_FRESH_MS, approveAndSubmit, approveBeforePrepared, clearSubmitClick, createApplication, dailyCapReached, LiveInput, liveFrameKey, logEvent, markChromeClick, goesInLine, leaveLine, loadApplication, markSent, MAX_FINISH_BATCH, personPressed, putInLine, readAnswers, retryApplication, roomInLine, reviewAnswers, saveAnswers, SENDING, storedCorrections, submitMayHaveHappened, transitionApplication, unansweredQuestions, withUserLock, type ApplicationRow, type ApproveResult } from "@norinote/apply";
 import { classifySlot, EEO_SLOTS, saveAnswer } from "@norinote/answers";
 import { findVerification } from "@norinote/inbox";
 import { loadCalibration } from "@norinote/match";
@@ -84,38 +84,67 @@ export async function startApplication(ctx: Ctx, userId: string, jobId: string):
  * against the daily limit like any approval. Nothing changes for one already approved, sent or failed.
  */
 export async function sendApplication(ctx: Ctx, userId: string, app: ApplicationRow): Promise<ApplicationRow> {
-  if (app.approvedAt || !["queued", "preparing", "prepared", "needs_user"].includes(app.status)) return app;
-  await checkLine(ctx, userId, app.id);
+  if (app.approvedAt || !["queued", "preparing", "prepared", "needs_user"].includes(app.status)) {
+    // Approved by autopilot or before sending was turned on: this click is the person's own.
+    if (app.approvedAt) await takePlace(ctx, app);
+    return app;
+  }
   if (app.status === "prepared" || app.status === "needs_user") {
     const res = await approveApplication(ctx, app);
     if (!res.ok && res.cap) throw new HttpError(429, `Today's limit of ${res.cap.cap} applications is used up`, "Raise the daily limit in Nori's settings, or try again tomorrow.");
   } else {
-    const res = await approveBeforePrepared(ctx.db, app.id, { now: ctx.now(), message: "Apply pressed: it goes on as soon as it is prepared", data: { approvedBy: "user", send: true } });
+    const place = await takePlace(ctx, app);
+    const res = await approveBeforePrepared(ctx.db, app.id, { now: ctx.now(), limit: place.limit, message: "Apply pressed: it goes on as soon as it is prepared", data: { approvedBy: "user", send: true } });
     if (!res.ok) throw new HttpError(429, `Today's limit of ${res.cap.cap} applications is used up`, "Raise the daily limit in Nori's settings, or try again tomorrow.");
-    await putInLine(ctx.db, userId, [app.id], ctx.now());
+    // The preparation ended in between: approved the other way.
+    const now = res.approved ? null : await loadApplication(ctx.db, app.id);
+    if (now && !now.approvedAt && (now.status === "prepared" || now.status === "needs_user")) await approveApplication(ctx, now);
   }
   const [row] = await ctx.db.select().from(applications).where(eq(applications.id, app.id)).limit(1);
   return row ?? app;
 }
 
-/** Automatic sending takes so many at a time. Nothing to check while it is off: there is no line then. */
-export async function checkLine(ctx: Ctx, userId: string, applicationId?: string): Promise<void> {
-  if (await roomInLine(ctx.db, userId, applicationId ? [applicationId] : []) === 0) {
-    throw new HttpError(429, `${SENDING.waiting} applications are already waiting`, "Nori sends these first. Answer the open questions, or cancel some.");
+const lineFull = () => new HttpError(429, `${SENDING.waiting} applications are already waiting`, "Nori sends these first. Answer the open questions, or cancel some.");
+/**
+ * Before Apply creates anything: is there room? In line, the daily limit counts when Submit is pressed; outside it, at the approval,
+ * as always. Returns whether this one goes in line.
+ */
+export async function checkRoom(ctx: Ctx, userId: string, jobId: string): Promise<boolean> {
+  if (!await goesInLine(ctx.db, userId, jobId)) {
+    const cap = await dailyCapReached(ctx.db, userId, ctx.now());
+    if (cap) throw new HttpError(429, `Today's limit of ${cap.cap} applications is used up`, "Raise the daily limit in Nori's settings, or try again tomorrow.");
+    return false;
   }
+  const [mine] = await ctx.db.select({ id: applications.id }).from(applications).where(and(eq(applications.userId, userId), eq(applications.jobId, jobId))).limit(1);
+  if (await roomInLine(ctx.db, userId, ctx.now(), mine ? [mine.id] : []) === 0) throw lineFull();
+  return true;
 }
 
-/** The user's approval of a prepared (or parked) application: save any answers, move it to applying, queue the browser step. With automatic sending on it goes in line. */
-export async function approveApplication(ctx: Ctx, app: ApplicationRow, answers?: Record<string, string>): Promise<ApproveResult> {
-  await checkLine(ctx, app.userId, app.id);
+/** A place in the sending line, taken before the approval: a full line approves nothing. `limit`: none in line, the person's own outside. */
+export async function takePlace(ctx: Ctx, app: ApplicationRow): Promise<{ limit?: number; added: boolean }> {
+  const res = await putInLine(ctx.db, app.userId, [app.id], ctx.now());
+  if (!res.ok && res.why === "full") throw lineFull();
+  return res.ok && res.inLine.length ? { limit: Number.POSITIVE_INFINITY, added: res.added.length > 0 } : { added: false };
+}
+
+/**
+ * The user's approval of a prepared (or parked) application: save any answers, move it to applying, queue the browser step. With
+ * automatic sending on it goes in line. `read`: they had the answers in front of them (Apply alone is an approval, not a reading).
+ */
+export async function approveApplication(ctx: Ctx, app: ApplicationRow, answers: Record<string, string> = {}, { read = false } = {}): Promise<ApproveResult> {
+  const place = await takePlace(ctx, app);
+  const given = storedCorrections(app.receipt, answers);
   // Once it is on its way the stored answers are the record of what the form got, so a late click changes none of them.
-  if (answers && Object.keys(answers).length > 0 && ["prepared", "needs_user"].includes(app.status)) {
-    await saveAnswers(ctx.db, app.id, storedCorrections(app.receipt, answers));
-  }
-  const res = await approveAndSubmit(ctx.db, app.id, { now: ctx.now(), by: "user" });
+  if (read && app.status !== "needs_user") {
+    if (!await readAnswers(ctx.db, app.userId, app.id, ctx.now(), { answers: given }) && place.limit) {
+      if (place.added) await leaveLine(ctx.db, app.id);
+      throw new HttpError(409, "The form is already being filled in", "Your changes came too late for this one. Cancel it if it should not go out like this.");
+    }
+  } else if (Object.keys(given).length && ["prepared", "needs_user"].includes(app.status)) await saveAnswers(ctx.db, app.id, given);
+  const res = await approveAndSubmit(ctx.db, app.id, { now: ctx.now(), by: "user", limit: place.limit });
   if (res.ok && res.started) await enqueueRequired(ctx, JOBS.applyRun, { applicationId: app.id, trigger: "click" });
-  // Also one that still has questions: approved now, and in line for when they are answered.
-  if ((res.ok || !res.cap) && (await loadApplication(ctx.db, app.id))?.approvedAt) await putInLine(ctx.db, app.userId, [app.id], ctx.now());
+  // One that still has questions is approved and keeps its place for when they are answered.
+  if (!res.ok && place.added && !(await loadApplication(ctx.db, app.id))?.approvedAt) await leaveLine(ctx.db, app.id);
   return res;
 }
 
@@ -278,10 +307,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const userId = c.get("user").id;
     if (send) {
       requireConfirmedEmail(c.get("user"));
-      const cap = await dailyCapReached(db, userId, ctx.now());
-      if (cap) throw new HttpError(429, `Today's limit of ${cap.cap} applications is used up`, "Raise the daily limit in Nori's settings, or try again tomorrow.");
-      const [mine] = await db.select({ id: applications.id }).from(applications).where(and(eq(applications.userId, userId), eq(applications.jobId, jobId))).limit(1);
-      await checkLine(ctx, userId, mine?.id);
+      await checkRoom(ctx, userId, jobId);
     }
     const res = await startApplication(ctx, userId, jobId);
     const app = send ? await sendApplication(ctx, userId, res.application) : res.application;
@@ -295,7 +321,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     requireConfirmedEmail(c.get("user"));
     const app = await ownedApplication(db, c.get("user").id, uuidParam(c));
     const body = await parseBody(c, Approve);
-    const res = await approveApplication(ctx, app, body.answers);
+    const res = await approveApplication(ctx, app, body.answers, { read: true });
     if (!res.ok && res.cap) throw new HttpError(429, "Today's limit is used up", `Your limit is ${res.cap.cap} applications a day. Raise it in You, or send this one tomorrow.`);
     if (!res.ok) throw new HttpError(409, "This application is not ready to submit", res.reason);
     if (res.started || res.status === "ready_to_finish") notifyApplyObserver(ctx, app.userId, app.id);

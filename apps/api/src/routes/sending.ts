@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { eq, inboxMessages } from "@norinote/db";
 import {
-  allowPress, askFromPage, codeGiven, nextToSend, putInLine, reportResult, reportStep, resumeSystem, SENDING, SENDING_ATS, sendingView, setSendingMode, tabClosed, wantsCode,
+  allowPress, askFromPage, codeGiven, nextToSend, putInLine, readAnswers, reportResult, reportStep, resumeSystem, SENDING, SENDING_ATS, sendingView, setSendingMode, setShowWritten, tabClosed, wantsCode,
 } from "@norinote/apply";
 import { findVerification } from "@norinote/inbox";
 import { PendingQuestion } from "@norinote/shared";
@@ -14,12 +14,12 @@ import { limitUser, type AppEnv, type Ctx } from "../types.js";
 import { approveApplication, ownedApplication } from "./applications.js";
 import { target } from "./autofill.js";
 
-const Mode = z.union([z.object({ mode: z.enum(["on", "paused", "off"]) }).strict(), z.object({ resume: z.enum(SENDING_ATS) }).strict()]);
+const Mode = z.union([z.object({ mode: z.enum(["on", "paused", "off"]) }).strict(), z.object({ resume: z.enum(SENDING_ATS) }).strict(), z.object({ showWritten: z.boolean() }).strict()]);
 const Start = z.object({ applicationIds: z.array(z.uuid()).min(1).max(SENDING.waiting) }).strict();
 const lease = z.uuid();
 const Next = z.object({ version: z.string().max(20).optional(), held: z.array(z.object({ id: z.uuid(), lease }).strict()).max(30).default([]) }).strict();
 const said = z.string().trim().max(500);
-const Question = PendingQuestion.extend({ id: z.string().min(1).max(600), text: z.string().trim().min(1).max(500), options: z.array(z.string().max(300)).max(300), type: z.enum(["text", "textarea", "select", "multiselect", "boolean"]) });
+const Question = PendingQuestion.pick({ required: true }).extend({ id: z.string().min(1).max(600), text: z.string().trim().min(1).max(500), options: z.array(z.string().max(300)).max(300), type: z.enum(["text", "textarea", "select", "multiselect", "boolean"]) });
 const Step = z.discriminatedUnion("state", [
   z.object({ lease, state: z.enum(["filling", "needs_captcha", "needs_page", "closed"]), message: said.optional() }).strict(),
   z.object({ lease, state: z.literal("needs_answers"), questions: z.array(Question).min(1).max(30) }).strict(),
@@ -48,6 +48,7 @@ export function sendingRoutes(ctx: Ctx): Hono<AppEnv> {
     const body = await parseBody(c, Mode);
     const userId = c.get("user").id;
     if ("resume" in body) await resumeSystem(db, userId, body.resume);
+    else if ("showWritten" in body) await setShowWritten(db, userId, body.showWritten, ctx.now());
     else {
       if (body.mode === "on") requireConfirmedEmail(c.get("user"));
       await setSendingMode(db, userId, body.mode);
@@ -55,20 +56,22 @@ export function sendingRoutes(ctx: Ctx): Hono<AppEnv> {
     return c.json(await view(userId));
   });
 
-  // Send on one that is ready: the person's click for this very application.
+  // Send on ones that are ready, or that wait to be read: the person's click for these very applications.
   r.post("/start", auth, async (c) => {
     requireConfirmedEmail(c.get("user"));
     const userId = c.get("user").id;
     const { applicationIds } = await parseBody(c, Start);
-    for (const id of applicationIds) {
-      const app = await ownedApplication(db, userId, id);
-      if (app.status !== "prepared") continue;
-      const res = await approveApplication(ctx, app);
-      if (!res.ok && res.cap) throw new HttpError(429, `Today's limit of ${res.cap.cap} applications is used up`, "Raise the daily limit in Nori's settings, or try again tomorrow.");
-    }
+    const apps = [];
+    for (const id of applicationIds) apps.push(await ownedApplication(db, userId, id));
+    // All of them or none.
     const res = await putInLine(db, userId, applicationIds, ctx.now());
     if (!res.ok) throw res.why === "full" ? lineFull() : new HttpError(409, "Automatic sending is off", "Turn it on first.");
-    for (const id of applicationIds) notifyApplyObserver(ctx, userId, id);
+    for (const app of apps.filter((a) => res.inLine.includes(a.id))) {
+      if (app.status === "prepared") await approveApplication(ctx, app);
+      // Only what waited in line to be read: one that joins now may have been "ready" on their screen, with nothing to read.
+      else if (!res.added.includes(app.id)) await readAnswers(db, userId, app.id, ctx.now(), { onlyWaiting: true });
+      notifyApplyObserver(ctx, userId, app.id);
+    }
     return c.json(await view(userId));
   });
 

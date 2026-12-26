@@ -53,7 +53,7 @@ const press = async (h: { id: string; lease: string }) => (await post(`/api/send
 describe("the line", () => {
   it("is off until the person turns it on, and nothing approved before is in it", async () => {
     const app = await ready();
-    expect(await view()).toMatchObject({ mode: "off", connected: false, limits: { waiting: 25, filling: 3, perCompany: 1, tabs: 5 } });
+    expect(await view()).toMatchObject({ mode: "off", connected: false, limits: { used: 0, waiting: 25, filling: 3, perCompany: 1, tabs: 5 } });
     expect((await start(app.id)).status).toBe(409);
     expect(await mode({ mode: "on" })).toMatchObject({ mode: "on" });
     expect(await item(app.id)).toMatchObject({ state: "ready", canCancel: true });
@@ -284,6 +284,176 @@ describe("the press", () => {
     await post(`/api/sending/${h.id}/state`, { lease: h.lease, state: "closed" });
     expect(await item(h.id)).toMatchObject({ state: "ready", tab: false });
     expect((await next()).open).toEqual([]);
+  });
+});
+
+/** A prepared form: one sentence Nori wrote, one answer of the person's own. */
+const WHY = "field:why", NAME = "field:name";
+const written = (value = "I like small teams.", notes = true) => ({
+  answers: { [WHY]: value, [NAME]: "Alex Rivera" },
+  receipt: {
+    needsUser: { kind: "own_chrome" },
+    prepared: {
+      questions: [{ id: WHY, text: "Why us?", type: "textarea", options: [], required: true }, { id: NAME, text: "Full name", type: "text", options: [], required: true }],
+      drafted: [],
+      ...(notes ? { notes: { [WHY]: { group: "drafted", value }, [NAME]: { group: "known", value: "Alex Rivera" } } } : {}),
+    },
+  },
+});
+const COUNTED = ["preparing", "needs_answers", "needs_check", "waiting", "filling", "needs_captcha", "needs_page", "awaiting_code"];
+
+describe("answers Nori wrote", () => {
+  const approve = (id: string, answers?: Record<string, string>) => post(`/api/applications/${id}/approve`, answers ? { answers } : {});
+
+  it("the switch is on when nothing is stored, and every other change keeps it", async () => {
+    expect(await view()).toMatchObject({ mode: "off", showWritten: true });
+    expect(await mode({ showWritten: false })).toMatchObject({ mode: "off", showWritten: false });
+    expect(await mode({ mode: "on" })).toMatchObject({ mode: "on", showWritten: false });
+    await api.db.update(profiles).set({ preferences: { sending: { mode: "on", showWritten: false, pausedSystems: { lever: { since: "x", message: "y" } } } } }).where(eq(profiles.userId, userId));
+    expect(await mode({ resume: "lever" })).toMatchObject({ showWritten: false, pausedSystems: [] });
+    expect(await mode({ showWritten: true })).toMatchObject({ mode: "on", showWritten: true });
+  });
+
+  it("wait in needs_check and open no tab until they are read; the approval with a change goes out as changed", async () => {
+    await mode({ mode: "on" });
+    const app = await ready("lever", written());
+    await start(app.id);
+    expect(await item(app.id)).toMatchObject({ state: "needs_check", tab: false, canCancel: true });
+    expect((await next()).open).toEqual([]);
+    expect((await approve(app.id, { [WHY]: "I know your product." })).status).toBe(200);
+    expect((await row(app.id)).answers).toMatchObject({ [WHY]: "I know your product." });
+    expect(await item(app.id)).toMatchObject({ state: "waiting" });
+    const [h] = (await next()).open;
+    expect(await press(h!)).toEqual({ press: true });
+  });
+
+  it("Apply on a prepared one is not a reading; several are read with one press", async () => {
+    await mode({ mode: "on" });
+    const a = await ready("lever", { ...written(), status: "prepared", approvedAt: null, resumeId: crypto.randomUUID() });
+    expect((await post("/api/applications", { jobId: a.jobId, send: true })).status).toBe(200);
+    const b = await ready("lever", written());
+    await start(b.id);
+    expect([(await item(a.id)).state, (await item(b.id)).state]).toEqual(["needs_check", "needs_check"]);
+    await start(a.id, b.id);
+    expect((await next()).open.map((o) => o.id).sort()).toEqual([a.id, b.id].sort());
+  });
+
+  it("turned off, the ones that wait go on waiting and a new one goes straight on", async () => {
+    await mode({ mode: "on" });
+    const old = await ready("lever", written());
+    await start(old.id);
+    await mode({ showWritten: false });
+    const fresh = await ready("lever", written());
+    await start(fresh.id);
+    expect((await item(old.id)).state).toBe("needs_check");
+    expect((await next()).open.map((o) => o.id)).toEqual([fresh.id]);
+    await approve(old.id);
+    expect((await next()).open.map((o) => o.id)).toEqual([old.id]);
+  });
+
+  it("turned on while a tab is open: no press, the tab stops, and it opens again after the reading", async () => {
+    await mode({ mode: "on" });
+    await mode({ showWritten: false });
+    const app = await ready("lever", written());
+    await start(app.id);
+    const [h] = (await next()).open;
+    await mode({ showWritten: true });
+    expect(await press(h!)).toEqual({ press: false, why: "check" });
+    expect((await next([h!])).held).toEqual([{ id: app.id, do: "stop" }]);
+    expect(await item(app.id)).toMatchObject({ state: "needs_check", tab: false });
+    await approve(app.id);
+    expect(await press(h!)).toEqual({ press: false, why: "gone" });
+    const [again] = (await next()).open;
+    expect(await press(again!)).toEqual({ press: true });
+  });
+
+  it("a change that comes when the form is open is refused, not lost silently", async () => {
+    await mode({ mode: "on" });
+    const app = await ready("lever", written());
+    await start(app.id);
+    await approve(app.id);
+    await next();
+    expect((await approve(app.id, { [WHY]: "Too late." })).status).toBe(409);
+    expect((await row(app.id)).answers).toMatchObject({ [WHY]: "I like small teams." });
+    // The same press twice is fine.
+    expect((await approve(app.id)).status).toBe(200);
+  });
+
+  it("prepared before Nori kept where answers come from: a text answer waits until it is read; a form not read ahead does not", async () => {
+    await mode({ mode: "on" });
+    const old = await ready("lever", written("I like small teams.", false));
+    const blind = await ready("lever");
+    await start(old.id, blind.id);
+    expect((await item(old.id)).state).toBe("needs_check");
+    expect((await next()).open.map((o) => o.id)).toEqual([blind.id]);
+    await approve(old.id);
+    expect((await next()).open.map((o) => o.id)).toEqual([old.id]);
+  });
+
+  it("an approval that cannot go on leaves nothing in line", async () => {
+    await mode({ mode: "on" });
+    const early = await ready("lever", { status: "queued", approvedAt: null });
+    expect((await approve(early.id)).status).toBe(409);
+    expect((await approve(early.id, { [WHY]: "x" })).status).toBe(409);
+    expect(await api.db.select().from(applicationSends).where(eq(applicationSends.applicationId, early.id))).toEqual([]);
+  });
+
+  it("the questions of an item say where a suggestion comes from", async () => {
+    await mode({ mode: "on" });
+    const q = { id: WHY, text: "Why us?", type: "textarea", options: [], required: true, group: "ask", suggestion: "Small teams.", reason: "Only you know this.", basis: ["Worked in a team of four"] } as const;
+    const app = await ready("lever", { status: "needs_user", pendingQuestions: [{ ...q, options: [], basis: [...q.basis] }] });
+    await start(app.id);
+    expect(await item(app.id)).toMatchObject({ state: "needs_answers", questions: [q] });
+  });
+});
+
+describe("the count and the daily limit", () => {
+  it("counts what is on its way, and nothing that is pressed, over or not in line", async () => {
+    await mode({ mode: "on" });
+    const same = async (n: number) => {
+      const v = await view();
+      expect(v.limits.used).toBe(v.items.filter((i: Item & { outside?: true }) => COUNTED.includes(i.state) && !i.outside).length);
+      expect(v.limits.used).toBe(n);
+    };
+    await ready("lever", { status: "prepared", approvedAt: new Date(clock), resumeId: crypto.randomUUID() });
+    await same(0);
+    const ids = [(await ready("lever", written())).id, (await ready()).id, (await ready()).id, (await ready()).id];
+    await start(...ids);
+    await same(4);
+    const { open } = await next();
+    await post(`/api/sending/${open[0]!.id}/state`, { lease: open[0]!.lease, state: "needs_captcha" });
+    await post(`/api/sending/${open[1]!.id}/state`, { lease: open[1]!.lease, state: "needs_page" });
+    await same(4);
+    expect(await press(open[2]!)).toEqual({ press: true });
+    await same(3);
+    await post(`/api/sending/${open[2]!.id}/result`, { lease: open[2]!.lease, result: "refused", message: "Not in your country" });
+    await same(3);
+    await post(`/api/applications/${ids[0]}/cancel`);
+    await same(2);
+  });
+
+  it("Apply joins the line past the daily limit; the limit holds at the press, and a send counts once", async () => {
+    await mode({ mode: "on" });
+    await api.db.update(profiles).set({ dailyCap: 1 }).where(eq(profiles.userId, userId));
+    const a = await ready(), b = await ready();
+    await start(a.id, b.id);
+    const [h] = (await next()).open;
+    expect(await press(h!)).toEqual({ press: true });
+    expect((await view()).today).toMatchObject({ sent: 1, limit: 1 });
+    const { job } = await seedJob(api.db);
+    expect((await post("/api/applications", { jobId: job.id, send: true })).status).toBe(201);
+    expect((await next([h!])).open).toEqual([]);
+    expect(await item(b.id)).toMatchObject({ state: "waiting", reason: "daily_limit" });
+    // Confirmed after midnight: still one send, of the day it was pressed.
+    later(20 * 3_600_000);
+    await transitionApplication(api.db, a.id, "submitted", { now: new Date(clock), receipt: { confirmationText: "Thank you" } });
+    expect((await view()).today.sent).toBe(0);
+    expect((await next()).open.map((o) => o.id)).toEqual([b.id]);
+    // Off: the limit stops Apply, as always.
+    await mode({ mode: "off" });
+    await ready("lever", { approvedAt: new Date(clock) });
+    const other = await seedJob(api.db);
+    expect((await post("/api/applications", { jobId: other.job.id, send: true })).status).toBe(429);
   });
 });
 

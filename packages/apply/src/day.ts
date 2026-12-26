@@ -12,7 +12,7 @@
  */
 
 /** The daily limit a person gets before they set one, and what a stored 0 means. */
-export const DEFAULT_DAILY_CAP = 20;
+export const DEFAULT_DAILY_CAP = 25;
 /** The time zone a person's day is counted in before they have a schedule of their own. */
 export const DEFAULT_TIME_ZONE = "America/Los_Angeles";
 

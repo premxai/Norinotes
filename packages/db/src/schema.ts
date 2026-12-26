@@ -575,6 +575,8 @@ export const applicationSends = pgTable("application_sends", {
   leaseUntil: ts("lease_until"),
   pressedAt: ts("pressed_at"),
   codeSince: ts("code_since"),
+  /** It waited for the person to read what Nori wrote when they turned that wait off: this one still waits. */
+  toRead: boolean("to_read").notNull().default(false),
   /** What the open page waits for, in words for the person. Never an answer. */
   message: text("message"),
 }, (t) => [index("application_sends_user_step_idx").on(t.userId, t.step)]);

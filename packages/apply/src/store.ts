@@ -1,6 +1,6 @@
 import { learnProfileFacts } from "@norinote/answers";
 import { PendingQuestion, type ApplicationStatus } from "@norinote/shared";
-import { and, resumes, applications, companies, eq, gte, inboxAddresses, inArray, isNull, jobs, ne, or, profiles, runEvents, shortlist, sql, users } from "@norinote/db";
+import { and, resumes, applications, applicationSends, companies, eq, gte, inboxAddresses, inArray, isNull, jobs, ne, or, profiles, runEvents, shortlist, sql, users } from "@norinote/db";
 import type { Db } from "@norinote/db";
 import { pipelineEventsForTransition, recordOutcomeEvent, shortlistStatuses } from "@norinote/match";
 import { capDayStart, effectiveDailyCap, readTimeZone } from "./day.js";
@@ -215,14 +215,22 @@ export type DailyCap = { cap: number; used: number };
 export { capDayStart, DEFAULT_DAILY_CAP, effectiveDailyCap } from "./day.js";
 
 /**
- * The daily limit (`profiles.daily_cap`, 0 = not set, so `DEFAULT_DAILY_CAP`) and how many applications were approved in
- * the person's own day (their schedule's time zone, see day.ts; an application counts from its approval, by a click,
- * Telegram, autopilot or a batch). `except` leaves one application out.
+ * When an application went out, for the day it counts in: the press of Submit, or the moment it was marked as sent when nothing was
+ * pressed in the day before. One moment, so a press before midnight and its confirmation after it are one send.
+ */
+export const sentAtSql = sql`coalesce(case when ${applications.submittedAt} < ${applicationSends.pressedAt} + interval '1 day' then ${applicationSends.pressedAt} end, ${applications.submittedAt}, ${applicationSends.pressedAt})`;
+/** The moment that counts against the daily limit: the approval, or for one in the sending line the press. Needs `application_sends` joined. */
+export const countsAtSql = sql`case when ${applicationSends.applicationId} is null then ${applications.approvedAt} else ${sentAtSql} end`;
+
+/**
+ * The daily limit (`profiles.daily_cap`, 0 = not set, so `DEFAULT_DAILY_CAP`) and how many applications count against it in
+ * the person's own day (their schedule's time zone, see day.ts). An application counts from its approval, by a click,
+ * Telegram, autopilot or a batch; one in the sending line (sending.ts) when it goes out. `except` leaves one application out.
  */
 export async function dailyCapUse(db: Db, userId: string, now: Date, except?: string): Promise<DailyCap> {
   const [profile] = await db.select({ cap: profiles.dailyCap, preferences: profiles.preferences }).from(profiles).where(eq(profiles.userId, userId)).limit(1);
-  const [used] = await db.select({ n: sql<number>`count(*)::int` }).from(applications)
-    .where(and(eq(applications.userId, userId), gte(applications.approvedAt, capDayStart(now, readTimeZone(profile?.preferences))), except ? ne(applications.id, except) : undefined));
+  const [used] = await db.select({ n: sql<number>`count(*)::int` }).from(applications).leftJoin(applicationSends, eq(applicationSends.applicationId, applications.id))
+    .where(and(eq(applications.userId, userId), sql`${countsAtSql} >= ${capDayStart(now, readTimeZone(profile?.preferences)).toISOString()}::timestamptz`, except ? ne(applications.id, except) : undefined));
   return { cap: effectiveDailyCap(profile?.cap), used: used?.n ?? 0 };
 }
 
@@ -255,14 +263,14 @@ export type ApproveLaterResult = { ok: true; approved: boolean } | { ok: false; 
  * worker sends it once it is prepared. Counts against the daily limit under the user's lock. `approved` is false when
  * nothing changed (already approved, or no longer queued or preparing).
  */
-export async function approveBeforePrepared(db: Db, applicationId: string, opts: { now?: Date; message: string; data?: Record<string, unknown> }): Promise<ApproveLaterResult> {
+export async function approveBeforePrepared(db: Db, applicationId: string, opts: { now?: Date; message: string; data?: Record<string, unknown>; limit?: number }): Promise<ApproveLaterResult> {
   const head = await loadApplication(db, applicationId);
   if (!head) return { ok: true, approved: false };
   const now = opts.now ?? new Date();
   return withUserLock(db, head.userId, async (tx) => {
     const row = await loadApplication(tx, applicationId);
     if (!row || row.approvedAt || (row.status !== "queued" && row.status !== "preparing")) return { ok: true, approved: false };
-    const cap = await dailyCapReached(tx, row.userId, now, row.id);
+    const cap = await dailyCapReached(tx, row.userId, now, row.id, opts.limit);
     if (cap) return { ok: false, cap };
     const marked = await tx.update(applications).set({ approvedAt: now, updatedAt: now })
       .where(and(eq(applications.id, applicationId), isNull(applications.approvedAt))).returning({ id: applications.id });

@@ -176,7 +176,7 @@ async function press(page: SendPage): Promise<Before | "wait" | null> {
   }
   // Pressed already, and the answer to that never came: nobody can say what became of it.
   if (answer.why === "pressed") await ask({ result: "unsure", message: "Nori may have pressed Submit already and could not see what the site said. Check your email, then tell Nori whether it was sent." });
-  page.note("Nori has stopped. Check the page before you press anything.");
+  page.note(answer.why === "check" ? "Nori waits until you have read what it wrote, on the Jobs page in Nori. Nothing was sent." : "Nori has stopped. Check the page before you press anything.");
   return null;
 }
 

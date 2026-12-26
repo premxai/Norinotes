@@ -12,7 +12,7 @@ it("requires authentication and returns progress even for an empty queue", async
   expect((await api.call("GET", "/api/queue")).status).toBe(401);
   const { cookie } = await api.signup("emptyqueue@example.com");
   expect((await api.call("GET", "/api/queue", { cookie })).json).toMatchObject({
-    calibration: { used: 0, target: 5, unlocked: false }, laneA: [], laneB: [], dailyCap: { used: 0, limit: 20 },
+    calibration: { used: 0, target: 5, unlocked: false }, laneA: [], laneB: [], dailyCap: { used: 0, limit: 25 },
   });
 });
 
