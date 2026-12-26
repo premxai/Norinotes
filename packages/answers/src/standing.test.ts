@@ -508,15 +508,15 @@ describe("found wrong on a second set of live forms, 24 Dec 2026", () => {
     expect(ask(commute, yes)).toMatchObject(PENDING);
     expect(ask(commute, yes, { jobLocation: "Austin, TX" })).toMatchObject({ value: "Yes" });
   });
-  it("gives a yearly figure only where one is asked", () => {
-    expect(ask(f("Compensation Expectations (hourly):", []))).toMatchObject(PENDING);
+  it("gives the figure in the period that is asked", () => {
+    expect(ask(f("Compensation Expectations (hourly):", []))).toMatchObject({ value: "72 USD per hour" });
     expect(ask(f("What is your desired hourly rate?", []), {}, {}, { salaryExpectation: { amount: 70, currency: "USD", period: "hour" } })).toMatchObject({ value: "70 USD per hour" });
-    expect(ask(f("What is your target annual salary?", []), {}, {}, { salaryExpectation: { amount: 70, currency: "USD", period: "hour" } })).toMatchObject(PENDING);
+    expect(ask(f("What is your target annual salary?", []), {}, {}, { salaryExpectation: { amount: 70, currency: "USD", period: "hour" } })).toMatchObject({ value: "145,600 USD per year" });
     expect(ask(f("What is your target annual salary?", []))).toMatchObject({ value: "150,000 USD per year" });
   });
-  it("gives no yearly figure for a day, and takes either where either is asked", () => {
+  it("gives no figure for a day, and takes either where either is asked", () => {
     expect(ask(f("Please state your gross DAILY expected compensation rate (USD)?", []))).toMatchObject(PENDING);
-    expect(ask(f("What is your expected monthly salary?", []))).toMatchObject(PENDING);
+    expect(ask(f("What is your expected monthly salary?", []))).toMatchObject({ value: "12,500 USD per month" });
     expect(ask(f("Please provide your desired salary or hourly wage.", []))).toMatchObject({ value: "150,000 USD per year" });
     expect(ask(f("If offered the position, would you be willing to allow Initech, Inc. to do a background check?"), { attestations: { background_check: true } })).toMatchObject({ value: "Yes" });
   });

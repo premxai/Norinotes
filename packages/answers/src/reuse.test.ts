@@ -127,10 +127,10 @@ describe("where an answer is from", () => {
     expect(plan.pending).toEqual([{ id: "field:rust", text: "Do you have experience with Rust?", type: "select", required: true, options: YN, group: "ask", basis: ["Pocket Router"], suggestion: "Yes", reason: "Your résumé names Rust, but not in a job or project with dates" }]);
   });
 
-  it("is only the person's own data at the click, and an employer that wants no AI gets no sentence of Nori's", async () => {
+  it("is what code reads from their own data at the click, and an employer that wants no AI gets no sentence of Nori's", async () => {
     const s = await start("own-data");
     const label = "Do you have experience with TypeScript?";
-    expect((await s.plan([f("a", label, YN)], s.here.jobId, { ownDataOnly: true }))[0]).toMatchObject({ status: "pending", suggestion: "Yes" });
+    expect((await s.plan([f("a", label, YN)], s.here.jobId, { ownDataOnly: true }))[0]).toMatchObject({ status: "ready", value: "Yes", source: "resume" });
     const [pledge, text, pick, long] = await s.plan([f("p", "I confirm I will not use AI to write my answers", YN), f("a", label), f("b", label, YN), f("c", "How many years of TypeScript experience do you have? Please explain.", [], "textarea")]);
     expect([pledge!.status, text!.status, pick!.value, long!.status]).toEqual(["pending", "pending", "Yes", "pending"]);
   });

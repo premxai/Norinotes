@@ -9,15 +9,16 @@ import { evidenceState } from "@norinote/db";
  *   5. at most ONE batched small-model call for the rest: classify the label to a slot, choose options by meaning from
  *      the offered list, write short answers. A pick or a text counts only when the fact it quotes carries it
  *      (from-facts.ts); otherwise the person is asked and sees it as a suggestion;
- *   6. at most ONE large-model call for the form's required texts. About the person's own work ("What did you build?",
+ *   6. at most ONE large-model call for the form's required texts, and one more for those a check threw out; then a plain
+ *      text code builds from the facts, and only then the person. About the person's own work ("What did you build?",
  *      "Tell us about yourself"): sentences that each quote a career fact. Why this employer: three parts (what the role
  *      needs, from the posting; one or two real examples, quoting the career points; why this team, from the posting).
  *
  * Every entry says which group it is in: known (the profile or their own answer), from the résumé, drafted, or to ask,
  * with the facts it rests on or a suggestion and one reason. Nothing is ever answered "no" because a résumé is silent.
  *
- * Legal slots (work authorisation, sponsorship, criminal history, salary, relocation, start date, age, consent) only ever
- * come from the profile. EEO: the profile's choice, else the form's "decline to self-identify" option.
+ * Legal slots (work authorisation, sponsorship, criminal history, relocation, start date, age, consent) only ever come from
+ * the profile. Pay expected is the job's own (pay.ts). EEO: the profile's choice, else the form's "decline to self-identify" option.
  */
 import { nearCopyOf, RECENT_DRAFT_DAYS, type EarlierDraft } from "./similarity.js";
 export * from "./similarity.js";
@@ -30,10 +31,12 @@ import { fitAnswer, loadContext, pickBankAnswer } from "./answers.js";
 import { DEFAULT_MATCH_THRESHOLD, findSimilar, loadBank, markUsed, saveAnswer, type BankRow } from "./bank.js";
 import { candidatePrefix, isAiTrap, NEVER_DRAFT, PROSE } from "./draft.js";
 import { countryCode, countryDisplay } from "./defaults.js";
-import { onlyTheirs, asksAboutAnotherPerson, asksForNoAi, asksJobCountry, careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, SLOTS, slotValue, STANDING_SLOTS, type Slot, type SlotContext, type SlotField } from "./slots.js";
+import { onlyTheirs, asksAboutAnotherPerson, asksForNoAi, asksJobCountry, careerFacts, classifySlot, isServiceTransition, EEO_SLOTS, LEGAL_SLOTS, livesInAnswer, SLOTS, slotValue, STANDING_SLOTS, type Slot, type SlotContext, type SlotField } from "./slots.js";
 import { answerExperience, basisLine, degreeShown, parseExperience, plainYes, rangeForNumber, readRanges, sameAsk, usedIn, type ExperienceAsk } from "./experience.js";
-import { SELF_RATING, choiceProblem, claimsMore, factBehind, generalDraft, jobOf, quotedFact, sentenceProblem, shortTextProblem, ungroundedTokens } from "./from-facts.js";
-import { aboutThisEmployer, aboutThisJob, generalQuestion, onlyTheirsToSay, type General } from "./kinds.js";
+import { SELF_RATING, choiceProblem, claimsMore, factBehind, generalDraft, jobOf, plainAnswers, plainSentence, quotedFact, sentenceProblem, shortTextProblem, ungroundedTokens } from "./from-facts.js";
+import { similarJobsPay } from "./market-pay.js";
+import { payAnswer } from "./pay.js";
+import { aboutThisEmployer, aboutThisJob, generalQuestion, onlyTheirsToSay, openQuestion, type General } from "./kinds.js";
 import { findTerms } from "@norinote/tailor/terms";
 import { contentTokens, isNo, isYes, matchOption, MULTI_SEPARATOR, normalizeQuestion, NUMBERS_ONLY } from "./text.js";
 export { ungroundedTokens } from "./from-facts.js";
@@ -92,8 +95,8 @@ export type PlanFormInput = {
   /** Today, for counting years. */
   now?: Date;
   /**
-   * Only the person's own data: their answers, profile slots and bank answers they typed or saved. No model calls and
-   * no model drafts from the bank. For answers nobody reviews before they are sent (questions raised at the click).
+   * Only the person's own data: their answers, profile slots, what code counts from their career facts, and bank answers
+   * they typed or saved. No model calls and no model drafts from the bank. For answers nobody reviews before they are sent (questions raised at the click).
    */
   ownDataOnly?: boolean;
 };
@@ -118,6 +121,9 @@ const isMulti = (f: SlotField) => f.type === "multiselect" || (f.type === "check
 /** Free text that asks for prose, not a short fact. */
 export const isLongText = (f: SlotField): boolean =>
   !isChoice(f) && f.type !== "file" && (f.type === "textarea" || PROSE.test(f.label.toLowerCase()));
+
+/** In a one-line box: a question that wants a sentence, not a list or the name of a box ("Which tools ...?", "Team"). */
+const ASKS_FOR_WORDS = /^(what|how|why|describe|tell|explain|share|talk|walk)\b/i;
 
 /** Profile slots that are read from the career facts, not from what the person typed in Settings. */
 /** A bare yes or a bare number: no sentence. */
@@ -178,16 +184,16 @@ type SmallItem = { key: string; label: string; type: string; required: boolean; 
 // ---- the large-model call: story and motivation drafts ---------------------------------------------------------------
 
 /**
- * Story and motivation questions (why this company or role, a project you are proud of, anything else, a cover note):
- * the only free text Nori drafts. Factual questions (years with a skill, have you used X, legal, money, dates, EEO) are
- * never drafted, whatever box they come in. A question that is neither is left to the person.
+ * Story and motivation questions (why this company or role, a project you are proud of, anything else, a cover note) are
+ * drafted. Factual ones (years with a skill, legal, money, dates, EEO) are not, unless they ask about the person's own work
+ * (`generalQuestion`, `openQuestion`). What is neither is drafted when `openQuestion` says a career can answer it.
  */
 const FACTUAL_QUESTION = /\b(years?|how (many|much|long)|have you (ever )?(used|worked|held|been|had)|do you (have|hold|know|use)|experience (with|in|using)|proficien|familiar|fluent|certif|licen[cs]|degree|gpa|visa|sponsor|citizen|authori[sz]|salary|compensation|pay|rate|start|notice|availab|relocat|commut|location|located|based|criminal|convict|background check|gender|race|ethnic|veteran|disabilit|orientation|pronoun|referr|refer|relative|worked (here|at|for) .{0,20}before|interviewed|non-?compete|agreement|clearance)\b/;
 export const STORY_QUESTION = /\b(why|what (excites|interests|motivates|draws|attracts|appeals)|interested (in|you)|(your|you're|you are) interest(ed)?|sparked|excited about|passionate about|proud|accomplish|achievement|a (project|time|challenge|problem)|tell us about (yourself|you|a)|about yourself|walk us through|anything else|additional information|else (we|you)|cover (note|letter)|introduce yourself)\b/;
 
 export type QuestionKind = "story" | "factual" | "other";
 
-/** Story or motivation (may be drafted), factual (never drafted), or other (left to the person). */
+/** Story or motivation, factual, or other. */
 export function questionKind(label: string): QuestionKind {
   const l = label.toLowerCase().replace(/[’`]/g, "'");
   if (FACTUAL_QUESTION.test(l) || findTerms(label).length > 0) return "factual";
@@ -215,7 +221,7 @@ async function otherEmployers(db: Db, userId: string, company: string): Promise<
 }
 
 /** At most this many drafts per form, so one large call stays within the budget for a form Nori has not seen. */
-export const MAX_DRAFTS_PER_FORM = 4;
+export const MAX_DRAFTS_PER_FORM = 8;
 
 const Sentence = z.object({ text: z.string(), support: z.string() });
 const LargeReply = z.object({
@@ -242,6 +248,7 @@ A question with kind "own_work" ("what did you build", "tell us about yourself",
 - examples: two to four sentences in the first person that answer the question, best fact first. One when box is "one line". need and tie: empty text and empty support. Do not mention this employer, this role or the posting.
 - Each sentence stays with ONE fact and close to its wording, with the fact's own verb ("helped migrate" stays "helped migrate") and nothing about why or to what end unless the fact says it. A job that has ended is told in the past tense, whatever tense the fact uses. The quote covers every part of the sentence: its own quote, with the title, employer and dates of that same fact. Name an employer once, in plain speech ("At Acme, where I have been a data analyst since 2022, I built ..." for a job still held, "At Acme, where I was a data analyst from 2019 to 2022, I built ..." for one that ended), never dates in brackets or as 2022-03. Do not add how it felt, why it mattered, what was learned or how good the candidate is.
 - "Tell us about yourself": the current or latest job first, then an earlier job or a result, then the degree if there is one.
+- "What are your strengths", "how do you approach X", "your leadership": show it with facts that are examples of it, never with a claim about how good the candidate is.
 - "latest_job" true: only facts of the current or latest job. "about": every sentence is about that.
 - When the question also asks for something the facts do not say, still write the part they do say; the candidate adds the rest.
 
@@ -250,7 +257,10 @@ Rules:
 - For each sentence give "support": a verbatim quote (at least 4 words, letter for letter, one unbroken passage from one fact, never pieces joined with "...") copied from the facts (examples) or from the posting (need and tie). Quote first, then write the sentence from that quote alone.
 - A question about a specific situation ("a time when a metric surprised you") is answerable only if a fact describes that situation.
 - If nothing in the candidate's facts fits the role well, or the posting says nothing about the team or product, return answerable false.
-- Plain and specific, at most 100 words per answer. No filler ("passionate", "leverage", "excited to"), no flattery, no mention of AI.
+- "use_terms": names the posting uses for what the candidate has worked with. When a fact is about one of them, choose that fact and write the name exactly as listed. Never put one in a sentence whose quote does not have it.
+- Answers on one form use different facts where the facts allow it, and do not start the same way.
+- "rejected" on a question: an earlier answer to it that a check threw out, with the reason. Write it anew so that the reason is gone: other facts, or a sentence closer to its quote. With "do_not_repeat", choose other facts and other wording than that text.
+- Write as the candidate would say it: short, direct sentences, first person, no sales talk. At most 100 words per answer. No filler ("passionate", "leverage", "excited to"), no flattery, no mention of AI.
 Reply as JSON: {"answers": [{"key", "answerable", "need": {"text", "support"}, "examples": [{"text", "support"}], "tie": {"text", "support"}}]} with one entry per question.`;
 
 /**
@@ -285,6 +295,27 @@ export function draftProblem(d: z.infer<typeof LargeReply>["answers"][number], f
     || contentTokens(x.support).filter((w) => w.length > 3 && postingWords.has(w)).length >= 2);
   if (!fits) return "Nothing in your career points fits this role well enough to answer for you";
   return null;
+}
+
+/** Questions the plain text below answers: what draws them, what they bring, a cover note. */
+const PLAIN_MOTIVE = /\b(why|interest\w*|excit\w*|motivat\w*|attract\w*|appeal\w*|draws?|drawn|bring|contribut\w*|fit|stand out|sets? you|cover (letter|note)|anything else|additional information|else (you|we)|next (role|job|position|step|opportunity|challenge)|introduce)\b/i;
+
+/**
+ * A short answer to "why this job" without a model, for when its drafts failed: which of the posting's terms the person has
+ * worked with, and one or two of their facts that fit it best. No claim about the employer or a feeling. Several, best first.
+ */
+function plainMotive(points: readonly CareerPoint[], posting: string, useTerms: readonly string[], now: Date): { text: string; basis: string[] }[] {
+  const words = new Set(contentTokens(posting).filter((w) => w.length > 3)), keys = new Set(findTerms(posting).map((t) => t.key));
+  const fitting = points.map((p) => ({ p, terms: findTerms(p.text).filter((t) => keys.has(t.key)).length, words: contentTokens(p.text).filter((w) => w.length > 3 && words.has(w)).length }))
+    .filter((x) => x.terms > 0 || x.words >= 2).sort((a, b) => b.terms * 3 + b.words - (a.terms * 3 + a.words))
+    .flatMap(({ p }) => { const s = plainSentence(p, points, now); return s ? [{ p, s }] : []; });
+  const named = useTerms.slice(0, 3), n = named.length;
+  const opening = n ? `The posting mentions ${n > 1 ? `${named.slice(0, -1).join(", ")} and ${named[n - 1]}` : named[0]}, and I have worked with ${n > 2 ? "all of them" : n > 1 ? "both" : "it"}. ` : "";
+  return [[0, 1], [0, 2], [1, 2], [0], [1]].map((pick) => pick.map((i) => fitting[i]).filter((x) => x !== undefined)).filter((xs, i) => xs.length === (i < 3 ? 2 : 1)).map((xs) => ({
+    // The employer is named once.
+    text: opening + xs.map((x, i) => (i > 0 && x.p.org && x.p.org === xs[0]!.p.org ? plainSentence(x.p, points, now, false) ?? x.s : x.s).text).join(" "),
+    basis: xs.map((x) => basisLine(x.p, x.s.support)),
+  }));
 }
 
 const addUsage = (u: PlanUsage, x: Usage) => { u.costMicros += x.costMicros; };
@@ -354,7 +385,7 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
   const points = await ctx.points();
   const career = careerFacts(points);
   const explicit = input.explicit ?? {};
-  const about: SlotContext = { jobCountry: ctx.job.country, company: ctx.job.company, jobLocation: ctx.job.location, employers: points.filter((p) => p.kind === "role").map((p) => p.org ?? "").filter(Boolean) };
+  const about: SlotContext = { jobCountry: ctx.job.country, company: ctx.job.company, jobLocation: ctx.job.location, pay: ctx.job.pay, employers: points.filter((p) => p.kind === "role").map((p) => p.org ?? "").filter(Boolean) };
   const threshold = input.threshold ?? DEFAULT_MATCH_THRESHOLD;
   // An employer that asks for no AI gets no words from one.
   const noAi = input.fields.some((f) => asksForNoAi(f.label, f.description));
@@ -380,6 +411,16 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
   const called = fields.some((f) => classifySlot(f) === "preferred_name")
     ? (await loadBank(db, input.userId)).find((r) => r.source === "user" && r.answer.length <= 40 && classifySlot({ key: "", label: r.questionText, type: "text", options: [], required: true }) === "preferred_name")?.answer : undefined;
 
+  let similar: ReturnType<typeof similarJobsPay> | undefined;
+  const valueOf = async (slot: Slot, f: PlanField): Promise<ReturnType<typeof slotValue>> => {
+    const v = slotValue(slot, f, ctx.facts, career, about);
+    if (v.status !== "pending" || !v.figure) return v;
+    // The form insists on a number that neither the posting nor the person named: what similar open jobs pay.
+    const market = await (similar ??= similarJobsPay(db, { id: input.jobId, title: ctx.job.title, country: ctx.job.country }, now));
+    const pay = market && payAnswer(f, { job: market.pay, saved: {}, country: ctx.job.country });
+    return pay && "value" in pay ? { status: "ready", value: pay.value, source: "job", basis: [`The middle pay of ${market.sample} similar open jobs`] } : v;
+  };
+
   // 1 + 2: explicit answers and profile slots.
   const custom: PlanField[] = [];
   const slotOf = new Map<string, Slot>();
@@ -392,7 +433,8 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
     slotOf.set(f.key, slot);
     const stored = [fieldAnswerKey(f.key), questionSlug(f.label), f.label, f.key].map((k) => explicit[k]).find((v) => v !== undefined && v.trim() !== "");
     if (stored === LEAVE_BLANK && !f.required) { set(f, slot, { status: "skip", reason: "You left this one blank" }); continue; }
-    const given = stored === LEAVE_BLANK ? undefined : stored;
+    // "140,000 USD per year", kept for the question in general, does not go in a box for a number.
+    const given = stored === LEAVE_BLANK || (f.type === "number" && slot === "salary" && explicit[fieldAnswerKey(f.key)] === undefined && /[a-z]/i.test(stored ?? "")) ? undefined : stored;
     if (given !== undefined && !EEO_SLOTS.has(slot)) {
       const fitted = f.type === "file" ? given : isChoice(f) && f.options.length ? fitAnswer(toPending(f), given) : given.trim();
       if (fitted) { set(f, slot, { status: "ready", value: fitted, source: "answers" }); continue; }
@@ -405,6 +447,8 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
       const value = !name ? null : f.options.length === 0 ? name : hits.length === 1 ? hits[0]! : null;
       if (value) { set(f, slot, { status: "ready", value, source: "job" }); continue; }
     }
+    const lives = own === "custom" && !isAiTrap(f.label, f.description, f.placeholder) && !asksForNoAi(f.label, f.description) ? livesInAnswer(f, ctx.facts) : null;
+    if (lives) { set(f, slot, { status: "ready", value: lives, source: "profile" }); continue; }
     if (personal) { unresolved(f, slot, "Only you can answer this"); continue; }
     if (asksForNoAi(f.label, f.description)) { unresolved(f, slot, "The employer asks you not to use AI, and Nori is one, so only you should answer this"); continue; }
     // "I understand that my employment is at will", "I authorize you to contact my references": theirs to agree to, and no model's.
@@ -413,8 +457,10 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
     if (isAiTrap(f.label, f.description, f.placeholder)) { unresolved(f, slot, "This question has instructions aimed at AI tools, so only you should answer it"); continue; }
     if (slot === "preferred_name" && called) { set(f, slot, { status: "ready", value: called, source: "bank" }); continue; }
     if (slot !== "custom") {
-      const v = slotValue(slot, f, ctx.facts, career, about);
-      if (v.status === "ready") set(f, slot, { status: "ready", value: v.value, source: v.source, ...(CAREER_SLOTS.has(slot) ? { basis: careerBasis(points, slot, v.value) } : {}) });
+      // A cover note typed on the form is Nori's to write, for this job each time.
+      if (slot === "cover_letter" && f.type !== "file" && f.required) { custom.push(f); continue; }
+      const v = await valueOf(slot, f);
+      if (v.status === "ready") set(f, slot, { status: "ready", value: v.value, source: v.source, ...(CAREER_SLOTS.has(slot) ? { basis: careerBasis(points, slot, v.value) } : v.basis ? { basis: v.basis } : {}) });
       else if (STANDING_SLOTS.has(slot)) custom.push(f);
       // A form that insists on a self-identification answer and offers no way to decline: the person's own choice for it.
       else if (EEO_SLOTS.has(slot) && v.status === "pending" && given !== undefined && fitAnswer(toPending(f), given)) set(f, slot, { status: "ready", value: fitAnswer(toPending(f), given)!, source: "answers" });
@@ -483,7 +529,7 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
       await markUsed(db, used);
     }
   }
-  for (const f of rest.filter((x) => isChoice(x) && !input.ownDataOnly)) {
+  for (const f of rest.filter(isChoice)) {
     const degree = degreeShown(f.label, points, now), yes = plainYes(f);
     if (degree && yes) set(f, "custom", { status: "ready", value: yes, source: "resume", basis: [basisLine(degree)] });
   }
@@ -498,8 +544,8 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
       if (value) { set(f, "custom", { status: "ready", value, source: "profile" }); continue; }
     }
     const a = answerExperience(ask, f, points, now);
-    // Before the click nobody reads these again, and an employer that wants no AI gets no sentence of Nori's.
-    const mayAnswer = !input.ownDataOnly && !(noAi && !isChoice(f) && !BARE.test(a.value ?? ""));
+    // An employer that wants no AI gets no sentence of Nori's.
+    const mayAnswer = !(noAi && !isChoice(f) && !BARE.test(a.value ?? ""));
     if (a.value !== undefined && mayAnswer) set(f, "custom", { status: "ready", value: a.value, source: "resume", basis: a.basis });
     // An optional box nobody can fill stays empty; a required one is asked, with what the dates say.
     else unresolved(f, "custom", a.reason ?? "Check what Nori read from your résumé", { suggestion: a.value ?? a.suggestion, basis: a.basis });
@@ -520,7 +566,16 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
   // company or the role (long answers), and a short answer may name its title and company.
   const facts = factsCorpus(points, ctx.facts);
   const posting = [ctx.job.title, ctx.job.company, ctx.job.description].join("\n");
-  const isLong = (f: PlanField) => isLongText(f) || (f.required && general.has(f.key));
+  // What Nori may write for a question: about their own work, about them and this job, or nothing (null).
+  const kindOf = (f: PlanField): General | "motive" | null => {
+    if (slotOf.get(f.key) === "cover_letter") return "motive";
+    const own = general.get(f.key);
+    if (own) return own;
+    const kind = questionKind(f.label), open = kind === "story" ? "motive" : openQuestion(f.label);
+    return open === "motive" ? (kind === "factual" ? null : open) : dealings(f.label) ? null : open;
+  };
+  const isLong = (f: PlanField) => isLongText(f) || (f.required && !isChoice(f) && !STANDING_SLOTS.has(slotOf.get(f.key)!)
+    && (general.has(f.key) || slotOf.get(f.key) === "cover_letter" || (f.type === "text" && ASKS_FOR_WORDS.test(f.label.trim()) && questionKind(f.label) !== "factual" && kindOf(f) !== null)));
   const long = rest.filter(isLong);
   // Optional prose is left blank: a wrong essay costs more than an empty optional box.
   for (const f of long.filter((x) => !x.required)) set(f, "custom", { status: "skip", reason: "optional free text" });
@@ -565,8 +620,8 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
           // ("Do you live in the US and can you work remotely?").
           if (!filedRight(slot, f.label)) { unresolved(f, "custom", "Only you can answer this"); continue; }
           learned[normalizeQuestion(f.label)] = slot;
-          const v = slotValue(slot, f, ctx.facts, career, about);
-          if (v.status === "ready") { set(f, slot, { status: "ready", value: v.value, source: v.source, ...(CAREER_SLOTS.has(slot) ? { basis: careerBasis(points, slot, v.value) } : {}) }); continue; }
+          const v = await valueOf(slot, f);
+          if (v.status === "ready") { set(f, slot, { status: "ready", value: v.value, source: v.source, ...(CAREER_SLOTS.has(slot) ? { basis: careerBasis(points, slot, v.value) } : v.basis ? { basis: v.basis } : {}) }); continue; }
           if (LEGAL_SLOTS.has(slot) || EEO_SLOTS.has(slot)) { set(f, slot, { status: v.status, reason: v.reason }); continue; }
         } else {
           learned[normalizeQuestion(f.label)] = "custom";
@@ -602,64 +657,98 @@ export async function planForm(db: Db, input: PlanFormInput): Promise<FormPlan> 
   }
   timings.smallMs = Date.now() - t2;
 
-  // 6: one large-model call drafts the required texts: about the person's own work, or why this employer. Factual
-  // questions in a text box are never drafted; neither is a question that is neither kind.
+  // 6: the required texts, about the person's own work or why this employer. One large-model call, one more for what the
+  // checks threw out, then a plain text built from the facts by code, and only then the person.
   const t3 = Date.now();
-  const drafts: PlanField[] = [];
+  const drafts: { f: PlanField; kind: General | "motive" }[] = [];
   for (const f of longRequired) {
-    const kind = general.has(f.key) ? "own_work" : questionKind(f.label);
-    const unshown = general.get(f.key)?.terms.find((t) => !points.some((p) => p.kind !== "certification" && usedIn(p, { key: t.toLowerCase(), name: t, known: true }) !== null));
-    if (kind === "factual" || onlyTheirsToSay(f.label)) unresolved(f, "custom", "Only you can answer this");
+    const kind = kindOf(f);
+    const unshown = kind !== null && kind !== "motive" ? kind.terms.find((t) => !points.some((p) => p.kind !== "certification" && usedIn(p, { key: t.toLowerCase(), name: t, known: true }) !== null)) : undefined;
+    if (kind === null || onlyTheirsToSay(f.label)) unresolved(f, "custom", "Only you can answer this");
     else if (unshown) unresolved(f, "custom", `Your résumé does not show ${unshown}`);
-    else if (kind === "other" || noModel || points.length === 0 || drafts.length >= MAX_DRAFTS_PER_FORM) unresolved(f, "custom", "This question needs a written answer from you");
-    else drafts.push(f);
+    else if (noModel || points.length === 0 || drafts.length >= MAX_DRAFTS_PER_FORM) unresolved(f, "custom", "This question needs a written answer from you");
+    else drafts.push({ f, kind });
   }
   if (drafts.length) {
     const voice = await voiceExamples(db, input.userId);
-    let reply: z.infer<typeof LargeReply> | null = null;
-    try {
-      const res = await complete({
-        tier: "large", system: LARGE_SYSTEM + (voice.length ? VOICE_RULE : ""), prefix: candidatePrefix(points), schema: LargeReply, schemaName: "long_answers", strict: true, temperature: 0.2,
-        input: JSON.stringify({
-          job: { title: ctx.job.title, company: ctx.job.company, mustHaves: ctx.job.spec?.mustHaves.slice(0, 8) ?? [], posting: ctx.job.description.slice(0, 2500) },
-          voice,
-          questions: drafts.map((f) => {
-            const own = general.get(f.key);
-            return { key: f.key, question: f.label.slice(0, 800), kind: own ? "own_work" : "motive", ...(own ? { box: isLongText(f) && f.type === "textarea" ? "textarea" : "one line", latest_job: own.latest, about: [...own.terms, ...own.about] } : {}) };
+    // The posting's own names for what the person has worked with.
+    const shared = findTerms(posting).filter((t) => points.some((p) => ["role", "project", "achievement"].includes(p.kind) && usedIn(p, { key: t.key, name: t.as, known: true }) !== null)).map((t) => t.as);
+    const useTerms = [...new Map(shared.map((t) => [t.toLowerCase(), t])).values()].slice(0, 12);
+    const write = async (list: { f: PlanField; kind: General | "motive"; again?: { problem: string; text: string; avoid?: string } }[]) => {
+      try {
+        const res = await complete({
+          tier: "large", system: LARGE_SYSTEM + (voice.length ? VOICE_RULE : ""), prefix: candidatePrefix(points), schema: LargeReply, schemaName: "long_answers", strict: true, temperature: 0.2,
+          input: JSON.stringify({
+            job: { title: ctx.job.title, company: ctx.job.company, mustHaves: ctx.job.spec?.mustHaves.slice(0, 8) ?? [], posting: ctx.job.description.slice(0, 2500) },
+            use_terms: useTerms,
+            voice,
+            questions: list.map(({ f, kind, again }) => ({
+              key: f.key, question: f.label.slice(0, 800), kind: kind === "motive" ? kind : "own_work",
+              ...(kind === "motive" ? {} : { box: f.type === "textarea" ? "textarea" : "one line", latest_job: kind.latest, about: [...kind.terms, ...kind.about] }),
+              ...(again ? { rejected: { answer: again.text.slice(0, 900), reason: again.problem, ...(again.avoid ? { do_not_repeat: again.avoid.slice(0, 900) } : {}) } } : {}),
+            })),
           }),
-        }),
-        userId: input.userId, db, maxOutputTokens: 450 * drafts.length + 200,
-      });
-      usage.largeCalls++;
-      addUsage(usage, res.usage);
-      reply = res.output;
-    } catch {
-      reply = null;
-    }
-    const byKey = new Map((reply?.answers ?? []).map((r) => [r.key, r]));
+          userId: input.userId, db, maxOutputTokens: 450 * list.length + 200,
+        });
+        usage.largeCalls++;
+        addUsage(usage, res.usage);
+        return new Map(res.output.answers.map((r) => [r.key, r]));
+      } catch {
+        return null;
+      }
+    };
     // Drafts on this form count too: two questions must not get the same answer.
     const onForm: EarlierDraft[] = voice.map((value) => ({ value, company: "" }));
-    const earlier = reply ? await earlierDrafts(db, input.userId, input.jobId) : [];
-    for (const f of drafts) {
-      const d = byKey.get(f.key), own = general.get(f.key);
-      if (own) {
-        const made = d ? generalDraft(d.examples, points, own, f.type === "textarea" ? 110 : 40, now) : { problem: "Your profile does not support an honest answer to this question" };
-        if ("problem" in made) { unresolved(f, "custom", made.problem); continue; }
-        if (made.incomplete || !d!.answerable) { unresolved(f, "custom", made.incomplete ?? "Your résumé may not answer this fully. Nori wrote a start for you to finish", { suggestion: made.text, basis: made.basis }); continue; }
-        // The same true text may go to every employer that asks; on one form it may stand once.
-        if (nearCopyOf(made.text, ctx.job.company, onForm)) { unresolved(f, "custom", "Nori's draft was too close to another answer on this form", { suggestion: made.text, basis: made.basis }); continue; }
-        onForm.push({ value: made.text, company: ctx.job.company });
-        set(f, "custom", { status: "ready", value: made.text, source: "large", basis: made.basis });
-        continue;
+    const earlier = await earlierDrafts(db, input.userId, input.jobId);
+    type Tried = { text: string; basis: string[]; problem?: string; /** True as it stands, if nothing better comes. */ usable?: true; avoid?: string };
+    const none: Tried = { text: "", basis: [], problem: "Your profile does not support an honest answer to this question" };
+    // The same true text about their work may go to every employer that asks; on one form it may stand once.
+    const copied = (t: Tried, kind: General | "motive"): Tried => {
+      const copy = nearCopyOf(t.text, ctx.job.company, kind === "motive" ? [...earlier, ...onForm] : onForm);
+      return copy ? { ...t, usable: undefined, avoid: copy.value, problem: kind === "motive" ? "Nori's draft was too close to one it wrote for another application" : "Nori's draft was too close to another answer on this form" } : t;
+    };
+    const judge = (f: PlanField, kind: General | "motive", d: z.infer<typeof LargeReply>["answers"][number] | undefined): Tried => {
+      if (!d) return none;
+      const text = [d.need, ...d.examples, d.tie].map((x) => x.text.trim()).filter(Boolean).join(" ");
+      if (kind !== "motive") {
+        const made = generalDraft(d.examples, points, kind, f.type === "textarea" ? 110 : 40, now);
+        if ("problem" in made) return { text: "", basis: [], problem: made.problem };
+        const problem = made.incomplete ?? (d.answerable ? undefined : "Your résumé may not answer this fully. Nori wrote a start for you to finish");
+        return copied({ text: made.text, basis: made.basis, ...(problem ? { problem } : {}), ...(made.usable && d.answerable ? { usable: true } : {}) }, kind);
       }
-      const problem = d ? draftProblem(d, facts, posting, f.label, points, ctx.job.company) : "Your profile does not support an honest answer to this question";
-      const text = d ? [d.need, ...d.examples, d.tie].map((x) => x.text.trim()).filter(Boolean).join(" ") : "";
-      if (problem || text.split(/\s+/).length > 130) { unresolved(f, "custom", problem ?? "The draft was too long"); continue; }
-      const basis = d!.examples.flatMap((x) => { const p = quotedFact(x.support, points); return p ? [basisLine(p, x.support)] : []; });
-      if (nearCopyOf(text, ctx.job.company, [...earlier, ...onForm])) { unresolved(f, "custom", "Nori's draft was too close to one it wrote for another application", { suggestion: text, basis }); continue; }
-      onForm.push({ value: text, company: ctx.job.company });
-      // Not saved to the answer bank: the need and the tie come from this posting, so the answer is true for this job only.
-      set(f, "custom", { status: "ready", value: text, source: "large", basis });
+      const problem = draftProblem(d, facts, posting, f.label, points, ctx.job.company) ?? (text.split(/\s+/).length > 130 ? "The draft was too long" : null);
+      // What failed a check is not shown to the person as a suggestion.
+      if (problem) return { text: "", basis: [], problem };
+      return copied({ text, basis: d.examples.flatMap((x) => { const p = quotedFact(x.support, points); return p ? [basisLine(p, x.support)] : []; }) }, kind);
+    };
+    const accept = (f: PlanField, t: Tried) => {
+      onForm.push({ value: t.text, company: ctx.job.company });
+      // Not saved to the answer bank: most of it comes from this posting, so the answer is true for this job only.
+      set(f, "custom", { status: "ready", value: t.text, source: "large", basis: t.basis });
+    };
+    const first = await write(drafts);
+    const failed: { f: PlanField; kind: General | "motive"; tries: Tried[]; again?: { problem: string; text: string; avoid?: string } }[] = [];
+    for (const { f, kind } of drafts) {
+      const d = first?.get(f.key), t = judge(f, kind, d);
+      if (t.problem === undefined) { accept(f, t); continue; }
+      const said = d ? [d.need, ...d.examples, d.tie].map((x) => x.text.trim()).filter(Boolean).join(" ") : "";
+      // "The facts do not answer this" is not asked twice.
+      failed.push({ f, kind, tries: [t], ...(first && (!d || d.answerable) ? { again: { problem: t.problem, text: said, ...(t.avoid ? { avoid: t.avoid } : {}) } } : {}) });
+    }
+    const redo = failed.filter((x) => x.again);
+    const second = redo.length ? await write(redo) : null;
+    for (const { f, kind, tries, again } of failed) {
+      const t = again && second ? judge(f, kind, second.get(f.key)) : null;
+      if (t && t.problem === undefined) { accept(f, t); continue; }
+      const all = t ? [t, ...tries] : tries;
+      const good = all.find((x) => x.usable && copied(x, kind).problem === x.problem);
+      if (good) { accept(f, good); continue; }
+      const plain = (kind === "motive"
+        ? (PLAIN_MOTIVE.test(f.label) || slotOf.get(f.key) === "cover_letter" ? plainMotive(points, posting, useTerms, now) : [])
+        : plainAnswers(points, kind, f.type === "textarea" ? 110 : 40, now)).find((x) => copied(x, kind) === x);
+      if (plain) { accept(f, plain); continue; }
+      const start = all.find((x) => x.text);
+      unresolved(f, "custom", (start ?? all[0]!).problem!, start ? { suggestion: start.text, basis: start.basis } : {});
     }
   }
   // Again, for a follow-up to a question the model answered.

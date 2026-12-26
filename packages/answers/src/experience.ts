@@ -440,7 +440,7 @@ export type ExperienceAnswer = { value?: string; basis: string[]; suggestion?: s
 const listOf = (xs: string[], or = false) => (xs.length > 1 ? `${xs.slice(0, -1).join(", ")} ${or ? "or" : "and"} ${xs.at(-1)}` : xs[0] ?? "");
 /** "Built the dashboard." as something the person says; other sentences stay as they are written. */
 const FIRST_WORD = /^(built|led|ran|wrote|cut|grew|made|won|taught|drove|shipped|set|kept|took|began|gave|brought|sold|[a-z]+ed)$/i;
-const sayIt = (words: string): string => { const w = words.trim().replace(/[.;]$/, ""); const first = w.split(" ")[0] ?? ""; return FIRST_WORD.test(first) ? `I ${first.toLowerCase()}${w.slice(first.length)}.` : `${w}.`; };
+export const sayIt = (words: string): string => { const w = words.trim().replace(/[.;]$/, ""); const first = w.split(" ")[0] ?? ""; return FIRST_WORD.test(first) ? `I ${first.toLowerCase()}${w.slice(first.length)}.` : `${w}.`; };
 
 /** The answer the facts give to a question about experience, or what to ask with. */
 export function answerExperience(ask: ExperienceAsk, f: Pick<SlotField, "type" | "options">, points: readonly CareerPoint[], now = new Date()): ExperienceAnswer {

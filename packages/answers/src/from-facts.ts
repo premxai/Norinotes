@@ -5,7 +5,7 @@
 import type { CareerPoint } from "@norinote/shared";
 import { findTerms, mentionsSkill } from "@norinote/tailor/terms";
 import { pointLine } from "./draft.js";
-import { basisLine, doings, finishedDegree, headerOf, saysPhrase, stem, usedIn } from "./experience.js";
+import { basisLine, doings, finishedDegree, headerOf, sayIt, saysPhrase, stem, usedIn } from "./experience.js";
 import type { General } from "./kinds.js";
 import type { SlotField } from "./slots.js";
 import { contentTokens, distinctiveTokens, isNo, isYes } from "./text.js";
@@ -141,7 +141,12 @@ function swapped(text: string, quote: string): boolean {
 }
 
 export type Sentence = { text: string; support: string };
-export type GeneralDraft = { text: string; basis: string[]; /** Set when the text is only a start: why the person finishes it. */ incomplete?: string } | { problem: string };
+export type GeneralDraft = { text: string; basis: string[]; /** Set when the text is only a start: why the person finishes it. */ incomplete?: string; /** It still answers what was asked; only its best sentence was lost. */ usable?: true } | { problem: string };
+
+/** "Led a team of five" speaks of leadership. */
+const speaksOfLeading = (asked: string, fact: string): boolean => /^(leader|manage)/.test(asked) && /\b(led|leads?|leading|managed|manages|headed|mentored)\b/i.test(fact);
+/** Done to them, not by them: "Promoted to lead", "Supervised by the head nurse". */
+const DONE_TO_THEM = /^\w+ by\b|^(promoted|selected|awarded|recogni[sz]ed|based|hired|chosen|assigned|tasked|nominated|elected|appointed|ranked|named|recruited|certified|exposed|invited|involved|experienced|skilled|motivated|dedicated|focused|licensed|trained in|required|expected|entrusted|seconded|transferred|related|detailed)\b/i;
 
 const NOTHING = "Your résumé does not say enough to answer this for you";
 
@@ -174,12 +179,43 @@ export function generalDraft(sentences: readonly Sentence[], points: readonly Ca
   const lost = first && norm(kept[0]!.s.support) !== norm(first.support);
   const terms = ask.terms.filter((t) => !mentionsSkill(text, t) && !contentTokens(t).map(root).every((w) => roots(text).has(w)) && !kept.some((k) => saysPhrase(k.p.title, t)));
   if (terms.length) return { problem: `Your résumé does not say what you did with ${terms.join(" or ")}` };
-  const missing = ask.about.filter((w) => !have.has(root(w)));
+  const missing = ask.about.filter((w) => !have.has(root(w)) && !speaksOfLeading(w, said));
   if (ask.beyond) return { text, basis, incomplete: "This also asks for something your résumé does not say. Nori wrote a start for you to finish" };
-  if (lost && !ask.latest) return { text, basis, incomplete: "Nori could not back up its best sentence, so this is only a start for you to finish" };
   if (ask.intro && latest && !kept.some((k) => k.p === latest || jobOf(k.p, points) === latest)) return { text, basis, incomplete: "Nori's text leaves out your latest job. Finish it in your own words" };
   if (missing.length > ask.about.length * 0.4 && !(ask.any && missing.length < ask.about.length)) return { text, basis, incomplete: `Your résumé does not mention ${missing.slice(0, 3).join(", ")}. Nori wrote a start for you to finish` };
+  if (lost && !ask.latest) return { text, basis, incomplete: "Nori could not back up its best sentence, so this is only a start for you to finish", usable: true };
   return { text, basis };
+}
+
+/**
+ * What a fact says, as the person would say it, without a model: "At Acme, where I work as a data analyst, I built ...".
+ * Only for a line that starts with what they did; the same checks as for a model's sentence.
+ */
+export function plainSentence(p: CareerPoint, points: readonly CareerPoint[], now = new Date(), where = true): Sentence | null {
+  const line = p.text.split(/(?<=[.;!?])\s+|\n+/)[0]!.trim().replace(/[.;]$/, ""), said = sayIt(line);
+  if (!["role", "project", "achievement"].includes(p.kind) || !said.startsWith("I ") || DONE_TO_THEM.test(line) || line.split(/\s+/).length > 45) return null;
+  const job = p.kind === "role" ? p : jobOf(p, points);
+  const title = job?.title.trim() ?? "", over = job?.endDate && job.endDate <= now.toISOString().slice(0, 7);
+  const intro = where && job?.org && title && !/[,;|(]/.test(title) ? `At ${job.org}, where I ${over ? "worked" : "work"} as ${/^[aeio]/i.test(title) ? "an" : "a"} ${title}, ` : "";
+  const ok = (text: string) => sentenceProblem(text, line, p, now, jobOf(p, points)) === null;
+  const text = [`${intro}${said}`, said].find(ok);
+  return text ? { text, support: line } : null;
+}
+
+/** Plain texts that answer a general question, best first: from the facts that name what it is about, then the latest. */
+export function plainAnswers(points: readonly CareerPoint[], ask: General, maxWords: number, now = new Date()): { text: string; basis: string[] }[] {
+  const score = (p: CareerPoint) => { const have = roots(`${p.text} ${headerOf(p)}`); return ask.about.filter((w) => have.has(root(w)) || speaksOfLeading(w, p.text)).length + ask.terms.filter((t) => mentionsSkill(`${p.text} ${p.title}`, t)).length; };
+  const ranked = points.map((p) => ({ p, n: score(p) })).sort((a, b) => b.n - a.n || (b.p.endDate ?? "9999").localeCompare(a.p.endDate ?? "9999") || (b.p.startDate ?? "").localeCompare(a.p.startDate ?? ""));
+  const asked = ask.about.length + ask.terms.length > 0, orgs = new Set<string>();
+  const sentences = ranked.filter((x) => x.n > 0 || !asked).flatMap(({ p }) => {
+    const s = plainSentence(p, points, now, !orgs.has(p.org ?? ""));
+    if (s && p.org) orgs.add(p.org);
+    return s ? [s] : [];
+  });
+  return [[0, 1], [0], [1, 2], [1]].flatMap((pick) => {
+    const made = generalDraft(pick.flatMap((i) => sentences[i] ?? []), points, ask, maxWords, now);
+    return "problem" in made || made.incomplete ? [] : [made];
+  });
 }
 
 // ---- picks -------------------------------------------------------------------------------------------------------------

@@ -1,4 +1,5 @@
-import { parseLocation, parseWorkAuthMap, splitName, type PendingQuestion } from "@norinote/shared";
+import { parseLocation, parseWorkAuthMap, splitName, type JobPay, type PendingQuestion } from "@norinote/shared";
+import { payAnswer } from "./pay.js";
 import { isNo, isYes, matchOption, normalizeQuestion } from "./text.js";
 
 /** What the profile row says, read tolerantly (the profile is jsonb, so keys may be spelled a few ways). */
@@ -238,28 +239,6 @@ function eeoAnswer(q: PendingQuestion, label: string, facts: Facts): string | nu
   return matchOption(chosen, open) ?? decline();
 }
 
-function salaryAnswer(q: PendingQuestion, label: string, facts: Facts): string | null {
-  const s = facts.salary;
-  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) && v > 0 ? v : typeof v === "string" && Number(v.replace(/[^\d.]/g, "")) > 0 ? Number(v.replace(/[^\d.]/g, "")) : null);
-  const amount = num(s.amount) ?? num(s.target) ?? num(s.max) ?? num(s.min);
-  if (amount === null) return null;
-  if (q.options.length > 0) {
-    // Range options ("$100,000 - $150,000", "150k+", "Under 80k"): the one that contains the amount.
-    const nums = (o: string) => [...o.toLowerCase().replace(/,/g, "").matchAll(/(\d+(?:\.\d+)?)\s*(k\b)?/g)].map((m) => Number(m[1]) * (m[2] ? 1000 : 1));
-    for (const o of q.options) {
-      const n = nums(o);
-      if (n.length >= 2 && amount >= n[0]! && amount <= n[1]!) return o;
-      if (n.length === 1 && /\+|above|over|more|or higher/i.test(o) && amount >= n[0]!) return o;
-      if (n.length === 1 && /under|below|less|up to/i.test(o) && amount < n[0]!) return o;
-    }
-    return null;
-  }
-  if (/number|numeric|digits|\bamount only\b|\busd\b|\(\$\)|\$/.test(label) || /^\d+$/.test(String(amount)) && /\b(usd|\$)\b/i.test(label)) return String(Math.round(amount));
-  const currency = str(s.currency) || "USD";
-  const period = str(s.period);
-  return `${Math.round(amount).toLocaleString("en-US")} ${currency}${period ? ` per ${period}` : ""}`;
-}
-
 const HEAR = /(hear|heard|learn(ed)?|find|found) (out )?about (us|this|the|our)|how did you (find|hear|learn|discover|come across)|where did you (first )?(hear|find|see|learn)|referral source|source of (this )?application/;
 const SALARY = /salary|compensation|pay (expectation|range|requirement)|desired (pay|rate)|expected (pay|rate)|rate expectation/;
 const START = /start date|when (can|could|would) you (start|begin|join)|when (can|could|would) you be (able|available|ready) to (start|begin|join)|earliest (possible )?(start|date|availab)|available to start|availability (to start|date)|when would be your availability|how soon .{0,25}(start|begin|join)/;
@@ -300,7 +279,7 @@ const EEO = /\b(gender|sex|race|racial|ethnicity|ethnic|hispanic|latino|latina|l
  * Answer from facts only, or null. Every choice is one of `q.options` exactly; when no option means the answer, null.
  * `targetCountry` is the country the job (or the question) is about, for work authorisation.
  */
-export function defaultAnswer(q: PendingQuestion, facts: Facts, ctx: { jobCountry: string | null }): string | null {
+export function defaultAnswer(q: PendingQuestion, facts: Facts, ctx: { jobCountry: string | null; pay?: JobPay | null }): string | null {
   if (q.type === "file") return null;
   const label = q.text.toLowerCase().replace(/[’`]/g, "'").replace(/\s+/g, " ").trim();
   if (!label) return null;
@@ -315,7 +294,10 @@ export function defaultAnswer(q: PendingQuestion, facts: Facts, ctx: { jobCountr
     return q.options.length === 0 ? stated : matchOption(stated, q.options);
   }
 
-  if (SALARY.test(label)) return salaryAnswer(q, label, facts);
+  if (SALARY.test(label)) {
+    const pay = payAnswer({ label: q.text, type: q.type, options: q.options }, { job: ctx.pay ?? null, saved: facts.salary, country: ctx.jobCountry });
+    return "value" in pay ? pay.value : null;
+  }
 
   if (START.test(label) && !/why|motivat/.test(label)) return value(q, facts.startDate);
 
