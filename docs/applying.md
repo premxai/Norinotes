@@ -375,7 +375,8 @@ tab. Greenhouse, Lever and Ashby; every other system stays "Send from my Chrome"
 - **The server is the truth.** The extension asks the API, through the signed-in Nori tab, what to open and whether it may press.
   A page event only ever means "look again".
 - **Numbers** (`SENDING` in packages/apply/src/sending.ts, the one place; the API sends them in `limits`): 25 waiting per person, 3
-  filled at once, 1 per company at a time, 5 tabs waiting for the person. With 5 waiting tabs nothing new opens.
+  filled at once, 1 per company at a time, 5 tabs waiting for the person. With 5 waiting tabs nothing new opens; the ones being filled
+  at that moment may join them, so at most 7 tabs.
 - **Lease.** An application is claimed for 3 minutes at a time, renewed about every 30 seconds. Two tabs or two computers never have
   the same one. A claim that runs out before the press goes back in line.
 - **The press.** `POST /press` stores the marker and only then says yes; no yes, no press. It says no when the person cancelled, paused or
