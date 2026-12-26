@@ -20,7 +20,7 @@ const Start = z.object({ applicationIds: z.array(z.uuid()).min(1).max(SENDING.wa
 const lease = z.uuid();
 const Next = z.object({ version: z.string().max(20).optional(), held: z.array(z.object({ id: z.uuid(), lease }).strict()).max(30).default([]),
   // Presses of the person whose word did not get through when they happened.
-  pressed: z.array(z.object({ id: z.uuid(), lease: lease.optional(), ago: z.number().min(0).max(30 * 86_400_000) }).strict()).max(100).default([]) }).strict();
+  pressed: z.array(z.object({ id: z.uuid(), lease: lease.optional(), ago: z.number().min(0).max(30 * 86_400_000), code: z.boolean().optional() }).strict()).max(100).default([]) }).strict();
 const said = z.string().trim().max(500);
 const Question = PendingQuestion.pick({ required: true }).extend({ id: z.string().min(1).max(600), text: z.string().trim().min(1).max(500), options: z.array(z.string().max(300)).max(300), type: z.enum(["text", "textarea", "select", "multiselect", "boolean"]) });
 const Step = z.discriminatedUnion("state", [
@@ -92,7 +92,8 @@ export function sendingRoutes(ctx: Ctx): Hono<AppEnv> {
     limitUser(ctx, "sending-next", userId, 240, 60_000, "Too many requests at once.");
     const { held, pressed } = await parseBody(c, Next);
     // Before anything opens: one of these may be what would open.
-    for (const { id, lease, ago } of pressed) await personPressed(db, userId, id, ctx.now(), { lease, ago });
+    const heard = [];
+    for (const { id, ...word } of pressed) if (await personPressed(db, userId, id, ctx.now(), word)) heard.push(id);
     const res = await nextToSend(db, userId, { held, now: ctx.now() });
     const open = [];
     for (const claim of res.claimed) {
@@ -105,7 +106,7 @@ export function sendingRoutes(ctx: Ctx): Hono<AppEnv> {
         await reportStep(db, userId, claim, "page", ctx.now(), err instanceof HttpError ? err.message : "The address of the form could not be read");
       }
     }
-    return c.json({ on: res.on, open, held: res.held });
+    return c.json({ on: res.on, open, held: res.held, pressed: heard });
   });
 
   // The answers for the form, for the tab that has it and no other.

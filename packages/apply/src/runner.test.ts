@@ -4,7 +4,7 @@ import { applications, applyBatches, companies, eq, jobs, profiles, resumes, run
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { ATS_TYPES } from "@norinote/shared";
 import {
-  approveAndSubmit, approveBeforePrepared, createApplication, createApplyHandler, driveApplication, personSends, SERVER_SENDS, retryApplication, runApplication, saveAnswers, normalizeTitle,
+  approveAndSubmit, approveBeforePrepared, clearSubmitClick, createApplication, createApplyHandler, driveApplication, personSends, SERVER_SENDS, retryApplication, runApplication, saveAnswers, normalizeTitle,
   MAX_ATTEMPTS, PoolRunError, STALE_RUN_MS, staleRuns, failAbandonedRun, runLastSeen, setNoriPaused, submitMayHaveHappened, type ApplyDeps, type BrowserPool, type Driver, type DriverContext, type FillResult, type SubmitResult,
 } from "./index.js";
 import { checkStillOpen, JOB_CLOSED_REASON, STILL_OPEN_STEP } from "./index.js";
@@ -550,7 +550,7 @@ describe("applying", () => {
     expect((await getApp(app.id)).pendingQuestions).toHaveLength(1);
   });
 
-  it("a captcha challenge after the click holds the form: ready_to_finish, and Finish may send it again", async () => {
+  it("a captcha challenge after the click holds the form: ready_to_finish, and Finish may send it again once the person said it was not sent", async () => {
     process.env.ALLOW_REAL_SUBMIT = "true";
     let crash = false;
     const { driver, calls } = fakeDriver({
@@ -566,8 +566,10 @@ describe("applying", () => {
     expect(await runApplication(t.db, app.id, d)).toMatchObject({ status: "ready_to_finish" });
     const row = await getApp(app.id);
     expect(row.receipt).toMatchObject({ submitClicked: true, captchaHeld: true });
-    expect(submitMayHaveHappened(row)).toBe(false);
+    expect(submitMayHaveHappened(row)).toBe(true);
     expect(calls.submit).toHaveLength(1);
+    expect(await retryApplication(t.db, app.id)).toMatchObject({ ok: false });
+    expect(await clearSubmitClick(t.db, app.id)).toMatchObject({ ok: true });
     expect(await retryApplication(t.db, app.id)).toMatchObject({ ok: true });
     // The new click clears the old hold: a crash after it may have sent the application, so it is never sent again.
     crash = true;
@@ -629,7 +631,7 @@ describe("applying", () => {
     expect(steps.indexOf("status:submitted")).toBeGreaterThan(steps.indexOf("status:awaiting_code"));
   });
 
-  it("no code in time: needs_user, never re-sent on its own, and the person may start it again", async () => {
+  it("no code in time: needs_user, never re-sent, also not by Retry before the person said it was not sent", async () => {
     process.env.ALLOW_REAL_SUBMIT = "true";
     const { driver, calls } = fakeDriver({
       submit: async (ctx) => {
@@ -642,18 +644,19 @@ describe("applying", () => {
     await approveAndSubmit(t.db, app.id);
     expect(await runApplication(t.db, app.id, d)).toMatchObject({ status: "needs_user" });
     const row = await getApp(app.id);
-    // The site never took it without the code: the receipt says so, and a retry by the person is allowed.
     expect(row.receipt).toMatchObject({ submitClicked: true, codeMissing: true });
     expect(calls.submit).toHaveLength(1);
-    const retry = await retryApplication(t.db, app.id);
-    expect(retry).toMatchObject({ ok: true });
+    expect(await retryApplication(t.db, app.id)).toMatchObject({ ok: false });
+    expect(await clearSubmitClick(t.db, app.id)).toMatchObject({ ok: true });
+    expect(await retryApplication(t.db, app.id)).toMatchObject({ ok: true });
   });
 
-  it("a worker that died in awaiting_code starts the form again instead of waiting forever", async () => {
+  it("a worker that died in awaiting_code does not wait forever, and does not press again", async () => {
     const { app, d } = await prepared();
     await approveAndSubmit(t.db, app.id);
     await t.db.update(applications).set({ status: "awaiting_code", receipt: { submitClicked: true, awaitingCode: true } }).where(eq(applications.id, app.id));
     expect(await runApplication(t.db, app.id, d)).toMatchObject({ status: "applying", advanced: true });
+    expect(await runApplication(t.db, app.id, d)).toMatchObject({ status: "needs_user" });
   });
 
   it("retries a browser failure before the click, and gives up as failed after the attempt limit", async () => {
@@ -959,7 +962,7 @@ describe("attempts, retries and lost runs", () => {
     });
     const { app, d } = await prepared(deps({ driver }));
     await approveAndSubmit(t.db, app.id);
-    await t.db.update(applications).set({ status: "needs_user", receipt: { submitClicked: true, codeMissing: true }, error: "No code arrived" }).where(eq(applications.id, app.id));
+    await t.db.update(applications).set({ status: "needs_user", receipt: { codeMissing: true }, error: "No code arrived" }).where(eq(applications.id, app.id));
     expect(await retryApplication(t.db, app.id)).toMatchObject({ ok: true });
     expect(await runApplication(t.db, app.id, d)).toMatchObject({ status: "submitted" });
     expect(midRun).toBe(true);

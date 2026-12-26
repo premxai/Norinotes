@@ -58,6 +58,7 @@ export function telegramActions(ctx: Ctx): TelegramActions {
           }
           case "prepared":
           case "needs_user": {
+            if (app.status === "needs_user" && !app.pendingQuestions.length) return { ok: false, message: `${label} stopped: ${app.error ?? "it needs you."} Open it in Nori.` };
             const res = await approveApplication(ctx, app);
             if (res.ok || !res.cap) notifyApplyObserver(ctx, userId, app.id);
             if (res.ok && res.status === "ready_to_finish") return { ok: true, message: line ? sends : `${label} is ready. Open it in Nori on your computer and send it from your own Chrome.` };

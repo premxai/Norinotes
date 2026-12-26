@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { DUPLICATE_WINDOW_DAYS, normalizeCompany, normalizeTitle, submitMayHaveHappened, autopilotOn, capDayStart, countsAtSql, maybeSentSql, readNoriPaused, readNoriSettings, readSchedule } from "@norinote/apply";
+import { DUPLICATE_WINDOW_DAYS, normalizeCompany, normalizeTitle, submitMayHaveHappened, autopilotOn, capDayStart, countsAtSql, pressOpenSql, readNoriPaused, readNoriSettings, readSchedule } from "@norinote/apply";
 import { and, applications, applicationSends, careerPoints, verifiedFact, companies, eq, freshJobSql, gte, inArray, isNull, jobs, or, profiles, shortlist, sql } from "@norinote/db";
 import { calibrationReason, companyKey, isSkippedCompany, readCalibration, readSkipCompanies } from "@norinote/shared";
 import { requireUser } from "../auth/session.js";
@@ -33,9 +33,9 @@ export function queueRoutes(ctx: Ctx): Hono<AppEnv> {
 
     const cutoff = new Date(now.getTime() - DUPLICATE_WINDOW_DAYS * 86_400_000);
     const history = db.select({
-      roles: sql<(Role & { status: string; receipt: typeof applications.$inferSelect.receipt })[] | null>`json_agg(json_build_object(
+      roles: sql<(Role & { status: string; pressOpenAt: string | null })[] | null>`json_agg(json_build_object(
         'company', ${companies.name}, 'title', ${jobs.title}, 'status', ${applications.status},
-        'receipt', case when ${applications.status} = 'failed' then ${applications.receipt} end
+        'pressOpenAt', ${applications.pressOpenAt}
       ))`.as("roles"),
     }).from(applications).innerJoin(jobs, eq(jobs.id, applications.jobId)).innerJoin(companies, eq(companies.id, jobs.companyId))
       .where(and(eq(applications.userId, userId), gte(applications.createdAt, cutoff))).as("history");
@@ -75,7 +75,7 @@ export function queueRoutes(ctx: Ctx): Hono<AppEnv> {
     // The person sends these from their own Chrome. One they already pressed Submit on is not opened again by itself.
     const ready = await db.select({ id: applications.id, title: jobs.title, companyName: companies.name }).from(applications)
       .innerJoin(jobs, eq(jobs.id, applications.jobId)).innerJoin(companies, eq(companies.id, jobs.companyId))
-      .where(and(eq(applications.userId, userId), eq(applications.status, "ready_to_finish"), isNull(jobs.closedAt), sql`not ${maybeSentSql}`,
+      .where(and(eq(applications.userId, userId), eq(applications.status, "ready_to_finish"), isNull(jobs.closedAt), sql`not ${pressOpenSql}`,
         // Nori opens the ones in its line itself.
         sql`not exists (select 1 from ${applicationSends} where ${applicationSends.applicationId} = ${applications.id} and ${applicationSends.step} <> 'done')`))
       .orderBy(applications.approvedAt, applications.createdAt).limit(50);

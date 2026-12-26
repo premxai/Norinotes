@@ -5,7 +5,7 @@ import path from "node:path";
 import { Hono } from "hono";
 import { z } from "zod";
 import { and, applications, applyBatches, asc, companies, desc, eq, inArray, inboxMessages, jobBookmarks, jobs, or, queryRows, resumes, runEvents, shortlist, sql, type Db } from "@norinote/db";
-import { applicationInFlight, runLastSeen, RUN_FRESH_MS, approveAndSubmit, approveBeforePrepared, ashbyFormUrl, clearSubmitClick, createApplication, dailyCapReached, LiveInput, liveFrameKey, logEvent, answerPending, goesInLine, greenhouseFormUrl, isInLine, leaveLine, leverFormUrl, notSent, loadApplication, markSent, MAX_FINISH_BATCH, personPressed, putInLine, readAnswers, retryApplication, roomInLine, reviewAnswers, saveAnswers, SENDING, storedCorrections, submitMayHaveHappened, transitionApplication, unansweredQuestions, withUserLock, type ApplicationRow, type ApproveResult } from "@norinote/apply";
+import { applicationInFlight, runLastSeen, RUN_FRESH_MS, approveAndSubmit, approveBeforePrepared, ashbyFormUrl, clearSubmitClick, createApplication, dailyCapReached, LiveInput, liveFrameKey, logEvent, answerPending, goesInLine, greenhouseFormUrl, isInLine, leaveLine, leverFormUrl, notSent, loadApplication, markSent, MAX_FINISH_BATCH, personPressed, putInLine, readAnswers, retryApplication, roomInLine, reviewAnswers, saveAnswers, SENDING, storedCorrections, submitMayHaveHappened, transitionApplication, unansweredQuestions, waitsForCode, withUserLock, type ApplicationRow, type ApproveResult } from "@norinote/apply";
 import { classifySlot, EEO_SLOTS, saveAnswer } from "@norinote/answers";
 import { findVerification } from "@norinote/inbox";
 import { loadCalibration } from "@norinote/match";
@@ -25,7 +25,7 @@ const answerMap = z.record(z.string().min(1).max(2000), z.string().max(5000)).re
 const Approve = z.object({ answers: answerMap.optional() });
 const Answer = z.object({ answers: answerMap });
 /** The person's press in their Chrome, with the lease when its tab has the application in the sending line. */
-const Pressed = z.object({ lease: z.uuid().optional().catch(undefined), ago: z.number().min(0).max(30 * 86_400_000).optional().catch(undefined) });
+const Pressed = z.object({ lease: z.uuid().optional().catch(undefined), ago: z.number().min(0).max(30 * 86_400_000).optional().catch(undefined), code: z.boolean().optional().catch(undefined) });
 /** The error an application carries once the person cancelled it. */
 export const CANCELLED = "Cancelled by you";
 // An emailed verification code as the person typed it: letters, digits, spaces and dashes (some sites print "123 456").
@@ -430,7 +430,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
   r.post("/:id/cancel", auth, async (c) => withUserLock(db, c.get("user").id, async (tx) => {
     const app = await ownedApplication(tx, c.get("user").id, uuidParam(c));
     if (app.status === "submitted") throw new HttpError(409, "This application was already sent", app.status);
-    if (submitMayHaveHappened(app)) throw new HttpError(409, "You or Nori clicked Submit on this one, and nobody could confirm it", "If it did not reach the employer, say so first; then you can cancel or try again.");
+    if (submitMayHaveHappened(app) && !waitsForCode(app)) throw new HttpError(409, "You or Nori clicked Submit on this one, and nobody could confirm it", "If it did not reach the employer, say so first; then you can cancel or try again.");
     const lastSeen = app.status === "applying" || app.status === "awaiting_code" ? await runLastSeen(tx, app.id) : null;
     const live = !!lastSeen && (applicationInFlight(app.id) || ctx.now().getTime() - lastSeen.getTime() < RUN_FRESH_MS);
     if (live) throw new HttpError(409, "Nori is on the employer's page right now; cancel once this run finishes", app.status);
@@ -506,6 +506,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
   r.post("/:id/retry", auth, async (c) => {
     const app = await ownedApplication(db, c.get("user").id, uuidParam(c));
     const res = await withUserLock(db, app.userId, (tx) => retryApplication(tx, app.id));
+    if (!res.ok && res.application && submitMayHaveHappened(res.application)) throw new HttpError(409, "Submit was pressed on this one already", "Say first whether it was sent. If it was not, you can try again.");
     if (!res.ok) throw new HttpError(409, "Nothing to retry on this application", res.reason);
     if (!res.noop) {
       await queueFor(res.application);

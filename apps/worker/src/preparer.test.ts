@@ -234,7 +234,7 @@ it("requires fresh preparation after a stale unconfirmed click is cleared", asyn
 
 it("does not pair answers from a code timeout with a new resume", async () => {
   const id = await seedApp("00000000-0000-4000-8000-000000000005");
-  const [app] = await t.db.update(applications).set({ receipt: { submitClicked: true, codeMissing: true },
+  const [app] = await t.db.update(applications).set({ receipt: { codeMissing: true },
     answers: { why: "Old draft" } }).where(eq(applications.id, id)).returning();
   await t.db.update(users).set({ evidenceVersion: 1 }).where(eq(users.id, app!.userId));
   const preparer = createPreparer(t.db, {

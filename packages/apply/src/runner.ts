@@ -15,6 +15,7 @@ import { keptDrafts } from "./review.js";
 import { OWN_CHROME_REASON, parkForChrome, personSends } from "./person-sends.js";
 import { companyGateFor, type CompanyGate } from "./gate.js";
 import { recordStrategies, type WidgetStrategy } from "./recipes.js";
+import { takePress } from "./press.js";
 import { isTerminal, MAX_ATTEMPTS, submitMayHaveHappened } from "./state.js";
 import { approveAndSubmit, loadApplication, logEvent, transitionApplication, type ApplicationRow } from "./store.js";
 import { JOB_CLOSED_REASON, OPEN_CHECK_FRESH_MS, type StillOpen } from "./still-open.js";
@@ -381,16 +382,24 @@ async function applyStepInner(db: Db, row: ApplicationRow, deps: ApplyDeps, sess
   // A code that went missing, or a captcha that held the form, on an earlier run says nothing about this click, so their
   // marks go.
   let clickedAt: Date | undefined;
+  const holder = `run:${crypto.randomUUID()}`;
   const recordSubmitClick = async () => {
     await flush();
+    const again = clickedAt !== undefined;
     clickedAt = now();
-    const [marked] = await db.update(applications)
-      .set({ receipt: sql`coalesce(${applications.receipt}, '{}'::jsonb) || '{"submitClicked":true,"awaitingCode":false,"codeMissing":false,"captchaHeld":false}'::jsonb`, updatedAt: new Date() })
-      .where(and(eq(applications.id, id), eq(applications.status, "applying"),
-        inputs.evidenceVersion === undefined ? undefined : sql`
-          ${applications.approvedAt} is not null and ${applications.resumeId} = ${row.resumeId}
-          and exists (select 1 from users u where u.id = ${applications.userId} and u.evidence_version = ${inputs.evidenceVersion})`))
-      .returning({ id: applications.id });
+    const marked = await db.transaction(async (tx) => {
+      // The one gate (press.ts). A later press of this run is its own form, held for a code or a check.
+      if (!await takePress(tx, id, { holder, now: clickedAt!, again })) return false;
+      const stored = await tx.update(applications)
+        .set({ receipt: sql`coalesce(${applications.receipt}, '{}'::jsonb) || '{"submitClicked":true,"awaitingCode":false,"codeMissing":false,"captchaHeld":false}'::jsonb`, updatedAt: new Date() })
+        .where(and(eq(applications.id, id), eq(applications.status, "applying"),
+          inputs.evidenceVersion === undefined ? undefined : sql`
+            ${applications.approvedAt} is not null and ${applications.resumeId} = ${row.resumeId}
+            and exists (select 1 from users u where u.id = ${applications.userId} and u.evidence_version = ${inputs.evidenceVersion})`))
+        .returning({ id: applications.id });
+      if (!stored.length) tx.rollback();
+      return true;
+    }).catch(() => false);
     if (!marked) throw new Error("Could not record the submit click, so submit was not clicked");
   };
 

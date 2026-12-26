@@ -77,10 +77,10 @@ export async function catchUp(deps: CatchUpDeps): Promise<Record<string, string 
 
 // Atomically move the existing retry marker forward while a read runs. A crashed worker leaves it retryable.
 const retryAt = sql`${profiles.preferences} ->> ${RESUME_READ_BASIC}::text`;
-// Mirror the evidence trigger (0032, 0038). Defer without charging for a read while an application depends on this graph.
+// Mirror the evidence trigger (0039). Defer without charging for a read while an application depends on this graph.
 const cancelled = sql<boolean>`${applications.status} = 'failed' AND ${applications.error} IS NOT DISTINCT FROM ${BATCH_CANCELLED}`;
 const protectedApplication = sql`${applications.submittedAt} IS NULL AND ${applications.status} <> 'submitted' AND NOT (${cancelled})
-  AND ${applications.receipt}->>'submitClicked' IS DISTINCT FROM 'true' AND ${applications.receipt}->>'chromeClickedAt' IS NULL
+  AND ${applications.pressOpenAt} IS NULL
   AND (${applications.resumeId} IS NOT NULL OR ${applications.status} IN ('preparing', 'prepared') OR ${applications.answers} <> '{}'::jsonb)`;
 const pendingResume = sql`(${retryAt} = 'true' OR CASE WHEN ${retryAt} ~ '^[0-9]{13}$'
   THEN (${retryAt})::bigint <= extract(epoch from now()) * 1000 ELSE false END)

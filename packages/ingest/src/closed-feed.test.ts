@@ -10,8 +10,8 @@ afterAll(() => t.close());
 const at = "2026-12-28T18:00:00.000Z";
 it.each([
   ["nothing was pressed", {}, true],
-  ["the site holds the form for a code", { submitClicked: true, chromeClickedAt: at, awaitingCode: true }, true],
-  ["the code never came", { submitClicked: true, codeMissing: true }, true],
+  ["the site holds the form for a code", { submitClicked: true, chromeClickedAt: at, awaitingCode: true }, false],
+  ["the code never came", { submitClicked: true, codeMissing: true }, false],
   ["Nori pressed Submit", { submitClicked: true }, false],
   ["the person pressed Submit", { chromeClickedAt: at }, false],
   ["a code was entered and pressed", { submitClicked: true, awaitingCode: true, codePressed: true }, false],

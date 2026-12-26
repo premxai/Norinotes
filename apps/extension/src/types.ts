@@ -30,7 +30,7 @@ export type Handoff = {
   title: string;
   expires: number;
   /** Submit was pressed in this tab, by the person or by Nori. `seen`: receipt-like messages already on the page then, never proof. */
-  clicked?: { seen: string[] };
+  clicked?: { seen: string[]; code?: boolean };
 };
 /** What the employer page's script asks the worker. */
 export type Ask =
@@ -38,7 +38,8 @@ export type Ask =
   | { frame: true }
   | { need: true }
   | { form: true }
-  | { clicked: { seen: string[] } }
+  /** `code`: the page was asking for an emailed code. */
+  | { clicked: { seen: string[]; code: boolean } }
   | { confirmed: { text: string; url: string } }
   | { change: Change }
   // Automatic sending (send.ts).

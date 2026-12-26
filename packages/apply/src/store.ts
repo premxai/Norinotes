@@ -5,6 +5,7 @@ import type { Db } from "@norinote/db";
 import { pipelineEventsForTransition, recordOutcomeEvent, shortlistStatuses } from "@norinote/match";
 import { capDayStart, effectiveDailyCap, readTimeZone } from "./day.js";
 import { parkForChrome, personSends } from "./person-sends.js";
+import { closePress, pressOpenSql } from "./press.js";
 import { checkTransition, submitMayHaveHappened, transitionPatch, type AppSnapshot, type TransitionOptions } from "./state.js";
 import { canonicalJobUrl } from "./schema.js";
 
@@ -23,7 +24,7 @@ const snapshot = (row: ApplicationRow): AppSnapshot => ({
   receipt: row.receipt,
   error: row.error,
   attempts: row.attempts,
-  approvedAt: row.approvedAt,
+  approvedAt: row.approvedAt, pressOpenAt: row.pressOpenAt,
 });
 
 export async function loadApplication(db: Db, applicationId: string): Promise<ApplicationRow | null> {
@@ -198,11 +199,11 @@ export async function createApplication(db: Db, userId: string, jobId: string, o
 
 /**
  * Whether this application counts as one the employer may have: anything but a failure, and a failure that came after
- * the submit click (the receipt's mark is set). A failed row the person cancelled, or one that never reached the
+ * the submit click (press.ts). A failed row the person cancelled, or one that never reached the
  * click, does not hold the job or the company.
  */
-export function countsAsApplication(row: Pick<ApplicationRow, "status" | "receipt">): boolean {
-  return row.status !== "failed" || submitMayHaveHappened({ receipt: row.receipt });
+export function countsAsApplication(row: Pick<ApplicationRow, "status" | "pressOpenAt">): boolean {
+  return row.status !== "failed" || submitMayHaveHappened(row);
 }
 
 export type ApproveResult =
@@ -217,10 +218,6 @@ export { capDayStart, DEFAULT_DAILY_CAP, effectiveDailyCap } from "./day.js";
 
 /** Pressed, and the page then asked for an emailed code that nobody has entered: the site holds the form, so it is not sent. */
 const heldForCode = sql`(${applications.receipt}->>'awaitingCode' is not distinct from 'true' and ${applications.receipt}->>'codePressed' is distinct from 'true')`;
-const mark = (key: string) => sql`(${applications.receipt}->>${sql.raw(`'${key}'`)} is not distinct from 'true')`;
-/** The same rule as `submitMayHaveHappened` (state.ts); sending.test.ts holds the two together. */
-export const maybeSentSql = sql`((${mark("submitClicked")} and (${mark("codePressed")} or not (${mark("awaitingCode")} or ${mark("codeMissing")} or ${mark("captchaHeld")})))
-  or (${applications.receipt}->>'chromeClickedAt' is not null and not ${mark("awaitingCode")}))`;
 /**
  * When an application went out, for the day it counts in: the press of Submit, else the moment it was marked as sent. One moment, so a
  * send counts once. A form whose tab was lost while it waited for a code never went out.
@@ -392,15 +389,13 @@ export async function markSent(db: Db, applicationId: string, opts: { now?: Date
 
 /**
  * The person says it did not reach the employer: the submit-click mark goes, so Retry may send it again and Cancel is
- * allowed. Only a parked application with a marked click can be cleared, and only by the person, or when its form is known not to have gone through.
+ * allowed. Only a parked application with a press can be cleared, and only by the person: this is the one place that closes the record (press.ts).
  */
-export async function clearSubmitClick(db: Db, applicationId: string, opts: { now?: Date; /** Not the person's word: the site held the form for a code, and its tab is gone. */ formGone?: boolean } = {}): Promise<{ ok: boolean; reason?: string; /** A career fact changed since: the resume, the answers and the approval are gone. */ stale?: boolean; application: ApplicationRow | null }> {
+export async function clearSubmitClick(db: Db, applicationId: string, opts: { now?: Date } = {}): Promise<{ ok: boolean; reason?: string; /** A career fact changed since: the resume, the answers and the approval are gone. */ stale?: boolean; application: ApplicationRow | null }> {
   const row = await loadApplication(db, applicationId);
   if (!row) return { ok: false, reason: "application not found", application: null };
-  // Pressed by the person in their own Chrome: that mark alone never moved the application on.
-  const inChrome = typeof row.receipt?.chromeClickedAt === "string";
-  if (row.status !== "needs_user" && row.status !== "failed" && !(row.status === "ready_to_finish" && inChrome)) return { ok: false, reason: `this application is ${row.status}`, application: row };
-  if (!submitMayHaveHappened(row) && !inChrome) return { ok: false, reason: "no submit click is marked on this application", application: row };
+  if (!["needs_user", "failed", "ready_to_finish"].includes(row.status)) return { ok: false, reason: `this application is ${row.status}`, application: row };
+  if (!submitMayHaveHappened(row)) return { ok: false, reason: "no submit click is marked on this application", application: row };
   const now = opts.now ?? new Date();
   const { submitClicked: _clicked, awaitingCode: _code, codeMissing: _missing, captchaHeld: _held, chromeClickedAt: _chrome, codePressed: _entered, personPressed: _theirs, pressedAfterRefusal: _again, sentByNori: _nori, ...rest } = (row.receipt ?? {}) as Record<string, unknown>;
   let stale = false;
@@ -415,11 +410,12 @@ export async function clearSubmitClick(db: Db, applicationId: string, opts: { no
         resumeId: null, approvedAt: null, pendingQuestions: [], answers: {},
         answersBeforeGraphReview: sql`coalesce(${applications.answersBeforeGraphReview}, '{}'::jsonb) || ${applications.answers}`,
       } : {}),
-      receipt: { ...(stale ? { needsUser: rest.needsUser } : rest), ...(opts.formGone ? {} : { clickClearedAt: now.toISOString() }) }, updatedAt: now,
-    }).where(and(eq(applications.id, applicationId), eq(applications.status, row.status))).returning();
+      ...closePress(now),
+      receipt: { ...(stale ? { needsUser: rest.needsUser } : rest), clickClearedAt: now.toISOString() }, updatedAt: now,
+    }).where(and(eq(applications.id, applicationId), eq(applications.status, row.status), pressOpenSql)).returning();
   });
   if (!updated) return { ok: false, reason: "status changed concurrently", application: await loadApplication(db, applicationId) };
-  await logEvent(db, applicationId, "click_cleared", opts.formGone ? "The form was waiting for an emailed code when its tab was lost, so it did not go through" : "You said it did not go through; the submit mark is cleared", { level: "warn", data: { from: row.status } });
+  await logEvent(db, applicationId, "click_cleared", "You said it did not go through; the submit mark is cleared", { level: "warn", data: { from: row.status } });
   return { ok: true, stale, application: updated };
 }
 

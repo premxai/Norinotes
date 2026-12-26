@@ -86,8 +86,8 @@ document.addEventListener("click", async event => {
 /** The page shows the news at once instead of on its next look. */
 const tell = (id: string) => document.querySelectorAll(`button[data-nori-fill*="${id}"]`).forEach(b => b.dispatchEvent(new CustomEvent("nori-news")));
 
-type News = { id: string; completion?: unknown; clicked?: true; lease?: string; ping?: true; moved?: string; next?: true; news?: true; api?: string; body?: unknown };
-async function receive({ id, completion, clicked, lease, ping, moved, next, news, api: path, body }: News) {
+type News = { id: string; completion?: unknown; clicked?: true; lease?: string; code?: boolean; ago?: number; ping?: true; moved?: string; next?: true; news?: true; api?: string; body?: unknown };
+async function receive({ id, completion, clicked, lease, code, ago, ping, moved, next, news, api: path, body }: News) {
   if (ping) return true;
   if (path) return sending(path, body);
   if (news) return void document.dispatchEvent(new Event("nori-news"));
@@ -97,7 +97,7 @@ async function receive({ id, completion, clicked, lease, ping, moved, next, news
     return document.querySelectorAll(`button[data-nori-fill*="${id}"]`).forEach(b => b.dispatchEvent(new CustomEvent("nori-status", { detail })));
   }
   if (completion || clicked) {
-    const result = await (await request(`/api/applications/${id}/${completion ? "extension-complete" : "extension-clicked"}`, completion ?? { lease })).json();
+    const result = await (await request(`/api/applications/${id}/${completion ? "extension-complete" : "extension-clicked"}`, completion ?? { lease, code, ago })).json();
     tell(id);
     document.dispatchEvent(new Event("nori-news"));
     return result;

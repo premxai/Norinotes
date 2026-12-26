@@ -121,7 +121,7 @@ async function auto() {
     const before = receipts();
     const no = refusal();
     personPressed();
-    void ask({ clicked: { seen: before } });
+    void ask({ clicked: { seen: before, code: askedForCode() } });
     unfollow?.();
     // For the board. The worker drops it for a tab outside the sending line (docs/applying.md).
     unfollow = followPress({ refusal, askedForCode, note, confirmed, confirmation: () => confirmation(start.applyUrl, before) }, no,

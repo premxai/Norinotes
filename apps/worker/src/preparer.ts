@@ -1,5 +1,5 @@
 import { profiles, resumes, evidenceState, and, applications, companies, desc, eq, inArray, jobs, runEvents, shortlist, sql, type Db } from "@norinote/db";
-import { STRONG_FIT_STEP, applyYourselfReason, dropPlace, logEvent, maybeSentSql, prepareForm, saveAnswers, questionId, type BrowserPool, type PrepareFormDeps, type PrepareResult, type Preparer } from "@norinote/apply";
+import { STRONG_FIT_STEP, applyYourselfReason, dropPlace, logEvent, prepareForm, pressOpenSql, saveAnswers, questionId, type BrowserPool, type PrepareFormDeps, type PrepareResult, type Preparer } from "@norinote/apply";
 import { answerQuestions, applicationInbox, loadBank } from "@norinote/answers";
 import { assignInboxAddress } from "@norinote/inbox";
 import { tailorResume, type RenderScorer } from "@norinote/tailor";
@@ -128,7 +128,7 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
           resumeId: null, approvedAt: null, pendingQuestions: [], answers: {},
           answersBeforeGraphReview: sql`coalesce(${applications.answersBeforeGraphReview}, '{}'::jsonb) || ${applications.answers}`,
           receipt: null,
-        }).where(and(eq(applications.id, applicationId), eq(applications.resumeId, app.resumeId), sql`not ${maybeSentSql}`)).returning({ id: applications.id });
+        }).where(and(eq(applications.id, applicationId), eq(applications.resumeId, app.resumeId), sql`not ${pressOpenSql}`)).returning({ id: applications.id });
         // They pressed Submit in the old form meanwhile. The receipt that says so stays, and this preparation is over.
         if (!reset) return { outcome: "failed", error: "Submit was pressed while this was being prepared" };
         app.approvedAt = null;

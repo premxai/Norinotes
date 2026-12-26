@@ -208,6 +208,8 @@ export type Application = {
   /** True when the worker sends it by itself once its spacing slot comes up: it doesn't wait for the person's OK. */
   /** Submit was pressed and nobody knows what became of it. Never say "nothing was sent" then: ask whether it was sent. */
   outcomeUnknown?: boolean;
+  /** Submit was pressed and the person has not said it was not sent. Try again is 409 until they do. */
+  pressed?: boolean;
   sendsOnItsOwn?: boolean;
   /** Every question and its answer, to check before sending. Only on one prepared application; null: the form could not be read yet. */
   review?: ReviewAnswer[] | null;

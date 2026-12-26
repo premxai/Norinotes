@@ -13,8 +13,8 @@
  * refused, or gave no clear answer to Submit (sending.ts).
  *
  * An application whose submit click may have gone through is the one case the worker cannot resolve: someone has to say
- * whether the employer has it. `clearSubmitClick` (store.ts) is the other answer, "it didn't go through": it clears the
- * mark so Retry may send it again.
+ * whether the employer has it. `clearSubmitClick` (store.ts) is the other answer, "it didn't go through": it closes the
+ * record of the press (press.ts) so Retry may send it again.
  */
 import type { ApplicationStatus } from "@norinote/shared";
 import { TERMINAL_APPLICATION_STATUSES } from "@norinote/shared";
@@ -45,6 +45,8 @@ export type AppSnapshot = {
   error: string | null;
   attempts: number;
   approvedAt: Date | null;
+  /** The record of a press of Submit (press.ts). */
+  pressOpenAt: Date | null;
 };
 
 export type TransitionOptions = {
@@ -81,28 +83,28 @@ export function unansweredQuestions(app: Pick<AppSnapshot, "pendingQuestions" | 
 }
 
 /**
- * Whether the employer may already have this application, which rules out sending it again on its own. A submit that
- * stopped on an emailed code that never arrived (`codeMissing`) did not go through: the site holds the application
- * until the code is entered, so starting again is safe. The same goes for a submit the site stopped with a visible
- * captcha challenge (`captchaHeld`): the challenge holds the form until it is solved. Once a code was entered and Submit pressed again
- * (`codePressed`), a page that still asks for one proves nothing any more. The person's own press in their Chrome
- * (`chromeClickedAt`) counts like Nori's.
- *
- * The one place for this: ask it before any move that sends, prepares again, stops or clears an application.
+ * Submit was pressed, by Nori or by the person, and the person has not said that it was not sent. Then the employer may have it, whatever has
+ * become of the application or its receipt since, and nothing in Nori sends it again. Ask it before any move that sends, prepares again, stops
+ * or clears an application. The record itself is press.ts.
  */
-export function submitMayHaveHappened(app: Pick<AppSnapshot, "receipt">): boolean {
-  return submitMarked(app) || (typeof app.receipt?.chromeClickedAt === "string" && app.receipt.awaitingCode !== true);
+export function submitMayHaveHappened(app: { pressOpenAt: Date | string | null }): boolean {
+  return app.pressOpenAt !== null;
 }
 
-/** Without the person's own press outside the sending line: after that one they may still have the form filled again themselves. */
+/** Pressed, and the page that is open now asks for an emailed code nobody has entered: it holds the form, so it can still be cancelled. */
+export function waitsForCode(app: Pick<AppSnapshot, "status" | "receipt">): boolean {
+  return ["ready_to_finish", "applying", "awaiting_code"].includes(app.status) && app.receipt?.awaitingCode === true && app.receipt.codePressed !== true;
+}
+
+/** By the receipt, and without the person's own press outside the sending line: after that one they may still have the form filled again themselves. */
 export function submitMarked(app: Pick<AppSnapshot, "receipt">): boolean {
   return app.receipt?.submitClicked === true && (app.receipt.codePressed === true || (app.receipt.awaitingCode !== true && app.receipt.codeMissing !== true && app.receipt.captchaHeld !== true));
 }
 
 /** Submit was pressed and nobody knows what became of it: the person's to say. Not so when the site refused it, until they press again. */
-export function outcomeUnknown(app: Pick<AppSnapshot, "status" | "receipt">): boolean {
+export function outcomeUnknown(app: Pick<AppSnapshot, "status" | "receipt" | "pressOpenAt">): boolean {
   const refused = (app.receipt?.needsUser as { kind?: unknown } | undefined)?.kind === "blocked" && app.receipt?.pressedAfterRefusal !== true;
-  return app.status !== "submitted" && submitMayHaveHappened(app) && !refused;
+  return app.status !== "submitted" && submitMayHaveHappened(app) && !refused && !waitsForCode(app);
 }
 
 /** Legal move? Returns the reason when not. */
@@ -126,7 +128,8 @@ export function checkTransition(app: AppSnapshot, to: ApplicationStatus, opts: T
       }
       // The person's own answers (or Retry) start a fresh set of attempts; only the worker's own resumes are bounded.
       if (from !== "awaiting_code" && from !== "ready_to_finish" && !(from === "needs_user" && opts.by === "user") && app.attempts >= MAX_ATTEMPTS) return no(`attempt limit of ${MAX_ATTEMPTS} reached`);
-      if (submitMayHaveHappened(app)) return no("submit was already clicked; sending it again could create a duplicate");
+      // From awaiting_code the run that pressed goes on; one that comes after it parks (runner.ts).
+      if (from !== "awaiting_code" && submitMayHaveHappened(app)) return no("submit was already clicked; sending it again could create a duplicate");
       return { ok: true };
     case "submitted":
       // A parked application moves here on the person's own word only: Nori never decides the employer has it.
@@ -144,7 +147,7 @@ export function checkTransition(app: AppSnapshot, to: ApplicationStatus, opts: T
       }
       return { ok: true };
     case "needs_user":
-      if ((from === "queued" || from === "prepared" || from === "failed") && !submitMayHaveHappened({ receipt: opts.receipt ?? null })) return no("only a press of Submit brings it here");
+      if ((from === "queued" || from === "prepared" || from === "failed") && !submitMayHaveHappened(app)) return no("only a press of Submit brings it here");
       return { ok: true };
     case "failed":
       // A run that is on the page reports its own end. Anywhere else the person has to say first what became of the press.

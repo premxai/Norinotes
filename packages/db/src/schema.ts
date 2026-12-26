@@ -518,6 +518,11 @@ export const applications = pgTable("applications", {
   pendingQuestions: jsonb("pending_questions").$type<unknown[]>().notNull().default([]),
   receipt: jsonb("receipt").$type<Record<string, unknown>>(),
   error: text("error"),
+  /** Submit was pressed, or may have been. Only the person's "It was not sent" closes it (packages/apply/src/press.ts; a trigger holds that). */
+  pressOpenAt: ts("press_open_at"),
+  pressHolder: text("press_holder"),
+  pressAnswers: integer("press_answers").notNull().default(0),
+  pressAnsweredAt: ts("press_answered_at"),
   attempts: integer("attempts").notNull().default(0),
   preparedAt: ts("prepared_at"),
   approvedAt: ts("approved_at"),

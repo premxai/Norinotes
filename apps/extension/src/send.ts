@@ -232,8 +232,14 @@ async function enterCode(page: SendPage): Promise<boolean> {
   touched = false;
   for (;;) {
     if (stopped || touched) return false;
-    const answer: { code: string | null; waiting?: boolean } | null = await ask({ code: true });
+    const answer: { code: string | null; waiting?: boolean; gone?: true } | null = await ask({ code: true });
     if (stopped || touched) return false;
+    // The person pressed Submit in this form: from then on it is theirs, also the code.
+    if (answer?.gone) {
+      page.note("The employer emailed a code. Copy it from Nori, type it here and press Submit.");
+      await tell("needs_page", "The site wants the emailed code. Type it on the page and press Submit there.");
+      return false;
+    }
     if (answer?.code) {
       const type = (box: HTMLInputElement, value: string) => {
         Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(box, value);
