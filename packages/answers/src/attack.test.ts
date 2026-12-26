@@ -338,3 +338,20 @@ describe("a draft whose best sentence falls away", () => {
     expect(sentenceProblem("At Acme, where I have been a Technical Recruiter since May 2023, I hired 34 engineers for seven clients.", "Hired 34 engineers for seven clients", p, NOW)).not.toBeNull();
   });
 });
+
+describe("a tool moved to, in one job and used in the next", () => {
+  const points = [
+    role("Moved the image models from TensorFlow to PyTorch in October 2021, my first work in PyTorch.", { startDate: "2019-02", endDate: "2023-05" }),
+    role("Train detection models in PyTorch.", { startDate: "2023-06", endDate: null }),
+  ];
+  const years = (label: string, over: CareerPoint[] = points) => answerExperience(parseExperience(label)!, { type: "text", options: [] }, over, new Date("2026-12-25T12:00:00Z"));
+  it("counts from the move, over both", () => expect(years("Years of experience with PyTorch").value).toBe("5"));
+  it("is not sure when another job names the tool without saying it was used", () => {
+    expect(years("Years of experience with PyTorch", [points[1]!, role("Evaluated PyTorch for the image models.", { startDate: "2019-02", endDate: "2023-05" })]).value).toBeUndefined();
+  });
+  it("leaves out what the question leaves out, wherever it says so", () => {
+    for (const l of ["How many years of React experience do you have (internships excluded)?", "Years of paid, full-time React experience, excluding internships and bootcamps *", "How many years of React experience do you have? Please leave out internships and freelance work."]) expect([l, parseExperience(l)]).toMatchObject([l, { kind: "years", professional: true, skills: [{ name: "React" }] }]);
+    const freelance = role("Built sites in React.", { title: "Freelance Developer", startDate: "2010-01", endDate: "2020-01" });
+    expect(years("How many years of React experience do you have? Please leave out internships and freelance work.", [freelance]).value).toBeUndefined();
+  });
+});
