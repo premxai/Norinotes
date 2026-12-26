@@ -352,6 +352,33 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     expect(got.one).toHaveLength(2);
   }, LONG);
 
+  it("the site's no gets lost on the way to Nori: it is said again", async () => {
+    lever.one = { refuse: true };
+    let lost = 0;
+    hold = async (path) => { if (path.endsWith("/result") && lost++ < 1) throw new Error("down"); };
+    const id = await ready("one");
+    await send(await board(), id);
+    await state(id, "refused");
+    expect(lost).toBeGreaterThan(1);
+    expect(got.one).toHaveLength(1);
+  }, LONG);
+
+  it("the person's form is open already when they press Send: no second tab, and their press is followed", async () => {
+    const id = await ready("one"), nori = await board();
+    await nori.evaluate(`document.querySelector("button").dataset.noriFill = "${id}"`);
+    await nori.click("button");
+    const page = await tab("one");
+    await note(page, /press the site's Submit button yourself/);
+    await send(nori, id);
+    await state(id, "needs_page");
+    expect((await item(id)).message).toMatch(/open in a tab already/);
+    expect(tabs()).toHaveLength(1);
+    await page.bringToFront();
+    await page.click("#btn-submit");
+    await state(id, "sent");
+    expect(got.one).toHaveLength(1);
+  }, LONG);
+
   it("a site that ignores the press: unsure, in words, and not pressed again", async () => {
     lever.one = { dead: true };
     const id = await ready("one");
