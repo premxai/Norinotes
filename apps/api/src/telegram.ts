@@ -40,7 +40,7 @@ export function telegramActions(ctx: Ctx): TelegramActions {
         const full = line ? null : await capReached(ctx, userId);
         if (full) return { ok: false, message: `Today's limit of ${full.cap} applications is used up. Raise it in Settings, or apply in the app.` };
         if (line) await checkRoom(ctx, userId, jobId);
-        const sends = `${label} is in line. Nori sends it from your Chrome while Nori is open there, and asks you on the Jobs page if it needs you.`;
+        const sends = `${label} is in line. Nori sends it from your Chrome while Nori is open there, and asks you on the Dashboard if it needs you.`;
 
         const { application: app } = await startApplication(ctx, userId, jobId);
         if (outcomeUnknown(app)) return { ok: false, message: `Submit was already pressed for ${label}, and nobody could confirm yet that it arrived. Open Nori and say whether it was sent.` };
@@ -54,7 +54,7 @@ export function telegramActions(ctx: Ctx): TelegramActions {
             if (!res.ok) return { ok: false, message: `Today's limit of ${res.cap.cap} applications is used up. Raise it in Settings, or apply in the app.` };
             await recordApplyIntent(ctx.db, userId, app.id, now);
             notifyApplyObserver(ctx, userId, app.id);
-            return { ok: true, message: place.limit ? `Preparing ${label}. Then Nori sends it from your Chrome while Nori is open there, and asks you on the Jobs page if it needs you.` : `Preparing ${label}. You will hear when it is ready to send.` };
+            return { ok: true, message: place.limit ? `Preparing ${label}. Then Nori sends it from your Chrome while Nori is open there, and asks you on the Dashboard if it needs you.` : `Preparing ${label}. You will hear when it is ready to send.` };
           }
           case "prepared":
           case "needs_user": {

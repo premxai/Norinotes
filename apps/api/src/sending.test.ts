@@ -214,6 +214,19 @@ describe("the press", () => {
     expect((await next([h])).held).toEqual([{ id: h.id, do: "stop" }]);
   });
 
+  it("the person can read what was answered after it went out", async () => {
+    const h = await opened("greenhouse");
+    const question = { id: "field:why", text: "Why this team?", type: "textarea", options: [], required: true };
+    const [app] = await api.db.select().from(applications).where(eq(applications.id, h.id));
+    await api.db.update(applications).set({ answers: { "field:why": "Because of the work." }, receipt: { ...app!.receipt, prepared: { questions: [question] } } }).where(eq(applications.id, h.id));
+    expect(await press(h)).toMatchObject({ press: true });
+    expect((await post(`/api/sending/${h.id}/result`, { lease: h.lease, result: "unsure", message: "No word" })).status).toBe(200);
+    const shown = async () => (await api.call("GET", `/api/applications/${h.id}`, { cookie })).json.application;
+    expect(await shown()).toMatchObject({ status: "needs_user", review: [{ text: "Why this team?", value: "Because of the work." }] });
+    expect((await post(`/api/applications/${h.id}/marked-sent`)).status).toBe(200);
+    expect(await shown()).toMatchObject({ status: "submitted", review: [{ text: "Why this team?", value: "Because of the work." }] });
+  });
+
   it("is refused when cancelled, off, paused or over the day's limit, and by a server that does not send", async () => {
     const h = await opened();
     await mode({ mode: "paused" });

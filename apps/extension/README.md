@@ -8,7 +8,7 @@ Apply once, in Nori or on any job page. Nori makes the resume, fills in the form
 From the repository root, run `npm ci` and `npm run build -w @norinote/extension`.
 Open `chrome://extensions`, enable **Developer mode**, choose **Load unpacked**, and select
 `apps/extension/dist`. Refresh your Norinote tab. Rebuild and reload after changes.
-This is an unpacked build, not a Web Store listing. It expects the API and dashboard changes to be deployed.
+This is the unpacked build. For the Chrome Web Store: [docs/chrome-web-store.md](../../docs/chrome-web-store.md). It expects the API and dashboard changes to be deployed.
 
 ## Automatic sending (Lever, Ashby and Greenhouse)
 

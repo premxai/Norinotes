@@ -10,12 +10,16 @@ of their own Chrome, sends it and closes the tab. They read everything afterward
 
 1. **Presses Apply**, in Nori or with the extension on any job page. That is the only approval. The first time, one sentence says
    that Nori sends for them, and they agree once.
+   "No, I press Submit" is an answer too: Nori does not ask again, and Settings, Nori turns it on later.
 2. **Only when something is missing:** the application says "Needs your attention". A click brings the form's own tab to the front.
    They fill in what is missing there. Nori waits until nothing is missing and they have stopped typing, says "Sending in 5 seconds" with a Stop button,
    sends it, closes the tab and brings Nori back.
 3. **A check for humans** is theirs. Nori goes on by itself once it is passed.
 
 Nobody approves a resume, reads answers before they go out, starts the extension or presses Submit.
+
+On Nori's pages an application in line shows where it is and nothing else to press, except "Open the form" when it waits for the person
+(`stageNow`, apps/landing/lib/stage.ts). One that is ready but not in line has "Send". Without the extension the Dashboard says so.
 
 ## Numbers
 

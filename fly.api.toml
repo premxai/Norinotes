@@ -24,7 +24,7 @@ kill_timeout = "30s"
   BATCH_ATS = "greenhouse,lever,ashby,workable,rippling"
   # Engine: also show Workday jobs for individual applications.
   ENGINE_ATS = "greenhouse,lever,ashby,workable,rippling,workday"
-  # Mirrors fly.worker.toml so GET /api/agent/status reports liveSubmit accurately (the API itself never submits forms).
+  # Automatic sending: the API says yes to each press of Submit in the person's own Chrome. "false" stops all of them.
   ALLOW_REAL_SUBMIT = "true"
   # Generated files: written here, copied to Supabase Storage (S3 API). Both apps must use the same ARTIFACTS_DIR so
   # the keys match. S3_ENDPOINT is https://<project-ref>.supabase.co/storage/v1/s3; the keys are secrets.

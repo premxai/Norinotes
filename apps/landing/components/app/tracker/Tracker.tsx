@@ -8,7 +8,7 @@ import { useDesk } from "@/lib/desk";
 import { FROM_PEOPLE } from "@/lib/mail-read";
 import { useScrollMemory } from "@/lib/scroll-memory";
 import { sendsItself } from "@/lib/sending";
-import { byUrgency, COLUMNS, stageNow, type Column, type Stage } from "@/lib/stage";
+import { byUrgency, COLUMNS, isForChrome, stageNow, type Column, type Stage } from "@/lib/stage";
 import { usePolling } from "@/lib/use-polling";
 import { count, daysSince, on } from "@/lib/words";
 import { ChevronDownIcon, MoreIcon } from "../Icons";
@@ -183,6 +183,11 @@ function StartAll({ rows, look, onNews }: { rows: Row[]; look: Look; onNews: () 
   const [said, setSaid] = useState("");
   const { sending } = useDesk();
   const itself = rows.filter((r) => sendsItself(sending.data, r.job)).map((r) => r.application.id);
+  const { used = 0, waiting = 25 } = sending.data?.limits ?? {};
+  // No more than fit in line: the server takes all of them or none.
+  const now = itself.slice(0, Math.max(0, waiting - used));
+  if (itself.length > 1 && !now.length)
+    return <p className="px-2 pb-1 text-sm text-ink-2">{count(itself.length, "application")} ready. Nori sends the {waiting} in line first.</p>;
   if (itself.length > 1)
     return (
       <div className="flex flex-col gap-2.5 rounded-row bg-grass-soft p-3.5">
@@ -194,13 +199,13 @@ function StartAll({ rows, look, onNews }: { rows: Row[]; look: Look; onNews: () 
           busyText="Starting…"
           className="w-full px-2"
           onClick={async () => {
-            const r = await api.startSending(itself);
+            const r = await api.startSending(now);
             setSaid(r.ok ? "" : [r.error, r.detail].filter(Boolean).join(". ").replace("..", "."));
             await sending.refresh();
             onNews();
           }}
         >
-          Send all {itself.length}
+          {now.length === itself.length ? `Send all ${now.length}` : now.length === 1 ? "Send the first one" : `Send the first ${now.length}`}
         </Button>
         {said && <p role="alert" className="text-sm font-medium text-danger">{said}</p>}
       </div>
@@ -241,7 +246,7 @@ function useAction(row: Row, act: Act) {
   }
   const draft = stage.step === "quiet" ? act.drafts.get(application.id) : undefined;
   if (draft) return <Button onClick={() => act.write(draft)} aria-label={`Write a follow-up: ${about}`} className="relative z-10 w-full">Write a follow-up</Button>;
-  if (stage.step === "send" || stage.step === "tab") return <SendButton row={row} look={act.lead === application.id ? "main" : "outline"} className="relative z-10 w-full px-3" />;
+  if (isForChrome(stage)) return <SendButton row={row} look={act.lead === application.id ? "main" : "outline"} className="relative z-10 w-full px-3" />;
   if (stage.needs) return <ButtonLink href={`/applications/${application.id}`} aria-label={`${stage.action}: ${about}`} className="relative z-10 w-full">{stage.action}</ButtonLink>;
   return null;
 }

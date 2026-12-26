@@ -28,10 +28,14 @@ export function readPage(): PageJob {
     if (gh && board && /(^|\.)greenhouse\.io$/.test(src.hostname)) add(`https://boards.greenhouse.io/embed/job_app?for=${encodeURIComponent(board)}&token=${encodeURIComponent(gh)}`);
     if (ashby && org && src.hostname === "jobs.ashbyhq.com") add(`https://jobs.ashbyhq.com/${org}/${encodeURIComponent(ashby)}`);
   }
-  for (const frame of document.querySelectorAll<HTMLIFrameElement>("iframe[src]")) add(frame.src);
-  add(document.querySelector<HTMLLinkElement>("link[rel=canonical]")?.href);
+  // Job systems only: other frames (ads, maps, videos) are nobody's business.
+  const FORMS = /(^|\.)(greenhouse\.io|lever\.co|ashbyhq\.com|myworkdayjobs\.com|workable\.com|rippling\.com|smartrecruiters\.com|icims\.com|bamboohr\.com|applytojob\.com)$/;
+  const canonical = document.querySelector<HTMLLinkElement>("link[rel=canonical]")?.href;
+  for (const address of [...Array.from(document.querySelectorAll<HTMLIFrameElement>("iframe[src]"), f => f.src), canonical]) {
+    if (address && URL.canParse(address) && FORMS.test(new URL(address).hostname)) add(address);
+  }
   for (const a of document.querySelectorAll<HTMLAnchorElement>("a[href]")) {
-    if (/(^|\.)(greenhouse\.io|lever\.co|ashbyhq\.com|myworkdayjobs\.com|workable\.com|rippling\.com|smartrecruiters\.com|icims\.com|bamboohr\.com|applytojob\.com)$/.test(a.hostname)) add(a.href);
+    if (FORMS.test(a.hostname)) add(a.href);
   }
   const heading = Array.from(document.querySelectorAll<HTMLElement>("h1")).find(h => h.innerText.trim())?.innerText ?? document.title;
   const line = (s: unknown, max: number) => typeof s === "string" ? s.replace(/\s+/g, " ").trim().slice(0, max) : "";

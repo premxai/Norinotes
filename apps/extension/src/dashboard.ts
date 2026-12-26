@@ -7,7 +7,7 @@ async function request(path: string, body?: unknown) {
     credentials: "include", redirect: "error", cache: "no-store",
     ...(body ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) } : {}),
   });
-  if (!response.ok) throw new Error("Check your sign-in and application status in Norinote.");
+  if (!response.ok) throw new Error("Check your sign-in and application status in Nori.");
   return response;
 }
 
@@ -32,8 +32,12 @@ document.addEventListener("click", async event => {
   const button = event.isTrusted && event.target instanceof Element && event.target.closest<HTMLElement>("[data-nori-tab]");
   const show = button && button.dataset.noriTab;
   if (!button || !show) return;
-  if (!await chrome.runtime.sendMessage({ show }).catch(() => null)) {
-    button.dispatchEvent(new CustomEvent("nori-status", { detail: "Its tab is not open in this Chrome." }));
+  button.setAttribute("data-nori-connected", "");
+  const say = (detail: string) => button.dispatchEvent(new CustomEvent("nori-status", { detail }));
+  try {
+    if (!await chrome.runtime.sendMessage({ show })) say("Its tab is not open in this Chrome.");
+  } catch {
+    say("Nori's extension was updated. Refresh this page, then press it again."); // this script is the old one
   }
 }, true);
 
@@ -69,7 +73,7 @@ document.addEventListener("click", async event => {
     return notify(opened
       ? `Opened ${opened} in new tabs. Nori fills them; check each one and press Submit yourself. The next ones open as you send these. Keep this tab open.`
       : waiting.length ? "Five applications are open already. Send one or close its tab, then press Start again."
-      : "Could not start. Check your sign-in in Norinote and try again.");
+      : "Could not start. Check your sign-in in Nori and try again.");
   }
   notify("Opening application…");
   try {
@@ -77,7 +81,7 @@ document.addEventListener("click", async event => {
     const opened = await chrome.runtime.sendMessage({ open: true, id, applyUrl, title });
     if (!opened) throw new Error();
     notify(opened.auto ? "Opened in a new tab. Nori fills it there; check it and press Submit yourself. Keep this tab open."
-      : "Open Norinote from Chrome’s Extensions menu in the job tab. Keep this dashboard open.");
+      : "Open Nori from Chrome’s Extensions menu in the job tab. Keep this dashboard open.");
   } catch {
     notify("Could not start. Check your sign-in and application status before trying again.");
   }

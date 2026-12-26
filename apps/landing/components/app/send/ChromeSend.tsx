@@ -1,5 +1,6 @@
 "use client";
 
+import { useDesk } from "@/lib/desk";
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import type { Look } from "../ui/Button";
 import { buttonLook } from "../ui/Button";
@@ -61,7 +62,7 @@ export function ChromeButton({ id, children, before, onNews, onSay, look = "main
   );
 }
 
-/** Brings the form Nori has open to the front. The extension listens for the click (`data-nori-tab`) and says when it is not in this Chrome. */
+/** Brings the form Nori has open to the front. The extension listens for the click (`data-nori-tab`), marks the button, and says when the tab is in another Chrome. */
 export function TabButton({ id, onSay, look = "main", label, className = "" }: { id: string; onSay: (message: string) => void; look?: Look; label?: string; className?: string }) {
   const ref = useRef<HTMLButtonElement>(null);
   useEffect(() => {
@@ -70,10 +71,14 @@ export function TabButton({ id, onSay, look = "main", label, className = "" }: {
     button?.addEventListener("nori-status", status);
     return () => button?.removeEventListener("nori-status", status);
   }, [onSay]);
+  const [missing, setMissing] = useState(false);
   return (
-    <button type="button" ref={ref} data-nori-tab={id} aria-label={label} className={buttonLook(look, className)}>
-      Open the form
-    </button>
+    <>
+      <button type="button" ref={ref} data-nori-tab={id} aria-label={label} onClick={(e) => setMissing(!e.currentTarget.hasAttribute("data-nori-connected"))} className={buttonLook(look, className)}>
+        Open the form
+      </button>
+      {missing && <NoExtension onClose={() => setMissing(false)} />}
+    </>
   );
 }
 
@@ -120,6 +125,17 @@ export function OtherPlace({ place }: { place: Exclude<Place, "chrome"> }) {
 }
 
 export function NoExtension({ onClose }: { onClose: () => void }) {
+  const had = !!useDesk().sending.data?.lastSeenAt;
+  if (!STORE && !had)
+    return (
+      <Dialog title="Nori needs its Chrome extension" onClose={onClose}>
+        <p className="-mt-3 text-md text-ink-2">It is not in the Chrome Web Store yet. Your application is saved, and nothing was sent.</p>
+        <p className="text-md text-ink-2">Until then you can send it by hand: open the job on their site, and copy the answers and the resume from Nori.</p>
+        <Button look="main" onClick={onClose} className="self-start">
+          Close
+        </Button>
+      </Dialog>
+    );
   const steps = [
     STORE ? (
       <>

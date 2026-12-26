@@ -2,7 +2,7 @@
 
 import type { JobListItem } from "@/lib/api";
 import { shortPlace } from "@/lib/places";
-import { stageNow } from "@/lib/stage";
+import { isForChrome, stageNow } from "@/lib/stage";
 import { useDesk } from "@/lib/desk";
 import { ago, listed, shortPay } from "@/lib/words";
 import { BookmarkIcon, CheckIcon, ChevronRightIcon } from "../Icons";
@@ -79,7 +79,7 @@ export function JobCard({ item, actions, onOpen, heading: Heading = "h2" }: { it
             Details
             <ChevronRightIcon size={16} />
           </span>
-          {application && (stage?.step === "send" || stage?.step === "tab") ? (
+          {application && isForChrome(stage) ? (
             <SendButton row={row!} className="relative z-10" />
           ) : application ? (
             <ButtonLink href={`/applications/${application}`} className="relative z-10 min-w-23" aria-label={`${stage?.action ?? "See it"}: your application for ${job.title} at ${job.companyName}`}>

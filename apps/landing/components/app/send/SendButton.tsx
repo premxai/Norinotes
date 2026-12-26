@@ -21,7 +21,24 @@ export function SendButton({ row: { application, job }, look = "outline", classN
   const { applications: { refresh }, sending } = useDesk();
   const [busy, setBusy] = useState(false);
   const about = `${job.title} at ${job.companyName}`;
-  if (lineOf(sending.data, application.id)?.needs)
+  const line = lineOf(sending.data, application.id);
+  if (line?.resume)
+    return (
+      <Button
+        look={look}
+        busyText="Starting…"
+        aria-label={`Send there again: ${about}`}
+        className={className}
+        onClick={async () => {
+          const r = await api.saveSending({ resume: job.atsType ?? "" });
+          if (!r.ok) say(r.error, { tone: "error" });
+          await Promise.all([refresh(), sending.refresh()]);
+        }}
+      >
+        Send there again
+      </Button>
+    );
+  if (line?.needs)
     return place === "chrome" ? (
       <TabButton id={application.id} look={look} label={`Open the form: ${about}`} onSay={say} className={className} />
     ) : (

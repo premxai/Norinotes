@@ -209,7 +209,7 @@ async function auto() {
   document.addEventListener("input", e => { if (e.isTrusted && e.target) typed.add(e.target); }, { capture: true, signal });
   const { filled, missing: left, login } = await fillAll(bundle, typed, signal, seen);
   if (nori) note(`I filled ${filled} answers. Nori sends this application once everything is filled in. You don't need to stay here.`);
-  else if (login) return note("This page asks you to sign in. Do that first, then press the Norinote button in Chrome's toolbar.");
+  else if (login) return note("This page asks you to sign in. Do that first, then press the Nori button in Chrome's toolbar.");
   else note(`${before}I filled ${filled} answers. ${bundle.pdf ? "" : "Attach your resume yourself: Nori has no PDF for this job. "}${left > 0 ? `${left} outlined in orange need${left === 1 ? "s" : ""} you. ` : ""}Check everything, then press the site's Submit button yourself.`);
 
   // An answer, Nori's or the person's, can bring up another question. Only what is new is filled.

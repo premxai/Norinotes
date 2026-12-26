@@ -29,8 +29,9 @@ function Consent({ answer }: { answer: NonNullable<ReturnType<typeof dialogStore
         From now on, one press on Apply is enough. Nori makes your resume, answers the questions, fills in the form in your own Chrome and presses Submit.
       </p>
       <ul className="flex list-disc flex-col gap-1.5 pl-5 text-md text-ink">
-        <li>You don&rsquo;t see it before it goes out. Afterwards you can read everything Nori sent.</li>
+        <li>You don&rsquo;t see it before it goes out. Afterwards you can read the resume and the answers.</li>
         <li>Nori asks you when something is missing.</li>
+        <li>It needs Nori&rsquo;s extension, and Nori open in Chrome on your computer.</li>
         <li>It works on Greenhouse, Lever and Ashby. On other sites you press Submit.</li>
         <li>You can pause this or turn it off in Settings.</li>
       </ul>

@@ -48,7 +48,8 @@ export type SendState = "preparing" | "needs_answers" | "needs_check" | "ready" 
 export type SendReason = "next" | "company" | "tabs_waiting" | "daily_limit" | "chrome_closed" | "paused" | "system_paused" | "limit_off" | "no_code";
 export type PausedSystem = { ats: string; since: string; message: string };
 /** `showWritten`: nothing goes out before the person has seen the answers Nori wrote for it. Off unless they turn it on. */
-export type SendingSettings = { mode: SendingMode; showWritten: boolean; pausedSystems: PausedSystem[] };
+/** `asked`: they have said once whether Nori sends for them, also when they said no. */
+export type SendingSettings = { mode: SendingMode; asked: boolean; showWritten: boolean; pausedSystems: PausedSystem[] };
 export type SendRow = typeof applicationSends.$inferSelect;
 
 export const UNSURE_REASON = "Nori pressed Submit, and the employer's page did not say whether your application arrived. Check your email, then tell Nori whether it was sent.";
@@ -619,7 +620,7 @@ export type SendingItem = {
   outside?: true;
 };
 export type SendingView = {
-  mode: SendingMode; showWritten: boolean; noriPaused: boolean; connected: boolean; lastSeenAt: string | null;
+  mode: SendingMode; asked: boolean; showWritten: boolean; noriPaused: boolean; connected: boolean; lastSeenAt: string | null;
   limits: { used: number; waiting: number; filling: number; perCompany: number; tabs: number };
   today: { sent: number; limit: number; resetsAt: string };
   pausedSystems: PausedSystem[];

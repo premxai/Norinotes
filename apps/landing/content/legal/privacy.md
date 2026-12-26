@@ -37,9 +37,9 @@ elsewhere.
 | **Nori's private inbox:** a dedicated `@in.norinote.xyz` address used on your applications by default (so we never ask for access to your personal Gmail or mailbox). We keep the sender, subject and text; for attachments, only their names and sizes (never the files) | Showing you the codes employers email, typing them into the form when Nori presses Submit for you, tracking employer replies, and forwarding recruiter messages to your personal email | 90 days by default; you can choose 1 to 365 |
 | **Telegram, if you connect it:** your Telegram chat id | Sending you the messages you chose (the daily list, questions, updates) | Until you disconnect |
 
-**Self-identification.** Nori doesn't ask for or keep your gender, race or ethnicity, veteran status or disability. Where a
-form asks, Nori leaves it empty, or picks "prefer not to say" when the form insists. What you fill in there yourself goes to
-the employer, not to Nori.
+**Self-identification.** Nori doesn't keep a record of your gender, race or ethnicity, veteran status or disability in your profile. Where a
+form asks, Nori leaves it empty, or picks "prefer not to say" when the form insists. If a form insists and has no such choice,
+Nori asks you: that answer is kept with that one application and never used for another.
 
 Using your private Nori inbox on applications and Telegram are up to you: you can leave
 them out or change them any time in the app, which stops that use from then on. Nori never asks for OAuth access to
@@ -61,6 +61,7 @@ still need an answer, and what the site says if it needs you or doesn't accept t
 When you press **Apply with Nori** on a job's page, the page's address, its links to application forms and the job's text go
 to Nori, and never what you typed there. A job Nori knows only from such a page is shown to nobody else. It doesn't
 read your other tabs or your browsing history.
+The extension's use of information follows the Chrome Web Store User Data Policy, including the Limited Use requirements.
 
 ## 3. Who else handles it
 

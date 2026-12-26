@@ -84,9 +84,9 @@ function sending(): Sending {
     const a = store.apps.find((x) => x.application.id === applicationId)?.application, s = (Date.now() - at) / 1000;
     if (!a || a.status === "submitted" || a.status === "failed" || store.sending.mode === "off") return [];
     const now = store.sending.mode === "paused" ? ["waiting", "paused"] : s < 7 ? ["preparing"] : s < 15 ? ["filling"] : ["needs_page", null, "Answer: “How did you hear about us?”."];
-    return [{ applicationId, state: now[0]!, reason: now[1] ?? null, message: now[2] ?? null, tab: s >= 7, canCancel: true }];
+    return [{ applicationId, state: now[0]!, reason: now[1] ?? null, message: now[2] ?? null, tab: s >= 7, canCancel: true, canClear: false }];
   });
-  return { mode: store.sending.mode, asked: store.sending.asked, connected: true, lastSeenAt: iso(), pausedSystems: [], items };
+  return { mode: store.sending.mode, asked: store.sending.asked, connected: true, lastSeenAt: iso(), pausedSystems: [], noriPaused: store.settings.paused, limits: { used: items.length, waiting: 25 }, items };
 }
 
 const plainRow = ({ application, job, resume }: S.SampleApplication): ApplicationRow => ({ application, job: { ...job, descriptionText: undefined }, resume: resume && { ...resume, content: undefined } });

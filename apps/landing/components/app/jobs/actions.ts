@@ -47,7 +47,7 @@ export function useJobActions(): JobActions {
     subs.add(fn);
     return () => void subs.delete(fn);
   }, () => state, () => first);
-  const { applications, sending } = useDesk();
+  const { applications, sending, unverified } = useDesk();
   const say = useToast();
   const router = useRouter();
   const rowFor = (jobId: string) => applications.data?.find((r) => r.job.id === jobId);
@@ -70,7 +70,8 @@ export function useJobActions(): JobActions {
         return false;
       }
       let now: Sending = known.data;
-      if (extensionFills(job) && now.mode === "off" && !now.asked) {
+      // Before the email is confirmed nothing can be sent: then it is only made ready, and the question comes later.
+      if (extensionFills(job) && now.mode === "off" && !now.asked && !unverified) {
         const said = await showDialog({ kind: "consent" });
         if (!said) {
           hold(key, false);
@@ -89,8 +90,9 @@ export function useJobActions(): JobActions {
       change({ started: { ...state.started, [job.id]: r.data.id } });
       const open = { action: { label: "Open", run: () => router.push(`/applications/${r.data.id}`) } };
       if (!itself) say("Nori is getting it ready. You check it before it goes out.", open);
-      else if (now.mode === "paused") say("Nori is getting it ready. Sending is paused, so it waits until you turn that back on.", open);
+      else if (now.mode === "paused" || now.noriPaused) say(`Nori is getting it ready. ${now.noriPaused ? "Nori" : "Sending"} is paused, so it waits until you turn that back on.`, open);
       else if (!now.lastSeenAt) say("Nori is getting it ready. To send it, Nori needs its Chrome extension.", { action: { label: "Add it", run: () => void showDialog({ kind: "extension" }) } });
+      else if (!now.connected) say("Nori is getting it ready. It goes out once Nori is open in Chrome on your computer.", open);
       else say("Nori is on it. It makes your resume, fills in the form and sends it.", open);
       void Promise.all([applications.refresh(), sending.refresh()]);
       return true;

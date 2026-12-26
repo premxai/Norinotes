@@ -47,7 +47,7 @@ function offer(tabId: number, page: PageJob) {
     const name = `${json.title}${json.company ? ` at ${json.company}` : ""}`;
     if (json.status === "submitted") status.textContent = `You already applied: ${name}.`;
     else if (json.status === "failed") status.textContent = `Nori stopped this one before: ${name}. Open it in Nori to try again.`;
-    else if (json.auto) status.textContent = `Nori has it: ${name}. You can close this and go on. If something is missing, Nori shows it under Applications.`;
+    else if (json.auto) status.textContent = `Nori has it: ${name}. You can close this and go on. If something is missing, Nori shows it on its Dashboard.`;
     else return known(tabId, new URL(page.url));
     openNori(json.id);
   });

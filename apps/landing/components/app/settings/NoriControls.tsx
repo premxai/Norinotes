@@ -34,7 +34,7 @@ export function NoriControls() {
   return (
     <>
       <Card title={s.paused ? "Nori is paused" : "Nori is on"} id="nori-on">
-        <p className="text-md text-ink-2">{s.paused ? "It only gets ready what you ask for." : "It looks for jobs that fit you and gets applications ready. You look at those before they are sent."}</p>
+        <p className="text-md text-ink-2">{s.paused ? "It only gets ready what you ask for, and sends nothing." : "It looks for jobs that fit you and gets applications ready. You look at those before they are sent."}</p>
         <div className="flex flex-wrap items-center gap-3 pt-5">
           <Button
             busyText={s.paused ? "Turning on…" : "Pausing…"}

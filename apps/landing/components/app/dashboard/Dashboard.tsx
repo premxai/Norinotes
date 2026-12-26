@@ -8,7 +8,7 @@ import { mondayOf } from "@/lib/app-state";
 import { useDesk } from "@/lib/desk";
 import { useScrollMemory } from "@/lib/scroll-memory";
 import { waitsForChrome } from "@/lib/sending";
-import { byUrgency, offersFirst, stageNow, type Stage } from "@/lib/stage";
+import { byUrgency, isForChrome, offersFirst, stageNow, type Stage } from "@/lib/stage";
 import { useJobFeed } from "@/lib/use-job-feed";
 import { usePolling } from "@/lib/use-polling";
 import { ago, count, on } from "@/lib/words";
@@ -92,7 +92,7 @@ function mailNeed(m: InboxMessage): Need {
 }
 function applicationNeed({ application, job }: ApplicationRow, s: Stage): Need {
   const title = s.step === "questions" ? `Answer ${count(application.pendingQuestions.length, "question")}` : s.step === "check" ? "Check it before you send it" : s.line;
-  return { key: application.id, title, sub: `${job.title} at ${job.companyName}`, action: s.action ?? "See it", href: `/applications/${application.id}`, ...(s.step === "send" || s.step === "tab" ? { send: { application, job } } : {}) };
+  return { key: application.id, title, sub: `${job.title} at ${job.companyName}`, action: s.action ?? "See it", href: `/applications/${application.id}`, ...(isForChrome(s) ? { send: { application, job } } : {}) };
 }
 
 /** Nori has some to send, and no Chrome to send them from. A Chrome that has only just opened gets a moment to say it is there. */

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Application } from "./api";
-import { lineOf, sendsItself, waitsForChrome, type Sending, type SendingItem } from "./sending";
+import { isSending, lineOf, sendsItself, waitsForChrome, type Sending, type SendingItem } from "./sending";
 import { stageNow } from "./stage";
 
-const with_ = (item: Partial<SendingItem>): Sending => ({ mode: "on", asked: true, connected: true, lastSeenAt: "2026-12-26T12:00:00Z", pausedSystems: [], items: [{ applicationId: "a", state: "waiting", reason: null, message: null, tab: false, canCancel: true, ...item }] });
+const with_ = (item: Partial<SendingItem>): Sending => ({ mode: "on", asked: true, connected: true, lastSeenAt: "2026-12-26T12:00:00Z", pausedSystems: [], noriPaused: false, limits: { used: 0, waiting: 25 }, items: [{ applicationId: "a", state: "waiting", reason: null, message: null, tab: false, canCancel: true, canClear: false, ...item }] });
 
 describe("what the page says of one Nori sends", () => {
   it.each(["needs_captcha", "needs_page"])("%s: it waits for the person", (state) => expect(lineOf(with_({ state }), "a")?.needs).toBe(true));
@@ -32,6 +32,15 @@ describe("one-click on Nori's own pages", () => {
     expect(stageNow(ready, greenhouse, with_({ state: "needs_captcha", tab: true }))).toMatchObject({ step: "tab", needs: true, action: "Open the form" });
     expect(stageNow(ready, greenhouse, with_({ state: "ready", outside: true }))).toMatchObject({ step: "send", needs: true });
     expect(stageNow({ ...ready, status: "submitted" }, greenhouse, with_({ state: "filling" })).step).toBe("sent");
+  });
+  it("a job site that refused Nori waits for the person's word, on every page", () => {
+    const stopped = with_({ reason: "system_paused" });
+    expect(lineOf(stopped, "a")).toMatchObject({ needs: true, resume: true });
+    expect(stageNow(ready, greenhouse, stopped)).toMatchObject({ step: "resume", needs: true, action: "Send there again" });
+  });
+  it("asks the server often only while something moves", () => {
+    for (const item of [{ state: "filling" }, { state: "waiting", reason: "next" }]) expect(isSending(with_(item))).toBe(true);
+    for (const reason of ["chrome_closed", "daily_limit", "paused", "system_paused"]) expect(isSending(with_({ reason }))).toBe(false);
   });
   it("tells someone without the extension to add it, and someone who closed Chrome to open Nori", () => {
     const closed = with_({ reason: "chrome_closed" });

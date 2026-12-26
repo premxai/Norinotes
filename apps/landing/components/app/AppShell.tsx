@@ -9,7 +9,7 @@ import { DeskContext, type Desk } from "@/lib/desk";
 import { isDevPreview, setDevPreview } from "@/lib/dev-preview";
 import { FROM_PEOPLE, isUnread, useMailRead } from "@/lib/mail-read";
 import { toggleRail, useRailFolded } from "@/lib/rail";
-import { isSending } from "@/lib/sending";
+import { isSending, lineOf } from "@/lib/sending";
 import { stageNow } from "@/lib/stage";
 import { setTheme, useTheme, type Theme } from "@/lib/theme";
 import { useOutcomes } from "@/lib/use-outcomes";
@@ -95,7 +95,7 @@ export function AppShell({ children, fonts }: { children: ReactNode; fonts: stri
 
   const opened = useMailRead();
   const unreadMail = mail.filter((m) => FROM_PEOPLE.includes(m.kind) && isUnread(m, opened));
-  const waiting = applications.data ? applications.data.filter((r) => stageNow(r.application, r.job, sending.data).needs).length : (activity.data ?? []).filter(inputRequest).length;
+  const waiting = applications.data ? applications.data.filter((r) => stageNow(r.application, r.job, sending.data).needs).length : (activity.data ?? []).filter((a) => lineOf(sending.data, a.id)?.needs ?? (!lineOf(sending.data, a.id) && inputRequest(a))).length;
   const signedOut = [me, applications, activity, inbox].some((x) => x.status === 401);
   const unverified = !!me.data && !me.data.user.emailVerifiedAt;
   // On the first day the Dashboard's first step asks for it, so the line over the page does not ask again.

@@ -21,6 +21,8 @@ export type Step =
   | "working"
   /** Nori has its form open in a tab, and something there is theirs. */
   | "tab"
+  /** Nori stopped sending to its job site until they say so. */
+  | "resume"
   | "questions" | "check" | "send" | "unsure" | "code" | "refused" | "help" | "failed"
   | "cancelled" | "sent" | "quiet" | "reply" | "interview" | "offer" | "no" | "silent";
 
@@ -88,12 +90,16 @@ export function stageOf(a: Application, job: Pick<Job, "atsType">, outcomes?: Ou
 export function stageNow(a: Application, job: Pick<Job, "atsType">, sending: Sending | null, outcomes?: Outcomes): Stage {
   const line = isSent(a) ? null : lineOf(sending, a.id);
   if (!line) return stageOf(a, job, outcomes);
+  if (line.resume) return stage("resume", "ready", line.title, "Send there again", true);
   return line.needs ? stage("tab", "ready", line.title, "Open the form", true) : stage("working", "ready", line.title);
 }
+
+/** The button is SendButton's: it is about Chrome or the line, not about opening the application. */
+export const isForChrome = (s: Pick<Stage, "step"> | null | undefined) => !!s && ["send", "tab", "resume"].includes(s.step);
 
 /** An offer comes before other news. */
 export const offersFirst = <T extends { kind: string }>(mail: T[]) => [...mail].sort((a, b) => Number(b.kind === "offer") - Number(a.kind === "offer"));
 
 /** What waits longest or ends soonest comes first: a code runs out in minutes, an unclear send blocks a second try. */
-const URGENT: Step[] = ["code", "tab", "unsure", "questions", "refused", "help", "check", "send", "failed"];
+const URGENT: Step[] = ["code", "tab", "resume", "unsure", "questions", "refused", "help", "check", "send", "failed"];
 export const byUrgency = (a: Stage, b: Stage) => URGENT.indexOf(a.step) - URGENT.indexOf(b.step);

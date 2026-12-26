@@ -242,7 +242,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
       ...(mail?.type === "code" ? { emailedCode: mail.code } : {}),
       application: {
         ...toApplication(app, artifacts, { batchRunning: await batchRunning(db, app) }),
-        ...(app.status === "prepared" || app.status === "ready_to_finish" ? { review: reviewAnswers(app) } : {}),
+        ...(["prepared", "ready_to_finish", "needs_user", "submitted"].includes(app.status) ? { review: reviewAnswers(app) } : {}),
         ...(app.answersBeforeGraphReview ? { answersBeforeGraphReview: app.answersBeforeGraphReview } : {}),
       },
       job: toJob(row.job, { name: row.companyName, logoUrl: logo(row.logoDomain) }),
@@ -347,7 +347,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     c.header("Cache-Control", "private, no-store");
     // Nori opens this one itself: a second tab with the same form is how an employer gets two.
     const data = await bundle(ctx, app), { applyUrl } = data;
-    if ((ashbyFormUrl(applyUrl) ?? leverFormUrl(applyUrl) ?? greenhouseFormUrl(applyUrl)) && await isInLine(db, app.id)) throw new HttpError(409, "Nori sends this one for you", "Follow it on the Jobs page.");
+    if ((ashbyFormUrl(applyUrl) ?? leverFormUrl(applyUrl) ?? greenhouseFormUrl(applyUrl)) && await isInLine(db, app.id)) throw new HttpError(409, "Nori sends this one for you", "Follow it on your Tracker.");
     return c.json(data);
   });
 
