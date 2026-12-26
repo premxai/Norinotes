@@ -23,12 +23,14 @@ export type ExperienceAsk = {
   professional: boolean;
   /** Words the dates cannot answer ("in production", "relevant"): then the number is a suggestion at most. */
   extra: string[];
+  /** Kinds of work the question leaves out ("freelance"), as word starts. */
+  without: string[];
   /** Asks for words, not only yes or a number. */
   describe: boolean;
 };
 
 const WORK = /^(professional(ly)?|full-?time|paid|commercial|work|working|job|jobs)$/;
-const PLAIN = new Set(("experience experiences background hand hands on hands-on direct practical prior previous previously any some total overall combined approximately about year years yr " +
+const PLAIN = new Set(("both experience experiences background hand hands on hands-on direct practical prior previous previously any some total overall combined approximately about year years yr " +
   "programming coding development developing building using writing language languages framework frameworks library libraries tool tools software platform platforms database databases technology technologies " +
   "similar setting environment capacity").split(" "));
 /** How much of it counts is the person's judgement. */
@@ -100,7 +102,7 @@ function skillsOf(raw: string): Pick<ExperienceAsk, "skills" | "all" | "extra" |
   };
 }
 
-const WITH = String.raw`(?:with|in|using|of|on|as an?|working (?:with|in|on|as an?)|building with|developing (?:with|in))`;
+const WITH = String.raw`(?:with|in|using|of|on|as an?|working (?:directly |closely )?(?:with|in|on|as an?)|building with|developing (?:with|in))`;
 const YEARS = [
   new RegExp(String.raw`^(?:approximately |about |roughly )?how many (?:total |full )?years(?:['’])?(?: of)?(?<q>[^?]*?)\s*\bexperience\b(?: do you (?:currently )?have| have you(?: had)?| you have)?(?: ${WITH} (?<x>[^?]+?))?(?: do you (?:currently )?have| have you had)?$`, "i"),
   new RegExp(String.raw`^how (?:many years|long) have you (?:been )?(?:used|using|worked (?:with|in|on|as an?)|working (?:with|in|on|as an?)|practi[sc]ing|programming in|coding in) (?<x>[^?]+)$`, "i"),
@@ -116,18 +118,23 @@ const HAVE = [
 ];
 const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, ten: 10 };
 /** A second sentence that only asks for more words. */
-const AND_DESCRIBE = /^(if (so|yes),? )?(please )?(briefly )?(describe|explain|elaborate|give (us )?(an? )?(brief )?examples?|tell us more|provide (details|examples?|an example)|share details)\b(?!.*\b(why|when|leav\w*|left|salar\w*|pay)\b)[\w ,']{0,40}$/i;
+const AND_DESCRIBE = /^(if (so|yes),? )?(please )?(briefly )?(what (was your (part|role)|did you (do|use it for|work on))|tell us what you (used it for|did|built)|describe|explain|elaborate|give (us )?(an? )?(brief )?examples?|tell us more|provide (details|examples?|an example)|share details)\b(?!.*\b(why|when|leav\w*|left|salar\w*|pay)\b)[\w ,']{0,40}$/i;
 /** Papers and permissions are never read off a résumé. */
 const PAPERS = /certif|licen[cs]|clearance|degree|diploma|visa|citizen|authori[sz]|permit/i;
 
 /** What a question about experience asks, or null when it is another kind of question. */
+const NOT_JOBS = String.raw`(?:internships?|interns|boot ?camps?|co-?ops?|course ?work|academic|freelance\w*)`;
+const OUT = String.raw`(?:exclud\w*|not (?:including|counting|counted|be (?:counted|included))|without|leave out|omit|(?:do not|don't) (?:count|include))`;
+/** A bracket, a sentence or the end of one that says what not to count. */
+const LEFT_OUT = new RegExp(String.raw`\([^()]*(?:${OUT}[^()]*${NOT_JOBS}|${NOT_JOBS}[^()]*${OUT})[^()]*\)|(?<=[?.]\s)[^?.()]*${OUT}[^?.()]*${NOT_JOBS}[^?.()]*\.?|,?\s*\b${OUT}\s+(?:any )?${NOT_JOBS}[^?.()]*`, "gi");
+
 export function parseExperience(label: string): ExperienceAsk | null {
   const said = label.replace(/[*’]/g, (c) => (c === "’" ? "'" : "")).replace(/\s+/g, " ").trim();
-  // "Not counting internships", in whatever words: paid work only.
-  const noInterns = /[,(]?\s*\b(?:excluding|not (?:including|counting)|without|do not (?:count|include)|don't (?:count|include))\b[^.?()]*\b(?:internships?|boot ?camps?|co-?ops?|course ?work)\b[^.?()]*\)?|\(?[^.?()]*\binternships?\b[^.?()]*\bnot be (?:counted|included)\)?/i;
-  const paidOnly = noInterns.test(said);
-  const clean = said.replace(noInterns, "").replace(/\([^()]*\binternships?\b[^()]*\bcount(?: too)?\.?\)/i, "").replace(/\(or (?:equivalent|similar)[^)]*\)/gi, "")
-    .replace(/^([^?]+?) experience \((?:yrs?|years|in years|# of years)\)$/i, "Years of $1 experience").replace(/\bhands[- ]on\b,?\s*/gi, "").replace(/\bpaid, full[- ]time\b/gi, "professional").replace(/\((?:in |as an? )?(?:years|yrs|numbers? only|whole number|whole numbers?|required|optional)[^)]*\)/gi, "").replace(/\s+/g, " ").trim();
+  // "Not counting internships", in whatever words and wherever it stands: paid work only.
+  const left = said.match(LEFT_OUT) ?? [];
+  const paidOnly = left.length > 0;
+  const clean = said.replace(LEFT_OUT, " ").replace(/\([^()]*\binternships?\b[^()]*\bcount(?: too)?\.?\)/i, "").replace(/\(or (?:equivalent|similar)[^)]*\)/gi, "")
+    .replace(/^([^?]+?) experience \((?:yrs?|years|in years|# of years)\)$/i, "Years of $1 experience").replace(/\bhands[- ]on\b,?\s*/gi, "").replace(/ (?:in your (?:day-to-day|daily|everyday) (?:work|job)|yourself)(?=[?.*]|$)/i, "").replace(/\bpaid, full[- ]time\b/gi, "professional").replace(/\((?:in |as an? )?(?:years|yrs|numbers? only|whole number|whole numbers?|required|optional)[^)]*\)/gi, "").replace(/\s+/g, " ").trim();
   if (PAPERS.test(clean)) return null;
   const [first = "", ...more] = clean.split(/(?<=\?)\s+|(?<=[a-z)])\.\s+/).map((s) => s.trim().replace(/[?.:\s]+$/, "")).filter(Boolean);
   if (more.some((s) => !AND_DESCRIBE.test(s))) return null;
@@ -141,7 +148,7 @@ export function parseExperience(label: string): ExperienceAsk | null {
   const named = x ? skillsOf(x.replace(paid, "")) : /,|\b(and|or)\b|\//.test(m.groups?.q ?? "") ? skillsOf(m.groups!.q!) : null;
   const skills = named ? named.skills : before.skill ? [before.skill] : [];
   // "Software engineering experience with Python" asks two things at once.
-  const extra = [...(named?.extra ?? []), ...before.extra, ...(x && before.skill && !skills.some((s) => s.key === before.skill!.key) ? [before.skill.name] : [])];
+  const extra = [...(named?.extra ?? []), ...(x || !named ? before.extra : []), ...(x && before.skill && !skills.some((s) => s.key === before.skill!.key) ? [before.skill.name] : [])];
   const kind = years || least ? "years" : "have";
   const professional = paidOnly || before.professional || !!named?.professional || paid.test(x);
   const judged = extra.length > 0 && extra.every((w) => JUDGED.test(w));
@@ -151,7 +158,7 @@ export function parseExperience(label: string): ExperienceAsk | null {
   if (/\b(recently|familiar)\b/i.test(first)) extra.push(/recently/i.test(first) ? "recently" : "familiar");
   const n = least?.groups?.n;
   return {
-    kind: least ? "have" : kind, skills, all: named?.all ?? true, total: !skills.length, professional: professional || !skills.length, extra, describe: more.length > 0,
+    kind: least ? "have" : kind, skills, all: named?.all ?? true, total: !skills.length, without: left.some((x) => /freelance/i.test(x)) ? ["freelanc", "self-employ"] : [], professional: professional || !skills.length, extra, describe: more.length > 0,
     atLeast: n ? (NUMBER_WORDS[n.toLowerCase()] ?? Number(n)) + (/over|more than/i.test(least!.groups?.more ?? "") ? 1 / 12 : 0) : null,
   };
 }
@@ -207,7 +214,7 @@ export const basisLine = (p: CareerPoint, words = ""): string => `${headerOf(p)}
  */
 const LOOKED = /^(evaluat|consider|compar|sourc|recruit|hir|staff|interview|plac(ed|ing)|s(old|ell)|process|shadow|observ|attend|learn|stud(y|ied)|complet|research|explor|pilot|trial|assist|support|interest|plann|retir|deprecat|introduc(ed|tion) to|expos|familiar|report|mentored by|coordinat|liais)/i;
 /** Somewhere before the name. */
-const NOT_OWN = /\b(no|not|never|without|who|whose|whom|by the|led by|managed by|owned by|instead of|rather than|alternatives?|(engineers?|developers?|teams?|candidates?|consultants?|contractors?|vendors?|agency|people|staff|analysts?) (\w+ ){0,3}(using|used|skilled|working|building|in|with|for)|vendors?|contractors?|agency|courses?|class(es)?|tutorials?|training (in|on)|exposure to|familiar\w* with|plan(s|ned|ning)? to|want(ed|s)? to|hop(e|ing) to|introduc(ed|tion) to|(invoices|accounts|clients|customers|orders|contracts|shipments) (for|from|of)|(moved|migrated|migrating|switched|converted|ported|rewrote|rewritten|away)\b.{0,40}\b(from|off))\b[^;]*$|(?<!\b(machine|deep|reinforcement|supervised|transfer|statistical) )\blearning\b(?! (models?|pipelines?|systems?|platforms?))[^;]*$/i;
+const NOT_OWN = /\b(no|not|never|without|who|whose|whom|by the|led by|managed by|owned by|instead of|rather than|alternatives?|(engineers?|developers?|teams?|candidates?|consultants?|contractors?|vendors?|agency|people|staff|analysts?) (\w+ ){0,3}(using|used|skilled|working|building|in|with|for)|vendors?|contractors?|agency|courses?|class(es)?|tutorials?|training (in|on)|exposure to|familiar\w* with|plan(s|ned|ning)? to|want(ed|s)? to|hop(e|ing) to|introduc(ed|tion) to|(invoices|accounts|clients|customers|orders|contracts|shipments) (for|from|of)|(moved|migrated|migrating|switched|converted|ported|rewrote|rewritten|away)\b.{0,60}\b(from|off)(?!\b.*\b(to|onto|into)\b))\b[^;]*$|(?<!\b(machine|deep|reinforcement|supervised|transfer|statistical) )\blearning\b(?! (models?|pipelines?|systems?|platforms?))[^;]*$/i;
 /** The same, said after the name: "Python was considered and rejected", "Kubernetes as an alternative to Nomad". */
 const NOT_USED_AFTER = /^\W*((was|were|is|had been) (\w+ )?(considered|rejected|evaluated|replaced|dropped|retired|not |never )|as an? (alternative|option|candidate)|(rollout|migration|project|build)?\s*(led|run|owned|managed|built) by\b|courses?\b|training\b|certification\b)/i;
 /** Names that are also plain words: "react to incidents", "go-to-market". */
@@ -227,7 +234,7 @@ export const doings = (sentence: string): string[] => sentence.split(/(?<=[.!?])
 const FIELDS: Record<string, string> = { engineering: "engineer", management: "manager", nursing: "nurse", accounting: "accountant", science: "scientist", development: "developer", developing: "developer", design: "designer", designing: "designer", recruiting: "recruiter", recruitment: "recruiter", teaching: "teacher", writing: "writer", consulting: "consultant", administration: "administrator", analytics: "analyst", analysis: "analyst", architecture: "architect", editing: "editor", research: "researcher", programming: "programmer", supervision: "supervisor", supervising: "supervisor", coordination: "coordinator" };
 const fieldWords = (s: string) => normalizeQuestion(s).split(" ").filter(Boolean).map((w) => { const one = FIELDS[w] ?? (w.length > 4 ? w.replace(/(?<!s)s$/, "") : w); return FIELDS[one] ?? one; });
 /** What may follow the field in a title: "Sales Manager" sells, a "Sales Tax Accountant" does not. */
-const ROLE_NOUN = /^(engineer|developer|manager|lead|leader|analyst|associate|representative|rep|specialist|director|coordinator|consultant|executive|assistant|intern|head|officer|administrator|technician|architect|supervisor|agent|clerk|advisor|adviser|trainer|partner|staff|professional|person|expert|i|ii|iii|iv|\d)$/;
+const ROLE_NOUN = /^(shift|floor|team|operations|engineer|developer|manager|lead|leader|analyst|associate|representative|rep|specialist|director|coordinator|consultant|executive|assistant|intern|head|officer|administrator|technician|architect|supervisor|agent|clerk|advisor|adviser|trainer|partner|staff|professional|person|expert|i|ii|iii|iv|\d)$/;
 
 /** The title says it is their trade. What stands after a comma is where they did it ("Receptionist, Finance Department"). */
 function titleShows(title: string, s: AskedSkill): boolean {
@@ -328,6 +335,7 @@ export type Counted = { months: Months | null; from: CareerPoint[]; words: strin
 
 /** How long the person has used a skill: the periods they gave for it, else the jobs that name it. */
 export function countYears(points: readonly CareerPoint[], ask: ExperienceAsk, now = new Date()): Counted {
+  points = points.filter((p) => !ask.without.some((w) => `${p.title} ${p.org ?? ""}`.toLowerCase().includes(w)));
   const spans: Span[] = [], from: CareerPoint[] = [], words: string[] = [], missing: CareerPoint[] = [];
   const add = (p: CareerPoint, start: string, end: string | null, sure: boolean, said = "") => {
     const span = spanOf(start, end, now, sure);
@@ -354,6 +362,8 @@ export function countYears(points: readonly CareerPoint[], ask: ExperienceAsk, n
       add(d.point, since ?? d.point.startDate!, d.point.endDate, d.paid && d.core && (!d.later || !!since) && !(ask.professional && d.intern), d.words);
     }
     missing.push(...undated.filter((p) => p.kind === "role"));
+    // A job that names the tool, but not clearly as their own work, may count too: then the number is not sure.
+    for (const p of roles) if (s.known && p.startDate && !own.includes(p) && !dated.some((d) => d.point === p) && naming(p.text, s)) add(p, p.startDate, p.endDate, false);
     // A trade ("sales") and not a tool: another job may well have been the same trade under another title.
     if (!s.known && !/\b[A-Z]{3,}\b|\d/.test(s.name) && (dated.length || own.length)) for (const p of roles) if (p.startDate && !own.includes(p) && !dated.some((d) => d.point === p)) add(p, p.startDate, p.endDate, false);
   }
@@ -473,7 +483,7 @@ export function answerExperience(ask: ExperienceAsk, f: Pick<SlotField, "type" |
   const unsure = missing.length ? `${about}, but one of the jobs has no dates`
     : ask.extra.length ? `${about}; only you know how much of it counts`
     : ask.all && ask.skills.length > 1 ? `${about} for all of them together`
-    : !from.length ? `${about}, but only in a project or an internship`
+    : !from.length ? `${about}, but it does not say for how long`
     : months.high - months.low > 3 ? `${about}, but the dates leave room for more or less` : null;
   // With years only ("2019 to 2022") the number is loose, yet a wide option may still hold all of it.
   const loose = !missing.length && !ask.extra.length && from.length > 0 && !(ask.all && ask.skills.length > 1);

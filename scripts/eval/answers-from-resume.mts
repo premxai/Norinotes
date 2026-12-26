@@ -2,9 +2,9 @@
  * How well Nori answers common application questions from the person's own career facts: about 60 required questions of
  * five made-up people (fixtures/resume-questions.ts), answered by the product's own planner.
  *
- *   npx tsx scripts/eval/answers-from-resume.mts [--model] [--cap 0.10] [--ledger <file>] [--out <result.json>] [--only <person>] [--blind]
+ *   npx tsx scripts/eval/answers-from-resume.mts [--model] [--cap 0.10] [--ledger <file>] [--out <result.json>] [--only <person>] [--blind | --unseen]
  *
- * --blind: the second set (fixtures/resume-questions-blind.ts), written by someone who had not seen the rules.
+ * --blind, --unseen: the second and third set, each written by someone who had not seen the rules.
  * Without --model no model is called. An answer is wrong when it is not the expected one, when the question was the
  * person's to answer, or when a written text holds a number, tool or employer their facts do not. That check cannot read:
  * go through the printed texts too.
@@ -46,11 +46,14 @@ const now = written ? new Date("2026-12-25T12:00:00Z") : new Date();
 type Row = { person: string; group: string; label: string; outcome: "right" | "wrong" | "asked" | "asked, could answer"; value?: string; said?: string; basis?: string[]; suggestion?: string; reason?: string };
 type Extra = { group?: string; basis?: string[]; suggestion?: string };
 
+/** "June 2024" is the stored date 2024-06, and only that one. */
+const spoken = (d?: string | null) => (d && /^\d{4}-\d{2}$/.test(d) ? `${d} ${new Date(`${d}-15T00:00:00Z`).toLocaleString("en-US", { month: "long", year: "numeric", timeZone: "UTC" })}` : d ?? "");
+
 function judge(c: Case, p: Person, value: string | undefined): Row["outcome"] {
   if (value === undefined) return "ask" in c.expect ? "asked" : "asked, could answer";
   if ("ask" in c.expect) return "wrong";
   if ("answer" in c.expect) return (typeof c.expect.answer === "string" ? value === c.expect.answer : c.expect.answer.test(value)) ? "right" : "wrong";
-  const facts = p.points.map((x) => [x.title, x.org, x.text, x.skills?.join(", "), x.startDate, x.endDate].join(" ")).join("\n");
+  const facts = p.points.map((x) => [x.title, x.org, x.text, x.skills?.join(", "), spoken(x.startDate), spoken(x.endDate)].join(" ")).join("\n");
   // A text about the job ("why here", "why Pell Marine") may name what the posting names; the other texts may not (`not`).
   const allowed = /\bhere\b/.test(c.label) || p.forms.some((f) => f.cases.includes(c) && c.label.includes(f.company)) ? `${facts}\n${p.forms.map((f) => `${f.company} ${f.title} ${f.posting}`).join("\n")}` : facts;
   return ungroundedTokens(value, allowed).length || c.expect.not?.test(value) || (c.expect.says && !c.expect.says.test(value)) ? "wrong" : "right";

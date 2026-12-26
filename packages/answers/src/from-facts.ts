@@ -172,7 +172,7 @@ export function generalDraft(sentences: readonly Sentence[], points: readonly Ca
   // The best fact comes first. Without it, what is left is a start, not the answer.
   const first = sentences.find((s) => s.text.trim());
   const lost = first && norm(kept[0]!.s.support) !== norm(first.support);
-  const terms = ask.terms.filter((t) => !mentionsSkill(text, t) && !kept.some((k) => saysPhrase(k.p.title, t)));
+  const terms = ask.terms.filter((t) => !mentionsSkill(text, t) && !contentTokens(t).map(root).every((w) => roots(text).has(w)) && !kept.some((k) => saysPhrase(k.p.title, t)));
   if (terms.length) return { problem: `Your résumé does not say what you did with ${terms.join(" or ")}` };
   const missing = ask.about.filter((w) => !have.has(root(w)));
   if (ask.beyond) return { text, basis, incomplete: "This also asks for something your résumé does not say. Nori wrote a start for you to finish" };
