@@ -36,7 +36,7 @@ type Truth = { presses: { by: "nori" | "person"; tab?: Tab }[]; answered: number
 
 let other: { cookie: string };
 /** What the walks went through, so that they cannot pass by never getting anywhere. */
-const seen = { nori: 0, withCode: 0, person: 0, late: 0, answers: 0, refusals: 0, confirmed: 0 };
+const seen = { nori: 0, withCode: 0, person: 0, late: 0, answers: 0, refusals: 0, confirmed: 0, clearedRefusals: 0, opened: 0 };
 async function walk(seed: number): Promise<void> {
   const random = dice(seed), log: string[] = [];
   const chance = (p: number) => random() < p;
@@ -73,6 +73,7 @@ async function walk(seed: number): Promise<void> {
     await api.db.update(jobs).set({ atsType: "greenhouse", applyUrl: `https://job-boards.greenhouse.io/walk${job.externalId}/jobs/${1000 + i}` }).where(eq(jobs.id, job.id));
     const made = await post("/api/applications", { jobId: job.id, send: true });
     expect(made.status).toBe(201);
+    clock += SEC; // their order must not hang on their ids: the walks are the same every time
     truth.set(made.json.id, { presses: [], answered: 0, sent: false, cleared: false });
   }
   const ids = [...truth.keys()];
@@ -116,6 +117,7 @@ async function walk(seed: number): Promise<void> {
       for (const o of res.json.open) {
         const t = truth.get(o.id)!;
         if (t.presses.length || t.sent) throw new Error("opened again after a press");
+        seen.opened++;
         if (chance(0.9)) computer.tabs.push({ app: o.id, lease: o.lease, page: "form" });
       }
     },
@@ -150,7 +152,7 @@ async function walk(seed: number): Promise<void> {
         if (lease && (await post(`/api/sending/${app}/result`, { lease, result, message: "Something is wrong" })).status === 200 && result === "refused") seen.refusals++;
         return;
       }
-      if (chance(0.8)) return; // the word never comes
+      if (chance(0.6)) return; // the word never comes
       const [job] = await api.db.select().from(jobs).where(eq(jobs.id, (await row(app)).jobId));
       const res = await post(`/api/applications/${app}/extension-complete`, { submitted: true, detected: true, confirmationText: "Thank you", confirmationUrl: job!.applyUrl, changes: [] });
       if (res.status === 200) { truth.get(app)!.sent = true; seen.confirmed++; }
@@ -186,7 +188,11 @@ async function walk(seed: number): Promise<void> {
       if (at.tab.lease && at.computer.online && !untold) return post(`/api/sending/${at.tab.app}/state`, { lease: at.tab.lease, state: "closed" });
     },
     /** Chrome crashes or the computer restarts: the tabs are gone, the presses it kept are not. */
-    async restart() { pick(computers).tabs = []; },
+    async restart() {
+      const waits = computers.filter((c) => c.tabs.some((t) => t.page === "code"));
+      (waits.length ? pick(waits) : pick(computers)).tabs = [];
+      if (chance(0.5)) clock += 4 * MIN; // longer than a tab may be silent
+    },
     /** Somebody else signs in in this Chrome for a moment: what it kept is not theirs, and stays. */
     async otherAccount() {
       const computer = pick(computers);
@@ -201,8 +207,12 @@ async function walk(seed: number): Promise<void> {
     async send() { return post("/api/sending/start", { applicationIds: [pick(ids)] }); },
     async applyInTelegram() { return telegram.apply(user.id, (await row(pick(ids))).jobId); },
     async clear() {
-      const id = pick(ids);
-      if ((await post(`/api/sending/${id}/clear`)).status === 200) truth.get(id)!.cleared = true;
+      const refused = [];
+      for (const id of ids) if (truth.get(id)!.presses.length && (await row(id)).status === "needs_user") refused.push(id);
+      const id = refused.length && chance(0.7) ? pick(refused) : pick(ids), t = truth.get(id)!;
+      if ((await post(`/api/sending/${id}/clear`)).status !== 200) return;
+      if (t.presses.length && !t.cleared) seen.clearedRefusals++;
+      t.cleared = true;
     },
     async itWasNotSent() {
       const pressed = ids.filter((id) => truth.get(id)!.presses.length), id = pressed.length && chance(0.8) ? pick(pressed) : pick(ids);
@@ -227,7 +237,7 @@ async function walk(seed: number): Promise<void> {
     },
     async timePasses() { clock += pick([5 * SEC, 30 * SEC, 30 * SEC, 4 * MIN, 20 * MIN]); if (chance(0.03)) clock += DAY; },
   };
-  const often: Record<string, number> = { prepare: 8, round: 4, norisSubmit: 14, siteAsksForCode: 6, noriLooksForCode: 5, personSubmits: 2, itWasNotSent: 6, tryAgain: 5, approve: 3, send: 7, mode: 1, timePasses: 1 };
+  const often: Record<string, number> = { prepare: 8, round: 4, norisSubmit: 14, siteAsksForCode: 6, noriLooksForCode: 5, personSubmits: 2, siteAnswers: 5, restart: 2, clear: 2, itWasNotSent: 5, tryAgain: 5, approve: 3, send: 7, mode: 1, timePasses: 1 };
   const names = Object.keys(events).flatMap((name) => Array<string>(1 + (often[name] ?? 0)).fill(name));
 
   /** What the person sees: a press is never hidden, and never called something else. */

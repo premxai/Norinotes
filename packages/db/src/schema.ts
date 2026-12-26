@@ -567,7 +567,7 @@ export const applyLocks = pgTable("apply_locks", {
 
 /**
  * Automatic sending (docs/applying.md): one row for each application the person asked Nori to send from their own Chrome. `lease` is
- * the computer that has it open now. A press is marked in the application's receipt as well (submitClicked), before it happens.
+ * the computer that has it open now. The press itself is on the application (pressOpenAt).
  */
 export const applicationSends = pgTable("application_sends", {
   applicationId: uuid("application_id").primaryKey().references(() => applications.id, { onDelete: "cascade" }),

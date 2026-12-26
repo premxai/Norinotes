@@ -387,20 +387,25 @@ tab. Greenhouse, Lever and Ashby; every other system stays "Send from my Chrome"
 - **Lease.** An application is claimed for 3 minutes at a time, renewed about every 30 seconds. Two tabs or two computers never have
   the same one. A claim that runs out before the press goes back in line. While it is in line only the tab with the lease gets its answers: `autofill-bundle` is 409,
   and Start does not offer it. In one Chrome there is never a second tab with the same form: one the person has open is the one that counts (`needs_page` says so), an older one of Nori's is closed.
-- **The press.** `POST /press` stores the marker and only then says yes; no yes, no press. It says no when the person cancelled, paused or
+- **One record, one gate** (packages/apply/src/press.ts, migration 0039). `applications.press_open_at` is set before anything is pressed, by the tab, by a run on the server or
+  by the person's own Submit. Cancel, Clear, Try again, a pause, a changed career fact, a new tab, a restart: none of them closes it, and the database refuses to. Only the person's "It was not sent" does.
+  Every press by Nori goes through `takePress`, which says yes once; while the record is open nothing in Nori opens, prepares or sends the application. `press_holder` is the tab (or run) that
+  pressed: only it may press again, with an emailed code. `apps/api/src/press-walk.test.ts` walks through long random orders of everything that can happen and checks this after every step.
+- **The press.** `POST /press` opens the record and only then says yes; no yes, no press. It says no when the person cancelled, paused or
   turned it off, when an answer waits to be read, when today's limit is used, when the lease is gone, or when a press was already allowed. It says yes a second time
   only after the page asked for an emailed code. The person's own Submit counts as the press, in whatever tab and whatever became of the application since: cancelled, turned off, tried again.
-  Only the tab that holds the lease is followed to the page's answer; after a press in any other one it is `unsure` at once. Once they entered a code themselves Nori
-  never enters one. A form that only waits for its code was
-  not sent, so it starts again when its tab is lost; once a code was entered and Submit pressed again, that is `unsure` like any press. `ALLOW_REAL_SUBMIT` must be `true` on the API; otherwise the form is filled and stays.
+  Only the tab that holds the lease is followed to the page's answer; after a press in any other one it is `unsure` at once. Once they pressed themselves, Nori
+  does not press after them and looks for no code: the page asks them to type it. When the tab is lost, or the person cancels, while its form waits for a code, it is `unsure` like any press
+  (most likely it was not sent, and `message` says so): Nori does not start over by itself. `ALLOW_REAL_SUBMIT` must be `true` on the API; otherwise the form is filled and stays.
 - **No clear result is `unsure`**, also when the tab or Chrome closes after the press. Never pressed again by Nori. It stays in `items` until the employer's
-  page or the person says what became of it, however old. Every `application` of the API says the same as `outcomeUnknown: true`: while it is, no page says "nothing was sent", and
+  page or the person says what became of it, however old. Every `application` of the API says the same as `outcomeUnknown: true` (`pressed` is the wider word: also while a code is awaited, and after a refusal, until the person says it was not sent): while it is, no page says "nothing was sent", and
   it offers "It was sent" and "It was not". The person says "It was sent"
   (`/marked-sent`) or "It was not" (`/not-sent`): then it is `ready` and waits for Send, or `stopped` with Try again when its approval or resume is gone. While the tab is still open after the press, `/not-sent` is 409, for 15 minutes at most: a tab that has said nothing by then is `unsure` too. A confirmation page that shows up later still counts as sent.
-- **Cancel** (`POST /api/applications/:id/cancel`) works until the press, and the open tab stops. After it: 409, until the person has said it was not sent. While a code is awaited the form is not
-  sent, so Cancel works. `canCancel` is the word on it, in every state.
+- **Cancel** (`POST /api/applications/:id/cancel`) works until the press, and the open tab stops. After it: 409, until the person has said it was not sent. While a code is awaited
+  Cancel works too, and then the item is `unsure`. `canCancel` is the word on it, in every state.
 - **Clear** (`POST /api/sending/:id/clear`) takes one off the board that is not going out, without saying it was sent: `refused`, `stopped` or `ready`
-  (`canClear`). It becomes a cancelled application, a `stopped` one keeps its reason; Try again on its own page brings it back. `unsure` ones first need the person's answer.
+  (`canClear`). It becomes a cancelled application, a `stopped` one keeps its reason; Try again on its own page brings it back. That is no answer about the press: a refused one goes on being `pressed`,
+  so Try again is 409 until `/not-sent`, and a press that is told later brings it back as `unsure`. `unsure` ones first need the person's answer.
 - **Daily limit** (25 unless the person set one, up to 100). In line it counts once, at the press: Apply never answers 429 for it, and what is over
   the limit goes out the next day. Outside the line it counts at the approval, as always.
 - **A check for humans** is the person's. Nori looks for it, stops and says so. Nothing imitates a person or hides from the site.
@@ -475,24 +480,25 @@ person), `daily_limit` (goes on at `today.resetsAt`), `chrome_closed` (no Nori t
 
 **For the extension** (through the Nori tab; every call after the claim carries the `lease`)
 
-- `POST /api/sending/next` `{ version, held: [{ id, lease }], pressed?: [{ id, lease?, ago }] }`, every 30 seconds and on news → `{ on, open: [{ id, lease, applyUrl, title }],
-  held: [{ id, do: "go" | "stop", answered?: true }] }`. Renews what is held, claims what fits the numbers. `stop`: cancelled, off, or no longer its own.
-  `pressed`: the person's presses whose `extension-clicked` did not arrive, `ago` in milliseconds. They count before anything is opened; one from before a "not sent" is dropped. The extension
-  keeps them on the computer (`chrome.storage.local`: id, lease and time) until the API has them, also when Chrome is closed.
+- `POST /api/sending/next` `{ version, held: [{ id, lease }], pressed?: [{ id, lease?, ago, code? }] }`, every 30 seconds and on news → `{ on, open: [{ id, lease, applyUrl, title }],
+  held: [{ id, do: "go" | "stop", answered?: true }], pressed: [id] }`. Renews what is held, claims what fits the numbers. `stop`: cancelled, off, or no longer its own.
+  `pressed`: the person's presses whose `extension-clicked` did not arrive, `ago` in milliseconds. They count before anything is opened; one from before a "not sent" is dropped. `code`: the page was asking
+  for an emailed code. The answer names those that were heard: one that belongs to another account is not, and waits until that person is signed in. The extension
+  keeps them on the computer (`chrome.storage.local`: id, lease, time and `code`) until the API has them, also when Chrome is closed.
 - `POST /api/sending/:id/bundle` `{ lease }` → what `autofill-bundle` gives, for the tab that holds it.
 - `POST /api/sending/:id/state` `{ lease, state: "filling" | "needs_captcha" | "needs_page" | "closed", message? }` or
   `{ lease, state: "needs_answers", questions }`. `closed`: the person closed the tab; before the press the application is `ready` again, after it `unsure`.
 - `POST /api/sending/:id/press` `{ lease }` → `{ press: true }` or `{ press: false, why }`.
-- `POST /api/sending/:id/code` `{ lease }` → `{ code }` or `{ code: null, waiting }`.
+- `POST /api/sending/:id/code` `{ lease }` → `{ code }` or `{ code: null, waiting }`. 409 when the last press was the person's: the code is theirs to type.
 - `POST /api/sending/:id/result` `{ lease, result: "refused" | "unsure", message }`. Sent is `extension-complete`, as today.
   Said again every 10 seconds until it arrives.
 
 **What cannot be known**: the person presses Submit while this computer cannot reach Nori, and another computer with Nori open takes the application over after 3 minutes. The server has not
-heard of the press then, and the second one opens the form. Nor does it hear of a press in a tab opened from Nori more than 12 hours before, or in one the person opened themselves.
+heard of the press then, and the second one opens the form. When the first computer is back its word still counts, and the item says `unsure`. Nor does it hear of a press in a tab opened from Nori more than 12 hours before, or in one the person opened themselves.
 
 **Stored**: `applications.status` stays what it was (`ready_to_finish` until sent; `needs_user` for questions, refused and unsure; docs/state-machines.md).
-The line itself is one row per application in `application_sends` (migration 0038, which also replaces the career-fact trigger so that it keeps what the person
-pressed and ends the place in line of what it stops): step, lease, press time. The mode and paused systems
+The line itself is one row per application in `application_sends` (migration 0038, which also ends the place in line
+of what a changed career fact stops): step, lease, press time. The press itself is on `applications` (migration 0039: `press_open_at`, `press_holder`, `press_answers`, `press_answered_at`). The mode and paused systems
 are in `profiles.preferences.sending`.
 
 **In the tab** (apps/extension/src/send.ts). Fill, and fill again while answers bring up questions; then, in this order: a check for humans, what

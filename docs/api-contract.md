@@ -242,8 +242,8 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   that only the person can do. The resume, answers and receipt stay; `error` holds the one-line reason (it names a
   captcha or a sign-in). Approve is 409; Cancel works; Retry runs it again without the person (a captcha is not always
   shown twice); Finish (below) is the way with the person. A submit the site
-  stopped with a captcha challenge carries `receipt.captchaHeld: true`: the challenge held the form, so it may be sent
-  again. Telegram sends one "N applications need one tap" message per new set of these.
+  stopped with a captcha challenge carries `receipt.captchaHeld: true`: the challenge held the form, so most likely it was not
+  sent; Retry and Finish are 409 until `/not-sent`. Telegram sends one "N applications need one tap" message per new set of these.
 - GET `/api/applications/flow` (optional `?days=`): the tracker's Sankey. `{ since, total, nodes: [{ id, label, count,
   stage }], links: [{ source, target, value }] }`. Stage 0 `started`; 1 `sent`, `needs_you`, `in_progress`, `cancelled`,
   `failed`; 2 (from sent) `interview`, `replied`, `rejected`, `waiting`, `silent` (no reply after 30 days); 3 (from
@@ -273,10 +273,11 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
     story answers remain examples only. Returns `{ ok: true, status: "submitted" }`, including on replay.
     Does not submit a form or enqueue a worker.
   - POST `/api/applications/:id/extension-clicked`: the person pressed Submit in their Chrome. Sets
-    `receipt.chromeClickedAt`. Body `{ lease?, ago? }`: what the tab holds in the sending line, and how many milliseconds ago it was. The status stays for an application the person was asked
+    `receipt.chromeClickedAt`. Body `{ lease?, ago?, code? }`: what the tab holds in the sending line, how many milliseconds ago it was, and whether the page was asking for an emailed code. The status stays for an application the person was asked
     to finish. One that was cancelled, or is being prepared again, moves to `needs_user` with `outcomeUnknown` (docs/applying.md, "Automatic sending").
 - Every `application` carries `outcomeUnknown` (boolean): Submit was pressed and nobody knows what became of it. True from the press until the
   employer's page confirms it, the site refuses it, or the person answers; never by time. While it is true Approve, Retry and Cancel are 409.
+  `pressed` (boolean) is wider: Submit was pressed and the person has not said that it was not sent, also after a refusal, a cancel or a clear. While it is true Retry is 409: ask "Was it sent?" first.
 - POST `/api/applications/:id/approve` answers `status: "ready_to_finish"` for a job the person sends from their own Chrome.
   GET `/api/applications/:id` adds `emailedCode` for 15 minutes after `chromeClickedAt`, when the employer emailed one to the Nori address.
   `/api/nori/needs-you` calls every `ready_to_finish` application `chrome`. POST `/api/applications/finish` skips them (409 when nothing else was asked for).
@@ -298,8 +299,8 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   - Both are the person's own word: the worker never calls them, and Retry and Approve stay refused until one is used.
 - Receipt fields (`receipt.sections[].fields[]`) Nori drafted carry `noriWrote: true`: show "Nori wrote this" next to
   them. `receipt.prepared.drafted` lists those answers as `{ key, label, value }` (docs/applying.md).
-- Retry after a code that never came is allowed: the receipt carries `codeMissing: true` (the site holds an application
-  until its code is entered), so the duplicate guard does not apply.
+- Retry after a code that never came (`receipt.codeMissing: true`) is 409 until the person says that it was not sent: most likely it was not,
+  as the site holds an application until its code is entered.
 - POST `/api/applications/:id/code` with `{ code }` (3 to 20 letters, digits, spaces or dashes): the verification code
   the employer emailed the person, typed while the run waits on the page (`status: "awaiting_code"`, up to 8 minutes).
   The waiting run picks it up within seconds and carries on. 409 when the application is not waiting for a code, 400
