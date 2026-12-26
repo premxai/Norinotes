@@ -61,6 +61,22 @@ export function ChromeButton({ id, children, before, onNews, onSay, look = "main
   );
 }
 
+/** Brings the form Nori has open to the front. The extension listens for the click (`data-nori-tab`) and says when it is not in this Chrome. */
+export function TabButton({ id, onSay, className = "" }: { id: string; onSay: (message: string) => void; className?: string }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const button = ref.current;
+    const status = (e: Event) => onSay((e as CustomEvent<string>).detail);
+    button?.addEventListener("nori-status", status);
+    return () => button?.removeEventListener("nori-status", status);
+  }, [onSay]);
+  return (
+    <button type="button" ref={ref} data-nori-tab={id} className={buttonLook("main", className)}>
+      Open the form
+    </button>
+  );
+}
+
 /** Whether this browser can send: Chrome (or one built like it) on a computer. */
 export type Place = "chrome" | "phone" | "other";
 function placeNow(): Place {

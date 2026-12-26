@@ -6,11 +6,12 @@ import { CANCELLABLE, isCancelled, isMoving, isSent } from "@/lib/app-state";
 import { noriReact } from "@/lib/auth-flow";
 import { useDesk } from "@/lib/desk";
 import { corrections, emptied, type Edits } from "@/lib/review-answers";
+import { lineOf } from "@/lib/sending";
 import { stageOf } from "@/lib/stage";
 import { usePolling } from "@/lib/use-polling";
 import { useJobActions } from "../jobs/actions";
 import { JobPanel } from "../jobs/JobPanel";
-import { ChromeButton, usePlace } from "../send/ChromeSend";
+import { ChromeButton, TabButton, usePlace } from "../send/ChromeSend";
 import { Button, ButtonLink } from "../ui/Button";
 import { Confirm } from "../ui/Over";
 import { Card, Page } from "../ui/Page";
@@ -108,6 +109,10 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
   const [saving, setSaving] = useState(false);
 
   const stage = stageOf(a, job, outcomes);
+  // Nori sends this one by itself: then the page says where that is, and offers no second way to send it.
+  const sending = usePolling(isSent(a) ? null : "sending", api.sending, 5000);
+  const item = sending.data?.items.find((i) => i.applicationId === a.id);
+  const line = isSent(a) ? null : lineOf(sending.data, a.id);
   const step = stage.step;
   const sent = isSent(a);
   const questions = answersOf(detail);
@@ -155,7 +160,8 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
   const chrome = ["check", "send", "refused", "help"].includes(step) || (step === "unsure" && typeof a.receipt?.chromeClickedAt === "string" && stage.action === "Tell Nori");
   const formId = `questions-${a.id}`;
   let main = null;
-  if (step === "questions")
+  if (line) main = line.needs && place === "chrome" ? <TabButton id={a.id} onSay={setTold} className="max-tablet:flex-1" /> : null;
+  else if (step === "questions")
     main = (
       <Button look="main" type="submit" form={formId} busy={saving} busyText="Saving…" className="max-tablet:flex-1">
         Save my answers
@@ -173,9 +179,11 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
         Looks good
       </Button>
     );
-  const canCancel = CANCELLABLE.includes(a.status) && step !== "unsure";
-  const lead = checking ? "Ready to send" : stage.line;
-  const under = checking
+  const canCancel = line ? !!item?.canCancel : CANCELLABLE.includes(a.status) && step !== "unsure";
+  const lead = line?.title ?? (checking ? "Ready to send" : stage.line);
+  const under = line
+    ? line.needs ? "Its form is open in a tab of your Chrome." : "You can leave this page."
+    : checking
     ? unverified
       ? `Confirm your email first. The link went to ${me.data?.user.email ?? "your email"}.`
       : place === "chrome"
@@ -237,7 +245,7 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
       </Card>
     ) : null;
   const right = step === "working" && !resume ? null : (
-    <ResumeCard id={a.id} resume={resume} working={step === "working"} sent={sent} refresh={refresh} canMake={!sent && !["working", "code", "unsure", "cancelled"].includes(step)} />
+    <ResumeCard id={a.id} resume={resume} working={step === "working"} sent={sent} refresh={refresh} canMake={!sent && !item?.tab && !["working", "code", "unsure", "cancelled"].includes(step)} />
   );
   return (
     <Page
@@ -252,7 +260,13 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
       }
     >
       {job.closedAt && !sent && !["cancelled", "failed"].includes(step) && <p className="rounded-row bg-soft px-5 py-3 text-md text-ink">This job has closed. Their site may not take it any more.</p>}
-      {!sent && <Moment detail={detail} stage={stage} act={act} place={place} />}
+      {line ? (
+        <Card soft title={line.title} id="moment" className="pb-6">
+          <p role="status" className="text-md text-ink [overflow-wrap:anywhere]">{line.text}</p>
+        </Card>
+      ) : (
+        !sent && <Moment detail={detail} stage={stage} act={act} place={place} />
+      )}
       {error && !foot && (
         <p role="alert" className="text-sm font-medium text-danger">
           {error}

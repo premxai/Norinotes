@@ -1,3 +1,4 @@
+import type { Sending } from "./sending";
 import { isDevPreview } from "./dev-preview";
 
 /**
@@ -766,6 +767,7 @@ export const api = {
   /** Save (bookmark) a job for the Saved tab, or take it off. */
   saveJob: (id: string, on: boolean) => call<{ saved: boolean }>(`/jobs/${encodeURIComponent(id)}/save`, on ? { json: {} } : { method: "DELETE" }),
   applications: () => call<ApplicationRow[]>("/applications"),
+  sending: () => call<Sending>("/sending"),
   applicationActivity: () => call<Pick<Application, "id" | "status" | "sendsOnItsOwn" | "receipt">[]>("/applications?view=activity"),
   application: (id: string) => call<ApplicationDetail>(`/applications/${encodeURIComponent(id)}`),
   apply: (jobId: string) => call<Application>("/applications", { json: { jobId } }),

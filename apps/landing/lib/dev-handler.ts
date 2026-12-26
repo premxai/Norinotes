@@ -108,6 +108,7 @@ export async function handleDevPreview<T>(path: string, method = "GET", body?: u
   const [, area, second, third, fourth] = clean.split("/").map(decodeURIComponent);
   settle();
 
+  if (area === "sending") return ok({ mode: "off", items: [] });
   if (area === "auth") {
     if (second === "session") return /^\/(signup|signin|forgot-password|reset-password|verify-email)(\/|$)/.test(location.pathname) ? no(401, "Sign in required") : ok({ user: store.user });
     if (second === "providers") return ok({ google: true });
