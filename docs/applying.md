@@ -372,20 +372,28 @@ tab. Greenhouse, Lever and Ashby; every other system stays "Send from my Chrome"
   `ready` and wait for Send.
 - **Off until turned on**, once, by the person. Off is today's behaviour. Pause keeps everybody's place; turning it off empties
   the line (they become `ready`). Pausing Nori altogether (`noriPaused`) pauses this too.
+- **What Nori wrote is read first.** While `showWritten` is on (it is until the person turns it off), an application with an answer
+  Nori wrote (`group: "drafted"`) that they have not read is `needs_check`: no tab, no press. Asked on the server when it is put in line, at the claim and
+  at the press. Approve is the reading; Apply alone is not. An answer they change is theirs. Turned off, the ones that wait go on waiting and
+  new ones go straight on. A form that could not be read ahead has nothing to show and does not wait; one prepared before Nori kept
+  where answers come from waits when it has a text answer.
 - **The server is the truth.** The extension asks the API, through the signed-in Nori tab, what to open and whether it may press.
   A page event only ever means "look again".
-- **Numbers** (`SENDING` in packages/apply/src/sending.ts, the one place; the API sends them in `limits`): 25 waiting per person, 3
+- **Numbers** (`SENDING` in packages/apply/src/sending.ts, the one place; the API sends them in `limits`): 25 on their way per person, 3
   filled at once, 1 per company at a time, 5 tabs waiting for the person. With 5 waiting tabs nothing new opens; the ones being filled
-  at that moment may join them, so at most 7 tabs.
+  at that moment may join them, so at most 7 tabs. The others are still prepared.
+  `limits.used` is the count that refuses at Apply: `preparing`, `needs_answers`, `needs_check`, `waiting`, `filling`, `needs_captcha`, `needs_page`
+  and `awaiting_code`, of those in line. Not what is pressed, over, or `outside`.
 - **Lease.** An application is claimed for 3 minutes at a time, renewed about every 30 seconds. Two tabs or two computers never have
   the same one. A claim that runs out before the press goes back in line.
 - **The press.** `POST /press` stores the marker and only then says yes; no yes, no press. It says no when the person cancelled, paused or
-  turned it off, when today's limit is used, when the lease is gone, or when a press was already allowed. It says yes a second time
+  turned it off, when an answer waits to be read, when today's limit is used, when the lease is gone, or when a press was already allowed. It says yes a second time
   only after the page asked for an emailed code. `ALLOW_REAL_SUBMIT` must be `true` on the API; otherwise the form is filled and stays.
 - **No clear result is `unsure`**, also when the tab or Chrome closes after the press. Never pressed again by Nori. The person says "It was sent"
   (`/marked-sent`) or "It was not" (`/not-sent`), as today. A confirmation page that shows up later still counts as sent.
 - **Cancel** (`POST /api/applications/:id/cancel`) works until the press, and the open tab stops. After it: 409.
-- **Daily limit.** Counted at Apply as today (429 when used up), and again at the press: no more presses in a person's day than their limit.
+- **Daily limit** (25 unless the person set one, up to 100). In line it counts once, at the press: Apply never answers 429 for it, and what is over
+  the limit goes out the next day. Outside the line it counts at the approval, as always.
 - **A check for humans** is the person's. Nori looks for it, stops and says so. Nothing imitates a person or hides from the site.
 - **A refusal that reads like a bot or spam check** pauses that job system for this person until they resume it.
 
@@ -395,6 +403,7 @@ tab. Greenhouse, Lever and Ashby; every other system stays "Send from my Chrome"
 |---|---|---|
 | `preparing` | resume and answers being made | Cancel |
 | `needs_answers` | `questions` wait, from the preparation or found on the page (`fromPage`) | answer (`POST /api/applications/:id/answer`), Cancel |
+| `needs_check` | Nori wrote an answer the person has not read | read and approve (`POST /api/applications/:id/approve` `{ answers }`; several that wait in line: `/start`), Cancel |
 | `ready` | prepared, not in line | Send (`POST /api/sending/start`), Cancel |
 | `waiting` | in line; `reason` says for what | Cancel |
 | `filling` | a tab is being filled | Cancel |
@@ -417,9 +426,10 @@ person), `daily_limit` (goes on at `today.resetsAt`), `chrome_closed` (no Nori t
   ```ts
   type Sending = {
     mode: "off" | "on" | "paused";
+    showWritten: boolean;                      // show written answers before sending
     noriPaused: boolean;                       // Nori as a whole is paused
     connected: boolean; lastSeenAt: string | null; // the extension in a Nori tab
-    limits: { waiting: number; filling: number; perCompany: number; tabs: number };
+    limits: { used: number; waiting: number; filling: number; perCompany: number; tabs: number };
     today: { sent: number; limit: number; resetsAt: string };
     pausedSystems: { ats: string; since: string; message: string }[];
     items: {
@@ -429,12 +439,15 @@ person), `daily_limit` (goes on at `today.resetsAt`), `chrome_closed` (no Nori t
       questions: PendingQuestion[]; fromPage: boolean;
       tab: boolean;                            // a tab is open: show "Open the tab"
       canCancel: boolean;
+      outside?: true;                          // not in line, so it takes no place
     }[];                                       // the ones on their way, in line order, then those finished in the last 24 hours
   };
   ```
-- `PUT /api/sending` `{ mode: "on" | "paused" | "off" }` or `{ resume: "<ats>" }` → the same body as GET. `on` needs a confirmed email.
-- `POST /api/sending/start` `{ applicationIds: string[] }` (up to 25) → the same body. Puts `ready` ones in line; 409 when sending is off,
-  429 past 25 waiting.
+- `PUT /api/sending` `{ mode: "on" | "paused" | "off" }` , `{ showWritten: boolean }` or `{ resume: "<ats>" }` → the same body as GET. `on` needs a confirmed email.
+- `POST /api/sending/start` `{ applicationIds: string[] }` (up to 25) → the same body. Puts `ready` ones in line, and lets the ones go that
+  wait in line in `needs_check`. One that was not in line and holds an unread answer goes to `needs_check` first. 409 when sending is off, 429 past 25, and then none of them.
+- `POST /api/applications/:id/approve` `{ answers? }`: read, changed or not, and in line. 409 when the form is open already and a change comes too late.
+- `questions` carry `group`, `basis`, `suggestion` and `reason` where the preparation has them. The answers to read are `review` of `GET /api/applications/:id`.
 - Apply stays `POST /api/applications` `{ jobId, send: true }`. New: 429 "25 applications are already waiting" while sending is on.
 - `POST /api/applications/:id/code` now also works in `awaiting_code` here.
 

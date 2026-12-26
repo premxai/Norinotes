@@ -66,7 +66,7 @@ export type Profile = {
   onboarding?: { step: Progress; completedAt: string | null; skipped: StepId[] };
   rawResumeText: string | null;
   location: string | null;
-  /** The daily limit in force today: the person's own, or the default 20 when they set none (Never 0). */
+  /** The daily limit in force today: the person's own, or the default 25 when they set none (Never 0). */
   autoApplyDailyCap: number;
 };
 
