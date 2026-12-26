@@ -173,6 +173,8 @@ async function auto() {
   if (start.clicked) await ask({ form: true });
 
   bundle = await ask({ need: true }) as Bundle | null;
+  for (let i = 0; nori && !bundle && i < 6; i++) { await wait(5000); bundle = await ask({ need: true }); }
+  if (nori && (!bundle || !mine(bundle.applyUrl))) await ask({ auto: "needs_page", message: "Nori could not fetch your answers for this form. Reload its tab, or cancel it." });
   if (!bundle || !mine(bundle.applyUrl)) return note("I couldn't reach Nori. Keep Nori open and signed in in another tab, then reload this page.");
   note("Filling your application…");
   document.addEventListener("input", e => { if (e.isTrusted && e.target) typed.add(e.target); }, { capture: true, signal });
@@ -204,5 +206,9 @@ async function auto() {
 
 if (!state.noriAuto) {
   state.noriAuto = true;
-  void auto();
+  auto().catch(async error => {
+    // Without a word from here the board would show it as being filled for good. A press that was made keeps its own state.
+    await ask({ auto: "needs_page", message: "Nori could not fill in this form. Open its tab and finish it there." }).catch(() => {});
+    throw error;
+  });
 }

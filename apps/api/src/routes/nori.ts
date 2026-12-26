@@ -4,7 +4,7 @@
  */
 import { Hono } from "hono";
 import { z } from "zod";
-import { and, applications, applyBatches, companies, desc, eq, gte, inArray, isNull, jobs, sql } from "@norinote/db";
+import { and, applications, applyBatches, companies, desc, eq, gte, inArray, jobs, sql } from "@norinote/db";
 import { AGGRESSIVENESS, decideApplies } from "@norinote/match";
 import { MAX_BATCH, WEEKDAYS, batchView, dailyCapUse, getNoriSettings, getSchedule, isNoriPaused, nextRunOn, recentBatches, recommendedJobIds, saveNoriSettings, saveSchedule, setNoriPaused, startBatch, stopBatch, type NoriSchedule } from "@norinote/apply";
 import { JOBS } from "@norinote/queue";
@@ -77,7 +77,7 @@ export function noriRoutes(ctx: Ctx): Hono<AppEnv> {
       // itself (the drain picks it up), and a paused schedule runs at its next time.
       if (!patch.paused) {
         const held = await db.select({ id: applications.id }).from(applications)
-          .where(and(eq(applications.userId, userId), isNull(applications.batchId), inArray(applications.status, ["queued", "preparing", "prepared"]), sql`${applications.approvedAt} is not null`));
+          .where(and(eq(applications.userId, userId), inArray(applications.status, ["queued", "preparing", "prepared"]), sql`${applications.approvedAt} is not null`));
         for (const a of held) await enqueueSoft(ctx, JOBS.prepareApplication, { applicationId: a.id }, { dedupeKey: `prepare:${a.id}`, dedupeSeconds: 60 });
       }
     }

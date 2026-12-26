@@ -83,10 +83,11 @@ export function unansweredQuestions(app: Pick<AppSnapshot, "pendingQuestions" | 
  * Whether the employer may already have this application, which rules out sending it again on its own. A submit that
  * stopped on an emailed code that never arrived (`codeMissing`) did not go through: the site holds the application
  * until the code is entered, so starting again is safe. The same goes for a submit the site stopped with a visible
- * captcha challenge (`captchaHeld`): the challenge holds the form until it is solved.
+ * captcha challenge (`captchaHeld`): the challenge holds the form until it is solved. Once a code was entered and Submit pressed again
+ * (`codePressed`), a page that still asks for one proves nothing any more.
  */
 export function submitMayHaveHappened(app: Pick<AppSnapshot, "receipt">): boolean {
-  return app.receipt?.submitClicked === true && app.receipt?.awaitingCode !== true && app.receipt?.codeMissing !== true && app.receipt?.captchaHeld !== true;
+  return app.receipt?.submitClicked === true && (app.receipt.codePressed === true || (app.receipt.awaitingCode !== true && app.receipt.codeMissing !== true && app.receipt.captchaHeld !== true));
 }
 
 /** Legal move? Returns the reason when not. */

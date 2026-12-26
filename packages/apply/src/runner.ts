@@ -1,5 +1,5 @@
 import type { ApplicationStatus } from "@norinote/shared";
-import { and, applications, asc, desc, eq, inArray, isNotNull, isNull, jobs, lt, or, profiles, runEvents, sql } from "@norinote/db";
+import { and, applications, asc, desc, eq, inArray, isNotNull, jobs, lt, or, profiles, runEvents, sql } from "@norinote/db";
 import type { Db } from "@norinote/db";
 import type { Payload } from "@norinote/queue";
 import { defaultUnknownFormHandler, driverForPosting, DRIVERS } from "./drivers/index.js";
@@ -230,7 +230,7 @@ export async function staleRuns(db: Db, opts: { now?: Date; olderThanMs?: number
       inArray(applications.status, ["preparing", "applying", "awaiting_code"]),
       and(
         sql`coalesce(${profiles.preferences} ->> 'noriPaused', 'false') <> 'true'`,
-        or(eq(applications.status, "queued"), and(eq(applications.status, "prepared"), isNotNull(applications.approvedAt), isNull(applications.batchId), eq(applications.attempts, 0),
+        or(eq(applications.status, "queued"), and(eq(applications.status, "prepared"), isNotNull(applications.approvedAt), eq(applications.attempts, 0),
           sql`coalesce(${applications.receipt} ->> 'dryRun', 'false') <> 'true'`)),
       ),
     )))

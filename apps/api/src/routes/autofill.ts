@@ -85,7 +85,7 @@ export async function bundle(ctx: Ctx, app: ApplicationRow) {
 
 export async function complete(ctx: Ctx, app: ApplicationRow, body: z.output<typeof Completion>) {
   if (app.status === "submitted" && app.receipt?.extensionConfirmed) return;
-  const job = await target(ctx, app, body.detected === true && app.receipt?.sentByNori === true);
+  const job = await target(ctx, app, body.detected === true && (app.receipt?.sentByNori === true || typeof app.receipt?.chromeClickedAt === "string"));
   const url = new URL(body.confirmationUrl);
   // Greenhouse answers for one posting on two hosts.
   const site = (u: URL) => u.origin.replace(/^https:\/\/boards\.((eu\.)?greenhouse\.io)$/, "https://job-boards.$1");

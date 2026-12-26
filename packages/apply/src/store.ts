@@ -97,6 +97,7 @@ export async function transitionApplication(db: Db, applicationId: string, to: A
     .where(and(eq(applications.id, applicationId), eq(applications.status, row.status)))
     .returning();
   if (!updated) return { ok: false, reason: "status changed concurrently", application: await loadApplication(db, applicationId) };
+  if (to === "queued") await dropPlace(db, applicationId);
 
   // Stamped at submission (docs/outcomes.md): employer mail is mapped back to this application by matching a message's
   // recipient headers against these addresses. Best effort - missing profile or inbox address just means no keys.
@@ -214,13 +215,24 @@ export type DailyCap = { cap: number; used: number };
 /** The day a daily limit counts in, and how a stored 0 reads: see day.ts. Re-exported here for the callers that use it. */
 export { capDayStart, DEFAULT_DAILY_CAP, effectiveDailyCap } from "./day.js";
 
+/** Pressed, and the page then asked for an emailed code that nobody has entered: the site holds the form, so it is not sent. */
+const heldForCode = sql`(${applications.receipt}->>'awaitingCode' is not distinct from 'true' and ${applications.receipt}->>'codePressed' is distinct from 'true')`;
+/** The same rule as `submitMayHaveHappened`, for a form in the person's Chrome. */
+export const maybeSentSql = sql`(${applications.receipt}->>'submitClicked' is not distinct from 'true' and not ${heldForCode})`;
 /**
- * When an application went out, for the day it counts in: the press of Submit, or the moment it was marked as sent when nothing was
- * pressed in the day before. One moment, so a press before midnight and its confirmation after it are one send.
+ * When an application went out, for the day it counts in: the press of Submit, else the moment it was marked as sent. One moment, so a
+ * send counts once. A form whose tab was lost while it waited for a code never went out.
  */
-export const sentAtSql = sql`coalesce(case when ${applications.submittedAt} < ${applicationSends.pressedAt} + interval '1 day' then ${applicationSends.pressedAt} end, ${applications.submittedAt}, ${applicationSends.pressedAt})`;
-/** The moment that counts against the daily limit: the approval, or for one in the sending line the press. Needs `application_sends` joined. */
-export const countsAtSql = sql`case when ${applicationSends.applicationId} is null then ${applications.approvedAt} else ${sentAtSql} end`;
+export const sentAtSql = (now: Date) => sql`coalesce(case when not (${heldForCode} and coalesce(${applicationSends.leaseUntil} <= ${now.toISOString()}::timestamptz, true)) then ${applicationSends.pressedAt} end, ${applications.submittedAt})`;
+/**
+ * The moment that counts against the daily limit: the approval, or for one in the sending line the press. One that left the line and was
+ * approved again after that counts from its approval. Needs `application_sends` joined.
+ */
+export const countsAtSql = (now: Date) => sql`case when ${applicationSends.applicationId} is null
+  or (${applicationSends.step} = 'done' and ${applications.submittedAt} is null and coalesce(${applications.approvedAt} > ${applicationSends.pressedAt}, true)) then ${applications.approvedAt} else ${sentAtSql(now)} end`;
+
+/** Its approval is gone, so is its place in the sending line: the next approval may be autopilot's, and only the person's click puts one in. */
+export const dropPlace = (db: Db, applicationId: string) => db.update(applicationSends).set({ step: "done", lease: null, leaseUntil: null }).where(eq(applicationSends.applicationId, applicationId));
 
 /**
  * The daily limit (`profiles.daily_cap`, 0 = not set, so `DEFAULT_DAILY_CAP`) and how many applications count against it in
@@ -230,7 +242,7 @@ export const countsAtSql = sql`case when ${applicationSends.applicationId} is nu
 export async function dailyCapUse(db: Db, userId: string, now: Date, except?: string): Promise<DailyCap> {
   const [profile] = await db.select({ cap: profiles.dailyCap, preferences: profiles.preferences }).from(profiles).where(eq(profiles.userId, userId)).limit(1);
   const [used] = await db.select({ n: sql<number>`count(*)::int` }).from(applications).leftJoin(applicationSends, eq(applicationSends.applicationId, applications.id))
-    .where(and(eq(applications.userId, userId), sql`${countsAtSql} >= ${capDayStart(now, readTimeZone(profile?.preferences)).toISOString()}::timestamptz`, except ? ne(applications.id, except) : undefined));
+    .where(and(eq(applications.userId, userId), sql`${countsAtSql(now)} >= ${capDayStart(now, readTimeZone(profile?.preferences)).toISOString()}::timestamptz`, except ? ne(applications.id, except) : undefined));
   return { cap: effectiveDailyCap(profile?.cap), used: used?.n ?? 0 };
 }
 
@@ -388,7 +400,7 @@ export async function clearSubmitClick(db: Db, applicationId: string, opts: { no
   if (row.status !== "needs_user" && row.status !== "failed" && !(row.status === "ready_to_finish" && inChrome)) return { ok: false, reason: `this application is ${row.status}`, application: row };
   if (!submitMayHaveHappened(row) && !inChrome) return { ok: false, reason: "no submit click is marked on this application", application: row };
   const now = opts.now ?? new Date();
-  const { submitClicked: _clicked, awaitingCode: _code, codeMissing: _missing, captchaHeld: _held, chromeClickedAt: _chrome, ...rest } = (row.receipt ?? {}) as Record<string, unknown>;
+  const { submitClicked: _clicked, awaitingCode: _code, codeMissing: _missing, captchaHeld: _held, chromeClickedAt: _chrome, codePressed: _entered, personPressed: _theirs, sentByNori: _nori, ...rest } = (row.receipt ?? {}) as Record<string, unknown>;
   const [updated] = await db.transaction(async (tx) => {
     const [owner] = await tx.select({ version: users.evidenceVersion }).from(users)
       .where(eq(users.id, row.userId)).for("update");

@@ -1,7 +1,7 @@
 /** Automatic sending over the API: who is in line, who holds what, and that Submit is allowed once (docs/applying.md). */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { applications, applicationSends, eq, inboxMessages, jobs, profiles, runEvents } from "@norinote/db";
-import { approveAndSubmit, SENDING, transitionApplication } from "@norinote/apply";
+import { applications, applicationSends, careerPoints, eq, inboxMessages, jobs, profiles, runEvents } from "@norinote/db";
+import { approveAndSubmit, retryApplication, SENDING, transitionApplication } from "@norinote/apply";
 import { makeApi, seedApplication, seedJob, type Api } from "./testkit.js";
 
 type Item = { applicationId: string; state: string; reason: string | null; message: string | null; tab: boolean; canCancel: boolean; fromPage: boolean; questions: { id: string }[] };
@@ -36,7 +36,7 @@ async function ready(atsType: "lever" | "ashby" | "greenhouse" = "lever", over: 
   const { job } = await seedJob(api.db);
   const where = company ?? `acme${job.externalId}`;
   await api.db.update(jobs).set({ atsType, applyUrl: `https://${atsType === "ashby" ? "jobs.ashbyhq.com" : "jobs.lever.co"}/${where}/${job.externalId}` }).where(eq(jobs.id, job.id));
-  return seedApplication(api.db, userId, job.id, { status: "ready_to_finish", approvedAt: new Date(clock - 86_400_000 * 2), receipt: { needsUser: { kind: "own_chrome" } }, ...over });
+  return seedApplication(api.db, userId, job.id, { status: "ready_to_finish", resumeId: crypto.randomUUID(), approvedAt: new Date(clock - 86_400_000 * 2), receipt: { needsUser: { kind: "own_chrome" } }, ...over });
 }
 const start = (...ids: string[]) => post("/api/sending/start", { applicationIds: ids });
 /** One application, in line and open in this Chrome. */
@@ -265,6 +265,11 @@ describe("the press", () => {
     expect(await item(h.id)).toMatchObject({ state: "unsure" });
     expect((await post(`/api/applications/${h.id}/not-sent`)).status).toBe(200);
     expect((await row(h.id)).receipt?.chromeClickedAt).toBeUndefined();
+    // Not by itself: it waits for their Send.
+    expect(await item(h.id)).toMatchObject({ state: "ready" });
+    expect((await next()).open).toEqual([]);
+    await start(h.id);
+    expect((await next()).open.map((o) => o.id)).toEqual([h.id]);
   });
 
   it("the person's own Submit in the tab counts as the press", async () => {
@@ -588,5 +593,139 @@ describe("what the page needs", () => {
     expect((await next()).open).toEqual([]);
     expect(await item(app.id)).toMatchObject({ state: "stopped", message: "This job has closed" });
     expect(await api.db.select().from(applicationSends).where(eq(applicationSends.applicationId, app.id))).toHaveLength(1);
+  });
+});
+
+/** Found by a review that looked only for a second send, an unread or unapproved one, and dead ends. */
+describe("never twice, never by accident, never stuck", () => {
+  const mail = (applicationId: string, code: string) => api.db.insert(inboxMessages).values({ userId, applicationId, kind: "verification_code", code, fromAddress: "no-reply@greenhouse.io", messageId: `m${++n}`, subject: "Code", meta: { trusted: true }, receivedAt: new Date(clock) });
+  const code = (h: { id: string; lease: string }) => post(`/api/sending/${h.id}/code`, { lease: h.lease });
+  /** Pressed, and the site asked for a code. */
+  async function asked() {
+    const h = await opened("greenhouse");
+    await press(h);
+    later(2000);
+    expect((await code(h)).json).toMatchObject({ code: null });
+    return h;
+  }
+  const nothingOpens = async (id: string) => {
+    later(SENDING.leaseMs + 1);
+    expect((await next()).open).toEqual([]);
+    expect(await item(id)).toMatchObject({ state: "unsure" });
+    expect((await post(`/api/applications/${id}/retry`)).status).toBe(409);
+    await start(id);
+    expect((await next()).open).toEqual([]);
+  };
+
+  it("a form that only waits for its code was not sent: with its tab gone it starts again, and takes no place in the day", async () => {
+    const h = await asked();
+    await api.db.update(profiles).set({ dailyCap: 1 }).where(eq(profiles.userId, userId));
+    later(SENDING.leaseMs + 1);
+    expect((await view()).today.sent).toBe(0);
+    const [again] = (await next()).open;
+    expect(again!.id).toBe(h.id);
+    expect(await press(again!)).toEqual({ press: true });
+    expect((await view()).today.sent).toBe(1);
+  });
+
+  it("the person types the code and presses Submit: that is a press, also when Nori asks for the code a moment later", async () => {
+    const h = await asked();
+    expect((await post(`/api/applications/${h.id}/extension-clicked`)).status).toBe(200);
+    expect((await code(h)).status).toBe(409);
+    expect(await press(h)).toEqual({ press: false, why: "pressed" });
+    expect((await post(`/api/applications/${h.id}/cancel`)).status).toBe(409);
+    expect((await post(`/api/applications/${h.id}/not-sent`)).status).toBe(409);
+    await nothingOpens(h.id);
+  });
+
+  it("Nori typed the code and pressed, and the page still shows its box when the tab is lost: unsure, not a new start", async () => {
+    const h = await asked();
+    await mail(h.id, "4321");
+    expect((await code(h)).json).toEqual({ code: "4321" });
+    expect(await press(h)).toEqual({ press: true });
+    later(9000);
+    expect((await code(h)).json).toMatchObject({ code: null });
+    await nothingOpens(h.id);
+  });
+
+  it("a changed career fact keeps what the person pressed, and says of the others in line that they stopped", async () => {
+    const h = await opened();
+    const other = await ready();
+    await start(other.id);
+    expect((await post(`/api/applications/${h.id}/extension-clicked`)).status).toBe(200);
+    const own = await ready("lever", { receipt: { needsUser: { kind: "own_chrome" }, chromeClickedAt: new Date(clock).toISOString() } });
+    await api.db.insert(careerPoints).values({ userId, kind: "skill", title: "Go", text: "Go", source: "user", reviewStatus: "verified" } as typeof careerPoints.$inferInsert);
+    expect((await row(h.id)).status).toBe("ready_to_finish");
+    expect((await row(own.id)).status).toBe("ready_to_finish");
+    await api.db.update(applications).set({ updatedAt: new Date(clock) }).where(eq(applications.id, other.id)); // the database's own clock is not the test's
+    expect(await item(other.id)).toMatchObject({ state: "stopped", message: expect.stringContaining("Career evidence changed") });
+    expect((await view()).limits.used).toBe(0);
+  });
+
+  it("stopped and tried again: autopilot's approval does not use the place the person once gave it", async () => {
+    await mode({ mode: "on" });
+    const app = await ready();
+    await start(app.id);
+    await transitionApplication(api.db, app.id, "failed", { error: "The form changed" });
+    expect((await retryApplication(api.db, app.id)).ok).toBe(true);
+    expect((await view()).limits.used).toBe(0);
+    await transitionApplication(api.db, app.id, "preparing");
+    await transitionApplication(api.db, app.id, "prepared");
+    expect((await approveAndSubmit(api.db, app.id, { now: new Date(clock) })).ok).toBe(true);
+    expect(await item(app.id)).toMatchObject({ state: "ready" });
+    expect((await next()).open).toEqual([]);
+    await start(app.id);
+    expect((await next()).open).toHaveLength(1);
+  });
+
+  it("turned off while a code is awaited: it leaves the line too", async () => {
+    const h = await asked();
+    await mode({ mode: "off" });
+    await mode({ mode: "on" });
+    later(SENDING.leaseMs + 1);
+    expect(await item(h.id)).toMatchObject({ state: "ready" });
+    expect((await next()).open).toEqual([]);
+  });
+
+  it("what waited to be read goes on waiting, also after sending was off and on", async () => {
+    await mode({ mode: "on" });
+    const app = await ready("lever", written());
+    await start(app.id);
+    await mode({ showWritten: false });
+    await mode({ mode: "off" });
+    await mode({ mode: "on" });
+    await start(app.id);
+    expect((await item(app.id)).state).toBe("needs_check");
+    expect((await next()).open).toEqual([]);
+    expect((await post(`/api/applications/${app.id}/approve`)).status).toBe(200);
+    expect((await next()).open).toHaveLength(1);
+  });
+
+  it("the employer's own confirmation counts, however late, also after the person's own press", async () => {
+    const h = await opened();
+    await post(`/api/applications/${h.id}/extension-clicked`);
+    expect((await post(`/api/sending/${h.id}/result`, { lease: h.lease, result: "unsure", message: "No answer" })).status).toBe(200);
+    expect(await item(h.id)).toMatchObject({ state: "unsure" });
+    const url = (await api.db.select().from(jobs).where(eq(jobs.id, (await row(h.id)).jobId)))[0]!.applyUrl!;
+    later(3 * 86_400_000);
+    const done = await post(`/api/applications/${h.id}/extension-complete`, { submitted: true, detected: true, confirmationText: "Thank you for applying", confirmationUrl: url, changes: [] });
+    expect(done.json).toMatchObject({ ok: true });
+    expect(await item(h.id)).toMatchObject({ state: "sent" });
+    // One send, on the day it was pressed.
+    expect((await view()).today.sent).toBe(0);
+  });
+
+  it("hundreds of others that wait for Send do not hide the line, and a used-up day is named as the reason", async () => {
+    await mode({ mode: "on" });
+    const { companyId } = (await seedJob(api.db)).job;
+    const many = await api.db.insert(jobs).values(Array.from({ length: 300 }, (_, i) => ({ companyId, atsType: "lever" as const, externalId: `many-${n}-${i}`, title: "Engineer", applyUrl: "https://jobs.lever.co/many/1", dedupeKey: `many-${n}-${i}` }))).returning({ id: jobs.id });
+    await api.db.insert(applications).values(many.map(({ id }) => ({ userId, jobId: id, status: "ready_to_finish" as const, approvedAt: new Date(clock - 5 * 86_400_000) })));
+    const a = await ready(), b = await ready();
+    await start(a.id, b.id);
+    await api.db.update(profiles).set({ dailyCap: 1 }).where(eq(profiles.userId, userId));
+    const { open } = await next();
+    expect(open.map((o) => o.id)).toEqual([a.id]);
+    await post(`/api/sending/${a.id}/state`, { lease: open[0]!.lease, state: "needs_captcha" });
+    expect(await item(b.id)).toMatchObject({ state: "waiting", reason: "daily_limit" });
   });
 });

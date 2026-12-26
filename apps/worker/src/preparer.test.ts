@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { inboxAddresses, profiles, resumes, and, applyBatches, applications, companies, eq, jobs, queryRows, runEvents, shortlist, sql, users } from "@norinote/db";
+import { answerBank, inboxAddresses, profiles, resumes, and, applyBatches, applications, companies, eq, jobs, queryRows, runEvents, shortlist, sql, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { clearSubmitClick, autopilotStrongFit, createPrepareHandler, retryApplication, STRONG_FIT_STEP, type PrepareFormResult } from "@norinote/apply";
 import { createPreparer, NO_INBOX_REASON, tailorForApplication } from "./preparer.js";
@@ -47,6 +47,26 @@ describe("the person's Nori address", () => {
     expect(await preparer.prepare(id)).toEqual({ outcome: "needs_user", reason: NO_INBOX_REASON });
     await t.db.insert(profiles).values({ userId: await userOf(id), preferences: { inbox: { useInboxEmail: false } } });
     expect(await preparer.prepare(id)).toEqual({ outcome: "prepared" });
+  });
+});
+
+describe("the questions nearly every form asks", () => {
+  it("stores no sentence a model wrote as if it were the person's answer, and drops one stored earlier", async () => {
+    const id = await seedApp(), hear = "how-did-you-hear-about-us";
+    const [app] = await t.db.update(applications).set({ answers: { [hear]: "I read about your work.", other: "kept" } }).where(eq(applications.id, id)).returning();
+    await t.db.insert(answerBank).values({ userId: app!.userId, questionText: "When can you start?", answer: "I am eager to begin soon.", source: "model" });
+    let drafts: number | undefined;
+    const preparer = createPreparer(t.db, {
+      checkLiveness: alwaysLive, tailor: (async () => ({})) as never, form: (async () => ({ outcome: "prepared" })) as never,
+      answer: (async (_db: unknown, input: { maxDrafts?: number }) => {
+        drafts = input.maxDrafts;
+        return { answers: { "q-hear": "Your mission speaks to me.", "q-start": "I am eager to begin soon.", "q-salary": "120000" }, sources: { "q-hear": "model", "q-start": "bank", "q-salary": "default" }, pending: [], skipped: [] };
+      }) as never,
+    });
+    expect(await preparer.prepare(id)).toEqual({ outcome: "prepared" });
+    expect(drafts).toBe(0);
+    const [after] = await t.db.select().from(applications).where(eq(applications.id, id));
+    expect(after!.answers).toEqual({ other: "kept", "what-are-your-salary-expectations": "120000" });
   });
 });
 

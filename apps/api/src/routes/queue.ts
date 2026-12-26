@@ -28,7 +28,7 @@ export function queueRoutes(ctx: Ctx): Hono<AppEnv> {
         or exists (select 1 from ${shortlist} where ${shortlist.userId} = ${userId} and ${shortlist.laneReason} = 'Awaiting a fresh match with verified facts'))
         and exists (select 1 from ${careerPoints} where ${verifiedFact} and ${careerPoints.userId} = ${userId})`.as("first_run"),
       submitted: sql<number>`count(*) filter (where ${applications.status} = 'submitted')::int`.as("submitted"),
-      approvals: sql<string[] | null>`json_agg(${countsAtSql}) filter (where ${countsAtSql} >= ${recent.toISOString()}::timestamptz)`.as("approvals"),
+      approvals: sql<string[] | null>`json_agg(${countsAtSql(now)}) filter (where ${countsAtSql(now)} >= ${recent.toISOString()}::timestamptz)`.as("approvals"),
     }).from(applications).leftJoin(applicationSends, eq(applicationSends.applicationId, applications.id)).where(eq(applications.userId, userId)).as("counts");
 
     const cutoff = new Date(now.getTime() - DUPLICATE_WINDOW_DAYS * 86_400_000);

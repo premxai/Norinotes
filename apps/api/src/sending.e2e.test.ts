@@ -56,6 +56,8 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
   let got: Record<string, string[]>;
   let site: AshbyServer;
   let apiDown: boolean;
+  /** Runs before the API answers. A throw is an API that cannot be reached. */
+  let hold: ((path: string) => Promise<void>) | undefined;
 
   const count = (company: string, what: string) => void (got[company] ??= []).push(what);
 
@@ -101,6 +103,7 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
       if (url.host === "api.norinote.xyz") {
         if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
         if (apiDown) return route.abort();
+        try { await hold?.(url.pathname); } catch { return route.abort(); }
         const res = await api.app.request(url.pathname + url.search, { method: req.method(), headers: { cookie, ...(req.postData() ? { "content-type": "application/json" } : {}) }, body: req.postData() ?? undefined });
         return route.fulfill({ status: res.status, headers: { ...cors, "content-type": res.headers.get("content-type") ?? "application/json" }, body: Buffer.from(await res.arrayBuffer()) });
       }
@@ -155,7 +158,7 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
   beforeEach(async () => {
     for (const page of context.pages().slice(1)) await page.close();
     await context.clearCookies(); // a passed check is remembered in one
-    [lever, ashby, greenhouse, got, site, apiDown] = [{}, {}, {}, {}, new AshbyServer(), false];
+    [lever, ashby, greenhouse, got, site, apiDown, hold] = [{}, {}, {}, {}, new AshbyServer(), false, undefined];
     const person = await api.signup(`send-e2e-${++n}@example.com`);
     cookie = person.cookie;
     userId = person.user.id;
@@ -481,6 +484,39 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     await note(page, /can't be reached/);
     expect(got).toEqual({});
     apiDown = false;
+    await state(id, "sent");
+    expect(got.one).toHaveLength(1);
+  }, LONG);
+
+  it("the person presses Submit while the server says yes to Nori: one application, not two", async () => {
+    lever.one = { dead: true };
+    let asked = () => {}, go = () => {};
+    const asks = new Promise<void>((r) => { asked = r; }), answers = new Promise<void>((r) => { go = r; });
+    hold = async (path) => { if (path.endsWith("/press")) { asked(); await answers; } };
+    const id = await ready("one");
+    const nori = await board();
+    await send(nori, id);
+    await asks;
+    const page = await tab("one");
+    await page.bringToFront();
+    // Counted here: a real site may take seconds, and a second click would send again.
+    await page.evaluate('window.presses = 0; document.querySelector("#btn-submit").addEventListener("click", e => { e.preventDefault(); e.stopImmediatePropagation(); window.presses++; })');
+    await page.click("#btn-submit");
+    go();
+    await page.waitForTimeout(3000);
+    expect(await page.evaluate("window.presses")).toBe(1);
+  }, LONG);
+
+  it("the answers could not be fetched: the board says so instead of filling for good", async () => {
+    let down = true;
+    hold = async (path) => { if (down && path.endsWith("/autofill-bundle")) throw new Error("down"); };
+    const id = await ready("one");
+    const nori = await board();
+    await send(nori, id);
+    await state(id, "needs_page", 90_000);
+    expect((await item(id)).message).toMatch(/could not fetch your answers/);
+    down = false;
+    await (await tab("one")).reload();
     await state(id, "sent");
     expect(got.one).toHaveLength(1);
   }, LONG);

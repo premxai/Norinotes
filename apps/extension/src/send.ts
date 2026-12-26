@@ -157,6 +157,8 @@ type Before = { seen: string[]; no: string | null; errors: string[] };
 async function press(page: SendPage): Promise<Before | "wait" | null> {
   const seen = page.receipts(), before = { seen, no: page.refusal(), errors: noriPage.refusedFields() };
   const answer: { press: boolean; why?: string } | null = await ask({ press: { seen } });
+  // They pressed Submit while the server was answering: one press is enough, and theirs is watched already.
+  if (theirPress) return null;
   if (!answer) {
     page.note("Nori can't be reached. Keep Nori open and signed in in another tab. Nothing was sent.");
     await pause(10_000);
@@ -223,6 +225,7 @@ async function enterCode(page: SendPage): Promise<boolean> {
   page.note("The employer emailed a code. Nori is looking for it in your Nori inbox.");
   touched = false;
   for (;;) {
+    if (stopped || touched) return false;
     const answer: { code: string | null; waiting?: boolean } | null = await ask({ code: true });
     if (stopped || touched) return false;
     if (answer?.code) {

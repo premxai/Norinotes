@@ -5,7 +5,7 @@ import path from "node:path";
 import { Hono } from "hono";
 import { z } from "zod";
 import { and, applications, applyBatches, asc, companies, desc, eq, inArray, inboxMessages, jobBookmarks, jobs, or, queryRows, resumes, runEvents, shortlist, sql, type Db } from "@norinote/db";
-import { applicationInFlight, runLastSeen, RUN_FRESH_MS, approveAndSubmit, approveBeforePrepared, clearSubmitClick, createApplication, dailyCapReached, LiveInput, liveFrameKey, logEvent, markChromeClick, goesInLine, leaveLine, loadApplication, markSent, MAX_FINISH_BATCH, personPressed, putInLine, readAnswers, retryApplication, roomInLine, reviewAnswers, saveAnswers, SENDING, storedCorrections, submitMayHaveHappened, transitionApplication, unansweredQuestions, withUserLock, type ApplicationRow, type ApproveResult } from "@norinote/apply";
+import { applicationInFlight, runLastSeen, RUN_FRESH_MS, approveAndSubmit, approveBeforePrepared, clearSubmitClick, createApplication, dailyCapReached, LiveInput, liveFrameKey, logEvent, answerPending, goesInLine, leaveLine, notSent, loadApplication, markSent, MAX_FINISH_BATCH, personPressed, putInLine, readAnswers, retryApplication, roomInLine, reviewAnswers, saveAnswers, SENDING, storedCorrections, submitMayHaveHappened, transitionApplication, unansweredQuestions, withUserLock, type ApplicationRow, type ApproveResult } from "@norinote/apply";
 import { classifySlot, EEO_SLOTS, saveAnswer } from "@norinote/answers";
 import { findVerification } from "@norinote/inbox";
 import { loadCalibration } from "@norinote/match";
@@ -354,8 +354,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
   r.post("/:id/extension-clicked", auth, async (c) => {
     const app = await ownedApplication(db, c.get("user").id, uuidParam(c));
     if (app.status !== "submitted") {
-      await markChromeClick(db, app.id, ctx.now());
-      await personPressed(db, app.id, ctx.now());
+      await personPressed(db, app.userId, app.id, ctx.now());
       await logEvent(db, app.id, "chrome_submit", "You pressed Submit in your Chrome");
       notifyApplyObserver(ctx, app.userId, app.id);
     }
@@ -405,11 +404,15 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
 
   r.post("/:id/not-sent", auth, async (c) => {
     const app = await ownedApplication(db, c.get("user").id, uuidParam(c));
-    const res = await clearSubmitClick(db, app.id, { now: ctx.now() });
-    if (!res.ok || !res.application) throw new HttpError(409, "Could not clear the submit mark", res.ok ? "application not found" : res.reason);
-    await leaveLine(db, app.id); // Nori sends it again only when they say so
+    const status = await withUserLock(db, app.userId, async (tx) => {
+      if (await answerPending(tx, app.id, ctx.now())) throw new HttpError(409, "It is being sent right now", "Wait for the employer's page to answer, or close its tab first.");
+      const res = await clearSubmitClick(tx, app.id, { now: ctx.now() });
+      if (!res.ok || !res.application) throw new HttpError(409, "Could not clear the submit mark", res.ok ? "application not found" : res.reason);
+      await notSent(tx, app.id); // Nori sends it again only when they say so
+      return (await loadApplication(tx, app.id))?.status ?? res.application.status;
+    });
     notifyApplyObserver(ctx, app.userId, app.id);
-    return c.json({ ok: true, status: res.application.status });
+    return c.json({ ok: true, status });
   });
 
   // The person drops an application they no longer want. Only while no browser is on the employer's page (a running

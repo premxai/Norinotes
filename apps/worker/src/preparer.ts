@@ -1,6 +1,6 @@
 import { profiles, resumes, evidenceState, and, applications, companies, desc, eq, inArray, jobs, runEvents, shortlist, sql, type Db } from "@norinote/db";
-import { STRONG_FIT_STEP, applyYourselfReason, logEvent, prepareForm, saveAnswers, questionId, type BrowserPool, type PrepareFormDeps, type PrepareResult, type Preparer } from "@norinote/apply";
-import { answerQuestions, applicationInbox } from "@norinote/answers";
+import { STRONG_FIT_STEP, applyYourselfReason, dropPlace, logEvent, prepareForm, saveAnswers, questionId, type BrowserPool, type PrepareFormDeps, type PrepareResult, type Preparer } from "@norinote/apply";
+import { answerQuestions, applicationInbox, loadBank } from "@norinote/answers";
 import { assignInboxAddress } from "@norinote/inbox";
 import { tailorResume, type RenderScorer } from "@norinote/tailor";
 import { checkJobLiveness, type LivenessResult } from "./liveness.js";
@@ -130,6 +130,7 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
           receipt: null,
         }).where(and(eq(applications.id, applicationId), eq(applications.resumeId, app.resumeId)));
         app.approvedAt = null;
+        await dropPlace(db, applicationId);
       }
 
       // Pre-tailor liveness check: verify the posting is still live before spending LLM tokens on tailoring.
@@ -177,13 +178,19 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
         }
       }
 
-      const res = await answer(db, { userId: app.userId, jobId: app.jobId, questions: [...STANDARD_QUESTIONS] });
+      // What is stored here reads as the person's own answer, so nothing a model wrote may be in it, now or earlier: such a sentence comes
+      // from the form's own plan, which marks it for the person to read.
+      const res = await answer(db, { userId: app.userId, jobId: app.jobId, questions: [...STANDARD_QUESTIONS], maxDrafts: 0 });
+      const wrote = new Set((await loadBank(db, app.userId)).filter((r) => r.source === "model").map((r) => r.answer));
       // Keyed the way the form drivers look answers up: by the id derived from the question text.
       const keyed: Record<string, string> = {};
       for (const q of STANDARD_QUESTIONS) {
         const a = res.answers[q.id];
-        if (a) keyed[questionId(q.text)] = a;
+        if (a && res.sources[q.id] !== "model" && !wrote.has(a)) keyed[questionId(q.text)] = a;
       }
+      const [before] = await db.select({ answers: applications.answers }).from(applications).where(eq(applications.id, applicationId)).limit(1);
+      const old = STANDARD_QUESTIONS.filter((q) => q.type === "text" && !keyed[questionId(q.text)] && before?.answers[questionId(q.text)] && !before.answers[q.text]).map((q) => questionId(q.text));
+      if (old.length) await db.update(applications).set({ answers: Object.fromEntries(Object.entries(before!.answers).filter(([k]) => !old.includes(k))) }).where(eq(applications.id, applicationId));
       if (Object.keys(keyed).length > 0) await db.transaction(async (tx) => {
         await evidenceState(tx, app.userId, version);
         await saveAnswers(tx, applicationId, keyed, { learn: false });
