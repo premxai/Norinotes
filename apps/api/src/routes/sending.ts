@@ -2,11 +2,9 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { eq, inboxMessages } from "@norinote/db";
 import {
-  allowPress, askFromPage, clearItem, codeGiven, holdsLease, nextToSend, personPressed, putInLine, readAnswers, reportResult, reportStep, resumeSystem, SENDING, SENDING_ATS, sendingView, setSendingMode, setShowWritten, tabClosed, wantsCode,
+  allowPress, clearItem, codeGiven, holdsLease, nextToSend, personPressed, putInLine, readAnswers, reportResult, reportStep, resumeSystem, SENDING, SENDING_ATS, sendingView, setSendingMode, setShowWritten, tabClosed, wantsCode,
 } from "@norinote/apply";
 import { findVerification } from "@norinote/inbox";
-import { PendingQuestion } from "@norinote/shared";
-import { isAiTrap, unsafeControl, withoutIds } from "@norinote/shared/autofill";
 import { notifyApplyObserver } from "../apply-observer.js";
 import { requireConfirmedEmail, requireUser } from "../auth/session.js";
 import { HttpError, parseBody, uuidParam } from "../http.js";
@@ -22,18 +20,11 @@ const Next = z.object({ version: z.string().max(20).optional(), held: z.array(z.
   // Presses of the person whose word did not get through when they happened.
   pressed: z.array(z.object({ id: z.uuid(), lease: lease.optional(), ago: z.number().min(0).max(30 * 86_400_000), code: z.boolean().optional() }).strict()).max(100).default([]) }).strict();
 const said = z.string().trim().max(500);
-const Question = PendingQuestion.pick({ required: true }).extend({ id: z.string().min(1).max(600), text: z.string().trim().min(1).max(500), options: z.array(z.string().max(300)).max(300), type: z.enum(["text", "textarea", "select", "multiselect", "boolean"]) });
-const Step = z.discriminatedUnion("state", [
-  z.object({ lease, state: z.enum(["filling", "needs_captcha", "needs_page", "closed"]), message: said.optional() }).strict(),
-  z.object({ lease, state: z.literal("needs_answers"), questions: z.array(Question).min(1).max(30) }).strict(),
-]);
+const Step = z.object({ lease, state: z.enum(["filling", "needs_captcha", "needs_page", "closed"]), message: said.optional() }).strict();
 const Leased = z.object({ lease }).strict();
 const Result = z.object({ lease, result: z.enum(["refused", "unsure"]), message: said.min(1) }).strict();
 
 const lineFull = () => new HttpError(429, `${SENDING.waiting} applications are already waiting`, "Nori sends these first. Answer the open questions, or cancel some.");
-
-/** Same rule as filling: what must stay on the employer page is never carried to the board. */
-const boardMayAsk = (q: z.output<typeof Question>) => !unsafeControl.test(withoutIds(q.id + " " + q.text)) && !isAiTrap(q.text);
 
 export function sendingRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
@@ -121,13 +112,8 @@ export function sendingRoutes(ctx: Ctx): Hono<AppEnv> {
     const userId = c.get("user").id, id = uuidParam(c), now = ctx.now();
     const body = await parseBody(c, Step);
     const held = { id, lease: body.lease };
-    let ok: boolean;
-    if (body.state === "needs_answers") {
-      const ask = body.questions.filter(boardMayAsk);
-      ok = ask.length === body.questions.length ? await askFromPage(db, userId, held, ask, now)
-        : await reportStep(db, userId, held, "page", now, "The form asks something private. Fill it in on its page.");
-    } else if (body.state === "closed") ok = await tabClosed(db, userId, held, now);
-    else ok = await reportStep(db, userId, held, body.state === "needs_captcha" ? "captcha" : body.state === "needs_page" ? "page" : "filling", now, body.message);
+    const ok = body.state === "closed" ? await tabClosed(db, userId, held, now)
+      : await reportStep(db, userId, held, body.state === "needs_captcha" ? "captcha" : body.state === "needs_page" ? "page" : "filling", now, body.message);
     if (!ok) throw gone();
     notifyApplyObserver(ctx, userId, id);
     return c.json({ ok: true });

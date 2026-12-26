@@ -80,9 +80,9 @@ export async function startSendKit(site: Site) {
 
   const pass = async (app: { id: string }, inputs: ReturnType<typeof createMemoryInputBus>, frame: RegExp, selector: string) => {
     // The run may wait for a free browser first. A click before the live view is open reaches nobody.
-    const until = Date.now() + 120_000;
+    const until = Date.now() + 60_000;
     while (!(await row(app.id)).receipt?.handoff) {
-      if (Date.now() > until) throw new Error("the page was never handed to the person");
+      if (Date.now() > until) throw new Error(`the page was never handed to the person:\n${await said(app.id)}`);
       await new Promise((r) => setTimeout(r, 50));
     }
     const page = pages.get(app.id)!;
@@ -114,7 +114,8 @@ export async function startSendKit(site: Site) {
     async finish(app: { id: string; userId: string }, frame: RegExp, selector: string) {
       const inputs = createMemoryInputBus();
       const running = finishApplications(t.db, app.userId, [app.id], { ...deps(), inputs, handoffPollMs: 200, handoffTimeoutMs: 25_000 } as FinishDeps);
-      await pass(app, inputs, frame, selector);
+      // Over before the page was handed over: say why, instead of waiting for it.
+      await Promise.race([pass(app, inputs, frame, selector), running.then(([r]) => { if (r?.status !== "submitted") throw new Error(`Finish ended early: ${JSON.stringify(r)}`); })]);
       return (await running)[0]!;
     },
     /** The person sent it a moment ago and passes the bot check when it comes up, on the page it came up on. */

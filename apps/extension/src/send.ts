@@ -2,8 +2,8 @@
  * Automatic sending, on the employer's page: when the form is filled, ask what is missing, press the site's own Submit once Nori's
  * server says yes, and read what the page answers (docs/applying.md, "Automatic sending").
  *
- * A check for humans is the person's: this waits until it is gone. The press is a plain `click()`. A page the person works on
- * themselves is theirs to submit.
+ * A check for humans is the person's: this waits until it is gone. The press is a plain `click()`. What Nori does not know the person
+ * fills in here; once nothing is missing and they have stopped, Nori counts down and sends it, unless they press Stop.
  */
 import { UNSURE_RE } from "../../../packages/apply/src/dom.js";
 import { openQuestions } from "./form.js";
@@ -13,7 +13,8 @@ import { ask, wait } from "./wait.js";
 declare const noriPage: { captcha(): string | null; findSubmit(): string | null; codeInputs(): number; refusedFields(): string[] };
 
 export type SendPage = {
-  note(text: string): void;
+  /** `action`: a button in the note. */
+  note(text: string, action?: { label: string; run(): void }): void;
   receipts(): string[];
   refusal(): string | null;
   confirmation(seen: string[]): string | null;
@@ -21,17 +22,15 @@ export type SendPage = {
   hasForm(): boolean;
   /** Fills what came up since the last pass. How many answers went in. */
   more(): Promise<number>;
-  /** Gets the answers again and fills these questions. */
-  again(controls: Element[]): Promise<void>;
   confirmed(text: string): Promise<void>;
 };
 
 const tell = (auto: "filling" | "needs_captcha" | "needs_page", message?: string) => ask({ auto, message: message?.slice(0, 500) });
 
-/** The person works on this page: from then on Submit is theirs. The tab's own answers to Nori's clicks do not count. */
-let touched = false, theirPress = false, theirPresses = 0;
+/** When the person last did something on this page. The tab's own answers to Nori's clicks do not count. */
+let touched = 0, theirPress = false, theirPresses = 0;
 /** They pressed Submit themselves: the page's own watch follows that one. */
-export const personPressed = () => { touched = theirPress = true; theirPresses++; };
+export const personPressed = () => { touched = Date.now(); theirPress = true; theirPresses++; };
 /** What became of a press, said until Nori has it. A later press ends that: this answer is not about it. */
 export async function tellResult(result: "refused" | "unsure", message: string) {
   const press = theirPresses, said = async () => await ask({ result, message }) !== false;
@@ -39,20 +38,15 @@ export async function tellResult(result: "refused" | "unsure", message: string) 
   void (async () => { do await pause(10_000); while (press === theirPresses && !await said()); })();
 }
 const theirs = (event: Event) => {
-  if (event.isTrusted && event.target instanceof Element && event.target.closest("input,select,textarea,button,label,a,[role]:not([role=status])")) touched = true;
+  if (event.isTrusted && event.target instanceof Element && event.target.closest("input,select,textarea,button,label,a,[role]") && !event.target.closest("[data-nori-note]")) touched = Date.now();
 };
 export function watchPerson() {
   for (const type of ["pointerdown", "keydown", "change"]) document.addEventListener(type, theirs, { capture: true });
 }
 
-/** News from the worker: the person answered on the board, or this application is not Nori's to send any more. */
+/** Word from the worker: this application is not Nori's to send any more. */
 let stopped = false;
-const waiters: (() => void)[] = [];
-export function heard(news: "answered" | "stop") {
-  if (news === "stop") stopped = true;
-  for (const go of waiters.splice(0)) go();
-}
-const nextNews = () => new Promise<void>(resolve => waiters.push(resolve));
+export const stop = () => { stopped = true; };
 const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
 /** A check for humans that is not passed yet. A box that was ticked stays on the page, with its answer in a hidden field. */
@@ -69,10 +63,42 @@ async function passedByPerson(page: SendPage) {
   await tell("filling");
 }
 
-const handOver = async (page: SendPage) => {
-  if (theirPress) return;
-  page.note("You're working on this page, so Nori leaves it to you. Press the site's Submit button when you're done.");
-  await tell("needs_page", "You're filling this one in yourself. Press Submit on its page when you're done.");
+/** Seconds between the last thing the person did and the press. Long enough to read, and to press Stop. */
+const COUNT = 5;
+/** Still typing, or thinking about it: a box they are in gets longer. */
+const quiet = () => Date.now() - touched > (!document.hidden && document.activeElement?.matches("input:not([type=checkbox],[type=radio],[type=file]),textarea,[contenteditable=true]") ? 8000 : 2500);
+
+/** The person filled in something here: they see that it goes out now. False: they went on, or pressed Stop. */
+async function countDown(page: SendPage): Promise<boolean> {
+  while (!quiet()) { if (stopped || theirPress) return false; await wait(500); }
+  const last = touched;
+  let no = false;
+  for (let left = COUNT; left > 0; left--) {
+    page.note(`Everything is filled in. Sending in ${left}…`, { label: "Stop", run: () => { no = true; } });
+    for (let i = 0; i < 4; i++) {
+      await wait(250);
+      if (stopped || theirPress || touched !== last) return false;
+      if (no) break;
+    }
+    if (!no) continue;
+    await tell("needs_page", "You stopped it. Open its tab to send it.");
+    await new Promise<void>(resolve => {
+      page.note("Stopped. Nothing was sent. Change what you like.", { label: "Send it now", run: resolve });
+      void (async () => { while (!stopped && !theirPress) await pause(1000); resolve(); })();
+    });
+    if (stopped || theirPress) return false;
+    await tell("filling");
+    // They pressed Send it now, perhaps after a change: all of it is looked at again, and this button was their word.
+    touched = 0;
+    return false;
+  }
+  return true;
+}
+
+/** "2 things need you: “Visa status” and “Start date”." */
+const needs = (left: string[]) => {
+  const few = left.slice(0, 2).map(t => `“${t.length > 80 ? t.slice(0, 79) + "…" : t}”`).join(left.length === 2 ? " and " : ", ");
+  return left.length === 1 ? `One thing needs you: ${few}.` : `${left.length} things need you: ${few}${left.length > 2 ? ` and ${left.length - 2} more` : ""}.`;
 };
 
 /** A page that just loaded. True: there is a form to fill. A check for humans may stand in front of it. */
@@ -107,53 +133,60 @@ const storing = () => !!saved && (Date.now() - saved < 3000 + 2 * slowest || !!d
 export async function send(page: SendPage): Promise<void> {
   watchSaves();
   await tell("filling");
-  const asked = new Set<string>();
   for (;;) {
-    // An answer can bring up the next question.
-    do await wait(700); while (!stopped && await page.more() > 0);
+    // An answer, Nori's or the person's, can bring up the next question.
+    do await wait(700); while (!stopped && !theirPress && await page.more() > 0);
     if (stopped) return page.note("Nori has stopped. This application is not being sent.");
     if (theirPress) return;
-    if (touched) return handOver(page);
     if (captcha()) { await passedByPerson(page); continue; }
 
-    const { questions, rest, controls } = await openQuestions();
-    if (touched) return handOver(page);
-    const again = questions.find(q => asked.has(q.id));
-    const left = rest[0] ?? (again && `Nori could not enter your answer to “${again.text}”.`);
-    if (left) {
-      page.note(`${left} Please do it here, then press the site's Submit button.`);
-      await tell("needs_page", left);
-      // A menu whose answer did not fit is opened once, not again and again under the person's hands.
-      while (!stopped && !touched && (!rest[0] || (await openQuestions(false)).rest.includes(left))) await pause(2000);
-      if (touched) return; // the board keeps saying what is left
-      await tell("filling");
-      continue;
-    }
-    if (questions.length) {
-      page.note(`This form asks ${questions.length === 1 ? "something" : `${questions.length} things`} Nori does not know. Answer in Nori; you don't need to stay here.`);
-      questions.forEach(q => asked.add(q.id));
-      const news = nextNews();
-      if (!await ask({ questions })) { await pause(10_000); questions.forEach(q => asked.delete(q.id)); continue; }
-      await Promise.race([news, (async () => { while (!touched) await pause(1000); })()]);
-      if (!touched && !stopped) await page.again(controls);
+    const missing = await left();
+    if (missing.words) {
+      page.note(`${missing.words} Fill it in here. Nori sends the application when nothing is missing.`);
+      await tell("needs_page", missing.words);
+      show(missing.first);
+      for (let words: string | null = missing.words; words && !stopped && !theirPress && !captcha();) {
+        await pause(1000);
+        const now = await left();
+        if (now.words && now.words !== words) { page.note(`${now.words} Fill it in here. Nori sends the application when nothing is missing.`); await tell("needs_page", now.words); }
+        words = now.words;
+      }
+      if (!stopped && !theirPress) await tell("filling");
       continue;
     }
 
     if (!noriPage.findSubmit()) {
       page.note("Nori can't find the Submit button. Please check the page and press it yourself.");
       await tell("needs_page", "Nori could not find the Submit button on this page.");
-      while (!stopped && !touched && !noriPage.findSubmit()) await pause(2000);
-      if (touched) return;
-      await tell("filling");
+      while (!stopped && !theirPress && !noriPage.findSubmit()) await pause(2000);
+      if (!stopped && !theirPress) await tell("filling");
       continue;
     }
     if (storing()) { await wait(500); continue; }
-    if (touched) continue;
+    if (touched) {
+      if (!await countDown(page)) continue;
+      // What they typed last may have brought something up, or still be on its way to the site.
+      if ((await left()).words || captcha() || storing()) continue;
+    }
+    if (stopped || theirPress) continue;
     const pressed = await press(page);
     if (pressed === "wait") continue;
     if (pressed) await after(page, pressed);
     return;
   }
+}
+
+/** What is still required and empty, in words. */
+async function left(): Promise<{ words: string | null; first?: Element }> {
+  const { questions, rest, controls } = await openQuestions();
+  const words = [questions.length ? needs(questions.map(q => q.text)) : [], rest].flat().join(" ");
+  return { words: words || null, first: controls[0] };
+}
+/** The first missing answer comes into view when the person opens the tab. */
+function show(first?: Element) {
+  const go = () => first?.scrollIntoView({ block: "center" });
+  if (!document.hidden) return go();
+  document.addEventListener("visibilitychange", go, { once: true });
 }
 
 /** What the page said before the press: none of it is an answer to it. */
@@ -177,14 +210,14 @@ async function press(page: SendPage): Promise<Before | "wait" | null> {
     button?.click();
     return before;
   }
-  if (["paused", "daily_limit", "system_paused", "limit_off", "questions"].includes(answer.why ?? "")) {
+  if (["paused", "daily_limit", "system_paused", "limit_off"].includes(answer.why ?? "")) {
     page.note({ paused: "Sending is paused.", daily_limit: "Your limit for today is used up. This one goes out tomorrow." }[answer.why!] ?? "Nori does not send this one right now.");
     await pause(15_000);
     return "wait";
   }
   // Pressed already, and the answer to that never came: nobody can say what became of it.
   if (answer.why === "pressed") await tellResult("unsure", "Nori may have pressed Submit already and could not see what the site said. Check your email, then tell Nori whether it was sent.");
-  page.note(answer.why === "check" ? "Nori waits until you have read what it wrote, on the Jobs page in Nori. Nothing was sent." : "Nori has stopped. Check the page before you press anything.");
+  page.note(answer.why === "check" ? "Nori waits until you have read what it wrote, in Nori. Nothing was sent." : "Nori has stopped. Check the page before you press anything.");
   return null;
 }
 
@@ -229,7 +262,7 @@ export async function after(page: SendPage, { seen, no, errors }: Before, fresh 
 /** The code the employer emailed, from the person's Nori inbox or typed on the board. False: the person does it on the page. */
 async function enterCode(page: SendPage): Promise<boolean> {
   page.note("The employer emailed a code. Nori is looking for it in your Nori inbox.");
-  touched = false;
+  touched = 0;
   for (;;) {
     if (stopped || touched) return false;
     const answer: { code: string | null; waiting?: boolean; gone?: true } | null = await ask({ code: true });

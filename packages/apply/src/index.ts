@@ -21,7 +21,7 @@ export type { AnswerNote, PreparedQuestion, ReviewAnswer, ReviewLock } from "./r
 export { buildReceipt, formatReceipt, groupFields, sectionFor, RECEIPT_SECTIONS } from "./receipt.js";
 export type { ApplicationReceipt, DraftedAnswer, ReceiptField, ReceiptSection, ReceiptSectionName } from "./receipt.js";
 export {
-  allowPress, answerPending, askFromPage, codeGiven, endSend, goesInLine, leaveLine, notSent, nextToSend, personPressed, putInLine, readAnswers, readSending, reportResult, reportStep, resumeSystem, roomInLine,
+  allowPress, answerPending, codeGiven, endSend, goesInLine, leaveLine, notSent, nextToSend, personPressed, putInLine, readAnswers, readSending, reportResult, reportStep, resumeSystem, roomInLine,
   clearItem, holdsLease, isInLine, SENDING, SENDING_ATS, sendingView, setSendingMode, setShowWritten, tabClosed, unreadAnswers, wantsCode,
 } from "./sending.js";
 export type { Held, NextResult, PressResult, SendingItem, SendingMode, SendingView, SendReason, SendState } from "./sending.js";

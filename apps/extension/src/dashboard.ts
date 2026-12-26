@@ -20,7 +20,7 @@ let waiting: string[] = [];
 
 /** Automatic sending: the worker decides nothing itself, it asks the API through this tab (docs/applying.md). */
 async function sending(path: string, body: unknown): Promise<{ status: number; json: unknown } | null> {
-  if (!/^\/api\/sending\/(next|[a-f0-9-]{36}\/(state|press|code|result))$/i.test(path)) return null;
+  if (!/^\/api\/(extension\/apply|sending\/(next|[a-f0-9-]{36}\/(state|press|code|result)))$/i.test(path)) return null;
   const response = await fetch(api + path, {
     method: "POST", credentials: "include", redirect: "error", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   });

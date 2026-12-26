@@ -159,8 +159,8 @@ const BOARD_DEDUPE_SECONDS = 15 * 60;
 
 /**
  * If an application stopped on questions the form asked, answer what the person's own data answers: the profile and the
- * answers they typed or saved (planForm with ownDataOnly: no model call, no model draft). Nobody reviews these before
- * they are sent, so anything else stays a pending question. When every required one is answered the application goes
+ * answers they typed or saved, what code counts from their career facts, and the posting's pay (planForm with ownDataOnly:
+ * no model call, no model draft). Anything else stays a pending question. When every required one is answered the application goes
  * straight back to applying (the user already clicked). Returns what happened for the log. The attempt counter on the
  * application bounds how often this can repeat.
  */
@@ -180,7 +180,8 @@ export async function autoAnswerPending(db: Db, applicationId: string): Promise<
   for (const e of plan.entries) if (e.status === "ready" && e.value !== undefined) answers[e.key] = e.value;
   const answered = Object.keys(answers).length;
   if (answered === 0) return { answered: 0, resumed: false };
-  await saveAnswers(db, applicationId, answers);
+  // Not the person's own words: this posting's pay is not what they want everywhere.
+  await saveAnswers(db, applicationId, answers, { learn: false });
   if (plan.pending.length > 0) return { answered, resumed: false };
   const approved = await approveAndSubmit(db, applicationId);
   return { answered, resumed: approved.ok && approved.started };
@@ -503,7 +504,8 @@ export async function registerConsumers(deps: ConsumerDeps): Promise<Consumers> 
     const after = await loadApplication(db, payload.applicationId);
     // Paused: an Apply pressed before the pause waits here and goes out when the person resumes.
     if (after?.status === "prepared" && after.approvedAt && (await isNoriPaused(db, after.userId))) return { ...restored, paused: true };
-    if (after?.status === "prepared" && after.approvedAt && after.attempts === 0) {
+    // One with open questions goes on as well when it is in the sending line: the person answers them on the form (docs/one-click.md).
+    if (after && ["prepared", "needs_user"].includes(after.status) && after.approvedAt && after.attempts === 0) {
       const res = await approveAndSubmit(db, after.id);
       if (res.ok && res.started) await queue.enqueue(JOBS.applyRun, { applicationId: after.id, trigger: "click" });
       return restored;

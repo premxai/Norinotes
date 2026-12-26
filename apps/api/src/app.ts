@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { routePath } from "hono/route";
 import { bodyLimit } from "hono/body-limit";
 import { cors } from "hono/cors";
-import { addJobByUrl, discoverCompany, fillJobDescription } from "@norinote/ingest";
+import { addJobByUrl, addPageJob, discoverCompany, fillJobDescription } from "@norinote/ingest";
 import { safeReason } from "@norinote/shared";
 import { fileStoreFromEnv } from "@norinote/shared/files";
 import { sharedMemoryInputBus } from "@norinote/apply";
@@ -30,6 +30,7 @@ import { opsRoutes } from "./routes/ops.js";
 import { applicationOutcomeRoutes, outcomeRoutes } from "./routes/outcomes.js";
 import { profileRoutes } from "./routes/profile.js";
 import { queueRoutes } from "./routes/queue.js";
+import { extensionRoutes } from "./routes/extension.js";
 import { sendingRoutes } from "./routes/sending.js";
 import { shortlistRoutes } from "./routes/shortlist.js";
 
@@ -53,6 +54,7 @@ export function createApp(deps: ApiDeps): Hono<AppEnv> {
     mailer: deps.mailer ?? createMailer(config, deps.log),
     now: deps.now ?? (() => new Date()),
     addJob: deps.addJob ?? addJobByUrl,
+    addPage: deps.addPage ?? addPageJob,
     fillDescription: deps.fillDescription ?? fillJobDescription,
     discoverCompany: deps.discoverCompany ?? discoverCompany,
     log: deps.log ?? ((line) => console.log(line)),
@@ -98,6 +100,7 @@ export function createApp(deps: ApiDeps): Hono<AppEnv> {
   app.route("/api/companies", companyRoutes(ctx));
   app.route("/api/queue", queueRoutes(ctx));
   app.route("/api/sending", sendingRoutes(ctx));
+  app.route("/api/extension", extensionRoutes(ctx));
   app.route("/api/shortlist", shortlistRoutes(ctx));
   app.route("/api/applications", applicationRoutes(ctx));
   app.route("/api/applications", applicationOutcomeRoutes(ctx));

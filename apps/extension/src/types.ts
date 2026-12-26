@@ -14,7 +14,7 @@ export type Bundle = {
   resume: { url: string; filename: string } | null;
   pdf?: string;
 };
-/** A question of the form for the board (PendingQuestion in @norinote/shared). */
+/** A required question of the form that is still open. */
 export type Asked = { id: string; text: string; type: "text" | "textarea" | "select" | "multiselect" | "boolean"; options: string[]; required: boolean };
 export type Handoff = {
   id: string;
@@ -22,6 +22,8 @@ export type Handoff = {
   lease?: string;
   /** Nori opened this tab by itself. */
   nori?: true;
+  /** Taken from the page the person pressed the icon on. The job's own address, for when they say it was sent. */
+  here?: string;
   /** The form is in a frame of the company's own page, and a script of ours runs there. */
   framed?: true;
   dashboard: number;
@@ -44,7 +46,6 @@ export type Ask =
   | { change: Change }
   // Automatic sending (send.ts).
   | { auto: "filling" | "needs_captcha" | "needs_page"; message?: string }
-  | { questions: Asked[] }
   | { press: { seen: string[] } }
   | { code: true }
   | { result: "refused" | "unsure"; message: string }

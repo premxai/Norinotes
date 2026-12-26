@@ -6,7 +6,7 @@ import { pipelineEventsForTransition, recordOutcomeEvent, shortlistStatuses } fr
 import { capDayStart, effectiveDailyCap, readTimeZone } from "./day.js";
 import { parkForChrome, personSends } from "./person-sends.js";
 import { closePress, pressOpenSql } from "./press.js";
-import { checkTransition, submitMayHaveHappened, transitionPatch, type AppSnapshot, type TransitionOptions } from "./state.js";
+import { checkTransition, submitMayHaveHappened, transitionPatch, unansweredQuestions, type AppSnapshot, type TransitionOptions } from "./state.js";
 import { canonicalJobUrl } from "./schema.js";
 
 export type ApplicationRow = typeof applications.$inferSelect;
@@ -318,6 +318,12 @@ async function stopClosedJob(db: Db, row: ApplicationRow, now: Date): Promise<Ap
   return { ok: false, status: res.ok ? "failed" : row.status, reason: JOB_CLOSED_PARK_REASON };
 }
 
+/** It has a place in the sending line (sending.ts). */
+async function hasPlace(db: Db, applicationId: string): Promise<boolean> {
+  const [send] = await db.select({ step: applicationSends.step }).from(applicationSends).where(eq(applicationSends.applicationId, applicationId)).limit(1);
+  return !!send && send.step !== "done";
+}
+
 async function approveLocked(db: Db, applicationId: string, opts: { now?: Date; by?: "system" | "user"; limit?: number }): Promise<ApproveResult> {
   const row = await loadApplication(db, applicationId);
   if (!row) return { ok: false, status: null, reason: "application not found" };
@@ -335,6 +341,13 @@ async function approveLocked(db: Db, applicationId: string, opts: { now?: Date; 
     if (cap) return { ok: false, status: row.status, reason: `today's limit of ${cap.cap} applications is used up`, cap };
   }
 
+  // In the sending line nothing waits in Nori for an answer: the form opens, and the person fills in there what is missing.
+  if (row.status === "needs_user" && (row.approvedAt || opts.by === "user") && await hasPlace(db, applicationId)) {
+    const left = unansweredQuestions(row);
+    if (left.length) await db.update(applications).set({
+      pendingQuestions: [], receipt: { ...row.receipt, leftForPage: left.map((q) => (q as { text?: unknown }).text).filter((t) => typeof t === "string") },
+    }).where(and(eq(applications.id, applicationId), eq(applications.status, "needs_user")));
+  }
   const res = await transitionApplication(db, applicationId, "applying", {
     now: opts.now, approve: true, from: row.status, by: opts.by,
     message: row.status === "prepared" ? "Approved by the user; applying" : "Approved; applying with the new answers",

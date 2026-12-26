@@ -6,6 +6,7 @@
  */
 import { fieldAnswerKey, planForm, type FormPlan, type Slot } from "@norinote/answers";
 import { evidenceState, applications, companies, eq, jobs, type Db } from "@norinote/db";
+import { isHandedIn } from "@norinote/ingest";
 import type { PendingQuestion } from "@norinote/shared";
 import { detectDriver, driverForPosting } from "./drivers/index.js";
 import type { Driver } from "./types.js";
@@ -110,7 +111,7 @@ export async function prepareForm(db: Db, applicationId: string, deps: PrepareFo
   const timings: Record<string, number> = {};
   const row = await loadApplication(db, applicationId);
   if (!row) return { outcome: "failed", reason: "application not found", pending: [], timings };
-  const [job] = await db.select({ applyUrl: jobs.applyUrl, atsType: jobs.atsType, company: companies.name, boardAts: companies.atsType, boardToken: companies.atsToken }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, row.jobId)).limit(1);
+  const [job] = await db.select({ applyUrl: jobs.applyUrl, atsType: jobs.atsType, externalId: jobs.externalId, company: companies.name, boardAts: companies.atsType, boardToken: companies.atsToken }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, row.jobId)).limit(1);
   if (!job) return { outcome: "failed", reason: "job not found", pending: [], timings };
 
   const unsupported = applyYourselfReason(job.applyUrl, job.atsType);
@@ -129,7 +130,7 @@ export async function prepareForm(db: Db, applicationId: string, deps: PrepareFo
 
   let schema: FormSchema | null = null;
   try {
-    schema = await loadFormSchema(job.applyUrl, deps, job.atsType, board);
+    if (!isHandedIn(job.externalId)) schema = await loadFormSchema(job.applyUrl, deps, job.atsType, board);
   } catch (err) {
     await logEvent(db, applicationId, "prepare_form_warn", `Could not read the form ahead of time: ${err instanceof Error ? err.message : String(err)}`, { level: "warn" });
   }
@@ -141,7 +142,8 @@ export async function prepareForm(db: Db, applicationId: string, deps: PrepareFo
   }
 
   const manual = manualUploadReason(schema.fields);
-  if (manual) return { outcome: "needs_user", reason: manual, pending: [], schema, timings };
+  // The person adds that file on the form, in their own Chrome; everything else is ready for it.
+  if (manual) await logEvent(db, applicationId, "prepare_form", manual, { level: "warn" });
 
   const fingerprint = formFingerprint(schema.ats, schema.companyToken, schema.fields);
   const recipe = await loadRecipe(db, fingerprint);

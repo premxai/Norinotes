@@ -106,6 +106,14 @@ export async function sendApplication(ctx: Ctx, userId: string, app: Application
   return row ?? app;
 }
 
+/** The person's Apply: the one click that makes the resume, writes the answers and sends (docs/one-click.md). */
+export async function applyNow(ctx: Ctx, user: Parameters<typeof requireConfirmedEmail>[0] & { id: string }, jobId: string): Promise<{ application: ApplicationRow; created: boolean }> {
+  requireConfirmedEmail(user);
+  await checkRoom(ctx, user.id, jobId);
+  const res = await startApplication(ctx, user.id, jobId);
+  return { ...res, application: await sendApplication(ctx, user.id, res.application) };
+}
+
 const lineFull = () => new HttpError(429, `${SENDING.waiting} applications are already waiting`, "Nori sends these first. Answer the open questions, or cancel some.");
 /**
  * Before Apply creates anything: is there room? In line, the daily limit counts when Submit is pressed; outside it, at the approval,
@@ -306,13 +314,8 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
 
   r.post("/", auth, async (c) => {
     const { jobId, send } = await parseBody(c, Create);
-    const userId = c.get("user").id;
-    if (send) {
-      requireConfirmedEmail(c.get("user"));
-      await checkRoom(ctx, userId, jobId);
-    }
-    const res = await startApplication(ctx, userId, jobId);
-    const app = send ? await sendApplication(ctx, userId, res.application) : res.application;
+    const res = send ? await applyNow(ctx, c.get("user"), jobId) : await startApplication(ctx, c.get("user").id, jobId);
+    const app = res.application;
     notifyApplyObserver(ctx, app.userId, app.id);
     return c.json(toApplication(app, artifacts, { batchRunning: await batchRunning(db, app) }), res.created ? 201 : 200);
   });

@@ -1,7 +1,7 @@
 import { ASHBY_RECEIPT_BOX, ASHBY_REFUSAL_BOX, ASHBY_REJECTION } from "../../../packages/apply/src/dom.js";
 import { followPress } from "./follow.js";
 import { fillForm, fillLever, fillMenus, until } from "./form.js";
-import { after, heard, personPressed, reached, send, tellResult, watchPerson, type SendPage } from "./send.js";
+import { after, personPressed, reached, send, stop, tellResult, watchPerson, type SendPage } from "./send.js";
 import { samePosting, type Ask, type Bundle } from "./types.js";
 import { ask, wait } from "./wait.js";
 
@@ -22,7 +22,7 @@ function fresh() {
 const learn = (change: Extract<Ask, { change: unknown }>["change"]) => void ask({ change });
 
 chrome.runtime.onMessage.addListener((msg, sender) => {
-  if (sender.id === chrome.runtime.id && !sender.tab && (msg.auto === "stop" || msg.auto === "answered")) heard(msg.auto);
+  if (sender.id === chrome.runtime.id && !sender.tab && msg.auto === "stop") stop();
 });
 chrome.runtime.onMessage.addListener(function receive(msg, sender, reply) {
   if (sender.url !== chrome.runtime.getURL("popup.html") || !mine(msg.bundle.applyUrl)) return;
@@ -42,18 +42,27 @@ async function fillAll(bundle: Bundle, typed: Set<EventTarget>, signal: AbortSig
   return { filled: filled + lever + menus.filled, missing: missing - lever - menus.required };
 }
 
-/** Nori's note in the corner of the page: what it did, and that Submit is the person's. */
+/** Nori's note in the corner of the page: what it did, and what is the person's. */
 let box: HTMLElement | undefined;
-function note(text: string) {
+function note(text: string, action?: { label: string; run(): void }) {
   if (!box?.isConnected) {
     box = document.createElement("div");
     box.setAttribute("role", "status");
+    box.dataset.noriNote = "";
     box.style.cssText = "position:fixed;top:16px;right:16px;z-index:2147483647;max-width:300px;padding:12px 14px;border-radius:12px;background:#165848;color:#fff;font:14px/1.45 system-ui;box-shadow:0 6px 24px #0004;cursor:pointer";
     box.title = "Click to hide";
     box.addEventListener("click", () => box?.remove());
     document.body.append(box);
   }
   box.textContent = "Nori: " + text;
+  if (!action) return;
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = action.label;
+  button.style.cssText = "display:block;margin-top:10px;padding:7px 14px;border:0;border-radius:8px;background:#fff;color:#165848;font:600 14px/1.4 system-ui;cursor:pointer";
+  // The person's own press, not a script of the page.
+  button.addEventListener("click", event => { event.stopPropagation(); if (event.isTrusted) action.run(); });
+  box.append(button);
 }
 
 /** The words in one of Ashby's own boxes when it shows. The company can write them, so the box counts, not the words. */
@@ -108,16 +117,11 @@ async function auto() {
     note, receipts, refusal, askedForCode, confirmed, hasForm,
     confirmation: before => confirmation(start.applyUrl, before),
     more: async () => (await fillAll(bundle!, typed, signal, seen, true)).filled,
-    again: async controls => {
-      bundle = await ask({ need: true }) ?? bundle;
-      for (const el of controls) seen.delete(el);
-      await fillAll(bundle!, typed, signal, seen, true);
-    },
   };
   // The person's own press starts this watch. Nori's press, if they asked for it, has its own (send.ts).
   let unfollow: (() => void) | undefined;
   document.addEventListener("click", event => {
-    if (!event.isTrusted || !(event.target instanceof Element) || !isSubmit(event.target) || !samePosting(location.href, start.applyUrl)) return;
+    if (!event.isTrusted || !(event.target instanceof Element) || !isSubmit(event.target) || event.target.closest("[data-nori-note]") || !samePosting(location.href, start.applyUrl)) return;
     const before = receipts();
     const no = refusal();
     personPressed();

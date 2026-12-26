@@ -406,26 +406,11 @@ export async function fillForm(data: Bundle, changed: (change: Change) => void, 
   return { filled, missing, controls };
 }
 
-/** What a menu offers. It is opened for a moment to see. */
-async function choicesOf(el: Control): Promise<string[]> {
-  const list = el.matches(MENU) ? ".select__menu .select__option" : '[role="listbox"] [role="option"]';
-  const texts = () => Array.from(document.querySelectorAll<HTMLElement>(list)).filter(o => o.getClientRects().length).map(o => normalize(o.innerText)).filter(Boolean);
-  const target = el.matches(MENU) ? el.closest(".select__control") : el;
-  if (!target || texts().length) return [];
-  el.focus();
-  for (const type of ["mousedown", "mouseup", "click"]) target.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, button: 0 }));
-  await until(() => texts().length > 0, 1500);
-  const found = texts();
-  if (found.length) el.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-  el.blur();
-  return found;
-}
-
 /**
- * The required questions that are still open: the ones the person can answer on Nori's board, and, in words, what only the page
- * can take (a file, a school, something private, an answer the site does not accept). `look`: open menus to read their choices.
+ * The required questions that are still open: the ones Nori can name, and, in words, what else the page
+ * can take (a file, a school, something private, an answer the site does not accept).
  */
-export async function openQuestions(look = true): Promise<{ questions: Asked[]; rest: string[]; controls: Element[] }> {
+export async function openQuestions(): Promise<{ questions: Asked[]; rest: string[]; controls: Element[] }> {
   const questions: Asked[] = [], rest = new Set<string>(), controls: Element[] = [];
   if (login()) return { questions, rest: ["This page asks you to sign in or to enter a code."], controls };
   const add = (el: Element, text: string, type: Asked["type"], options: string[] = []) => {
@@ -458,8 +443,7 @@ export async function openQuestions(look = true): Promise<{ questions: Asked[]; 
     else if (!label || label.length > 500) rest.add("The form asks something Nori can't read.");
     else if (el instanceof HTMLSelectElement) add(el, label, el.multiple ? "multiselect" : "select", Array.from(el.options).filter(o => o.value && !o.disabled).map(o => normalize(o.text)));
     else if (el.matches(`${MENU}, ${LIST}`)) {
-      const options = look && field.slot !== "location" ? await choicesOf(el) : [];
-      add(el, label, options.length ? el.closest(".select__control")?.querySelector(".select__value-container--is-multi") ? "multiselect" : "select" : "text", options);
+      add(el, label, "select");
     } else if (group.length) for (const b of group) add(b, label, type === "radio" ? "select" : "multiselect", group.map(g => normalize(option(g)) || g.value));
     else if (type === "checkbox") add(el, label, "boolean", ["Yes", "No"]);
     else add(el, label, type === "textarea" ? "textarea" : "text");

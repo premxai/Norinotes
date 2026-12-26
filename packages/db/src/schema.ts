@@ -572,7 +572,7 @@ export const applyLocks = pgTable("apply_locks", {
 export const applicationSends = pgTable("application_sends", {
   applicationId: uuid("application_id").primaryKey().references(() => applications.id, { onDelete: "cascade" }),
   userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
-  step: text("step").$type<"waiting" | "filling" | "captcha" | "page" | "question" | "code" | "coded" | "pressed" | "done">().notNull().default("waiting"),
+  step: text("step").$type<"waiting" | "filling" | "captcha" | "page" | "code" | "coded" | "pressed" | "done">().notNull().default("waiting"),
   stepAt: ts("step_at").notNull().defaultNow(),
   /** The place in line. */
   queuedAt: ts("queued_at").notNull().defaultNow(),

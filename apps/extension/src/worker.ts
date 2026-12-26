@@ -1,5 +1,6 @@
 import { AUTO, editsOf, handoff, samePosting, type Ask, type Handoff } from "./types.js";
 import { safeCorrection } from "@norinote/shared/autofill";
+import type { Applied, PageJob } from "./page.js";
 
 const storage = chrome.storage.session;
 /** The person's presses the API has not confirmed. They outlive Chrome: a form that went out unheard would be sent a second time. */
@@ -51,9 +52,9 @@ async function noris(first?: number): Promise<number[]> {
 }
 /** Chrome can put a tab to sleep: one that does not answer must not hold up the rest. */
 const tell = (tab: number, msg: object) => Promise.race([chrome.tabs.sendMessage(tab, msg).catch(() => null), new Promise<null>(resolve => setTimeout(resolve, 20_000, null))]);
-async function api(path: string, body: unknown): Promise<{ status: number; json: any } | null> { // eslint-disable-line @typescript-eslint/no-explicit-any -- each path has its own answer
+async function api(path: string, body: unknown, under = "/api/sending/"): Promise<{ status: number; json: any } | null> { // eslint-disable-line @typescript-eslint/no-explicit-any -- each path has its own answer
   for (const tab of await noris()) {
-    const answer = await tell(tab, { api: "/api/sending/" + path, body });
+    const answer = await tell(tab, { api: under + path, body });
     if (answer) return answer;
   }
   return null;
@@ -90,11 +91,11 @@ async function look() {
   // Not one of another person who used this Chrome: that word waits until they are back.
   for (const press of pressed) if (answer.json.pressed?.includes(press.id) || now - press.at > 30 * 86_400_000) await heardOf(press);
   if (pressed.length) news();
-  for (const { id, do: what, answered } of answer.json.held as { id: string; do: "go" | "stop"; answered?: true }[]) {
+  for (const { id, do: what } of answer.json.held as { id: string; do: "go" | "stop" }[]) {
     const tab = held.find(h => h.session.id === id)?.tab;
-    if (!tab || (what === "go" && !answered)) continue;
-    if (what === "stop") await release(tab);
-    await chrome.tabs.sendMessage(tab, { auto: what === "stop" ? "stop" : "answered" }).catch(() => {});
+    if (!tab || what !== "stop") continue;
+    await release(tab);
+    await chrome.tabs.sendMessage(tab, { auto: "stop" }).catch(() => {});
   }
   const [dashboard] = await noris();
   for (const { id, lease, applyUrl, title } of answer.json.open as { id: string; lease: string; applyUrl: string; title: string }[]) {
@@ -122,6 +123,37 @@ async function look() {
     await chrome.alarms.create(String(tab), { when: data.expires });
   }
   if (answer.json.open.length) news();
+}
+
+/** A Nori tab that answers. None open: one opens behind the page the person is on. */
+async function wake(): Promise<boolean> {
+  const there = async () => { for (const tab of await noris()) if (await tell(tab, { ping: true })) return true; return false; };
+  if (await there()) return true;
+  await chrome.tabs.create({ url: dashboards[0] + "/applications", active: false });
+  for (let i = 0; i < 40; i++) {
+    await new Promise(resolve => setTimeout(resolve, 500));
+    if ((await noris()).length && await there()) return true;
+  }
+  return false;
+}
+
+/** The icon's Apply, on any job page: Nori takes the job, and what it can send by itself opens like any other. */
+async function applyHere(page: PageJob & { agreed: boolean }, tab: number) {
+  if (!await wake()) return null;
+  const answer = await api("apply", page, "/api/extension/");
+  const job: Applied | null = answer?.status === 200 && answer.json?.id ? answer.json : null;
+  if (!job || ["submitted", "failed"].includes(job.status)) return answer;
+  if (job.auto) {
+    void round();
+    // The resume takes about half a minute; the round every 30 seconds would find it, these find it sooner.
+    for (const seconds of [10, 18, 26]) setTimeout(() => void round(), seconds * 1000);
+    return answer;
+  }
+  const [dashboard] = await noris();
+  const data: Handoff = { id: job.id, dashboard: dashboard!, title: job.title, origin: new URL(page.url).origin, applyUrl: page.url, here: job.applyUrl, expires: Date.now() + 12 * 3600000 };
+  await storage.set({ [tab]: data });
+  await chrome.alarms.create(String(tab), { when: data.expires });
+  return answer;
 }
 
 /** The tabs that have this application's form. One that went elsewhere has not: it is nobody's any more. */
@@ -187,8 +219,15 @@ async function sent(tab: number) {
   const session = await handoff(tab);
   await clear(tab);
   if (session?.lease) {
-    // Nori opened this tab and is done with it. One the person looks at stays.
-    if (!(await chrome.tabs.get(tab).catch(() => null))?.active) await chrome.tabs.remove(tab).catch(() => {});
+    // Nori opened this tab and is done with it. The person who looks at it reads that it was sent, and is back in Nori.
+    if (session.nori) {
+      if ((await chrome.tabs.get(tab).catch(() => null))?.active) {
+        await new Promise(resolve => setTimeout(resolve, 2000));
+        const [nori] = await noris();
+        if (nori && (await chrome.tabs.get(tab).catch(() => null))?.active) await chrome.tabs.update(nori, { active: true }).catch(() => {});
+      }
+      await chrome.tabs.remove(tab).catch(() => {});
+    }
     void round();
   } else if (session) await chrome.tabs.sendMessage(session.dashboard, { next: true }).catch(() => {});
 }
@@ -203,22 +242,25 @@ async function adopt(dashboard: number) {
   }
 }
 
+/** The answers and the resume for a tab, from whichever Nori tab is there. */
+async function bundleFor(session: Handoff) {
+  for (const nori of await noris(session.dashboard)) {
+    const bundle = await chrome.tabs.sendMessage(nori, { id: session.id, lease: session.lease }).catch(() => null);
+    if (bundle) return bundle;
+  }
+  return null;
+}
+
 async function ask(msg: Exclude<Ask, { frame: true }>, tab: number, session: Handoff) {
   const auto = AUTO.test(session.origin);
   if ("hello" in msg) return auto ? { applyUrl: session.applyUrl, clicked: session.clicked ?? null, auto: !!session.lease } : null;
-  if ("need" in msg) {
-    for (const nori of await noris(session.dashboard)) {
-      const bundle = await chrome.tabs.sendMessage(nori, { id: session.id, lease: session.lease }).catch(() => null);
-      if (bundle) return bundle;
-    }
-    return null;
-  }
+  if ("need" in msg) return bundleFor(session);
   if ("sleep" in msg) {
     await new Promise(resolve => setTimeout(resolve, Math.min(msg.sleep, 10_000)));
     return true;
   }
   const lease = session.lease;
-  if ("auto" in msg || "questions" in msg || "press" in msg || "code" in msg || "result" in msg) {
+  if ("auto" in msg || "press" in msg || "code" in msg || "result" in msg) {
     if (!lease) return "press" in msg ? { press: false, why: "gone" } : null;
     const untoldHere = (await untold()).find(press => press.id === session.id);
     if (untoldHere && !await tellPress(untoldHere)) return "press" in msg || "code" in msg ? null : false;
@@ -244,10 +286,9 @@ async function ask(msg: Exclude<Ask, { frame: true }>, tab: number, session: Han
       void round();
       return true;
     }
-    const answer = await api(session.id + "/state", "questions" in msg ? { lease, state: "needs_answers", questions: msg.questions.slice(0, 30) }
-      : { lease, state: msg.auto, ...(msg.message ? { message: msg.message } : {}) });
+    const answer = await api(session.id + "/state", { lease, state: msg.auto, ...(msg.message ? { message: msg.message } : {}) });
     news();
-    if ("auto" in msg && msg.auto !== "filling") void round(); // the next one may take its place
+    if (msg.auto !== "filling") void round(); // the next one may take its place
     return answer?.status === 200;
   }
   // A form in a freshly loaded page: whatever was pressed before, the site did not take it.
@@ -281,7 +322,13 @@ async function ask(msg: Exclude<Ask, { frame: true }>, tab: number, session: Han
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
   async function handle() {
-    if (sender.url === chrome.runtime.getURL("popup.html") && msg.clear) return sent(msg.clear);
+    if (sender.url === chrome.runtime.getURL("popup.html")) {
+      if (msg.clear) return sent(msg.clear);
+      if (msg.apply) return applyHere(msg.apply, msg.tab);
+      if (msg.nori) return void await chrome.tabs.create({ url: dashboards[0] + msg.nori });
+      const session = msg.bundle && await handoff(msg.bundle);
+      return session ? bundleFor(session) : null;
+    }
     const source = sender.tab?.id;
     if (!source) return;
     const framed = sender.frameId !== 0;

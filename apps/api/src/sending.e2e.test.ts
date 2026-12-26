@@ -9,6 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import { chromium, type BrowserContext, type Page, type Route } from "playwright";
 import { applications, eq, inboxMessages, jobs, resumes } from "@norinote/db";
+import { approveAndSubmit, transitionApplication } from "@norinote/apply";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { makeApi, seedApplication, seedJob, type Api } from "./testkit.js";
 import { ASHBY_CHECK, ASHBY_GATE, ASHBY_PLACES, AshbyServer, type AshbyPage } from "../../../packages/apply/src/ashby-page.js";
@@ -16,7 +17,7 @@ import { LEVER_CHECK, LEVER_THANKS, leverPage } from "../../../packages/apply/sr
 import { chromiumInstalled } from "../../../packages/apply/src/test-helpers.js";
 
 type Lever = { captcha?: boolean; refuse?: boolean; more?: string; dead?: boolean };
-type Item = { applicationId: string; state: string; reason: string | null; message: string | null; tab: boolean; questions: { id: string; text: string; type: string; options: string[] }[] };
+type Item = { applicationId: string; state: string; reason: string | null; message: string | null; tab: boolean };
 
 type Chrome = { chrome: { tabs: { query(q: object): Promise<{ url?: string; active: boolean }[]> } } };
 
@@ -37,7 +38,7 @@ const greenhousePage = (o: { code?: string; menu?: boolean }) => `<title>Acme</t
   <script>window.pressed = 0;
   const box = document.querySelector("#menu"), input = box && box.querySelector("input"), close = () => { const m = box.querySelector(".select__menu"); if (m) m.remove(); };
   if (box) { box.querySelector(".select__control").addEventListener("mousedown", e => { e.preventDefault(); input.focus(); close();
-    const menu = document.createElement("div"); menu.className = "select__menu"; box.append(menu);
+    const menu = document.createElement("div"); menu.className = "select__menu"; menu.addEventListener("mousedown", e => e.preventDefault()); box.append(menu);
     for (const text of ["Red", "Blue"]) { const o = document.createElement("div"); o.className = "select__option"; o.textContent = text; menu.append(o);
       o.addEventListener("click", () => { const v = document.createElement("div"); v.className = "select__single-value"; v.textContent = text; box.querySelector("span").replaceChildren(v); close(); }); } });
     input.addEventListener("blur", close); }
@@ -98,6 +99,7 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     })());
     await context.route("**/*", async (route) => {
       const req = route.request(), url = new URL(req.url());
+      if (url.protocol === "chrome-extension:") return route.continue();
       if (url.host === "norinote.xyz") return html(route, `<button data-nori-tab="${url.searchParams.get("tab") ?? ""}">Open the tab</button><script>window.said = []; window.news = 0;
         document.addEventListener("nori-news", () => news++); document.querySelector("button").addEventListener("nori-status", e => said.push(e.detail));</script>`);
       if (url.host === "api.norinote.xyz") {
@@ -145,9 +147,15 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
   }
 
   beforeAll(async () => {
-    execFileSync(process.execPath, ["build.mjs"], { cwd: "apps/extension" });
+    // Built once beforehand when parts of this file run side by side.
+    if (!process.env.NORI_EXTENSION_BUILT) execFileSync(process.execPath, ["build.mjs"], { cwd: "apps/extension" });
     dir = await mkdtemp(path.join(os.tmpdir(), "norinote-sending-"));
-    api = await makeApi({ now: () => new Date(Date.now() + shift), config: { allowRealSubmit: true } }); // the sites are this file
+    api = await makeApi({ now: () => new Date(Date.now() + shift), config: { allowRealSubmit: true }, // the sites are this file
+      addJob: async (db, url) => {
+        const { job } = await seedJob(db, { title: "Backend Engineer", company: "One" });
+        await db.update(jobs).set({ atsType: "lever", applyUrl: url }).where(eq(jobs.id, job.id));
+        return { job: { ...job, atsType: "lever", applyUrl: url }, created: true };
+      } });
     await launch();
   }, 120_000);
   afterAll(async () => {
@@ -204,6 +212,7 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     await expect.poll(() => tabs().filter((p) => p.url().includes(`/${company}/`)).length, { timeout: SLOW }).toBe(1);
     return tabs().find((p) => p.url().includes(`/${company}/`))!;
   };
+  const front = () => worker().evaluate(async () => (await (globalThis as unknown as Chrome).chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.url);
   const note = (page: Page, words: RegExp) => page.getByText(words).first().waitFor({ timeout: SLOW }).catch(async () => {
     throw new Error(`No note ${words}: ${JSON.stringify([await page.locator("[role=status]").allInnerTexts(), page.url()])}`);
   });
@@ -236,6 +245,42 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     expect([got.one!.length, got.two!.length]).toEqual([1, 1]);
   }, LONG);
 
+  it("the icon on a job page the person found: one yes, then Nori takes the job, sends it, and leaves their tab alone", async () => {
+    await call("PUT", "/api/sending", { mode: "off" });
+    const theirs = await context.newPage();
+    await theirs.goto("https://jobs.lever.co/one/55555555-5555-4555-8555-555555555555");
+    const id = new URL(worker().url()).host;
+    // The popup itself, told that the job's tab is the one in front: a test cannot press Chrome's own toolbar.
+    const popup = await context.newPage();
+    const trouble: string[] = [];
+    popup.on("pageerror", (e) => trouble.push(e.message));
+    popup.on("console", (m) => trouble.push(m.text()));
+    popup.on("requestfailed", (r) => trouble.push(r.url()));
+    await popup.addInitScript(`{ const all = chrome.tabs.query.bind(chrome.tabs); chrome.tabs.query = async q => q.active ? (await all({ url: "https://jobs.lever.co/*" })).slice(0, 1) : all(q); }`);
+    await popup.goto(`chrome-extension://${id}/popup.html`);
+    await popup.getByRole("button", { name: "Apply with Nori" }).click({ timeout: 10_000 }).catch(async () => { throw new Error(JSON.stringify([await popup.innerText("body"), trouble])); });
+    // No Nori tab was open: one is, behind.
+    await popup.getByRole("button", { name: "Yes, apply for me" }).click();
+    await popup.getByText(/Nori has it: Backend Engineer/).waitFor();
+    expect(context.pages().filter((p) => p.url().startsWith("https://norinote.xyz/"))).toHaveLength(1);
+    const [app] = await api.db.select().from(applications).where(eq(applications.userId, userId));
+    expect(app).toMatchObject({ approvedAt: expect.any(Date) });
+
+    // What the worker does: the resume and the answers, then on to the line.
+    const pdfPath = path.join(api.artifactsDir, "resumes", userId, `${app!.id}.pdf`);
+    mkdirSync(path.dirname(pdfPath), { recursive: true });
+    writeFileSync(pdfPath, "%PDF-fixture");
+    const [pdf] = await api.db.insert(resumes).values({ applicationId: app!.id, content: {}, pdfPath }).returning();
+    await transitionApplication(api.db, app!.id, "preparing");
+    await api.db.update(applications).set({ resumeId: pdf!.id, answers: { "field:cards[1][field0]": "I like the work." } }).where(eq(applications.id, app!.id));
+    await transitionApplication(api.db, app!.id, "prepared");
+    await approveAndSubmit(api.db, app!.id, { now: new Date() });
+    await state(app!.id, "sent");
+    expect(got.one).toHaveLength(1);
+    expect(theirs.isClosed()).toBe(false);
+    await expect.poll(() => tabs().length, { timeout: SLOW }).toBe(1);
+  }, LONG);
+
   it("off, nothing opens and nothing is pressed", async () => {
     const id = await ready("one");
     await call("PUT", "/api/sending", { mode: "off" });
@@ -246,7 +291,8 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     expect(tabs()).toHaveLength(0);
   }, LONG);
 
-  it("what Nori wrote opens no tab before it is read, and goes out as the person changed it", async () => {
+  it("asked for: what Nori wrote opens no tab before it is read, and goes out as the person changed it", async () => {
+    await call("PUT", "/api/sending", { showWritten: true });
     const id = await ready("one"), why = "field:cards[1][field0]";
     const text = { id: why, text: "Why do you want this job?", type: "textarea", options: [], required: true };
     await api.db.update(applications).set({ receipt: { needsUser: { kind: "own_chrome" }, prepared: { questions: [text], notes: { [why]: { group: "drafted", value: "I like the work." } } } } }).where(eq(applications.id, id));
@@ -263,30 +309,87 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     expect(got.one![0]).not.toContain("I like the work.");
   }, LONG);
 
-  it("questions only the page knows are answered on the board and filled in the open tab", async () => {
+  it("what Nori does not know is filled in on the form: Nori counts down, sends it, closes the tab and brings Nori back", async () => {
     lever.one = { more: asks("cards[2][field0]", "What is your favourite tool?")
       + asks("cards[2][field1]", "Which shift suits you?", `<ul>${["Day", "Night"].map((o) => `<li><label><input type="radio" name="cards[2][field1]" value="${o}" required><span class="application-answer-alternative">${o}</span></label></li>`).join("")}</ul>`) };
     greenhouse.two = { menu: true };
     const [a, b] = [await ready("one"), await ready("two", "greenhouse")];
-    const nori = await board();
+    const nori = await board(a);
     await send(nori, a, b);
-    await state(a, "needs_answers");
-    await state(b, "needs_answers");
-    const [qa, qb] = [(await item(a)).questions, (await item(b)).questions];
-    expect(qa).toMatchObject([{ text: "What is your favourite tool?", type: "textarea" }, { text: "Which shift suits you?", type: "select", options: ["Day", "Night"] }]);
-    expect(qb).toMatchObject([{ text: "Favourite colour?", type: "select", options: ["Red", "Blue"] }]);
+    await state(a, "needs_page");
+    await state(b, "needs_page");
+    expect((await item(a)).message).toBe("2 things need you: “What is your favourite tool?” and “Which shift suits you?”.");
+    expect((await item(b)).message).toBe("One thing needs you: “Favourite colour?”.");
     expect(got).toEqual({});
-    const behind = await worker().evaluate(async () => (await (globalThis as unknown as Chrome).chrome.tabs.query({ url: ["https://jobs.lever.co/*", "https://job-boards.greenhouse.io/*"] })).map((t) => t.active));
-    expect(behind).toEqual([false, false]);
-    expect((await call("POST", `/api/applications/${a}/answer`, { answers: { [qa[0]!.id]: "A pencil.", [qa[1]!.id]: "Night" } })).status).toBe(200);
-    expect((await call("POST", `/api/applications/${b}/answer`, { answers: { [qb[0]!.id]: "Blue" } })).status).toBe(200);
-    await look(nori);
+
+    await nori.bringToFront();
+    await nori.click("[data-nori-tab]");
+    await expect.poll(front, { timeout: SLOW }).toContain("/one/");
+    const one = await tab("one");
+    await one.fill('[name="cards[2][field0]"]', "A pencil.");
+    await one.waitForTimeout(3000);
+    expect((await item(a)).state).toBe("needs_page"); // one of two is not enough
+    await one.getByText("Night").click();
+    await note(one, /Sending in \d/);
+    expect(got).toEqual({});
     await state(a, "sent");
-    await state(b, "sent");
     expect(got.one).toHaveLength(1);
     expect(got.one![0]).toContain("A pencil.");
     expect(got.one![0]).toContain("Night");
+    await expect.poll(() => tabs().filter((p) => p.url().includes("/one/")).length, { timeout: SLOW }).toBe(0);
+    // Chrome does not tell the extension the address of Nori's tab, only which one it is.
+    const noriInFront = () => worker().evaluate(async () => {
+      const { chrome } = globalThis as unknown as { chrome: { tabs: { query(q: object): Promise<{ id: number }[]> }; storage: { session: { get(k: null): Promise<object> } } } };
+      const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+      return `nori:${tab?.id}` in await chrome.storage.session.get(null);
+    });
+    await expect.poll(noriInFront, { timeout: SLOW }).toBe(true);
+
+    const two = await tab("two");
+    await two.click(".select__control");
+    await two.click(".select__option >> text=Blue");
+    await state(b, "sent");
     expect(got.greenhouse).toEqual(["pressed"]);
+  }, LONG);
+
+  it("Stop holds it, a change starts the count again, and Send it now sends it", async () => {
+    lever.one = { more: asks("cards[2][field0]", "What is your favourite tool?") };
+    const id = await ready("one");
+    const nori = await board();
+    await send(nori, id);
+    await state(id, "needs_page");
+    const page = await tab("one");
+    await page.bringToFront();
+    const box = page.locator('[name="cards[2][field0]"]');
+    await box.fill("A pencil.");
+    await box.press("Tab");
+    await page.getByRole("button", { name: "Stop" }).click({ timeout: SLOW });
+    await note(page, /Stopped\. Nothing was sent/);
+    await page.waitForTimeout(7000);
+    expect(got).toEqual({});
+    expect((await item(id)).state).toBe("needs_page");
+    await box.fill("A hammer.");
+    await page.waitForTimeout(7000);
+    expect(got).toEqual({});
+    await page.getByRole("button", { name: "Send it now" }).click();
+    await state(id, "sent");
+    expect(got.one).toHaveLength(1);
+    expect(got.one![0]).toContain("A hammer.");
+  }, LONG);
+
+  it("nothing goes out while the person is still typing", async () => {
+    lever.one = { more: asks("cards[2][field0]", "What is your favourite tool?") };
+    const id = await ready("one");
+    const nori = await board();
+    await send(nori, id);
+    await state(id, "needs_page");
+    const page = await tab("one");
+    await page.bringToFront();
+    const box = page.locator('[name="cards[2][field0]"]');
+    for (const word of ["A ", "pencil, ", "because ", "it ", "never ", "crashes."]) { await box.pressSequentially(word); await page.waitForTimeout(3000); }
+    expect(got).toEqual({});
+    await state(id, "sent");
+    expect(got.one![0]).toContain("A pencil, because it never crashes.");
   }, LONG);
 
   it("a check for humans in front of the form and one after the press wait for the person", async () => {
@@ -399,7 +502,7 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     const [a, b] = [await ready("one"), await ready("two", "ashby")];
     const nori = await board();
     await send(nori, a, b);
-    await state(a, "needs_answers");
+    await state(a, "needs_page");
     await state(b, "needs_captcha");
     for (const id of [a, b]) expect((await call("POST", `/api/applications/${id}/cancel`)).status).toBe(200);
     await look(nori);
@@ -418,7 +521,7 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     const [a, b] = [await ready("one"), await ready("two")];
     const nori = await board();
     await send(nori, a, b);
-    await state(a, "needs_answers");
+    await state(a, "needs_page");
     await state(b, "needs_captcha");
     await (await tab("one")).close();
     await (await tab("two")).close();
@@ -448,53 +551,32 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     expect(got.one).toHaveLength(1);
   }, LONG);
 
-  it("a page the person works on is theirs: Nori does not press, and their own press is followed", async () => {
+  it("the person presses Submit themselves during the count: one application, and it is followed", async () => {
     lever.one = { more: asks("cards[2][field0]", "What is your favourite tool?") };
     const id = await ready("one");
     const nori = await board();
     await send(nori, id);
-    await state(id, "needs_answers");
+    await state(id, "needs_page");
     const page = await tab("one");
     await page.bringToFront();
     await page.fill('[name="cards[2][field0]"]', "A hammer.");
     await page.locator('[name="cards[2][field0]"]').press("Tab");
-    await note(page, /You're working on this page/);
-    await page.waitForTimeout(4000);
-    expect(got).toEqual({});
+    await note(page, /Sending in/);
     await page.click("#btn-submit");
     await state(id, "sent");
     expect(got.one).toHaveLength(1);
   }, LONG);
 
-  it("five tabs wait for the person: nothing more opens until one is done, and the board brings a tab to the front", async () => {
-    const names = [1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => `a${i}`);
-    for (const name of names) lever[name] = { more: asks("cards[2][field0]", "What is your favourite tool?") };
+  it("tabs that wait for the person do not hold up the others", async () => {
+    const stuck = [1, 2, 3, 4, 5, 6].map((i) => `a${i}`);
+    for (const name of stuck) lever[name] = { more: asks("cards[2][field0]", "What is your favourite tool?") };
     const ids: string[] = [];
-    for (const name of names) ids.push(await ready(name));
-    const nori = await board(ids[1]);
+    for (const name of [...stuck, "free"]) ids.push(await ready(name));
+    const nori = await board();
     await send(nori, ...ids);
-    const states = async () => Promise.all(ids.map(async (id) => (await item(id)).state));
-    await expect.poll(async () => { const all = await states(); return all.filter((s) => s === "needs_answers").length >= 5 && !all.includes("filling"); }, { timeout: 120_000 }).toBe(true);
-    const open = tabs().length;
-    expect(open).toBeLessThanOrEqual(7); // five wait, and the two that were being filled beside the fifth
-    await look(nori);
-    await nori.waitForTimeout(3000);
-    expect(tabs()).toHaveLength(open);
-    expect(await item(ids[8]!)).toMatchObject({ state: "waiting", reason: "tabs_waiting" });
-
-    await nori.bringToFront();
-    await nori.click("[data-nori-tab]");
-    const front = () => worker().evaluate(async () => (await (globalThis as unknown as Chrome).chrome.tabs.query({ active: true, lastFocusedWindow: true }))[0]?.url);
-    await expect.poll(front, { timeout: SLOW }).toContain("/a2/");
-
-    for (const id of ids.slice(0, 5)) {
-      const [q] = (await item(id)).questions;
-      await call("POST", `/api/applications/${id}/answer`, { answers: { [q!.id]: "A pencil." } });
-    }
-    await look(nori);
-    for (const id of ids.slice(0, 5)) await state(id, "sent");
-    await state(ids[8]!, "needs_answers", 120_000);
-    expect(Object.keys(got).sort()).toEqual(names.slice(0, 5));
+    await state(ids[6]!, "sent", 120_000);
+    for (const id of ids.slice(0, 6)) await state(id, "needs_page");
+    expect(Object.keys(got)).toEqual(["free"]);
   }, LONG);
 
   it("Nori cannot be reached at the moment of the press: nothing is pressed until it can", async () => {
@@ -553,17 +635,16 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     lever.two = { captcha: true };
     const [a, b] = [await ready("one"), await ready("two")];
     await send(await board(), a, b);
-    await state(a, "needs_answers");
+    await state(a, "needs_page");
     await state(b, "needs_captcha");
     await closeBrowser();
     shift = 200_000; // the computer's hold on them has run out
     try {
-      const [q] = (await item(a)).questions;
       expect(await item(b)).toMatchObject({ state: "unsure" });
-      await call("POST", `/api/applications/${a}/answer`, { answers: { [q!.id]: "A pencil." } });
       expect(await item(a)).toMatchObject({ state: "waiting", reason: "chrome_closed" });
       await launch();
       await look(await board());
+      await (await tab("one")).fill('[name="cards[2][field0]"]', "A pencil.");
       await state(a, "sent");
       expect(await item(b)).toMatchObject({ state: "unsure" });
       expect([got.one!.length, got.two]).toEqual([1, undefined]);
@@ -580,7 +661,7 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     const nori = await board();
     await send(nori, a, b, c);
     await state(b, "sent", 120_000);
-    await state(a, "needs_answers", 120_000);
+    await state(a, "needs_page", 120_000);
     await state(c, "awaiting_code", 120_000);
     const [page, other] = [await tab("one"), await tab("three")];
     expect(await Promise.all([nori, page, other].map((p) => p.evaluate("document.visibilityState")))).toEqual(["visible", "hidden", "hidden"]);
@@ -589,8 +670,7 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     const long = Number(process.env.NORI_HIDDEN_MS ?? 0);
     await nori.waitForTimeout(long);
     expect(await page.evaluate("new Promise(r => { let n = 0; const t = setInterval(() => n++, 500); const c = new MessageChannel(), end = Date.now() + 20_000; c.port1.onmessage = () => Date.now() < end ? c.port2.postMessage(0) : (clearInterval(t), r(n)); c.port2.postMessage(0); })")).toBeLessThan(long ? 10 : 25);
-    const [q] = (await item(a)).questions;
-    await call("POST", `/api/applications/${a}/answer`, { answers: { [q!.id]: "A pencil." } });
+    await page.fill('[name="cards[2][field0]"]', "A pencil.");
     await call("POST", `/api/applications/${c}/code`, { code: "2342" });
     await look(nori);
     await state(a, "sent", 120_000);

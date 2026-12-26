@@ -2,6 +2,7 @@ import { profiles, resumes, evidenceState, and, applications, companies, desc, e
 import { STRONG_FIT_STEP, applyYourselfReason, dropPlace, logEvent, prepareForm, pressOpenSql, saveAnswers, questionId, type BrowserPool, type PrepareFormDeps, type PrepareResult, type Preparer } from "@norinote/apply";
 import { answerQuestions, applicationInbox, loadBank } from "@norinote/answers";
 import { assignInboxAddress } from "@norinote/inbox";
+import { isHandedIn } from "@norinote/ingest";
 import { tailorResume, type RenderScorer } from "@norinote/tailor";
 import { checkJobLiveness, type LivenessResult } from "./liveness.js";
 import type { RenderLoopDeps } from "./render-score.js";
@@ -84,7 +85,7 @@ async function parkForReview(db: Db, applicationId: string, userId: string, jobI
  * the standard questions (answers package) and stores the answers on the application. A form Nori will not fill at all
  * (Workday, a job system it does not send through, an unknown form: `applyYourselfReason`) is parked before any of that,
  * so no resume is tailored and no model call is made for a job the person sends themselves (`tailorForApplication` makes
- * the resume on demand). A user with no career points yet is parked as `needs_user` instead of failing; any other error
+ * the resume on demand), unless they pressed Apply on it. A user with no career points yet is parked as `needs_user` instead of failing; any other error
  * throws so the queue retries with backoff.
  */
 export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
@@ -100,14 +101,15 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
 
       // A job whose form Nori never fills is parked first: tailoring it would spend the model budget on an application
       // nobody sends.
-      const [job] = await db.select({ applyUrl: jobs.applyUrl, atsType: jobs.atsType, closedAt: jobs.closedAt }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, app.jobId)).limit(1);
+      const [job] = await db.select({ applyUrl: jobs.applyUrl, atsType: jobs.atsType, externalId: jobs.externalId, closedAt: jobs.closedAt }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, app.jobId)).limit(1);
       if (job?.closedAt) {
         const msg = "This role closed before Nori could apply — skipped before tailoring.";
         await logEvent(db, applicationId, "prepare_closed", msg, { level: "warn" });
         return { outcome: "failed", error: msg };
       }
       const applyYourself = job ? applyYourselfReason(job.applyUrl, job.atsType) : null;
-      if (applyYourself) {
+      // The person's own Apply is another matter: the extension fills in the form in front of them, with the resume made here.
+      if (applyYourself && !app.approvedAt) {
         await logEvent(db, applicationId, "prepare_parked", applyYourself, { level: "warn" });
         return { outcome: "needs_user", reason: applyYourself };
       }
@@ -136,7 +138,7 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
       }
 
       // Pre-tailor liveness check: verify the posting is still live before spending LLM tokens on tailoring.
-      if (!current && job?.applyUrl) {
+      if (!current && job?.applyUrl && !isHandedIn(job.externalId)) {
         const probe = await (deps.checkLiveness ?? checkJobLiveness)(job.applyUrl);
         if (!probe.live) {
           await db.update(jobs).set({ closedAt: new Date() }).where(eq(jobs.id, app.jobId));

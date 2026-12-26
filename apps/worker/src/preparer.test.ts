@@ -50,6 +50,36 @@ describe("the person's Nori address", () => {
   });
 });
 
+describe("a job outside the systems Nori fills by itself", () => {
+  it("gets a resume when the person pressed Apply on it, and none otherwise", async () => {
+    const url = "https://jobs.smartrecruiters.com/Acme/1";
+    for (const approvedAt of [null, new Date()]) {
+      const id = await seedApp(null, url);
+      await t.db.update(jobs).set({ atsType: "smartrecruiters" }).where(eq(jobs.applyUrl, url));
+      await t.db.update(applications).set({ approvedAt }).where(eq(applications.id, id));
+      let tailored = 0;
+      const preparer = createPreparer(t.db, { checkLiveness: alwaysLive, answer: noAnswers, tailor: (async () => { tailored++; return {}; }) as never });
+      expect(await preparer.prepare(id)).toMatchObject({ outcome: "needs_user", reason: expect.stringContaining("not supported yet") });
+      expect(tailored).toBe(approvedAt ? 1 : 0);
+    }
+  });
+
+  it("whose address somebody handed in is never opened by the server: no second read, no browser", async () => {
+    const id = await seedApp(null, "https://handed-in.example/jobs/1");
+    const [app] = await t.db.select().from(applications).where(eq(applications.id, id));
+    for (const externalId of ["page:abc", "firecrawl:abc"]) {
+      await t.db.update(jobs).set({ atsType: "careers-site", externalId }).where(eq(jobs.id, app!.jobId));
+      const opened: string[] = [];
+      const preparer = createPreparer(t.db, {
+        checkLiveness: async () => { opened.push("fetch"); return { live: false as const, reason: "gone" }; }, answer: noAnswers, tailor: (async () => ({})) as never,
+        pool: { run: async () => { opened.push("browser"); throw new Error("opened"); } } as never,
+      });
+      expect(await preparer.prepare(id)).toEqual({ outcome: "prepared" });
+      expect(opened).toEqual([]);
+    }
+  });
+});
+
 describe("the questions nearly every form asks", () => {
   it("stores no sentence a model wrote as if it were the person's answer, and drops one stored earlier", async () => {
     const id = await seedApp(), hear = "how-did-you-hear-about-us";

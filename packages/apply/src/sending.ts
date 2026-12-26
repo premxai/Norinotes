@@ -8,7 +8,6 @@
  * Everything that decides runs under the person's row lock (`withUserLock`), so two computers take turns.
  */
 import { and, applications, applicationSends, applyLocks, asc, companies, eq, gte, inArray, jobs, ne, or, profiles, sql, type Db } from "@norinote/db";
-import type { PendingQuestion } from "@norinote/shared";
 import { BATCH_CANCELLED } from "./batch.js";
 import { capDayStart, effectiveDailyCap, readTimeZone } from "./day.js";
 import { stampLock } from "./locks.js";
@@ -16,7 +15,7 @@ import { readNoriPaused } from "./pause.js";
 import { markChromeClick, parkForChrome } from "./person-sends.js";
 import { answersRead, reviewAnswers } from "./review.js";
 import { personsPress, pressOpenSql, takePress } from "./press.js";
-import { outcomeUnknown, submitMayHaveHappened as clicked, unansweredQuestions, waitsForCode } from "./state.js";
+import { outcomeUnknown, submitMayHaveHappened as clicked, waitsForCode } from "./state.js";
 import { JOB_CLOSED_PARK_REASON, loadApplication, logEvent, saveAnswers, sentAtSql, transitionApplication, withUserLock, type ApplicationRow } from "./store.js";
 
 /** Every number of automatic sending. */
@@ -24,11 +23,11 @@ export const SENDING = {
   /** Applications in line per person. */
   waiting: 25,
   /** Tabs being filled or sent at once. */
-  filling: 3,
+  filling: 5,
   /** Tabs open at once for one company. */
   perCompany: 1,
-  /** Tabs waiting for the person (a check for humans, an answer, a sign-in). With this many nothing new opens. */
-  tabs: 5,
+  /** Tabs waiting for the person (a check for humans, an answer, a sign-in). They take no place of `filling`; with this many nothing new opens. */
+  tabs: 10,
   /** How long a computer keeps an application without a word from it. */
   leaseMs: 180_000,
   /** A Nori tab with the extension that was silent this long is closed. */
@@ -43,12 +42,12 @@ export const SENDING = {
 export const SENDING_ATS = ["greenhouse", "lever", "ashby"] as const;
 
 export type SendingMode = "off" | "on" | "paused";
-export type SendStep = "waiting" | "filling" | "captcha" | "page" | "question" | "code" | "coded" | "pressed" | "done";
+export type SendStep = "waiting" | "filling" | "captcha" | "page" | "code" | "coded" | "pressed" | "done";
 export type SendState = "preparing" | "needs_answers" | "needs_check" | "ready" | "waiting" | "filling" | "needs_captcha" | "needs_page" | "awaiting_code"
   | "sending" | "sent" | "refused" | "unsure" | "stopped";
 export type SendReason = "next" | "company" | "tabs_waiting" | "daily_limit" | "chrome_closed" | "paused" | "system_paused" | "limit_off" | "no_code";
 export type PausedSystem = { ats: string; since: string; message: string };
-/** `showWritten`: nothing goes out before the person has seen the answers Nori wrote for it. */
+/** `showWritten`: nothing goes out before the person has seen the answers Nori wrote for it. Off unless they turn it on. */
 export type SendingSettings = { mode: SendingMode; showWritten: boolean; pausedSystems: PausedSystem[] };
 export type SendRow = typeof applicationSends.$inferSelect;
 
@@ -65,7 +64,7 @@ const text = (v: unknown): string => (typeof v === "string" ? v : "");
 export function readSending(preferences: unknown): SendingSettings {
   const s = rec(rec(preferences).sending);
   const systems = Object.entries(rec(s.pausedSystems)).map(([ats, v]) => ({ ats, since: text(rec(v).since), message: text(rec(v).message) }));
-  return { mode: s.mode === "on" || s.mode === "paused" ? s.mode : "off", showWritten: s.showWritten !== false, pausedSystems: systems };
+  return { mode: s.mode === "on" || s.mode === "paused" ? s.mode : "off", showWritten: s.showWritten === true, pausedSystems: systems };
 }
 
 const loadPerson = async (db: Db, userId: string) => {
@@ -86,7 +85,7 @@ async function writeSending(db: Db, userId: string, patch: Partial<SendingSettin
 export async function setSendingMode(db: Db, userId: string, mode: SendingMode): Promise<void> {
   await withUserLock(db, userId, async (tx) => {
     await writeSending(tx, userId, { mode });
-    if (mode === "off") await tx.delete(applicationSends).where(and(eq(applicationSends.userId, userId), inArray(applicationSends.step, ["waiting", "filling", "captcha", "page", "question", "code", "coded"]),
+    if (mode === "off") await tx.delete(applicationSends).where(and(eq(applicationSends.userId, userId), inArray(applicationSends.step, ["waiting", "filling", "captcha", "page", "code", "coded"]),
       sql`not exists (select 1 from ${applications} where ${applications.id} = ${applicationSends.applicationId} and ${pressOpenSql})`));
   });
 }
@@ -157,7 +156,7 @@ const live = (send: SendRow | null, now: Date): send is SendRow => !!send && sen
 const overdue = (send: SendRow, now: Date) => send.step === "pressed" && now.getTime() - send.stepAt.getTime() > SENDING.silentMs;
 const noCode = (send: SendRow, now: Date) => send.step === "code" && !!send.codeSince && now.getTime() - send.codeSince.getTime() >= SENDING.codeMs;
 /** Open tabs that wait for the person, and open tabs Nori is busy with. */
-const waitsForPerson = (send: SendRow, now: Date) => ["captcha", "page", "question"].includes(send.step) || noCode(send, now);
+const waitsForPerson = (send: SendRow, now: Date) => ["captcha", "page"].includes(send.step) || noCode(send, now);
 
 /** Applications sent, or pressed, in the person's own day. Each once. */
 async function sentToday(db: Db, userId: string, zone: string, now: Date, except?: string): Promise<number> {
@@ -296,7 +295,7 @@ export const leaveLine = (db: Db, applicationId: string) => db.delete(applicatio
 export const endSend = (db: Db, applicationId: string, now: Date) => setStep(db, applicationId, "done", now, { lease: null, leaseUntil: null });
 
 export type Held = { id: string; lease: string };
-export type NextResult = { on: boolean; claimed: Held[]; held: ({ id: string; do: "go" | "stop"; answered?: true })[] };
+export type NextResult = { on: boolean; claimed: Held[]; held: { id: string; do: "go" | "stop" }[] };
 
 /**
  * One word from a computer: it says which applications it holds, keeps them for another while, and gets what may open now.
@@ -315,7 +314,7 @@ export async function nextToSend(db: Db, userId: string, args: { held: readonly 
     const held: NextResult["held"] = [];
     for (const h of args.held) {
       const i = items.find((x) => x.app.id === h.id);
-      const mine = i && holds(i) && i.send!.step !== "done" && (i.app.status === "ready_to_finish" || (i.app.status === "needs_user" && i.send!.step === "question"));
+      const mine = i && holds(i) && i.send!.step !== "done" && i.app.status === "ready_to_finish";
       if (!i || !mine) { held.push({ id: h.id, do: "stop" }); continue; }
       if (waitsToBeRead(i.app, person)) {
         const back = { step: "waiting" as const, lease: null, leaseUntil: null };
@@ -324,11 +323,9 @@ export async function nextToSend(db: Db, userId: string, args: { held: readonly 
         held.push({ id: h.id, do: "stop" });
         continue;
       }
-      const answered = i.send!.step === "question" && i.app.status === "ready_to_finish";
-      const patch = { leaseUntil, ...(answered ? { step: "filling" as const, stepAt: now } : {}) };
-      await tx.update(applicationSends).set(patch).where(eq(applicationSends.applicationId, h.id));
-      Object.assign(i.send!, patch);
-      held.push({ id: h.id, do: "go", ...(answered ? { answered: true as const } : {}) });
+      await tx.update(applicationSends).set({ leaseUntil }).where(eq(applicationSends.applicationId, h.id));
+      i.send!.leaseUntil = leaseUntil;
+      held.push({ id: h.id, do: "go" });
     }
 
     const claimed: Held[] = [];
@@ -383,26 +380,6 @@ export async function reportStep(db: Db, userId: string, held: Held, step: "fill
   });
 }
 
-/** A required question the preparation did not know about: it waits on the board like any other, and the tab waits with it. */
-export async function askFromPage(db: Db, userId: string, held: Held, questions: PendingQuestion[], now: Date): Promise<boolean> {
-  return withUserLock(db, userId, async (tx) => {
-    const row = await holding(tx, userId, held);
-    if (!row || clicked(row.app)) return false;
-    if (row.app.status === "needs_user" && row.send.step === "question") return true;
-    const reason = `The form asks ${questions.length === 1 ? "one more question" : `${questions.length} more questions`}. Answer ${questions.length === 1 ? "it" : "them"} in Nori.`;
-    const moved = await transitionApplication(tx, held.id, "needs_user", {
-      from: "ready_to_finish", now, error: reason, message: reason, pendingQuestions: questions,
-      receipt: { ...row.app.receipt, needsUser: { kind: "questions", reason } },
-    });
-    if (!moved.ok) return false;
-    // An answer that is there already did not fit the form: asked again, it must not count as given.
-    const known = questions.flatMap((q) => [q.id, q.text]).filter((k) => k in moved.application.answers);
-    if (known.length) await tx.update(applications).set({ answers: Object.fromEntries(Object.entries(moved.application.answers).filter(([k]) => !known.includes(k))) }).where(eq(applications.id, held.id));
-    await setStep(tx, held.id, "question", now);
-    return true;
-  });
-}
-
 /** The tab is gone. Before the press the application waits for the person's Send again; after it nobody knows. */
 export async function tabClosed(db: Db, userId: string, held: Held, now: Date): Promise<boolean> {
   return withUserLock(db, userId, async (tx) => {
@@ -417,7 +394,7 @@ export async function tabClosed(db: Db, userId: string, held: Held, now: Date): 
   });
 }
 
-export type PressResult = { press: true } | { press: false; why: "gone" | "off" | "check" | "paused" | "system_paused" | "daily_limit" | "pressed" | "limit_off" | "questions" };
+export type PressResult = { press: true } | { press: false; why: "gone" | "off" | "check" | "paused" | "system_paused" | "daily_limit" | "pressed" | "limit_off" };
 
 /**
  * May the extension press Submit now? The gate is takePress (press.ts): yes once, and the record is stored in the same transaction that says so.
@@ -428,9 +405,8 @@ export async function allowPress(db: Db, userId: string, held: Held, args: { now
   return withUserLock(db, userId, async (tx) => {
     const no = (why: Extract<PressResult, { press: false }>["why"]): PressResult => ({ press: false, why });
     const row = await holding(tx, userId, held);
-    if (!row || (row.app.status !== "ready_to_finish" && row.app.status !== "needs_user")) return no("gone");
+    if (row?.app.status !== "ready_to_finish") return no("gone");
     const { app, send } = row;
-    if (app.status === "needs_user") return no(unansweredQuestions(app).length ? "questions" : "gone");
     const again = send.step === "coded" && waitsForCode(app);
     if (clicked(app) && !again) return no("pressed");
     if (!args.sends) return no("limit_off");
@@ -611,7 +587,7 @@ export async function clearItem(db: Db, userId: string, applicationId: string, n
 export type SendingItem = {
   applicationId: string; jobId: string; title: string; companyName: string; atsType: string;
   state: SendState; reason: SendReason | null; message: string | null; since: string;
-  questions: unknown[]; fromPage: boolean; tab: boolean; canCancel: boolean;
+  questions: unknown[]; tab: boolean; canCancel: boolean;
   /** It can be taken off the board without saying that it was sent (clearItem). */
   canClear: boolean;
   /** Not in line, so it takes no place: autopilot or a batch started it, or it was approved before sending was turned on. */
@@ -692,7 +668,7 @@ export async function sendingView(db: Db, userId: string, args: { now: Date; sen
         state, reason: reason ?? null, message: message ?? null,
         since: (i.send && live(i.send, now) ? i.send.stepAt : i.app.updatedAt).toISOString(),
         questions: i.app.status === "needs_user" ? i.app.pendingQuestions : [],
-        fromPage: i.send?.step === "question", tab: live(i.send, now),
+        tab: live(i.send, now),
         ...((!i.send || i.send.step === "done" || stuck(i.app)) && ["preparing", "needs_answers", "needs_check", "needs_page", "ready"].includes(state) ? { outside: true as const } : {}),
         canCancel: !["submitted", "failed", "applying", "awaiting_code"].includes(i.app.status) && (!clicked(i.app) || (waitsForCode(i.app) && live(i.send, now))),
         canClear: ["refused", "stopped", "ready"].includes(state),

@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { and, boardCandidates, companies, eq, firecrawlUsage, jobs, MAX_JOB_AGE_HOURS, savedJobs, sql, type Db } from "@norinote/db";
-import { UnsupportedJobUrlError, type AddJobOptions, type AddJobResult } from "../add-job.js";
+import { JobNotFoundError, UnsupportedJobUrlError, type AddJobOptions, type AddJobResult } from "../add-job.js";
 import { BlockedSourceError, isBlockedCompany } from "../blocklist.js";
 import { matchJobUrl } from "../connectors/index.js";
-import { obeyRobots } from "../http.js";
+import { parseJobPostingsJsonLd } from "../connectors/jsonld.js";
+import { obeyRobots, USER_AGENT } from "../http.js";
 import { assertPublicUrl, safeFetch, UnsafeUrlError } from "../ssrf.js";
 import { upsertJobs } from "../store.js";
 import { REMOTE_RE } from "../util.js";
@@ -52,6 +53,13 @@ const posting = z.object({
   pay: z.string().nullish(), applyUrl: z.string().nullish(),
 });
 type Posting = z.infer<typeof posting>;
+/** Starts the `external_id` of a job that belongs to one person (see addPageJob). */
+export const PRIVATE_JOB = "page:";
+/**
+ * Somebody handed in the address of this job's page. Nori's server read it once, with safeFetch; it never opens it again and never in a
+ * browser, which would follow the page to wherever it leads. Everything else happens in the person's own Chrome.
+ */
+export const isHandedIn = (externalId: string): boolean => externalId.startsWith(PRIVATE_JOB) || externalId.startsWith("firecrawl:");
 
 async function publicLink(raw: string, opts: AddJobOptions) {
   const url = await assertPublicUrl(raw, { lookup: opts.lookup });
@@ -73,14 +81,16 @@ async function promoteBoard(db: Db, url: URL, name: string) {
   return true;
 }
 
-async function store(db: Db, page: URL, apply: URL, p: Posting, postedAt: Date | null, opts: AddJobOptions, importer?: string) {
+/** `owner`: only this person's copy of the page says so, so neither the job nor the company is anybody else's. */
+async function store(db: Db, page: URL, apply: URL, p: Posting, postedAt: Date | null, opts: AddJobOptions, importer?: string, owner?: string) {
+  const hash = (s: string) => createHash("sha256").update(s).digest("hex");
   // Do not turn a user URL or a provider result into an unverified polling target.
-  const token = "firecrawl:" + page.hostname + ":" + p.company.toLowerCase();
+  const token = owner ? PRIVATE_JOB + hash(`${owner} ${page.hostname} ${p.company.toLowerCase()}`) : "firecrawl:" + page.hostname + ":" + p.company.toLowerCase();
   const [company] = await db.insert(companies).values({
     name: p.company, atsType: "careers-site", atsToken: token, status: "disabled", discoveredVia: "firecrawl",
   }).onConflictDoUpdate({ target: [companies.atsType, companies.atsToken], set: { name: p.company } }).returning();
   if (!company || company.blocked) throw new BlockedSourceError(p.company);
-  const externalId = "firecrawl:" + createHash("sha256").update(page.href).digest("hex");
+  const externalId = owner ? PRIVATE_JOB + hash(`${owner} ${page.href}`) : "firecrawl:" + hash(page.href);
   return db.transaction(async (tx) => {
     // Serialize both writers by page, even when no job row exists yet.
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${externalId}))`);
@@ -128,6 +138,43 @@ export async function addFirecrawlJob(db: Db, userId: string, raw: string, opts:
   const apply = p.applyUrl ? await publicLink(new URL(p.applyUrl, page).href, opts) : page;
   await promoteBoard(db, apply, p.company);
   const { id, created } = await store(db, url, apply, p, null, opts, userId);
+  const [job] = await db.select().from(jobs).where(eq(jobs.id, id));
+  if (!job) throw new Error("Job not stored");
+  return { job, created };
+}
+
+/** What the person's own Chrome read on the page they pressed the icon on. */
+export type PagePosting = { title: string; company: string; description: string; location?: string };
+
+/** The one open posting the page's own markup describes; `closed` when that is all there is. */
+async function readPosting(url: URL, title: string | undefined, opts: AddJobOptions): Promise<PagePosting | "closed" | null> {
+  const res = await safeFetch(url.href, { headers: { accept: "text/html", "user-agent": USER_AGENT }, signal: AbortSignal.timeout(10_000) }, opts);
+  if (!res.ok || !/html/.test(res.headers.get("content-type") ?? "html")) { void res.body?.cancel().catch(() => {}); return null; }
+  const all = parseJobPostingsJsonLd(await res.text(), url.href, opts.now), named = all.filter((p) => p.title && p.title === title);
+  const [found, second] = named.length ? named : all;
+  if (!found?.title || second) return null;
+  if (found.closed) return "closed";
+  if (!found.descriptionText) return null;
+  return { title: found.title, company: found.companyName ?? url.hostname.replace(/^www\./, ""), description: found.descriptionText, ...(found.location ? { location: found.location } : {}) };
+}
+
+/**
+ * A job on a company's own site. Nori reads the page itself first. When it may not or cannot, what the person has open in front of
+ * them does (`seen`): that job is theirs alone. Undated either way, so it is on no list but the importer's (see freshJobSql).
+ */
+export async function addPageJob(db: Db, userId: string, raw: string, seen?: PagePosting, opts: AddJobOptions = {}): Promise<AddJobResult> {
+  const url = await publicLink(raw, opts);
+  url.hash = "";
+  if (PROVIDER_HOST.test(url.hostname)) throw new UnsupportedJobUrlError("Open the job on the company's own site.");
+  const own = await readablePage(url.href, opts).then((page) => readPosting(page, seen?.title, opts)).catch((err: unknown) => {
+    if (err instanceof UnsafeUrlError) throw err;
+    return null; // not allowed, not reachable, or a job system's page without a posting in its address
+  });
+  if (own === "closed") throw new JobNotFoundError(url.href);
+  const p = posting.safeParse(own ?? seen);
+  if (!p.success) throw new UnsupportedJobUrlError("Nori could not find a job on this page.");
+  if (isBlockedCompany({ name: p.data.company })) throw new BlockedSourceError(p.data.company);
+  const { id, created } = await store(db, url, url, p.data, null, opts, userId, own ? undefined : userId);
   const [job] = await db.select().from(jobs).where(eq(jobs.id, id));
   if (!job) throw new Error("Job not stored");
   return { job, created };

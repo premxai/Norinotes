@@ -81,7 +81,7 @@ Change a machine here first, then in code.
   An explicit Ashby rejection after submit also parks as `blocked`, even after a human CAPTCHA handoff.
   Keep the click recorded; never automatically retry or treat this as a held challenge.
 - **Automatic sending** (docs/applying.md): an application in the sending line stays `ready_to_finish` while its form is open in the person's Chrome.
-  `ready_to_finish → needs_user` when that form asks something new (pending questions; answered, it goes `applying → ready_to_finish` again), refuses
+  `needs_user → applying → ready_to_finish` in line although answers are missing (`receipt.leftForPage`): the person fills them in on the form. `ready_to_finish → needs_user` when the site refuses
   (`blocked`), or gives no clear answer to Submit. The press is recorded (`submitClicked`, `sentByNori`) before it happens; only the employer's
   confirmation or the person moves it on after that.
 - **Finish session, not used by the app since 24 Dec 2026** (`apply.finish`, `finishApplications`): up to 5 applications in order. Consecutive local runs share

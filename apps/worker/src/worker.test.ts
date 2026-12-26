@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import type { Page } from "playwright";
 import { createFakeProvider, setProvider } from "@norinote/ai";
-import { DISCOVERY_AGE_HOURS, applications, applyBatches, careerPoints, companies, eq, inboxMessages, jobSpecs, jobs, lanes, missedJobChecks, profiles, resumes, runEvents, shortlist, users, type Db } from "@norinote/db";
+import { DISCOVERY_AGE_HOURS, applications, applicationSends, applyBatches, careerPoints, companies, eq, inboxMessages, jobSpecs, jobs, lanes, missedJobChecks, profiles, resumes, runEvents, shortlist, users, type Db } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { drainBatches, retryApplication, SERVER_SENDS, setNoriPaused, type BrowserPool, type Driver, type FillResult, type Preparer } from "@norinote/apply";
 import { saveAnswer } from "@norinote/answers";
@@ -225,6 +225,32 @@ describe("worker: with server sending off, nothing presses Submit", () => {
   const env = process.env.ALLOW_REAL_SUBMIT;
   beforeAll(() => { process.env.ALLOW_REAL_SUBMIT = "true"; });
   afterAll(() => { if (env === undefined) delete process.env.ALLOW_REAL_SUBMIT; else process.env.ALLOW_REAL_SUBMIT = env; });
+
+  it("one with answers missing goes on to its form when it is in line, and waits for the answers when it is not", async () => {
+    const queue = new MemoryQueue(), made = stubPreparer(t.db);
+    const why = { id: "field:why", text: "Why us?", type: "textarea" as const, options: [], required: true };
+    const preparer: Preparer = { prepare: async (id) => { await made.prepare(id); return { outcome: "needs_user", reason: "The form asks 1 question only you can answer.", pending: [why] }; } };
+    const worker = await startWorker({
+      db: t.db, queue, config: config(), log: silentLogger, now: () => NOW, scheduler: false, seed: false, pool: stubPool().pool, preparer,
+      fetch: (async () => new Response("not found", { status: 404 })) as typeof globalThis.fetch, applyOverrides: { drivers: [], stillOpen: undefined },
+    });
+    try {
+      const after: Record<string, typeof applications.$inferSelect> = {};
+      for (const inLine of [true, false]) {
+        const userId = await seedUser(t.db), id = await seedApplication(t.db, userId, `missing ${inLine}`);
+        await t.db.update(applications).set({ approvedAt: NOW }).where(eq(applications.id, id));
+        if (inLine) await t.db.insert(applicationSends).values({ applicationId: id, userId });
+        await queue.enqueue(JOBS.prepareApplication, { applicationId: id });
+        await queue.drain();
+        after[String(inLine)] = (await t.db.select().from(applications).where(eq(applications.id, id)))[0]!;
+      }
+      expect(after.true).toMatchObject({ status: "ready_to_finish", pendingQuestions: [], receipt: { leftForPage: ["Why us?"] } });
+      expect(after.false).toMatchObject({ status: "needs_user", pendingQuestions: [why] });
+      expect(queue.stats(JOBS.applyRun)).toMatchObject({ completed: 0, failed: 0 });
+    } finally {
+      await worker.stop();
+    }
+  });
 
   it("whichever way it was started", async () => {
     expect([...SERVER_SENDS]).toEqual([]); // as shipped
