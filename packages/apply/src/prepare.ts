@@ -15,7 +15,7 @@ import { isManagedForm, managedNames, NOT_YET_REASON } from "./drivers/managed.j
 import { discoverFields, manualUploadReason, PREFERRED_FORM_SELECTORS } from "./form.js";
 import type { BrowserPool } from "./pool.js";
 import type { DraftedAnswer } from "./receipt.js";
-import { keptDrafts, preparedQuestions } from "./review.js";
+import { answerNotes, keptDrafts, preparedQuestions, type AnswerNote } from "./review.js";
 import { isStaleRecipe, labelKey, loadRecipe, RECIPE_CLASSIFIER_VERSION, saveRecipe, touchRecipe, type RecipeField } from "./recipes.js";
 import { fetchGreenhouseSchema, formFingerprint, greenhouseFormIsOffsite, parseJobUrl, schemaFieldsFromDom, type AtsName, type FormSchema } from "./schema.js";
 import { loadApplication, logEvent, saveAnswers } from "./store.js";
@@ -184,17 +184,18 @@ export async function prepareForm(db: Db, applicationId: string, deps: PrepareFo
   const sources: Record<string, number> = {};
   for (const e of plan.entries) if (e.source) sources[e.source] = (sources[e.source] ?? 0) + 1;
   timings.totalMs = Date.now() - t0;
-  // Answers Nori wrote (story and motivation drafts), marked "Nori wrote this" on the receipt. A draft from an earlier
-  // preparation comes back as an answer on the application; it stays marked while the form still gets the same text.
+  // Every sentence Nori wrote (group "drafted"), marked "Nori wrote this" on the receipt. A draft from an earlier preparation
+  // comes back as an answer on the application; it stays marked while the form still gets the same text.
   await db.transaction(async (tx) => {
     await evidenceState(tx, row.userId, version);
     if (Object.keys(fresh).length) await saveAnswers(tx, applicationId, fresh, { learn: false });
     const latest = await loadApplication(tx, applicationId);
-    const earlier = keptDrafts((latest?.receipt?.prepared as { drafted?: DraftedAnswer[] } | undefined)?.drafted, row.answers);
-    const drafted: DraftedAnswer[] = [...earlier, ...plan.entries.filter((e) => e.source === "large" && e.value !== undefined && !earlier.some((d) => d.key === e.key)).map((e) => ({ key: e.key, label: e.label, value: e.value! }))];
+    const before = latest?.receipt?.prepared as { drafted?: DraftedAnswer[]; notes?: Record<string, AnswerNote> } | undefined;
+    const earlier = keptDrafts(before?.drafted, row.answers);
+    const drafted: DraftedAnswer[] = [...earlier, ...plan.entries.filter((e) => e.group === "drafted" && e.value !== undefined && !earlier.some((d) => d.key === e.key)).map((e) => ({ key: e.key, label: e.label, value: e.value! }))];
     const prepared = { fingerprint, ats: schema.ats, schemaSource: schema.source, recipeHit, ...counts, sources, usage: plan.usage, timings, drafted, at: new Date().toISOString() };
     const questions = preparedQuestions(schema.fields, plan);
-    await tx.update(applications).set({ receipt: { ...(latest?.receipt ?? {}), prepared: { ...prepared, questions } }, updatedAt: new Date() }).where(eq(applications.id, applicationId));
+    await tx.update(applications).set({ receipt: { ...(latest?.receipt ?? {}), prepared: { ...prepared, questions, notes: answerNotes(plan, before?.notes) } }, updatedAt: new Date() }).where(eq(applications.id, applicationId));
     await logEvent(tx, applicationId, "prepare_form", `Form read (${schema.source}${recipeHit ? ", recipe hit" : recipeStale ? ", recipe refreshed" : ""}): ${counts.ready} of ${counts.fields} fields ready, ${counts.pending} pending`, { data: prepared });
   });
 

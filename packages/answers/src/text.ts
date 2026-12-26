@@ -80,11 +80,15 @@ export function matchOption(value: string, options: readonly string[]): string |
   const yes = isYes(value), no = isNo(value);
   if (yes !== no) {
     const hits = options.filter((o) => (yes ? isYes(o) : isNo(o)));
-    if (hits.length === 1) return hits[0]!;
-    if (hits.length > 1) return hits.find((o) => normalizeQuestion(o).split(" ").length <= 2) ?? hits[0]!;
+    // "Yes" is not "Yes, up to 75% of the time": such an option says more than the person did.
+    const more = (o: string) => /\d|%|\b(up to|but|only|if|except|after|limited|occasional\w*|some|sometimes|already|professionally)\b/i.test(o.replace(YES, "").replace(NO, "")) && /^\W*(yes|no|y|n|true|false)\W*$/i.test(value);
+    const plain = hits.filter((o) => !more(o));
+    if (plain.length === 1) return plain[0]!;
+    if (plain.length > 1) return plain.find((o) => normalizeQuestion(o).split(" ").length <= 2) ?? (hits.length === plain.length ? plain[0]! : null);
+    if (hits.length) return null;
   }
 
-  const contains = norm.filter((x) => x.n.length >= 3 && (x.n.includes(v) || v.includes(x.n)) && Math.min(x.n.length, v.length) >= 3);
+  const contains = norm.filter((x) => x.n.length >= 3 && (` ${x.n} `.includes(` ${v} `) || ` ${v} `.includes(` ${x.n} `)) && Math.min(x.n.length, v.length) >= 3);
   if (contains.length === 1) return contains[0]!.o;
   if (contains.length > 1) return contains.sort((a, b) => Math.abs(a.n.length - v.length) - Math.abs(b.n.length - v.length))[0]!.o;
 

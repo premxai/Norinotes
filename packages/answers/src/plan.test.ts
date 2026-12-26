@@ -4,6 +4,7 @@ import { createTestDb, type TestDb } from "@norinote/db/testing";
 import { applications, eq, inboxAddresses, profiles } from "@norinote/db";
 import { asksForNoAi, attestationType, classifySlot, draftProblem, draftSimilarity, isAiTrap, LEAVE_BLANK, loadBank, NEAR_COPY, nearCopyOf, planForm, questionKind, rememberAnswers, saveAnswer, slotValue, careerFacts, factsFrom, ungroundedTokens, unsupportedSentences, type PlanField, type SlotField } from "./index.js";
 import { addApplication, seedJob, seedUser } from "./test-fixtures.js";
+import { MULTI_SEPARATOR } from "./text.js";
 
 let t: TestDb;
 beforeAll(async () => { t = await createTestDb(); });
@@ -340,7 +341,7 @@ describe("planForm", () => {
         requests.push(req);
         if (req.jsonSchema?.name === "form_fields") {
           return { fields: [
-            { key: "q1", slot: "custom", decision: "answer", options: ["Yes"], text: null, evidence: "Austin, TX" },
+            { key: "q1", slot: "custom", decision: "answer", options: ["Yes"], text: null, evidence: "Built payment APIs in TypeScript" },
             { key: "q2", slot: "custom", decision: "unsure", options: [], text: null, evidence: null },
             { key: "q3", slot: "custom", decision: "answer", options: [], text: "I wrote Kubernetes operators at Initech", evidence: "made up" },
             { key: "q4", slot: "salary", decision: "answer", options: [], text: "200000", evidence: null },
@@ -351,11 +352,11 @@ describe("planForm", () => {
       },
     }));
     const plan = await planForm(t.db, { userId, jobId, fields: [
-      f("q1", "Is your home in the US?", "select", ["Yes", "No"]),
+      f("q1", "Have you built payment APIs?", "select", ["Yes", "No"]),
       f("q2", "Have you ever interviewed with us before?", "select", ["Yes", "No"]),
       f("q3", "Which orchestration tools have you used?"),
       f("q4", "Pay you would accept"),
-      f("q5", "Describe a project you are proud of.", "textarea"),
+      f("q5", "Why do you want this job?", "textarea"),
       f("q6", "Tell us about your leadership.", "textarea"),
       f("q7", "Describe your experience with platform teams.", "textarea"),
       f("q8", "Which tools do you use every day?"),
@@ -370,9 +371,9 @@ describe("planForm", () => {
     expect(by.q5).toMatchObject({ status: "ready", source: "large" });
     expect(by.q5!.value).toBe("The role builds and runs APIs with a small platform team. I built payment APIs in TypeScript serving 2 million requests per day. Initech builds payment infrastructure for small businesses, where that work applies directly.");
     expect(by.q6).toMatchObject({ status: "pending" }); // neither story nor factual: left to the person
-    expect(by.q7).toMatchObject({ status: "pending" }); // factual (experience with): never drafted
+    expect(by.q7).toMatchObject({ status: "pending" }); // no fact speaks of platform teams, and the reply has none
     const asked = JSON.parse(requests.find((r) => r.jsonSchema?.name === "long_answers")!.messages.at(-1)!.content) as { questions: { key: string }[] };
-    expect(asked.questions.map((x) => x.key)).toEqual(["q5"]);
+    expect(asked.questions.map((x) => x.key)).toEqual(["q5", "q7"]);
     expect(by.q8).toMatchObject({ status: "pending" }); // kafka, lower case, is not in the facts
     expect(plan.learned["pay you would accept"]).toBe("salary");
     expect(plan.pending.map((p) => p.id).sort()).toEqual(["field:q2", "field:q3", "field:q6", "field:q7", "field:q8"]);
@@ -401,6 +402,16 @@ describe("story and motivation drafts", () => {
     expect(draftProblem(draft("q", { examples: [{ text: "I built payment APIs in Kotlin serving 5 million requests per day.", support: "Built payment APIs in TypeScript serving 2 million requests per day" }] }), facts, posting, q)).toMatch(/profile does not/);
   });
 
+  it("rejects a claim about the person hidden in the employer's sentence, and lets that sentence use the employer's name", () => {
+    const tie = (text: string) => draft("q", { tie: { text, support: "Initech builds payment infrastructure for small businesses" } });
+    expect(draftProblem(tie("Initech builds payment infrastructure for small businesses, which aligns with experience in payments."), facts, posting, q)).toMatch(/posting does not/);
+    const ours = "We build payment infrastructure for small businesses. You will build and run APIs with a small platform team.";
+    const named = (name: string) => draft("q", { tie: { text: `${name} builds payment infrastructure for small businesses.`, support: "We build payment infrastructure for small businesses" } });
+    expect(draftProblem(named("Borealis Payment Group"), facts, ours, q, undefined, "Borealis Payment Group")).toBeNull();
+    expect(draftProblem(named("BPG"), facts, ours, q, undefined, "Borealis Payment Group")).toBeNull();
+    expect(draftProblem(draft("q", { tie: { text: "For small businesses, Stripe builds payment infrastructure.", support: "We build payment infrastructure for small businesses" } }), facts, ours, q, undefined, "Borealis Payment Group")).toMatch(/posting does not/);
+  });
+
   it("sends the question to the person when nothing fits, the model says so, or the parts are missing", () => {
     const unrelated = "Night nurse at County Hospital 2019. Triaged patients in a busy emergency department";
     const nurse = draft("q", { examples: [{ text: "I triaged patients in a busy emergency department.", support: "Triaged patients in a busy emergency department" }] });
@@ -409,7 +420,7 @@ describe("story and motivation drafts", () => {
     expect(draftProblem(draft("q", { examples: [] }), facts, posting, q)).toMatch(/does not support/);
   });
 
-  it("makes one large call for at most four drafts, never sends factual questions to it, and keeps drafts out of the answer bank", async () => {
+  it("makes one large call for at most four drafts, answers a count of years by code, and keeps drafts out of the answer bank", async () => {
     const { userId } = await seedUser(t.db, "plan-drafts");
     const { jobId } = await seedJob(t.db, "plan-drafts");
     const requests: ChatRequest[] = [];
@@ -427,7 +438,7 @@ describe("story and motivation drafts", () => {
         return { answers: input.questions.map((x, i) => draft(x.key, variants[i] ?? {})) };
       },
     }));
-    const stories = ["Why do you want to work at Initech?", "What excites you about this role?", "Describe a project you are proud of.", "Write a short cover note.", "Tell us about yourself."];
+    const stories = ["Why do you want to work at Initech?", "What excites you about this role?", "Why are you a good fit for this role?", "Write a short cover note.", "Tell us about yourself."];
     const plan = await planForm(t.db, { userId, jobId, fields: [
       ...stories.map((l, i) => f(`s${i}`, l, "textarea")),
       f("fact", "How many years of TypeScript experience do you have? Explain.", "textarea"),
@@ -439,7 +450,7 @@ describe("story and motivation drafts", () => {
     const by = Object.fromEntries(plan.entries.map((e) => [e.key, e]));
     for (const k of ["s0", "s1", "s2", "s3"]) expect(by[k]).toMatchObject({ status: "ready", source: "large" });
     expect(by.s4).toMatchObject({ status: "pending" });
-    expect(by.fact).toMatchObject({ status: "pending", reason: "Only you can answer this" });
+    expect(by.fact).toMatchObject({ status: "ready", source: "resume", value: expect.stringMatching(/^About \d+(\.\d)? years: Backend Engineer at Acme \(Mar 2021 to now\)\.$/) });
     expect(by.optional).toMatchObject({ status: "skip" });
     expect(await loadBank(t.db, userId)).toEqual([]);
   });
@@ -543,7 +554,7 @@ describe("model picks need a fact behind them", () => {
     chat: () => ({ fields: fields.map((x) => ({ slot: "custom", decision: "answer", text: null, ...x })) }),
   });
 
-  it("takes a pick the evidence quotes, and one whose skill the points name", async () => {
+  it("says yes to a skill a dated job names, and only suggests it when the project has no dates", async () => {
     const { userId } = await seedUser(t.db, "pick-ok");
     const { jobId } = await seedJob(t.db, "pick-ok");
     setProvider(createFakeProvider(reply([
@@ -554,7 +565,8 @@ describe("model picks need a fact behind them", () => {
       f("c1", "Do you have experience with Rust?", ["Yes", "No"]),
       f("c2", "Do you have experience with TypeScript?", ["Yes", "No"]),
     ] });
-    expect(plan.entries.map((e) => [e.status, e.value])).toEqual([["ready", "Yes"], ["ready", "Yes"]]);
+    expect(plan.entries.map((e) => [e.status, e.value])).toEqual([["pending", undefined], ["ready", "Yes"]]);
+    expect(plan.entries[0]).toMatchObject({ group: "ask", suggestion: "Yes", basis: ["Pocket Router"] });
   });
 
   it("does not answer a question with a profile fact the model wrongly filed it under, now or from a remembered form", async () => {
@@ -579,6 +591,37 @@ describe("model picks need a fact behind them", () => {
     expect(plan.entries[0]).toMatchObject({ status: "ready", value: "Yes", source: "profile" });
   });
 
+  it("suggests a yes only when its fact would carry it as an answer, and shows that fact", async () => {
+    const { userId } = await seedUser(t.db, "pick-suggest");
+    const { jobId } = await seedJob(t.db, "pick-suggest");
+    const evidence = "Built payment APIs in TypeScript serving 2 million requests per day";
+    setProvider(createFakeProvider({ chat: () => ({ fields: ["y1", "y2"].map((key) => ({ key, slot: "custom", decision: "unsure", options: ["Yes"], text: null, evidence })) }) }));
+    const plan = await planForm(t.db, { userId, jobId, fields: [
+      f("y1", "Have you built payment APIs?", ["Yes", "No"]),
+      f("y2", "This role is about product analytics. Is that what you have done for several years?", ["Yes", "No"]),
+    ] });
+    expect(plan.entries[0]).toMatchObject({ status: "pending", suggestion: "Yes", basis: [expect.stringMatching(/^Backend Engineer at Acme/)] });
+    expect(plan.entries[1]!.status).toBe("pending");
+    expect(plan.entries[1]!.suggestion).toBeUndefined();
+  });
+
+  it("never suggests a number the model chose, and of a list suggests only what a fact names", async () => {
+    const { userId } = await seedUser(t.db, "pick-list");
+    const { jobId } = await seedJob(t.db, "pick-list");
+    const evidence = "Built payment APIs in TypeScript serving 2 million requests per day";
+    setProvider(createFakeProvider({ chat: () => ({ fields: [
+      { key: "n", slot: "custom", decision: "unsure", options: ["0-2"], text: null, evidence },
+      { key: "langs", slot: "custom", decision: "answer", options: ["TypeScript", "Rust", "Julia"], text: null, evidence },
+    ] }) }));
+    const plan = await planForm(t.db, { userId, jobId, fields: [
+      f("n", "How many years have you spent recruiting for car makers?", ["0-2", "3-5", "6-8"]),
+      { ...f("langs", "Which programming languages are you proficient in?", ["TypeScript", "Rust", "Julia", "C"]), type: "multiselect" as const },
+    ] });
+    expect(plan.entries[0]!.status).toBe("pending");
+    expect(plan.entries[0]!.suggestion).toBeUndefined();
+    expect(plan.entries[1]).toMatchObject({ status: "pending", suggestion: ["TypeScript", "Rust"].join(MULTI_SEPARATOR) });
+  });
+
   it("sends a pick to the person when the evidence is no quote, the fact is missing, or the skill is not in the points", async () => {
     const { userId } = await seedUser(t.db, "pick-no");
     const { jobId } = await seedJob(t.db, "pick-no");
@@ -593,9 +636,9 @@ describe("model picks need a fact behind them", () => {
       f("c3", "How many years of experience do you have with Go?", ["0-1", "1-3", "3-5", "5+"]),
     ] });
     const by = Object.fromEntries(plan.entries.map((e) => [e.key, e]));
-    expect(by.c1).toMatchObject({ status: "pending", reason: expect.stringMatching(/could not point to a fact/) });
-    expect(by.c2).toMatchObject({ status: "pending", reason: expect.stringMatching(/could not point to a fact/) });
-    expect(by.c3).toMatchObject({ status: "pending", reason: "Your profile does not mention go" });
+    expect(by.c1).toMatchObject({ status: "pending", reason: expect.stringMatching(/not in a job or project with dates/) });
+    expect(by.c2).toMatchObject({ status: "pending", reason: "Your résumé does not show Kubernetes in a dated job" });
+    expect(by.c3).toMatchObject({ status: "pending", reason: "Your résumé does not show Go in a dated job" });
   });
 });
 

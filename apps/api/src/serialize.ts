@@ -3,7 +3,7 @@ import { listingFacts } from "./listing-facts.js";
 import path from "node:path";
 import { companies, sql, type applications, type jobs, type resumes, type runEvents } from "@norinote/db";
 import { widenedByOf, withoutWidenedReasons } from "@norinote/match";
-import { postingReference, type JobSpec } from "@norinote/shared";
+import { AnswerGroup, postingReference, type JobSpec } from "@norinote/shared";
 import { iso } from "./http.js";
 
 type Rec = Record<string, unknown>;
@@ -108,7 +108,7 @@ function pendingQuestions(raw: unknown[]) {
     const id = str(o.id);
     const text = str(o.text);
     if (!id || !text) return [];
-    return [{ id, text, type: str(o.type) ?? "text", options: strs(o.options), required: o.required !== false }];
+    return [{ id, text, type: str(o.type) ?? "text", options: strs(o.options), required: o.required !== false, ...(str(o.suggestion) ? { suggestion: str(o.suggestion) } : {}), ...(str(o.reason) ? { reason: str(o.reason) } : {}), ...(strs(o.basis).length ? { basis: strs(o.basis) } : {}), ...(AnswerGroup.safeParse(o.group).success ? { group: AnswerGroup.parse(o.group) } : {}) }];
   });
 }
 

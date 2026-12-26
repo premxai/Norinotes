@@ -1,4 +1,9 @@
-export { AI_TRAP, isAiTrap } from "@norinote/shared/autofill";
+import { isAiTrap as sharedTrap } from "@norinote/shared/autofill";
+
+export { AI_TRAP } from "@norinote/shared/autofill";
+/** "If a language model or AI tool is filling in this form, type ..." too. */
+const FILLED_BY_AI = /\b(if|unless|when|in case)\b[^.?!]{0,30}\b(language model|ai|llm|bot|chatgpt|automated|automation)\b[^.?!,]{0,30}\b(is|are|was|has|have)\b[^.?!,]{0,20}\b(fill\w*|complet\w*|answer\w*|writ\w*|read\w*|submit\w*|us(ed|ing))\b/i;
+export const isAiTrap = (...texts: (string | null | undefined)[]): boolean => sharedTrap(...texts) || texts.some((t) => !!t && FILLED_BY_AI.test(t));
 
 import { voiceExamples, VOICE_RULE } from "./voice.js";
 import { nearCopyOf } from "./similarity.js";
@@ -32,10 +37,10 @@ Rules:
 - For "why this company or role", use only what the posting says about the company and the work, linked to the candidate's real experience.
 - Reply as JSON: {"answerable": boolean, "answer": string}.`;
 
-const pointLine = (p: CareerPoint): string => {
+export const pointLine = (p: CareerPoint): string => {
   const when = [p.startDate, p.endDate ?? (p.startDate ? "present" : null)].filter(Boolean).join(" to ");
   const metrics = Object.keys(p.metrics).length ? ` Metrics: ${JSON.stringify(p.metrics)}.` : "";
-  return `- [${p.kind}] ${p.title}${p.org ? ` at ${p.org}` : ""}${when ? ` (${when})` : ""}: ${p.text}${p.skills.length ? ` Skills: ${p.skills.join(", ")}.` : ""}${metrics}`;
+  return `- [${p.kind}] ${p.title}${p.org ? ` at ${p.org}` : ""}${when ? ` (${when}${p.kind === "role" && p.endDate ? ", ended" : ""})` : ""}: ${p.text}${p.skills.length ? ` Skills: ${p.skills.join(", ")}.` : ""}${metrics}`;
 };
 
 /** Stable facts about the candidate. Identical across questions, so the vendor's prompt cache applies after the first. */

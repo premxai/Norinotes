@@ -198,6 +198,9 @@ describe("recipes and prepareForm (database)", () => {
     await prepareForm(t.db, s.appId, { fetch: fetchStub, noModel: true });
     expect(await drafted()).toEqual([{ key: "question_1", label: "Why do you want to work at Discord?", value }]);
 
+    const from = async () => reviewAnswers((await t.db.select().from(applications).where(eq(applications.id, s.appId)))[0]!)!.find((x) => x.id === "field:question_1")!;
+    expect(await from()).toMatchObject({ group: "drafted", noriWrote: true, basis: [expect.stringMatching(/Built APIs in Go/)] });
+
     // The person rewrote it: theirs now.
     await t.db.update(applications).set({ answers: { "field:first_name": "Test", "field:question_1": "My own words." } }).where(eq(applications.id, s.appId));
     await prepareForm(t.db, s.appId, { fetch: fetchStub, noModel: true });
