@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { CareerPoint, FitMapEntry } from "@norinote/shared";
+import { coverageScore } from "./evidence.js";
 import { SPEC } from "./test-fixtures.js";
 import { baselineContent, bulletCount, certificationLines, entryWeight, functionWords, orderSkills, selectContent, splitBullets, targetYears, yearsOfExperience } from "./select.js";
 
@@ -119,6 +120,34 @@ describe("selectContent", () => {
   it("finds a job's skill in the user's text, not only in skills lists, and never lists one the user lacks", () => {
     const groups = orderSkills([pt("a", { kind: "role", title: "Analyst", text: "Built weekly dashboards in Tableau for the sales team" })], ["Tableau", "Looker"]);
     expect(groups[0]!.items).toEqual(["Tableau"]);
+  });
+});
+
+describe("the posting's exact words", () => {
+  const spec = {
+    ...SPEC, skills: [], responsibilities: ["Lead audit prep and cash forecasting"],
+    mustHaves: ["JavaScript and Kubernetes", "Continuous integration", "Own month-end close", "Experience with continuous renal replacement therapy (CRRT)", "BSN required", "Rust"], niceToHaves: [],
+  };
+  const person: CareerPoint[] = [
+    pt("job", { kind: "role", title: "Engineer", org: "Acme", startDate: "2021-03", text: "Moved 12 services to K8s\nBuilt CI/CD for the JS client", skills: ["JS", "K8s", "CI/CD", "Yoga", "Month-end close", "CRRT", "Audit prep"] }),
+    pt("school", { kind: "education", title: "Bachelor of Science in Nursing", org: "Example University" }),
+  ];
+  const { content, evidence } = selectContent({ points: person, fitMap: [], spec, contact, now: NOW });
+
+  it("puts the person's skills in the posting's spelling and order, also those only its sentences name", () => {
+    expect(content.skills).toEqual([
+      { group: "Core", items: ["JavaScript", "Kubernetes", "Continuous integration", "Month-end close", "CRRT", "Audit prep"] },
+      { group: "Additional", items: ["Yoga"] },
+    ]);
+    expect(content.education[0]!.degree).toBe("Bachelor of Science in Nursing (BSN)");
+    const exact = coverageScore(evidence, content, "exact");
+    expect(exact).toMatchObject({ shown: exact.total, missing: [] });
+    expect(coverageScore(evidence, baselineContent(person, contact), "exact").shown).toBeLessThan(exact.shown);
+  });
+
+  it("never lists what the person does not have", () => {
+    expect(evidence.gaps.map((g) => g.text)).toEqual(["Rust"]);
+    expect(JSON.stringify(content)).not.toMatch(/rust|forecasting/i);
   });
 });
 

@@ -42,7 +42,11 @@ export function cleanTitle(title: string): string {
 
 /** The role family of a job title, without seniority or level: "Senior Frontend Software Engineer, Consumer" -> "frontend software engineer". */
 export function roleFamily(jobTitle: string): string {
-  const fam = cleanTitle(jobTitle).replace(SENIORITY, " ").replace(/\s+/g, " ").trim();
+  const title = cleanTitle(jobTitle);
+  // In "Warehouse Shift Lead" and "Sales Associate" the last word is the job, not a level.
+  const noun = / (?:lead|associate|staff|principal)$/i.exec(title)?.[0] ?? "";
+  const bare = title.slice(0, title.length - noun.length).replace(SENIORITY, " ");
+  const fam = `${bare}${HEAD_NOUN.test(bare) ? "" : noun}`.replace(/\s+/g, " ").trim();
   return fam.split(" ").filter((w) => /[a-z0-9]/i.test(w)).map((w) => (LOWER_KEEP.test(w) ? w : w.toLowerCase())).join(" ");
 }
 

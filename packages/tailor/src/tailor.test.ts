@@ -142,6 +142,19 @@ describe("tailorResume", () => {
     expect(r.report.coverage.after.pct).toBe(100);
   });
 
+  it("without the AI service: names the posting's own title and terms, passes its own check, and says what it did to the skills", async () => {
+    const w = await seedWorld(t.db, "words", { withShortlist: false });
+    const { jobs, jobSpecs } = await import("@norinote/db");
+    await t.db.update(jobs).set({ title: "Senior Full Stack Engineer" }).where(eq(jobs.id, w.jobId));
+    await t.db.update(jobSpecs).set({ spec: { ...SPEC, skills: [], mustHaves: ["RESTful services", "PostgreSQL", "TypeScript"], niceToHaves: ["Kubernetes"] } }).where(eq(jobSpecs.jobId, w.jobId));
+    setProvider(createFakeProvider({ chat: () => { throw Object.assign(new Error("upstream down"), { status: 503 }); } }));
+    const r = await run(w);
+    expect(r.content.summary).toMatch(/^Backend engineer with 5 years of experience targeting full stack engineer roles, working with .*RESTful services/);
+    expect(r.report.provenance).toEqual({ ok: true, issues: [] });
+    expect(r.report.coverage.exactAfter).toMatchObject({ shown: 3, total: 3 });
+    expect(r.changes.find((c) => c.kind === "skills")).toMatchObject({ after: r.content.skills[0]!.items.join(", ") });
+  });
+
   it("copies the PDF to object storage under its path inside the artifacts directory", async () => {
     const w = await seedWorld(t.db, "store");
     const put: { key: string; type: string; bytes: number }[] = [];

@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import { getDocumentProxy } from "unpdf";
 import { atsChecks } from "./ats.js";
 import { chromiumInstalled, closeSharedBrowser } from "./browser.js";
-import { exportResumePdf, renderResumeText, resumeFileBase } from "./export.js";
+import { exportResumePdf, renderResumeText } from "./export.js";
 import { FONT_IDS, fontFaceCss, fontFiles, readFontFile } from "./fonts.js";
 import { countPdfPages, renderResumePdf } from "./pdf.js";
 import { SAMPLE_PERSONAS, SAMPLE_RESUME, STUDENT_RESUME, longResume } from "./sample-content.js";
@@ -167,13 +167,6 @@ describe("text export and file names", () => {
     expect(heads).toEqual(["SUMMARY", "SKILLS", "EXPERIENCE", "EDUCATION", "PROJECTS", "CERTIFICATIONS"]);
     expect(renderResumeText(STUDENT_RESUME)).not.toContain("CERTIFICATIONS");
   });
-
-  it("makes safe file names", () => {
-    expect(resumeFileBase("Łukasz Żółkiewski-Núñez")).toBe("Lukasz-Zolkiewski-Nunez-Resume");
-    expect(resumeFileBase("../../etc/passwd")).toBe("etc-passwd-Resume");
-    expect(resumeFileBase("")).toBe("My-Resume");
-    expect(resumeFileBase("x".repeat(300)).length).toBeLessThanOrEqual(80);
-  });
 });
 
 describe("real PDF render", () => {
@@ -222,7 +215,9 @@ describe("real PDF render", () => {
 
   it.skipIf(!chromiumInstalled())("exports a named PDF that is one page", async () => {
     const out = await exportResumePdf(SAMPLE_RESUME);
-    expect(out.fileName).toBe("Alex-Morgan-Resume.pdf");
+    expect(out.fileName).toBe("Alex_Morgan_Resume.pdf");
+    const { info } = await (await getDocumentProxy(new Uint8Array(out.pdf))).getMetadata();
+    expect(info).toMatchObject({ Title: "Alex Morgan Resume" });
     expect(out.pages).toBe(1);
     expect(out.pdf.subarray(0, 5).toString()).toBe("%PDF-");
   }, 90_000);

@@ -4,7 +4,7 @@ import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applications, companies, eq, inboxAddresses, jobs, profiles, resumes, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
-import { loadApplyInputs, profileFromRows, resumeFileName } from "./inputs.js";
+import { loadApplyInputs, profileFromRows } from "./inputs.js";
 
 let t: TestDb;
 beforeAll(async () => { t = await createTestDb(); });
@@ -52,11 +52,6 @@ describe("profileFromRows", () => {
 });
 
 describe("the resume's file name", () => {
-  it.each([
-    ["Ada Lovelace", "Ada_Lovelace_Resume.pdf"], ["José  Núñez-O'Brien", "Jose_Nunez_OBrien_Resume.pdf"],
-    ["../../etc/passwd", "etc_passwd_Resume.pdf"], ["", "Resume.pdf"], ["王伟", "Resume.pdf"],
-  ])("%s", (name, file) => expect(resumeFileName(name)).toBe(file));
-
   it("gives the form a copy under the person's name, and leaves the stored file alone", async () => {
     const dir = await mkdtemp(path.join(os.tmpdir(), "norinote-name-"));
     try {

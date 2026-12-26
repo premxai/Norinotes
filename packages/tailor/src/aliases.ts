@@ -370,6 +370,21 @@ function initialism(longForm: string): string {
   return longForm.split(/[\s-]+/).filter((w) => w && !/^(and|of|the|for|&|in|to)$/i.test(w)).map((w) => w[0]!.toLowerCase()).join("");
 }
 
+/**
+ * The two names a posting itself says mean the same: "continuous renal replacement therapy (CRRT)". For what the table
+ * does not know. Null when the letters in brackets are not the first letters of the words before them.
+ */
+export function definedAcronym(text: string): { acronym: string; long: string } | null {
+  for (const m of text.matchAll(/\(([A-Z][A-Za-z&]{1,6})\)/g)) {
+    const words = text.slice(0, m.index).match(/[A-Za-z]+/g) ?? [];
+    for (let k = 2; k <= Math.min(words.length, 9); k++) {
+      const long = words.slice(-k).join(" ");
+      if (!/^(?:and|of|the|for|in|to)\b/i.test(long) && initialism(long) === lettersOf(m[1]!)) return { acronym: m[1]!, long };
+    }
+  }
+  return null;
+}
+
 const lettersOf = (s: string): string => s.toLowerCase().replace(/[^a-z]/g, "");
 
 /**

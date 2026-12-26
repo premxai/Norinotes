@@ -1,7 +1,7 @@
 import type { CareerPoint, FitMapEntry, JobSpec } from "@norinote/shared";
 import { acronymPair, aliasGroupOf } from "./aliases.js";
 import { buildEvidence, bulletSupports, pointCorpus, type EvidenceEntry, type EvidenceIndex, type RequirementTerm } from "./evidence.js";
-import { mentionsSkill, norm, numbersIn, sameSkill, uniq, wordCount } from "./text.js";
+import { mentionsName, mentionsSkill, norm, numbersIn, sameSkill, uniq, wordCount } from "./text.js";
 import { cleanTitle, degreeField } from "./summary.js";
 import { displaySkill, isCategoryLabel, isDegree, isFillerLine, sharesFact } from "./facts.js";
 import type { ResumeBullet, ResumeContact, ResumeContent } from "./types.js";
@@ -312,17 +312,23 @@ export function selectContent(input: SelectInput): Selection {
     ...fromRoles.filter((f) => !asked(f) && f.max !== FILL_BULLETS.recent),
   ];
 
+  const { name, ...contact } = input.contact;
+  const jobTerms = evidence.jobTerms.length ? evidence.jobTerms : (spec?.skills ?? []).map((s) => ({ key: norm(s.name), jobString: s.name }));
   const education = points.filter((p) => p.kind === "education").sort(recency).slice(0, 2).map((p) => ({
-    careerPointId: p.id, school: p.org ?? p.title, ...(p.org ? { degree: p.title } : {}),
+    careerPointId: p.id, school: p.org ?? p.title, ...(p.org ? { degree: degreeLabel(p.title, jobTerms.map((t) => t.jobString)) } : {}),
     ...(p.startDate ? { start: p.startDate } : {}), ...(p.endDate ? { end: p.endDate } : {}),
   }));
 
-  const { name, ...contact } = input.contact;
-  const jobTerms = evidence.jobTerms.length ? evidence.jobTerms : (spec?.skills ?? []).map((s) => ({ key: norm(s.name), jobString: s.name }));
+  // What the posting names, most important first: its terms, and the person's own skills its sentences name ("month-end
+  // close"), which no table knows.
+  const own = uniq(points.flatMap((p) => (p.kind === "skill" ? [p.title, ...p.skills] : p.skills))).filter((s) => s.length > 1);
+  const asks = evidence.entries.map((e) => ({ terms: e.terms.map((t) => t.jobString), text: e.text }));
+  const wanted = [...(asks.length ? asks : [{ terms: jobTerms.map((t) => t.jobString), text: "" }]), ...(spec?.responsibilities ?? []).map((text) => ({ terms: [], text }))]
+    .flatMap((a) => [...a.terms, ...own.filter((s) => mentionsName(a.text, s))]);
   const certifications = certificationLines(points);
   const content: ResumeContent = {
     name, contact, experience, education, projects: projectSection,
-    skills: orderSkills(points, jobTerms.map((t) => t.jobString)),
+    skills: orderSkills(points, wanted),
     ...(certifications.length ? { certifications } : {}),
   };
 
@@ -408,6 +414,15 @@ function skillLabel(jobString: string, userName: string | null): string {
   if (isAcr(jobString) && isLong(userName)) return `${userName} (${jobString})`;
   if (isLong(jobString) && isAcr(userName)) return `${jobString} (${userName})`;
   return jobString;
+}
+
+/** "Bachelor of Science in Nursing" -> "Bachelor of Science in Nursing (BSN)", when the posting asks for it by its initials. */
+function degreeLabel(title: string, jobStrings: readonly string[]): string {
+  for (const want of jobStrings) {
+    const long = aliasGroupOf(want)?.names.find((n) => /\s/.test(n) && norm(title).startsWith(norm(n)));
+    if (long && isDegree(want) && !mentionsName(title, want)) return `${title.slice(0, long.length)} (${want})${title.slice(long.length)}`;
+  }
+  return title;
 }
 
 /**

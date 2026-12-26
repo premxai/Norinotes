@@ -23,7 +23,7 @@ export type ResumeContent = {
 };
 
 export type ResumeChange = {
-  kind: "bullet" | "summary" | "trim";
+  kind: "bullet" | "summary" | "skills" | "trim";
   /** Original text (null when there was none, as for a first summary). */
   before: string | null;
   /** New text (null when the content was dropped). */

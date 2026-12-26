@@ -137,6 +137,7 @@ export const RESUME: ResumeContent = {
   certifications: [],
 };
 const CHANGES: ResumeView["changes"] = [
+  { before: "", after: RESUME.summary!, reason: "Written from your own facts, around what the job asks for" },
   { before: "Created design system from scratch, adopted by 4 teams", after: "Built the first design system, used by four teams", reason: "They ask for design systems", bulletId: "b2" },
   { before: "Usability tests with 40 patients and Figma prototypes", after: "Tested early ideas with 40 patients, then built prototypes in Figma", reason: "They ask for user research", bulletId: "b4" },
   { before: "Trip page redesign, support calls down 30%", after: "Cut support calls by 30% with a clearer trip page", reason: "Shows the result first", bulletId: "b1" },
