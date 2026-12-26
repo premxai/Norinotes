@@ -408,7 +408,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
       if (await answerPending(tx, app.id, ctx.now())) throw new HttpError(409, "It is being sent right now", "Wait for the employer's page to answer, or close its tab first.");
       const res = await clearSubmitClick(tx, app.id, { now: ctx.now() });
       if (!res.ok || !res.application) throw new HttpError(409, "Could not clear the submit mark", res.ok ? "application not found" : res.reason);
-      await notSent(tx, app.id); // Nori sends it again only when they say so
+      await notSent(tx, app.id, ctx.now()); // Nori sends it again only when they say so
       return (await loadApplication(tx, app.id))?.status ?? res.application.status;
     });
     notifyApplyObserver(ctx, app.userId, app.id);

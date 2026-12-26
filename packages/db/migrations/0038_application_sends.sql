@@ -28,8 +28,9 @@ BEGIN
   END IF;
 END $$;
 --> statement-breakpoint
--- As in 0032 (and run as in 0034), with two changes: an application the person pressed Submit on in their own Chrome is kept, like one
--- Nori pressed, because the employer may have it; and one that is stopped here loses its place in the sending line.
+-- As in 0032 (and run as in 0034), with three changes: an application the person pressed Submit on in their own Chrome is kept, like one
+-- Nori pressed, because the employer may have it; one that is stopped here loses its place in the sending line; and one that had failed
+-- before keeps its time, so it is not news again.
 CREATE OR REPLACE FUNCTION public.evidence_after() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE
   owner_id uuid := coalesce(NEW.user_id, OLD.user_id);
@@ -64,7 +65,7 @@ BEGIN
   DELETE FROM answer_bank WHERE user_id=owner_id AND source='model';
   WITH stopped AS (UPDATE applications SET status='failed', resume_id=NULL, approved_at=NULL, prepared_at=NULL,
     answers_before_graph_review=NULLIF(coalesce(answers_before_graph_review,'{}'::jsonb) || answers,'{}'::jsonb),
-    answers='{}', pending_questions='[]', receipt=NULL, updated_at=now(),
+    answers='{}', pending_questions='[]', receipt=NULL, updated_at=CASE WHEN status='failed' THEN updated_at ELSE now() END,
     error='Career evidence changed. Retry to prepare a fresh application.'
     WHERE user_id=owner_id AND submitted_at IS NULL AND status <> 'submitted'
       AND (resume_id IS NOT NULL OR status IN ('preparing','prepared') OR answers <> '{}')

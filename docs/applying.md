@@ -388,7 +388,7 @@ tab. Greenhouse, Lever and Ashby; every other system stays "Send from my Chrome"
   the same one. A claim that runs out before the press goes back in line.
 - **The press.** `POST /press` stores the marker and only then says yes; no yes, no press. It says no when the person cancelled, paused or
   turned it off, when an answer waits to be read, when today's limit is used, when the lease is gone, or when a press was already allowed. It says yes a second time
-  only after the page asked for an emailed code. The person's own Submit in the tab counts as the press. A form that only waits for its code was
+  only after the page asked for an emailed code. The person's own Submit in the tab counts as the press, also after Cancel or off. A form that only waits for its code was
   not sent, so it starts again when its tab is lost; once a code was entered and Submit pressed again, that is `unsure` like any press. `ALLOW_REAL_SUBMIT` must be `true` on the API; otherwise the form is filled and stays.
 - **No clear result is `unsure`**, also when the tab or Chrome closes after the press. Never pressed again by Nori. The person says "It was sent"
   (`/marked-sent`) or "It was not" (`/not-sent`): then it is `ready` and waits for Send. While the tab is still open after the press, `/not-sent` is 409. A confirmation page that shows up later still counts as sent.

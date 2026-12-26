@@ -1,6 +1,6 @@
 /** Automatic sending over the API: who is in line, who holds what, and that Submit is allowed once (docs/applying.md). */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { applications, applicationSends, careerPoints, eq, inboxMessages, jobs, profiles, runEvents } from "@norinote/db";
+import { applications, applicationSends, careerPoints, eq, inboxMessages, jobs, profiles, resumes, runEvents } from "@norinote/db";
 import { approveAndSubmit, retryApplication, SENDING, transitionApplication } from "@norinote/apply";
 import { makeApi, seedApplication, seedJob, type Api } from "./testkit.js";
 
@@ -636,6 +636,28 @@ describe("never twice, never by accident, never stuck", () => {
     expect((await post(`/api/applications/${h.id}/cancel`)).status).toBe(409);
     expect((await post(`/api/applications/${h.id}/not-sent`)).status).toBe(409);
     await nothingOpens(h.id);
+  });
+
+  it.each(["off", "cancelled"])("%s while the code is awaited, and the person enters it in the open tab: that is a press too", async (how) => {
+    const h = await asked();
+    if (how === "off") { await mode({ mode: "off" }); await mode({ mode: "on" }); }
+    else expect((await post(`/api/applications/${h.id}/cancel`)).status).toBe(200);
+    expect((await post(`/api/applications/${h.id}/extension-clicked`)).status).toBe(200);
+    expect(await item(h.id)).toMatchObject({ state: "unsure" });
+    expect((await post(`/api/applications/${h.id}/retry`)).status).toBe(409);
+    await start(h.id);
+    expect((await next()).open).toEqual([]);
+  });
+
+  it("a career fact changed after the press, and it was not sent: it is stopped, with the reason, and not gone from the board", async () => {
+    const h = await opened(), own = (await row(h.id)).resumeId!;
+    await api.db.insert(resumes).values({ id: own, applicationId: h.id, content: {} });
+    await press(h);
+    await post(`/api/sending/${h.id}/state`, { lease: h.lease, state: "closed" });
+    await api.db.insert(careerPoints).values({ userId, kind: "skill", title: "Go", text: "Go", source: "user", reviewStatus: "verified" } as typeof careerPoints.$inferInsert);
+    expect((await post(`/api/applications/${h.id}/not-sent`)).status).toBe(200);
+    expect(await item(h.id)).toMatchObject({ state: "stopped", message: expect.stringContaining("Career evidence changed") });
+    expect((await view()).today.sent).toBe(0);
   });
 
   it("Nori typed the code and pressed, and the page still shows its box when the tab is lost: unsure, not a new start", async () => {

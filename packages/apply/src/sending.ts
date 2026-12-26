@@ -479,14 +479,15 @@ export async function reportResult(db: Db, userId: string, held: Held, result: "
 export async function personPressed(db: Db, userId: string, applicationId: string, now: Date): Promise<void> {
   await withUserLock(db, userId, async (tx) => {
     await markChromeClick(tx, applicationId, now);
-    const [row] = await tx.select({ app: applications, send: applicationSends }).from(applicationSends).innerJoin(applications, eq(applications.id, applicationSends.applicationId))
-      .where(eq(applicationSends.applicationId, applicationId)).limit(1);
-    if (!row) return;
-    await tx.update(applicationSends).set({ pressedAt: now }).where(eq(applicationSends.applicationId, applicationId));
-    if (row.send.step === "done") return;
-    await setStep(tx, applicationId, "pressed", now);
-    const code = ["code", "coded"].includes(row.send.step) || row.app.receipt?.codePressed === true;
-    if (row.app.status === "ready_to_finish") await setReceipt(tx, applicationId, { submitClicked: true, ...(code ? { personPressed: true, codePressed: true } : {}) }, ["awaitingCode"]);
+    const [row] = await tx.select({ app: applications, send: applicationSends }).from(applications).leftJoin(applicationSends, eq(applicationSends.applicationId, applications.id))
+      .where(eq(applications.id, applicationId)).limit(1);
+    if (!row || row.app.status === "submitted") return;
+    const { app, send } = row, inLine = !!send && send.step !== "done";
+    if (send) await tx.update(applicationSends).set({ pressedAt: now }).where(eq(applicationSends.applicationId, applicationId));
+    if (inLine) await setStep(tx, applicationId, "pressed", now);
+    // The page asked for a code and they entered it: a press, also when it was cancelled or taken out of the line while its tab stayed open.
+    const code = app.receipt?.awaitingCode === true || app.receipt?.codePressed === true;
+    if (code || (inLine && app.status === "ready_to_finish")) await setReceipt(tx, applicationId, { submitClicked: true, ...(code ? { personPressed: true, codePressed: true } : {}) }, ["awaitingCode"]);
   });
 }
 
@@ -498,11 +499,20 @@ export async function answerPending(db: Db, applicationId: string, now: Date): P
 }
 
 /** The person says it was not sent: out of the line, and `ready` for their Send again. */
-export async function notSent(db: Db, applicationId: string): Promise<void> {
-  const left = await db.delete(applicationSends).where(eq(applicationSends.applicationId, applicationId)).returning({ id: applicationSends.applicationId });
-  const [app] = await db.select().from(applications).where(eq(applications.id, applicationId)).limit(1);
-  if (!left.length || app?.status !== "needs_user" || !app.approvedAt || !app.resumeId) return;
-  const moved = await transitionApplication(db, applicationId, "applying", { from: "needs_user", by: "user", message: "It was not sent: ready for another try" });
+export async function notSent(db: Db, applicationId: string, now: Date): Promise<void> {
+  const [row] = await db.select({ app: applications }).from(applicationSends).innerJoin(applications, eq(applications.id, applicationSends.applicationId))
+    .where(eq(applicationSends.applicationId, applicationId)).limit(1);
+  if (!row) return;
+  // clearSubmitClick took the approval away: a career fact changed after the press. Its row stays, so the board can say so.
+  if (!row.app.approvedAt && (row.app.status === "needs_user" || row.app.status === "ready_to_finish")) {
+    const reason = "Career evidence changed. Retry to prepare a fresh application.";
+    await transitionApplication(db, applicationId, "failed", { from: row.app.status, now, error: reason, message: reason });
+    await db.update(applicationSends).set({ step: "done", lease: null, leaseUntil: null, pressedAt: null }).where(eq(applicationSends.applicationId, applicationId));
+    return;
+  }
+  await leaveLine(db, applicationId);
+  if (row.app.status !== "needs_user" || !row.app.resumeId) return;
+  const moved = await transitionApplication(db, applicationId, "applying", { from: "needs_user", by: "user", now, message: "It was not sent: ready for another try" });
   if (moved.ok) await parkForChrome(db, applicationId);
 }
 

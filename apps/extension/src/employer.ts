@@ -122,13 +122,14 @@ async function auto() {
     personPressed();
     void ask({ clicked: { seen: before } });
     clearInterval(watch);
-    let told = false;
-    const at = Date.now();
+    let told = false, noted = false;
+    // A code box that was there already belongs to this press. One that comes up now holds the form, and gets time for the mail.
+    const at = Date.now(), entered = askedForCode();
     // Only an application of the sending line has someone waiting for this (docs/applying.md).
     const say = (result: "refused" | "unsure", message: string) => { if (start.auto) void ask({ result, message }); };
     watch = setInterval(() => {
       const now = refusal();
-      if (!told && Date.now() - at > 60_000) {
+      if (!told && Date.now() - at > (askedForCode() && !entered ? 600_000 : 60_000)) {
         told = true;
         say("unsure", "You pressed Submit, and the page did not say whether your application arrived. Check your email, then tell Nori whether it was sent.");
       }
@@ -138,8 +139,8 @@ async function auto() {
           : `The site did not take your application: “${now}”. It is not marked as sent.`);
       }
       no = now;
-      if (!told && askedForCode()) {
-        told = true;
+      if (!noted && askedForCode()) {
+        noted = true;
         note("The employer emailed you a code. If the form has your Nori address, the code shows on this application's page in Nori. Type it here, then press Submit again.");
       }
       const text = confirmation(start.applyUrl, before);
