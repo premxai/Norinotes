@@ -509,7 +509,7 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
 
   it("the answers could not be fetched: the board says so instead of filling for good", async () => {
     let down = true;
-    hold = async (path) => { if (down && path.endsWith("/autofill-bundle")) throw new Error("down"); };
+    hold = async (path) => { if (down && path.endsWith("/bundle")) throw new Error("down"); };
     const id = await ready("one");
     const nori = await board();
     await send(nori, id);

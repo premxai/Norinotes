@@ -2,6 +2,15 @@ import { AUTO, editsOf, handoff, samePosting, type Ask, type Handoff } from "./t
 import { safeCorrection } from "@norinote/shared/autofill";
 
 const storage = chrome.storage.session;
+/** The person's presses the API has not confirmed. They outlive Chrome: a form that went out unheard would be sent a second time. */
+const presses = chrome.storage.local;
+type Press = { id: string; lease?: string; at: number };
+const untold = async (): Promise<Press[]> => Object.entries(await presses.get(null)).filter(([key]) => key.startsWith("pressed:")).map(([, value]) => value as Press);
+/** Only the press that was told: a later one in the same form has its own word. */
+async function heardOf({ id, at }: Press) {
+  const key = "pressed:" + id, kept: Press | undefined = (await presses.get(key))[key];
+  if (kept?.at === at) await presses.remove(key);
+}
 /** Start opens this many at a time; the next ones open as these are sent. */
 const MAX_OPEN = 5;
 const dashboards = ["https://norinote.xyz", "https://www.norinote.xyz"];
@@ -17,7 +26,8 @@ chrome.tabs.onRemoved.addListener(async (tab, { isWindowClosing }) => {
   await clear(tab);
   if (!session?.lease) return;
   // Chrome itself closing is not the person's no: the application opens again next time, unless Submit was pressed.
-  if (!isWindowClosing) await api(session.id + "/state", { lease: session.lease, state: "closed" });
+  // Nor is a tab whose press the API has not heard of: that one goes first, with the round below.
+  if (!isWindowClosing && !(await untold()).some(press => press.id === session.id)) await api(session.id + "/state", { lease: session.lease, state: "closed" });
   news();
   void round();
 });
@@ -64,8 +74,13 @@ async function look() {
     if (open.has(tab)) held.push({ tab, session });
     else await clear(tab);
   }
-  const answer = await api("next", { version: chrome.runtime.getManifest().version, held: held.map(({ session }) => ({ id: session.id, lease: session.lease })) });
+  await resend();
+  const pressed = (await untold()).slice(0, 100), now = Date.now();
+  const answer = await api("next", { version: chrome.runtime.getManifest().version, held: held.map(({ session }) => ({ id: session.id, lease: session.lease })),
+    ...(pressed.length ? { pressed: pressed.map(({ id, lease, at }) => ({ id, lease, ago: Math.min(Math.max(0, now - at), 30 * 86_400_000) })) } : {}) });
   if (answer?.status !== 200) return;
+  for (const press of pressed) await heardOf(press);
+  if (pressed.length) news();
   for (const { id, do: what, answered } of answer.json.held as { id: string; do: "go" | "stop"; answered?: true }[]) {
     const tab = held.find(h => h.session.id === id)?.tab;
     if (!tab || (what === "go" && !answered)) continue;
@@ -79,13 +94,30 @@ async function look() {
       await api(id + "/state", { lease, state: "needs_page", message: "This form is on a site Nori does not fill by itself. Send it from your Chrome." });
       continue;
     }
+    // Never a second tab with the same form: either could be sent.
+    const others = await opened(id), theirs = others.find(o => !o.session.nori || o.active);
+    if (theirs) {
+      const expires = Date.now() + 12 * 3600000;
+      await storage.set({ [theirs.tab]: { ...theirs.session, lease, clicked: undefined, expires } });
+      await chrome.alarms.create(String(theirs.tab), { when: expires });
+      await api(id + "/state", { lease, state: "needs_page", message: "You have this form open in a tab already. Send it there, or close that tab and press Send again." });
+      continue;
+    }
+    for (const old of others) { await clear(old.tab); await chrome.tabs.remove(old.tab).catch(() => {}); }
     const tab = (await chrome.tabs.create({ url: url.href, active: false })).id!;
-    const data: Handoff = { id, lease, dashboard: dashboard!, title, origin: url.origin, applyUrl: url.href, expires: Date.now() + 12 * 3600000 };
+    const data: Handoff = { id, lease, nori: true, dashboard: dashboard!, title, origin: url.origin, applyUrl: url.href, expires: Date.now() + 12 * 3600000 };
     await storage.set({ [tab]: data });
     void fill(tab).catch(() => {});
     await chrome.alarms.create(String(tab), { when: data.expires });
   }
   if (answer.json.open.length) news();
+}
+
+/** The tabs that have this application's form. */
+async function opened(id: string) {
+  const tabs = new Map((await chrome.tabs.query({})).map(tab => [String(tab.id), tab]));
+  return Object.entries(await storage.get(null)).filter(([key, value]) => tabs.has(key) && (value as Handoff).id === id)
+    .map(([key, value]) => ({ tab: Number(key), session: value as Handoff, active: tabs.get(key)!.active }));
 }
 
 /** An open tab that no script of ours can speak for. */
@@ -123,14 +155,17 @@ const inject = (target: chrome.scripting.InjectionTarget) => chrome.scripting.ex
 // A failure means site access was turned off for the extension: the popup still works.
 chrome.tabs.onUpdated.addListener((tabId, info) => { if (info.status === "complete") void fill(tabId).catch(() => {}); });
 
-/** News for Nori goes through its tab. With none open it waits here until one is. */
-async function report(session: Handoff, news: { clicked: true; lease?: string } | { completion: object }) {
-  const key = "out:" + session.id;
-  let result = null;
-  for (const tab of await noris(session.dashboard)) if ((result = await chrome.tabs.sendMessage(tab, { id: session.id, ...news }).catch(() => null))) break;
-  if (result?.ok) await storage.remove(key);
-  else await storage.set({ [key]: { id: session.id, ...news } });
-  return !!result?.ok;
+/** News for Nori goes through its tab. What does not arrive is said again: a press with the next round, a receipt before it. */
+async function report(news: { id: string; clicked: true; lease?: string } | { id: string; completion: object }, first?: number): Promise<boolean> {
+  for (const tab of await noris(first)) {
+    const result = await chrome.tabs.sendMessage(tab, news).catch(() => null);
+    if (result) return !!result.ok;
+  }
+  return false;
+}
+/** Receipts that did not arrive. */
+async function resend() {
+  for (const [key, value] of Object.entries(await storage.get(null))) if (key.startsWith("out:") && await report(value)) await storage.remove(key);
 }
 
 /** One was sent: Nori opens the next one Start left waiting. */
@@ -144,17 +179,13 @@ async function sent(tab: number) {
   } else if (session) await chrome.tabs.sendMessage(session.dashboard, { next: true }).catch(() => {});
 }
 
-async function resend(dashboard: number) {
-  const all = await storage.get(null);
-  for (const [key, value] of Object.entries(all)) {
-    if (key.startsWith("out:")) {
-      const result = await chrome.tabs.sendMessage(dashboard, value).catch(() => null);
-      if (result?.ok) await storage.remove(key);
-    } else if (/^\d+$/.test(key)) {
-      const session: Handoff = value;
-      const alive = await chrome.tabs.sendMessage(session.dashboard, { ping: true }).catch(() => null);
-      if (!alive) await storage.set({ [key]: { ...session, dashboard } });
-    }
+/** Tabs whose Nori tab is gone belong to this one now. */
+async function adopt(dashboard: number) {
+  for (const [key, value] of Object.entries(await storage.get(null))) {
+    if (!/^\d+$/.test(key)) continue;
+    const session: Handoff = value;
+    const alive = await chrome.tabs.sendMessage(session.dashboard, { ping: true }).catch(() => null);
+    if (!alive) await storage.set({ [key]: { ...session, dashboard } });
   }
 }
 
@@ -163,7 +194,7 @@ async function ask(msg: Exclude<Ask, { frame: true }>, tab: number, session: Han
   if ("hello" in msg) return auto ? { applyUrl: session.applyUrl, clicked: session.clicked ?? null, auto: !!session.lease } : null;
   if ("need" in msg) {
     for (const nori of await noris(session.dashboard)) {
-      const bundle = await chrome.tabs.sendMessage(nori, { id: session.id }).catch(() => null);
+      const bundle = await chrome.tabs.sendMessage(nori, { id: session.id, lease: session.lease }).catch(() => null);
       if (bundle) return bundle;
     }
     return null;
@@ -190,10 +221,12 @@ async function ask(msg: Exclude<Ask, { frame: true }>, tab: number, session: Han
     }
     if ("result" in msg) {
       const answer = await api(session.id + "/result", { lease, result: msg.result, message: msg.message.slice(0, 500) });
-      if (answer?.status === 200) await release(tab);
+      // Not heard: the page says it again. The tab stays the application's until then.
+      if (!answer || answer.status === 401 || answer.status === 429 || answer.status >= 500) return false;
+      await release(tab);
       news();
       void round();
-      return answer?.status === 200;
+      return true;
     }
     const answer = await api(session.id + "/state", "questions" in msg ? { lease, state: "needs_answers", questions: msg.questions.slice(0, 30) }
       : { lease, state: msg.auto, ...(msg.message ? { message: msg.message } : {}) });
@@ -204,17 +237,21 @@ async function ask(msg: Exclude<Ask, { frame: true }>, tab: number, session: Han
   // A form in a freshly loaded page: whatever was pressed before, the site did not take it.
   if ("form" in msg) return storage.set({ [tab]: { ...session, clicked: undefined } });
   if ("clicked" in msg) {
+    const press: Press = { id: session.id, lease: session.lease, at: Date.now() };
+    await presses.set({ ["pressed:" + press.id]: press });
     await storage.set({ [tab]: { ...session, clicked: msg.clicked } });
-    await report(session, { clicked: true, lease: session.lease });
+    if (await report({ id: press.id, clicked: true, lease: press.lease }, session.dashboard)) await heardOf(press);
     return true;
   }
   if ("confirmed" in msg) {
     const { text, url } = msg.confirmed;
     if (!auto || !session.clicked || !samePosting(url, session.applyUrl)) return;
     const at = new URL(url);
-    const told = await report(session, { completion: {
+    const receipt = { id: session.id, completion: {
       submitted: true, detected: true, confirmationText: text.slice(0, 500), confirmationUrl: at.origin + at.pathname, changes: await editsOf(tab),
-    } });
+    } };
+    const told = await report(receipt, session.dashboard);
+    if (!told) await storage.set({ ["out:" + session.id]: receipt });
     await sent(tab);
     return { told };
   }
@@ -236,9 +273,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
       if (msg.ready) {
         await storage.set({ ["nori:" + source]: Date.now() });
         await chrome.alarms.create(LOOK, { periodInMinutes: 0.5 });
-        // First what happened while no Nori tab was open: a press the API has not heard of must not be made twice.
-        const told = resend(source).catch(() => {});
-        await Promise.race([told, new Promise(resolve => setTimeout(resolve, 10_000))]);
+        void adopt(source).catch(() => {});
         return void round();
       }
       if (msg.look) return void round();
@@ -259,7 +294,7 @@ chrome.runtime.onMessage.addListener((msg, sender, reply) => {
         if (open.length >= MAX_OPEN) return { full: true };
       }
       const tab = (await chrome.tabs.create({ url: url.href, active: !msg.start?.behind })).id!;
-      const data: Handoff = { id: msg.id, dashboard: source, title: msg.title, origin: url.origin, applyUrl: url.href, expires: Date.now() + 3600000 };
+      const data: Handoff = { id: msg.id, dashboard: source, title: msg.title, origin: url.origin, applyUrl: url.href, expires: Date.now() + 12 * 3600000 };
       await storage.set({ [tab]: data });
       void fill(tab).catch(() => {}); // It may have loaded before the line above; the page's script starts once.
       await chrome.alarms.create(String(tab), { when: data.expires });

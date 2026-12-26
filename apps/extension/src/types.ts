@@ -20,6 +20,8 @@ export type Handoff = {
   id: string;
   /** Automatic sending: the server's word that this tab, and no other, sends the application. Gone once it ended or the person took over. */
   lease?: string;
+  /** Nori opened this tab by itself. */
+  nori?: true;
   /** The form is in a frame of the company's own page, and a script of ours runs there. */
   framed?: true;
   dashboard: number;

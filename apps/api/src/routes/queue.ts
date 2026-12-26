@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { DUPLICATE_WINDOW_DAYS, normalizeCompany, normalizeTitle, submitMayHaveHappened, autopilotOn, capDayStart, countsAtSql, readNoriPaused, readNoriSettings, readSchedule } from "@norinote/apply";
+import { DUPLICATE_WINDOW_DAYS, normalizeCompany, normalizeTitle, submitMayHaveHappened, autopilotOn, capDayStart, countsAtSql, maybeSentSql, readNoriPaused, readNoriSettings, readSchedule } from "@norinote/apply";
 import { and, applications, applicationSends, careerPoints, verifiedFact, companies, eq, freshJobSql, gte, inArray, isNull, jobs, or, profiles, shortlist, sql } from "@norinote/db";
 import { calibrationReason, companyKey, isSkippedCompany, readCalibration, readSkipCompanies } from "@norinote/shared";
 import { requireUser } from "../auth/session.js";
@@ -75,7 +75,9 @@ export function queueRoutes(ctx: Ctx): Hono<AppEnv> {
     // The person sends these from their own Chrome. One they already pressed Submit on is not opened again by itself.
     const ready = await db.select({ id: applications.id, title: jobs.title, companyName: companies.name }).from(applications)
       .innerJoin(jobs, eq(jobs.id, applications.jobId)).innerJoin(companies, eq(companies.id, jobs.companyId))
-      .where(and(eq(applications.userId, userId), eq(applications.status, "ready_to_finish"), isNull(jobs.closedAt), sql`${applications.receipt}->>'chromeClickedAt' is null`))
+      .where(and(eq(applications.userId, userId), eq(applications.status, "ready_to_finish"), isNull(jobs.closedAt), sql`not ${maybeSentSql}`,
+        // Nori opens the ones in its line itself.
+        sql`not exists (select 1 from ${applicationSends} where ${applicationSends.applicationId} = ${applications.id} and ${applicationSends.step} <> 'done')`))
       .orderBy(applications.approvedAt, applications.createdAt).limit(50);
     const { counts: { submitted, approvals, firstRun }, settings: profile } = rows[0]!;
     if (firstRun) await enqueueSoft(ctx, JOBS.matchUser, { userId, reason: "manual" }, { dedupeKey: `first-shortlist:${userId}`, dedupeSeconds: 300 });

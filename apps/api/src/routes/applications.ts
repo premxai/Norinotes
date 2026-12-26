@@ -5,7 +5,7 @@ import path from "node:path";
 import { Hono } from "hono";
 import { z } from "zod";
 import { and, applications, applyBatches, asc, companies, desc, eq, inArray, inboxMessages, jobBookmarks, jobs, or, queryRows, resumes, runEvents, shortlist, sql, type Db } from "@norinote/db";
-import { applicationInFlight, runLastSeen, RUN_FRESH_MS, approveAndSubmit, approveBeforePrepared, clearSubmitClick, createApplication, dailyCapReached, LiveInput, liveFrameKey, logEvent, answerPending, goesInLine, leaveLine, notSent, loadApplication, markSent, MAX_FINISH_BATCH, personPressed, putInLine, readAnswers, retryApplication, roomInLine, reviewAnswers, saveAnswers, SENDING, storedCorrections, submitMayHaveHappened, transitionApplication, unansweredQuestions, withUserLock, type ApplicationRow, type ApproveResult } from "@norinote/apply";
+import { applicationInFlight, runLastSeen, RUN_FRESH_MS, approveAndSubmit, approveBeforePrepared, ashbyFormUrl, clearSubmitClick, createApplication, dailyCapReached, LiveInput, liveFrameKey, logEvent, answerPending, goesInLine, greenhouseFormUrl, isInLine, leaveLine, leverFormUrl, notSent, loadApplication, markSent, MAX_FINISH_BATCH, personPressed, putInLine, readAnswers, retryApplication, roomInLine, reviewAnswers, saveAnswers, SENDING, storedCorrections, submitMayHaveHappened, transitionApplication, unansweredQuestions, withUserLock, type ApplicationRow, type ApproveResult } from "@norinote/apply";
 import { classifySlot, EEO_SLOTS, saveAnswer } from "@norinote/answers";
 import { findVerification } from "@norinote/inbox";
 import { loadCalibration } from "@norinote/match";
@@ -25,7 +25,7 @@ const answerMap = z.record(z.string().min(1).max(2000), z.string().max(5000)).re
 const Approve = z.object({ answers: answerMap.optional() });
 const Answer = z.object({ answers: answerMap });
 /** The person's press in their Chrome, with the lease when its tab has the application in the sending line. */
-const Pressed = z.object({ lease: z.uuid().optional().catch(undefined) });
+const Pressed = z.object({ lease: z.uuid().optional().catch(undefined), ago: z.number().min(0).max(30 * 86_400_000).optional().catch(undefined) });
 /** The error an application carries once the person cancelled it. */
 export const CANCELLED = "Cancelled by you";
 // An emailed verification code as the person typed it: letters, digits, spaces and dashes (some sites print "123 456").
@@ -342,7 +342,10 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
   r.get("/:id/autofill-bundle", auth, async (c) => {
     const app = await ownedApplication(db, c.get("user").id, uuidParam(c));
     c.header("Cache-Control", "private, no-store");
-    return c.json(await bundle(ctx, app));
+    // Nori opens this one itself: a second tab with the same form is how an employer gets two.
+    const data = await bundle(ctx, app), { applyUrl } = data;
+    if ((ashbyFormUrl(applyUrl) ?? leverFormUrl(applyUrl) ?? greenhouseFormUrl(applyUrl)) && await isInLine(db, app.id)) throw new HttpError(409, "Nori sends this one for you", "Follow it on the Jobs page.");
+    return c.json(data);
   });
 
   r.post("/:id/extension-complete", auth, async (c) => {
@@ -357,8 +360,7 @@ export function applicationRoutes(ctx: Ctx): Hono<AppEnv> {
     const app = await ownedApplication(db, c.get("user").id, uuidParam(c));
     if (app.status !== "submitted") {
       // The tab that has the application in the sending line says so. An older extension sends nothing.
-      const { lease } = Pressed.parse(await c.req.json().catch(() => ({})));
-      await personPressed(db, app.userId, app.id, ctx.now(), lease);
+      await personPressed(db, app.userId, app.id, ctx.now(), Pressed.parse(await c.req.json().catch(() => ({}))));
       await logEvent(db, app.id, "chrome_submit", "You pressed Submit in your Chrome");
       notifyApplyObserver(ctx, app.userId, app.id);
     }

@@ -2,7 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { eq, inboxMessages } from "@norinote/db";
 import {
-  allowPress, askFromPage, clearItem, codeGiven, nextToSend, putInLine, readAnswers, reportResult, reportStep, resumeSystem, SENDING, SENDING_ATS, sendingView, setSendingMode, setShowWritten, tabClosed, wantsCode,
+  allowPress, askFromPage, clearItem, codeGiven, holdsLease, nextToSend, personPressed, putInLine, readAnswers, reportResult, reportStep, resumeSystem, SENDING, SENDING_ATS, sendingView, setSendingMode, setShowWritten, tabClosed, wantsCode,
 } from "@norinote/apply";
 import { findVerification } from "@norinote/inbox";
 import { PendingQuestion } from "@norinote/shared";
@@ -12,12 +12,15 @@ import { requireConfirmedEmail, requireUser } from "../auth/session.js";
 import { HttpError, parseBody, uuidParam } from "../http.js";
 import { limitUser, type AppEnv, type Ctx } from "../types.js";
 import { approveApplication, ownedApplication } from "./applications.js";
-import { target } from "./autofill.js";
+import { bundle, target } from "./autofill.js";
 
 const Mode = z.union([z.object({ mode: z.enum(["on", "paused", "off"]) }).strict(), z.object({ resume: z.enum(SENDING_ATS) }).strict(), z.object({ showWritten: z.boolean() }).strict()]);
-const Start = z.object({ applicationIds: z.array(z.uuid()).min(1).max(SENDING.waiting) }).strict();
+/** `read`: the ones that stood as `needs_check` with what Nori wrote in front of the person. Never guessed: a second Send is not a reading. */
+const Start = z.object({ applicationIds: z.array(z.uuid()).min(1).max(SENDING.waiting), read: z.array(z.uuid()).max(SENDING.waiting).default([]) }).strict();
 const lease = z.uuid();
-const Next = z.object({ version: z.string().max(20).optional(), held: z.array(z.object({ id: z.uuid(), lease }).strict()).max(30).default([]) }).strict();
+const Next = z.object({ version: z.string().max(20).optional(), held: z.array(z.object({ id: z.uuid(), lease }).strict()).max(30).default([]),
+  // Presses of the person whose word did not get through when they happened.
+  pressed: z.array(z.object({ id: z.uuid(), lease: lease.optional(), ago: z.number().min(0).max(30 * 86_400_000) }).strict()).max(100).default([]) }).strict();
 const said = z.string().trim().max(500);
 const Question = PendingQuestion.pick({ required: true }).extend({ id: z.string().min(1).max(600), text: z.string().trim().min(1).max(500), options: z.array(z.string().max(300)).max(300), type: z.enum(["text", "textarea", "select", "multiselect", "boolean"]) });
 const Step = z.discriminatedUnion("state", [
@@ -60,7 +63,7 @@ export function sendingRoutes(ctx: Ctx): Hono<AppEnv> {
   r.post("/start", auth, async (c) => {
     requireConfirmedEmail(c.get("user"));
     const userId = c.get("user").id;
-    const { applicationIds } = await parseBody(c, Start);
+    const { applicationIds, read } = await parseBody(c, Start);
     const apps = [];
     for (const id of applicationIds) apps.push(await ownedApplication(db, userId, id));
     // All of them or none.
@@ -68,8 +71,7 @@ export function sendingRoutes(ctx: Ctx): Hono<AppEnv> {
     if (!res.ok) throw res.why === "full" ? lineFull() : new HttpError(409, "Automatic sending is off", "Turn it on first.");
     for (const app of apps.filter((a) => res.inLine.includes(a.id))) {
       if (app.status === "prepared") await approveApplication(ctx, app);
-      // Only what waited in line to be read: one that joins now may have been "ready" on their screen, with nothing to read.
-      else if (!res.added.includes(app.id)) await readAnswers(db, userId, app.id, ctx.now(), { onlyWaiting: true });
+      else if (read.includes(app.id)) await readAnswers(db, userId, app.id, ctx.now(), { onlyWaiting: true });
       notifyApplyObserver(ctx, userId, app.id);
     }
     return c.json(await view(userId));
@@ -88,7 +90,9 @@ export function sendingRoutes(ctx: Ctx): Hono<AppEnv> {
   r.post("/next", auth, async (c) => {
     const userId = c.get("user").id;
     limitUser(ctx, "sending-next", userId, 240, 60_000, "Too many requests at once.");
-    const { held } = await parseBody(c, Next);
+    const { held, pressed } = await parseBody(c, Next);
+    // Before anything opens: one of these may be what would open.
+    for (const { id, lease, ago } of pressed) await personPressed(db, userId, id, ctx.now(), { lease, ago });
     const res = await nextToSend(db, userId, { held, now: ctx.now() });
     const open = [];
     for (const claim of res.claimed) {
@@ -102,6 +106,14 @@ export function sendingRoutes(ctx: Ctx): Hono<AppEnv> {
       }
     }
     return c.json({ on: res.on, open, held: res.held });
+  });
+
+  // The answers for the form, for the tab that has it and no other.
+  r.post("/:id/bundle", auth, async (c) => {
+    const userId = c.get("user").id, app = await ownedApplication(db, userId, uuidParam(c));
+    const { lease } = await parseBody(c, Leased);
+    if (!await holdsLease(db, userId, { id: app.id, lease })) throw gone();
+    return c.json(await bundle(ctx, app));
   });
 
   r.post("/:id/state", auth, async (c) => {

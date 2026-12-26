@@ -1,7 +1,7 @@
 import { ASHBY_RECEIPT_BOX, ASHBY_REFUSAL_BOX, ASHBY_REJECTION } from "../../../packages/apply/src/dom.js";
 import { followPress } from "./follow.js";
 import { fillForm, fillLever, fillMenus, until } from "./form.js";
-import { after, heard, personPressed, reached, send, watchPerson, type SendPage } from "./send.js";
+import { after, heard, personPressed, reached, send, tellResult, watchPerson, type SendPage } from "./send.js";
 import { samePosting, type Ask, type Bundle } from "./types.js";
 import { ask, wait } from "./wait.js";
 
@@ -123,9 +123,9 @@ async function auto() {
     personPressed();
     void ask({ clicked: { seen: before } });
     unfollow?.();
-    // Only an application of the sending line has someone waiting for the result (docs/applying.md).
+    // For the board. The worker drops it for a tab outside the sending line (docs/applying.md).
     unfollow = followPress({ refusal, askedForCode, note, confirmed, confirmation: () => confirmation(start.applyUrl, before) }, no,
-      (result, message) => { if (start.auto) void ask({ result, message }); });
+      (result, message) => void tellResult(result, message));
   }, { capture: true, signal });
 
   // What the page says after Nori's press comes first. Whatever is left after a no is the person's.

@@ -392,9 +392,9 @@ export async function markSent(db: Db, applicationId: string, opts: { now?: Date
 
 /**
  * The person says it did not reach the employer: the submit-click mark goes, so Retry may send it again and Cancel is
- * allowed. Only a parked application with a marked click can be cleared, and only by the person.
+ * allowed. Only a parked application with a marked click can be cleared, and only by the person, or when its form is known not to have gone through.
  */
-export async function clearSubmitClick(db: Db, applicationId: string, opts: { now?: Date } = {}): Promise<{ ok: boolean; reason?: string; /** A career fact changed since: the resume, the answers and the approval are gone. */ stale?: boolean; application: ApplicationRow | null }> {
+export async function clearSubmitClick(db: Db, applicationId: string, opts: { now?: Date; /** Not the person's word: the site held the form for a code, and its tab is gone. */ formGone?: boolean } = {}): Promise<{ ok: boolean; reason?: string; /** A career fact changed since: the resume, the answers and the approval are gone. */ stale?: boolean; application: ApplicationRow | null }> {
   const row = await loadApplication(db, applicationId);
   if (!row) return { ok: false, reason: "application not found", application: null };
   // Pressed by the person in their own Chrome: that mark alone never moved the application on.
@@ -415,11 +415,11 @@ export async function clearSubmitClick(db: Db, applicationId: string, opts: { no
         resumeId: null, approvedAt: null, pendingQuestions: [], answers: {},
         answersBeforeGraphReview: sql`coalesce(${applications.answersBeforeGraphReview}, '{}'::jsonb) || ${applications.answers}`,
       } : {}),
-      receipt: { ...(stale ? { needsUser: rest.needsUser } : rest), clickClearedAt: now.toISOString() }, updatedAt: now,
+      receipt: { ...(stale ? { needsUser: rest.needsUser } : rest), ...(opts.formGone ? {} : { clickClearedAt: now.toISOString() }) }, updatedAt: now,
     }).where(and(eq(applications.id, applicationId), eq(applications.status, row.status))).returning();
   });
   if (!updated) return { ok: false, reason: "status changed concurrently", application: await loadApplication(db, applicationId) };
-  await logEvent(db, applicationId, "click_cleared", "You said it did not go through; the submit mark is cleared", { level: "warn", data: { from: row.status } });
+  await logEvent(db, applicationId, "click_cleared", opts.formGone ? "The form was waiting for an emailed code when its tab was lost, so it did not go through" : "You said it did not go through; the submit mark is cleared", { level: "warn", data: { from: row.status } });
   return { ok: true, stale, application: updated };
 }
 

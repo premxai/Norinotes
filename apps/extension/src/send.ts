@@ -29,9 +29,15 @@ export type SendPage = {
 const tell = (auto: "filling" | "needs_captcha" | "needs_page", message?: string) => ask({ auto, message: message?.slice(0, 500) });
 
 /** The person works on this page: from then on Submit is theirs. The tab's own answers to Nori's clicks do not count. */
-let touched = false, theirPress = false;
+let touched = false, theirPress = false, theirPresses = 0;
 /** They pressed Submit themselves: the page's own watch follows that one. */
-export const personPressed = () => { touched = theirPress = true; };
+export const personPressed = () => { touched = theirPress = true; theirPresses++; };
+/** What became of a press, said until Nori has it. A later press ends that: this answer is not about it. */
+export async function tellResult(result: "refused" | "unsure", message: string) {
+  const press = theirPresses, said = async () => await ask({ result, message }) !== false;
+  if (await said()) return;
+  void (async () => { do await pause(10_000); while (press === theirPresses && !await said()); })();
+}
 const theirs = (event: Event) => {
   if (event.isTrusted && event.target instanceof Element && event.target.closest("input,select,textarea,button,label,a,[role]:not([role=status])")) touched = true;
 };
@@ -177,7 +183,7 @@ async function press(page: SendPage): Promise<Before | "wait" | null> {
     return "wait";
   }
   // Pressed already, and the answer to that never came: nobody can say what became of it.
-  if (answer.why === "pressed") await ask({ result: "unsure", message: "Nori may have pressed Submit already and could not see what the site said. Check your email, then tell Nori whether it was sent." });
+  if (answer.why === "pressed") await tellResult("unsure", "Nori may have pressed Submit already and could not see what the site said. Check your email, then tell Nori whether it was sent.");
   page.note(answer.why === "check" ? "Nori waits until you have read what it wrote, on the Jobs page in Nori. Nothing was sent." : "Nori has stopped. Check the page before you press anything.");
   return null;
 }
@@ -187,7 +193,7 @@ export async function after(page: SendPage, { seen, no, errors }: Before, fresh 
   let since = Date.now(), wrong = 0, coded = false;
   const done = async (result: "refused" | "unsure", message: string) => {
     page.note(result === "refused" ? `The site did not take your application: “${message}”. It is not marked as sent.` : message);
-    await ask({ result, message });
+    await tellResult(result, message);
   };
   for (;;) {
     await wait(500);

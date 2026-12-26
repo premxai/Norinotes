@@ -1,6 +1,6 @@
 import { notifyApplyObserver } from "./apply-observer.js";
 import { and, applications, companies, eq, isNull, jobs, users } from "@norinote/db";
-import { approveBeforePrepared, dailyCapReached, goesInLine, transitionApplication } from "@norinote/apply";
+import { approveBeforePrepared, dailyCapReached, goesInLine, outcomeUnknown, transitionApplication } from "@norinote/apply";
 import {
   createBotClient, createUpdateHandler, recordApplyIntent, SendQueue, webhookSecret,
   type BotClient, type TelegramActions, type TgUpdate,
@@ -43,6 +43,7 @@ export function telegramActions(ctx: Ctx): TelegramActions {
         const sends = `${label} is in line. Nori sends it from your Chrome while Nori is open there, and asks you on the Jobs page if it needs you.`;
 
         const { application: app } = await startApplication(ctx, userId, jobId);
+        if (outcomeUnknown(app)) return { ok: false, message: `Submit was already pressed for ${label}, and nobody could confirm yet that it arrived. Open Nori and say whether it was sent.` };
         switch (app.status) {
           case "queued":
           case "preparing": {

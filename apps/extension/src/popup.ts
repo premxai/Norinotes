@@ -34,7 +34,7 @@ async function start() {
   }
 
   action("#fill", async () => {
-    const bundle: Bundle = await chrome.tabs.sendMessage(dashboard, { id });
+    const bundle: Bundle = await chrome.tabs.sendMessage(dashboard, { id, lease: session.lease });
     if (new URL(bundle.applyUrl).origin !== origin) throw new Error();
     const [injected] = await chrome.scripting.executeScript({ target: { tabId }, files: ["receipts.js", "employer.js"] });
     const { filled, missing, login } = await chrome.tabs.sendMessage(tabId, { bundle }, { documentId: injected!.documentId });

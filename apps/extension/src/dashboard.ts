@@ -11,8 +11,9 @@ async function request(path: string, body?: unknown) {
   return response;
 }
 
-const bundle = async (id: string): Promise<Bundle> =>
-  (await request(`/api/applications/${id}/autofill-bundle`)).json();
+/** `lease`: the tab is the sending line's, and nobody else gets the answers of what is in it. */
+const bundle = async (id: string, lease?: string): Promise<Bundle> =>
+  (await (lease ? request(`/api/sending/${id}/bundle`, { lease }) : request(`/api/applications/${id}/autofill-bundle`))).json();
 
 /** Applications the person's Start has yet to open: some now, the next ones as these are sent. */
 let waiting: string[] = [];
@@ -101,7 +102,7 @@ async function receive({ id, completion, clicked, lease, ping, moved, next, news
     document.dispatchEvent(new Event("nori-news"));
     return result;
   }
-  const data = await bundle(id);
+  const data = await bundle(id, lease);
   if (data.resume) {
     const pdf = await (await request(data.resume.url)).blob();
     data.pdf = await new Promise<string>((resolve, reject) => {

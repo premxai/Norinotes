@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { and, companies, eq, evidenceState, jobs, resumes } from "@norinote/db";
-import { asAsked, LEAVE_BLANK, rememberCorrection } from "@norinote/answers";
+import { asAsked, fieldAnswerKey, LEAVE_BLANK, rememberCorrection } from "@norinote/answers";
 import { isAiTrap, safeCorrection, unsafeControl, withoutIds } from "@norinote/shared/autofill";
 import {
   ashbyFormUrl, endSend, formAnswers, greenhouseFormUrl, learnable, leverFormUrl, loadApplicant, loadApplication, loadRecipe,
@@ -64,7 +64,10 @@ export async function bundle(ctx: Ctx, app: ApplicationRow) {
   const recipe = typeof fingerprint === "string" ? await loadRecipe(ctx.db, fingerprint) : null;
   // An answer kept under its question's text too (forms that rename their fields on every load) is found by the label.
   const texts = new Set(((app.receipt?.prepared as { questions?: { text: string }[] } | undefined)?.questions ?? []).map((q) => asAsked(q.text)));
-  const answers = Object.entries(formAnswers(app, p))
+  // Written by Nori for a question this form no longer lists: the person was never shown it, so the page asks if it does have it.
+  const { questions, drafted } = (app.receipt?.prepared ?? {}) as { questions?: { id: string }[]; drafted?: { key: string; value: string }[] };
+  const unseen = new Set(!questions?.length ? [] : (drafted ?? []).filter((d) => app.answers[fieldAnswerKey(d.key)] === d.value).map((d) => fieldAnswerKey(d.key)).filter((id) => !questions.some((q) => q.id === id)));
+  const answers = Object.entries(formAnswers(app, p)).filter(([key]) => !unseen.has(key))
     // Ashby names a choice "<id of one page load>_<question>": only the question's part is the same on the person's page.
     .flatMap(([key, value]): [string, string][] => key.startsWith("field:") ? [[key.replace(/^field:[0-9a-f]{8}-[0-9a-f-]{27}_/, "field:"), value]] : texts.has(key) ? [["field:" + key, value]] : [])
     .filter(([key]) => !unsafeControl.test(withoutIds(key)) && !isAiTrap(key));
@@ -86,11 +89,12 @@ export async function bundle(ctx: Ctx, app: ApplicationRow) {
 export async function complete(ctx: Ctx, app: ApplicationRow, body: z.output<typeof Completion>) {
   if (app.status === "submitted" && app.receipt?.extensionConfirmed) return;
   // The employer has it, and here it was being prepared again: the word of the press never came. This is that word.
-  if (body.detected && ["queued", "preparing", "prepared", "applying"].includes(app.status)) {
+  const late = ["queued", "preparing", "prepared", "applying"].includes(app.status);
+  if (late) {
     await personPressed(ctx.db, app.userId, app.id, ctx.now());
     app = (await loadApplication(ctx.db, app.id)) ?? app;
   }
-  const job = await target(ctx, app, body.detected === true && (app.receipt?.sentByNori === true || typeof app.receipt?.chromeClickedAt === "string"));
+  const job = await target(ctx, app, late || body.detected === true && (app.receipt?.sentByNori === true || typeof app.receipt?.chromeClickedAt === "string"));
   const url = new URL(body.confirmationUrl);
   // Greenhouse answers for one posting on two hosts.
   const site = (u: URL) => u.origin.replace(/^https:\/\/boards\.((eu\.)?greenhouse\.io)$/, "https://job-boards.$1");

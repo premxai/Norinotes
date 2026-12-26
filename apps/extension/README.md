@@ -53,7 +53,8 @@ Greenhouse's form in a frame on a company's own site is filled too, when the fra
 - It presses Submit only for an application you put in line while automatic sending is on, and only after Nori's server said yes to that
   one press. It never touches a check for humans, does not imitate a person, and hides nothing from the site.
 - The dashboard script uses your signed-in session and never reads cookies. Answers and the PDF are not kept in extension
-  storage. Your edits to the form, and news for Nori while its tab is closed, stay in Chrome's session memory.
+  storage. Your edits to the form, and news for Nori while its tab is closed, stay in Chrome's session memory. That you pressed Submit is
+  kept on the computer (the application's id and the time, no answers) until Nori has it, so nothing is sent twice.
 - A login or one-time-code page is left alone. Other frames and unknown controls are yours to fill.
 
 `npm test -- apps/extension apps/api/src/autofill.test.ts` tests it on made-up pages, including the built extension in a real

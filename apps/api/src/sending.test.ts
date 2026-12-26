@@ -1,8 +1,9 @@
 /** Automatic sending over the API: who is in line, who holds what, and that Submit is allowed once (docs/applying.md). */
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { JOBS } from "@norinote/queue";
-import { and, applications, applicationSends, applyBatches, careerPoints, eq, inboxMessages, jobs, profiles, resumes, runEvents } from "@norinote/db";
+import { and, applications, applicationSends, applyBatches, careerPoints, eq, inboxMessages, jobs, profiles, resumes, runEvents, users } from "@norinote/db";
 import { approveAndSubmit, maybeSentSql, retryApplication, SENDING, submitMayHaveHappened, transitionApplication } from "@norinote/apply";
+import { telegramActions } from "./telegram.js";
 import { makeApi, seedApplication, seedJob, type Api } from "./testkit.js";
 
 type Item = { applicationId: string; state: string; reason: string | null; message: string | null; tab: boolean; canCancel: boolean; fromPage: boolean; questions: { id: string }[] };
@@ -340,8 +341,24 @@ describe("answers Nori wrote", () => {
     const b = await ready("lever", written());
     await start(b.id);
     expect([(await item(a.id)).state, (await item(b.id)).state]).toEqual(["needs_check", "needs_check"]);
+    // Sent twice by a double click, or by a second Nori tab: nobody has read anything.
     await start(a.id, b.id);
+    expect((await next()).open).toEqual([]);
+    expect((await post("/api/sending/start", { applicationIds: [a.id, b.id], read: [a.id, b.id] })).status).toBe(200);
     expect((await next()).open.map((o) => o.id).sort()).toEqual([a.id, b.id].sort());
+  });
+
+  it("a sentence for a question the form no longer has is not handed to the page", async () => {
+    await mode({ mode: "on" });
+    const old = written(), app = await ready("lever", {
+      answers: { [NAME]: "Alex Rivera", "field:gone": "I like small teams." },
+      receipt: { ...old.receipt, prepared: { questions: old.receipt.prepared.questions.filter((q) => q.id === NAME), drafted: [{ key: "gone", label: "Why us?", value: "I like small teams." }], notes: { [NAME]: { group: "known", value: "Alex Rivera" } } } },
+    });
+    await start(app.id);
+    const [h] = (await next()).open;
+    const { answers } = (await post(`/api/sending/${app.id}/bundle`, { lease: h!.lease })).json;
+    expect(answers).toMatchObject({ [NAME]: "Alex Rivera" });
+    expect(Object.values(answers)).not.toContain("I like small teams.");
   });
 
   it("turned off, the ones that wait go on waiting and a new one goes straight on", async () => {
@@ -475,7 +492,7 @@ describe("what the page needs", () => {
     expect((await next([h])).held).toEqual([{ id: h.id, do: "go" }]);
     expect((await post(`/api/applications/${h.id}/answer`, { answers: { [question.id]: "Small teams." } })).json).toMatchObject({ resumed: true });
     expect((await next([h])).held).toEqual([{ id: h.id, do: "go", answered: true }]);
-    expect((await api.call("GET", `/api/applications/${h.id}/autofill-bundle`, { cookie })).json.answers).toMatchObject({ [question.id]: "Small teams." });
+    expect((await post(`/api/sending/${h.id}/bundle`, { lease: h.lease })).json.answers).toMatchObject({ [question.id]: "Small teams." });
     expect(await press(h)).toEqual({ press: true });
   });
 
@@ -929,6 +946,153 @@ describe("a press in a tab the line has let go", () => {
     await fact();
     expect(await row(app.id)).toMatchObject({ status: "failed", approvedAt: null, updatedAt: before });
     expect(await item(app.id)).toBeUndefined();
+  });
+});
+
+describe("words that come late, twice or never", () => {
+  const act = async (id: string, what: string) => (await post(`/api/applications/${id}/${what}`)).status;
+  const clicked = (id: string, body: object = {}) => post(`/api/applications/${id}/extension-clicked`, body);
+  const nextWith = async (pressed: object[]): Promise<Next> => (await post("/api/sending/next", { version: "0.3.0", held: [], pressed })).json;
+  const code = (h: { id: string; lease: string }) => post(`/api/sending/${h.id}/code`, { lease: h.lease });
+
+  it("a press the server did not hear of comes with the next round, before anything opens", async () => {
+    const h = await opened();
+    await post(`/api/sending/${h.id}/state`, { lease: h.lease, state: "closed" });
+    await start(h.id);
+    expect((await nextWith([{ id: h.id, lease: h.lease, ago: 60_000 }])).open).toEqual([]);
+    expect(await item(h.id)).toMatchObject({ state: "unsure", canCancel: false });
+  });
+
+  it("the same press told again after they said that it was not sent is old news; a new one is not", async () => {
+    const h = await opened();
+    await clicked(h.id, { lease: h.lease });
+    await post(`/api/sending/${h.id}/state`, { lease: h.lease, state: "closed" });
+    later(60_000);
+    expect(await act(h.id, "not-sent")).toBe(200);
+    await start(h.id);
+    later(1000);
+    await clicked(h.id, { lease: h.lease, ago: 61_000 });
+    expect(await item(h.id)).toMatchObject({ state: "waiting" });
+    await clicked(h.id, { lease: h.lease });
+    expect(await item(h.id)).toMatchObject({ state: "unsure" });
+  });
+
+  it("in line, only its own tab gets the form; Start does not offer it", async () => {
+    await mode({ mode: "on" });
+    const app = await ready(), offered = async () => (await api.call("GET", "/api/queue", { cookie })).json.ready.map((r: { id: string }) => r.id);
+    const byHand = async () => (await api.call("GET", `/api/applications/${app.id}/autofill-bundle`, { cookie })).status;
+    expect(await offered()).toContain(app.id);
+    await start(app.id);
+    expect(await offered()).not.toContain(app.id);
+    expect(await byHand()).toBe(409);
+    const [h] = (await next()).open;
+    expect(await byHand()).toBe(409);
+    expect((await post(`/api/sending/${app.id}/bundle`, { lease: crypto.randomUUID() })).status).toBe(409);
+    expect((await post(`/api/sending/${app.id}/bundle`, { lease: h!.lease })).status).toBe(200);
+    await post(`/api/sending/${app.id}/state`, { lease: h!.lease, state: "closed" });
+    expect(await offered()).toContain(app.id);
+    expect(await byHand()).toBe(200);
+  });
+
+  it("they press, type the code and press again before the server hears of a code: Nori does not start over", async () => {
+    const h = await opened("greenhouse");
+    await clicked(h.id, { lease: h.lease });
+    later(20_000);
+    await clicked(h.id, { lease: h.lease });
+    expect((await code(h)).status).toBe(409);
+    later(SENDING.leaseMs + 1);
+    expect((await next()).open).toEqual([]);
+    expect(await item(h.id)).toMatchObject({ state: "unsure", canCancel: false });
+  });
+
+  it("a career fact changed while a code was awaited and the tab was lost: stopped, not opened with the old approval", async () => {
+    const h = await opened("greenhouse"), { resumeId } = await row(h.id);
+    await api.db.insert(resumes).values({ id: resumeId!, applicationId: h.id, content: {} });
+    await press(h);
+    await code(h);
+    await api.db.insert(careerPoints).values({ userId, kind: "skill", title: "Go", text: "Go", source: "user", reviewStatus: "verified" } as typeof careerPoints.$inferInsert);
+    later(SENDING.leaseMs + 1);
+    expect((await next()).open).toEqual([]);
+    expect(await item(h.id)).toMatchObject({ state: "stopped", message: expect.stringContaining("Career evidence changed") });
+    expect(await act(h.id, "retry")).toBe(200);
+  });
+
+  it("the tab is there and says nothing after the press: after a quarter of an hour the person is asked", async () => {
+    const h = await opened();
+    await press(h);
+    for (let min = 0; min < 14; min += 2) { later(120_000); await next([h]); }
+    expect(await item(h.id)).toMatchObject({ state: "sending" });
+    later(120_000);
+    expect((await next([h])).held).toEqual([{ id: h.id, do: "stop" }]);
+    expect(await item(h.id)).toMatchObject({ state: "unsure" });
+    expect(await act(h.id, "not-sent")).toBe(200);
+  });
+
+  it("300 others that are ready do not push a pressed one off the board", async () => {
+    const h = await opened(), { job } = await seedJob(api.db);
+    await press(h);
+    await post(`/api/sending/${h.id}/state`, { lease: h.lease, state: "closed" });
+    const many = await api.db.insert(jobs).values(Array.from({ length: 300 }, (_, i) => ({ ...job, id: crypto.randomUUID(), externalId: `many-${n}-${i}` }))).returning({ id: jobs.id });
+    await api.db.insert(applications).values(many.map((j) => ({ userId, jobId: j.id, status: "ready_to_finish" as const, approvedAt: new Date(clock - 5 * 86_400_000) })));
+    expect(await item(h.id)).toMatchObject({ state: "unsure" });
+  });
+
+  it("one that is over does not keep another from its code", async () => {
+    const a = await opened("greenhouse");
+    await press(a);
+    await code(a);
+    await transitionApplication(api.db, a.id, "failed", { error: "The job closed", now: new Date(clock) });
+    const b = await opened("greenhouse");
+    await press(b);
+    await api.db.insert(inboxMessages).values({ userId, kind: "verification_code", code: "4321", fromAddress: "no-reply@greenhouse.io", messageId: `m${++n}`, subject: "Code", meta: { trusted: true }, receivedAt: new Date(clock) });
+    expect((await code(b)).json).toEqual({ code: "4321" });
+  });
+
+  it("Telegram's Apply on a pressed one asks what became of it", async () => {
+    const h = await opened();
+    await api.db.update(users).set({ emailVerifiedAt: new Date(clock) }).where(eq(users.id, userId));
+    await press(h);
+    const { jobId } = await row(h.id), tap = () => telegramActions({ db: api.db, now: () => new Date(clock), limiter: api.limiter, config: api.config, enqueue: async () => null, log: () => undefined } as unknown as Parameters<typeof telegramActions>[0]).apply(userId, jobId);
+    expect(await tap()).toMatchObject({ ok: false, message: expect.stringContaining("say whether it was sent") });
+    await post(`/api/sending/${h.id}/state`, { lease: h.lease, state: "closed" });
+    expect(await tap()).toMatchObject({ ok: false, message: expect.stringContaining("say whether it was sent") });
+  });
+
+  it("refused by Nori's press, then pressed by the person: the words say who", async () => {
+    const h = await opened();
+    await press(h);
+    await post(`/api/sending/${h.id}/result`, { lease: h.lease, result: "refused", message: "Phone: enter a valid number" });
+    await clicked(h.id);
+    expect((await item(h.id)).message).toMatch(/^You pressed Submit/);
+  });
+
+  it("cleared after a refusal, tried again and stopped for another reason: it does not say refused", async () => {
+    const h = await opened();
+    await press(h);
+    await post(`/api/sending/${h.id}/result`, { lease: h.lease, result: "refused", message: "Phone: enter a valid number" });
+    await post(`/api/sending/${h.id}/clear`);
+    expect(await act(h.id, "retry")).toBe(200);
+    await transitionApplication(api.db, h.id, "preparing");
+    await transitionApplication(api.db, h.id, "needs_user", { error: "Nori has no address for you yet" });
+    await api.db.update(applications).set({ approvedAt: new Date(clock) }).where(eq(applications.id, h.id));
+    expect(await item(h.id)).toMatchObject({ state: "needs_page", canClear: false, canCancel: true });
+  });
+
+  it("an older unsure one that was never in line: after 'not sent' it is ready again", async () => {
+    await mode({ mode: "on" });
+    const app = await ready("lever", { status: "needs_user", receipt: { submitClicked: true, needsUser: { kind: "other", reason: "Nori pressed Submit" } }, error: "Nori pressed Submit" });
+    expect(await item(app.id)).toMatchObject({ state: "unsure" });
+    expect(await act(app.id, "not-sent")).toBe(200);
+    expect(await item(app.id)).toMatchObject({ state: "ready" });
+  });
+
+  it("sending turned off while a code is awaited: Start offers it again", async () => {
+    const h = await opened("greenhouse");
+    await press(h);
+    await code(h);
+    await mode({ mode: "off" });
+    expect(await item(h.id)).toMatchObject({ state: "ready" });
+    expect((await api.call("GET", "/api/queue", { cookie })).json.ready.map((r: { id: string }) => r.id)).toContain(h.id);
   });
 });
 

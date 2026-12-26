@@ -260,7 +260,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   and only accept `ready_to_finish`, `needs_user` or `failed` without an unresolved submission (409).
   An explicit blocked rejection is resolved as not accepted for this manual flow; the worker click marker stays. So is
   "The site did not accept the form" on a system the person sends from their own Chrome (all, while `SERVER_SENDS` is empty).
-  - GET `/api/applications/:id/autofill-bundle`: private, no-store `{ title, applyUrl, answers, blank, slots, hints, resume }`.
+  - GET `/api/applications/:id/autofill-bundle`: private, no-store `{ title, applyUrl, answers, blank, slots, hints, resume }`. 409 while it is in the sending line (docs/applying.md).
     `blank`: questions the person saw left blank; the profile does not fill them either.
     Answers are prepared `field:<key>` values. Slots use the same inbox preference as cloud filling.
     Hints are the prepared fingerprint's label/slot/strategy triples. Resume is null without an attached PDF,
@@ -273,7 +273,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
     story answers remain examples only. Returns `{ ok: true, status: "submitted" }`, including on replay.
     Does not submit a form or enqueue a worker.
   - POST `/api/applications/:id/extension-clicked`: the person pressed Submit in their Chrome. Sets
-    `receipt.chromeClickedAt`. Body `{ lease? }`: what the tab holds in the sending line. The status stays for an application the person was asked
+    `receipt.chromeClickedAt`. Body `{ lease?, ago? }`: what the tab holds in the sending line, and how many milliseconds ago it was. The status stays for an application the person was asked
     to finish. One that was cancelled, or is being prepared again, moves to `needs_user` with `outcomeUnknown` (docs/applying.md, "Automatic sending").
 - Every `application` carries `outcomeUnknown` (boolean): Submit was pressed and nobody knows what became of it. True from the press until the
   employer's page confirms it, the site refuses it, or the person answers; never by time. While it is true Approve, Retry and Cancel are 409.
