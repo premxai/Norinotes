@@ -2,7 +2,9 @@
 
 What to paste into the [developer dashboard](https://chrome.google.com/webstore/devconsole). The package is `apps/extension/dist` as a zip, with
 `manifest.json` at its top. Raise `version` in `apps/extension/manifest.json` for every upload. Once it is listed, set
-`NEXT_PUBLIC_EXTENSION_URL` in Vercel to its address and publish the website again: "Add the extension" then leads there.
+`NEXT_PUBLIC_EXTENSION_URL` in Vercel to its address and publish the website again. That turns on everything that asks people to add it: the
+last step of onboarding, the reminder on the Dashboard, the card in Settings, and "Add Nori" where an application needs it. To see these
+before that, set it for `npm run dev` and open `/dashboard?demo=nochrome`.
 
 The dashboard, the API and the extension belong together: release the first two before the extension is public.
 

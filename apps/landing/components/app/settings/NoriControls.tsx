@@ -5,12 +5,16 @@ import { Field } from "@/components/auth/fields";
 import { ChoiceGroup, SelectField } from "@/components/onboarding/controls";
 import { api, type NoriSchedule, type NoriSettings } from "@/lib/api";
 import { useDesk } from "@/lib/desk";
+import { inChrome, STORE } from "@/lib/extension";
 import { usePolling } from "@/lib/use-polling";
+import { ago } from "@/lib/words";
 import { AMOUNT_CHOICES, FIT_CHOICES, fitChoiceOf, minFitOf, type FitChoice } from "../../../../../packages/shared/src/nori-choices";
+import { AddNori } from "@/components/AddNori";
 import { ReadyProgress, useRunningBatch } from "../jobs/GetReady";
 import { NoriChat } from "../nori/NoriChat";
+import { usePlace } from "../send/ChromeSend";
 import { Switch } from "../ui/Bits";
-import { Button, ButtonLink } from "../ui/Button";
+import { Button, ButtonLink, buttonLook } from "../ui/Button";
 import { Card } from "../ui/Page";
 import { useToast } from "../ui/Toast";
 import { SaveRow, Waiting, useSave } from "./parts";
@@ -51,12 +55,37 @@ export function NoriControls() {
           </Button>
         </div>
       </Card>
+      <InChrome />
       <Sending />
       <Ready />
       <When key={`when-${version}`} plan={schedule.data.schedule} saved={schedule.refresh} />
       <Much key={`much-${version}`} s={s} saved={refresh} />
       {chatting && <NoriChat onClose={() => setChatting(false)} onChanged={() => void refresh().then(() => setVersion((n) => n + 1))} />}
     </>
+  );
+}
+
+/** Whether the extension is there. Not shown before people can get it. */
+function InChrome() {
+  const { data, refresh } = useDesk().sending;
+  const place = usePlace();
+  if (!STORE || !data) return null;
+  const is = inChrome(data);
+  const here = place === "chrome";
+  const { title, text } = {
+    connected: { title: "Nori is in your Chrome", text: "It is connected. It fills in your applications while Nori is open there." },
+    away: { title: "Nori is not connected to Chrome", text: `Last connected: ${ago(data.lastSeenAt)}. ${here ? "If Nori is not in this Chrome, add it here." : "Open Nori in Chrome on your computer, and it connects again."}` },
+    never: { title: "Add Nori to Chrome", text: here ? "With its extension, Nori fills in your applications here and can send them." : "With its extension, Nori fills in your applications and can send them. Do this in Chrome on your computer." },
+  }[is];
+  return (
+    <Card title={title} id="chrome">
+      <p role="status" className="text-md text-ink-2">{text}</p>
+      {here && is !== "connected" && (
+        <div className="flex flex-wrap items-center gap-3 pt-5">
+          <AddNori check={refresh} label="Open the Chrome Web Store" className={buttonLook(is === "never" ? "main" : "outline")} againClassName={buttonLook("outline")} />
+        </div>
+      )}
+    </Card>
   );
 }
 

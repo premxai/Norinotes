@@ -10,6 +10,8 @@ const asked = demoKind() ?? "1";
 /** "empty" is the first day without a resume: nothing on the Career Graph either. */
 const bare = asked === "empty";
 const kind = bare ? "new" : asked;
+/** The extension is there. */
+const seen = kind !== "new" && kind !== "nochrome";
 const iso = () => new Date().toISOString();
 const store = {
   apps: S.applications(kind) as S.SampleApplication[],
@@ -86,7 +88,7 @@ function sending(): Sending {
     const now = store.sending.mode === "paused" ? ["waiting", "paused"] : s < 7 ? ["preparing"] : s < 15 ? ["filling"] : ["needs_page", null, "Answer: “How did you hear about us?”."];
     return [{ applicationId, state: now[0]!, reason: now[1] ?? null, message: now[2] ?? null, tab: s >= 7, canCancel: true, canClear: false }];
   });
-  return { mode: store.sending.mode, asked: store.sending.asked, connected: true, lastSeenAt: iso(), pausedSystems: [], noriPaused: store.settings.paused, limits: { used: items.length, waiting: 25 }, items };
+  return { mode: store.sending.mode, asked: store.sending.asked, connected: seen, lastSeenAt: seen ? iso() : null, pausedSystems: [], noriPaused: store.settings.paused, limits: { used: items.length, waiting: 25 }, items };
 }
 
 const plainRow = ({ application, job, resume }: S.SampleApplication): ApplicationRow => ({ application, job: { ...job, descriptionText: undefined }, resume: resume && { ...resume, content: undefined } });

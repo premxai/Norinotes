@@ -6,13 +6,14 @@
  * ?demo=states  the same, plus every rare state an application can be in
  * ?demo=many    hundreds of jobs and applications
  * ?demo=new     the first day: nothing sent yet, email not confirmed
+ * ?demo=nochrome  the same as 1, without the Chrome extension
  * ?demo=slow    every answer takes three seconds
  * ?demo=error   every answer after signing in fails
  * ?demo=0       off
  */
-export type Demo = "1" | "states" | "many" | "new" | "empty" | "slow" | "error";
+export type Demo = "1" | "states" | "many" | "new" | "empty" | "nochrome" | "slow" | "error";
 const DEMO_KEY = "norinote-local-demo";
-const KINDS: readonly string[] = ["1", "states", "many", "new", "empty", "slow", "error"];
+const KINDS: readonly string[] = ["1", "states", "many", "new", "empty", "nochrome", "slow", "error"];
 
 export function demoKind(): Demo | null {
   if (process.env.NODE_ENV !== "development" || typeof window === "undefined") return null;

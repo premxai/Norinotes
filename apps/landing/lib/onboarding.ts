@@ -81,6 +81,7 @@ export const draftOf = <T>(step: string): T | undefined => state.drafts[step] as
 
 /** Set by a successful save, so the next step's headline takes focus (screen readers start at the top). */
 export let focusNextHeading = false;
+export const focusNext = () => void (focusNextHeading = true);
 export const takeFocusNext = () => {
   const v = focusNextHeading;
   focusNextHeading = false;
