@@ -1,5 +1,6 @@
+import { createHash } from "node:crypto";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { eq, profiles, sessions, users } from "@norinote/db";
+import { deleteAccountFiles, queryRows, sql, eq, profiles, sessions, users } from "@norinote/db";
 import { RateLimiter } from "./security.js";
 import { makeApi, type Api } from "./testkit.js";
 import { cookieOf } from "./testkit.js";
@@ -413,6 +414,80 @@ describe("sessions, password change, account deletion", () => {
     expect((await api.call("GET", "/api/auth/session", { cookie: cookieOf(other.headers)! })).status).toBe(401);
     expect((await api.call("POST", "/api/auth/reset-password", { body: { token, password: "third-password-3" } })).status).toBe(400);
     expect((await api.call("POST", "/api/auth/login", { body: { email: "change@example.com", password: "second-password-2" } })).status).toBe(200);
+  });
+
+  it("blocks deletion during a backup or failed purge and removes only this user's snapshots on retry", async () => {
+    const { cookie, user } = await api.signup("purge@example.com");
+    const scope = createHash("sha256").update(`user:${user.id}`).digest("hex");
+    const prefix = `norinote/artifacts/${scope}/`;
+    const copies = new Set([prefix + "day1/0", prefix + "day1/manifest.json", prefix + "day2/0", "norinote/artifacts/other/day2/0"]);
+    let busy = true;
+    let denied = true;
+    let fenced = false;
+    vi.stubEnv("BACKUP_BUCKET", "vault").stubEnv("BACKUP_REGION", "us-west-1")
+      .stubEnv("BACKUP_ACCESS_KEY_ID", "fake").stubEnv("BACKUP_SECRET_ACCESS_KEY", "fake");
+    vi.stubGlobal("fetch", async (request: Request) => {
+      const url = new URL(request.url);
+      const key = url.pathname.slice("/vault/".length);
+      if (url.searchParams.has("versioning")) return new Response("<VersioningConfiguration/>");
+      if (request.method === "PUT" && key === `norinote/control/deleted/${scope}`) {
+        fenced = true;
+        return new Response();
+      }
+      if (key === `norinote/control/writing/${scope}` && fenced) return new Response(null, { status: busy ? 200 : 404 });
+      if (request.method === "DELETE" && !denied) {
+        copies.delete(key);
+        return new Response();
+      }
+      if (url.searchParams.get("prefix") === prefix) {
+        const keys = [...copies].filter((k) => k.startsWith(prefix));
+        return new Response(`<ListBucketResult><KeyCount>${keys.length}</KeyCount>${keys.map((k) => `<Key>${k}</Key>`).join("")}</ListBucketResult>`);
+      }
+      return new Response(null, { status: 403 });
+    });
+    try {
+      const remove = () => api.call("DELETE", "/api/auth/account", { cookie, body: { confirm: "purge@example.com" } });
+      expect((await remove()).status).toBe(503);
+      expect(fenced).toBe(true);
+      busy = false;
+      expect((await remove()).status).toBe(503);
+      expect((await api.call("GET", "/api/auth/session", { cookie })).status).toBe(200);
+      denied = false;
+      expect((await remove()).status).toBe(200);
+      expect([...copies]).toEqual(["norinote/artifacts/other/day2/0"]);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("keeps provider-initiated deletions queued when backup removal fails", async () => {
+    const { user } = await api.signup("provider-purge@example.com");
+    await api.db.execute(sql`DELETE FROM auth.users WHERE id=${user.id}`);
+    const sweep = async () => {
+      await api.db.execute(sql`UPDATE account_file_cleanup SET retry_at=now() WHERE owner_id=${user.id}`);
+      await deleteAccountFiles({ db: api.db, files: null, root: api.artifactsDir, target: "api", production: false }, user.id);
+      return queryRows(api.db, sql`SELECT first_pass FROM account_file_cleanup WHERE owner_id=${user.id} AND target='api'`);
+    };
+    vi.stubEnv("BACKUP_BUCKET", "vault").stubEnv("BACKUP_REGION", "us-west-1")
+      .stubEnv("BACKUP_ACCESS_KEY_ID", "test").stubEnv("BACKUP_SECRET_ACCESS_KEY", "test");
+    let offline = true;
+    vi.stubGlobal("fetch", async (req: Request) => {
+      if (offline) return new Response(null, { status: 503 });
+      if (req.method === "PUT") return new Response();
+      if (req.url.includes("versioning")) return new Response("<VersioningConfiguration/>");
+      if (req.url.includes("/writing/")) return new Response(null, { status: 404 });
+      return new Response("<ListBucketResult><KeyCount>0</KeyCount></ListBucketResult>");
+    });
+    try {
+      expect(await sweep()).toEqual([{ first_pass: null }]);
+      offline = false;
+      expect(await sweep()).toHaveLength(1);
+      expect(await sweep()).toHaveLength(0);
+    } finally {
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    }
   });
 
   it("deletes the account only when the email is confirmed", async () => {
