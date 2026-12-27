@@ -9,6 +9,7 @@ import { buttonClass } from "@/components/Button";
 import { TelegramPairing } from "@/components/TelegramPairing";
 import { Field } from "@/components/auth/fields";
 import { api, type Lane, type Profile, type TelegramState, type User } from "@/lib/api";
+import { AFTER_STEPS, STORE } from "@/lib/extension";
 import { checkEmail, noriReact } from "@/lib/auth-flow";
 import { DONE_PATH, STEPS, draftOf, loadOnboarding, progressIndex, saveStep, setDraft, setNodes, useOnboarding, useStepGuard } from "@/lib/onboarding";
 import { ChipsInput, ChoiceGroup, Label, StepFooter, StepLoading, StepShell } from "./controls";
@@ -191,12 +192,12 @@ function PreferencesForm({ profile, catalog }: { profile: Profile; catalog: Cata
         targetSeniorities: v.seniority,
         preferences: { titles: v.titles, locations: v.locations, remote: v.remote, ...(min > 0 || p.salaryMin ? { salaryMin: min || 0 } : {}), excludeCompanies: v.skip },
       },
-      DONE_PATH,
+      AFTER_STEPS,
     );
   }
 
   return (
-    <StepShell index={2} title="What are you looking for?" lead="Nori builds your first search from this. You can change it any time." failure={failure} footer={<StepFooter back={STEPS[1].path} onContinue={finish} label="Finish" busy={busy} onSkip={() => void save("preferences", {}, DONE_PATH, true)} />}>
+    <StepShell index={2} title="What are you looking for?" lead="Nori builds your first search from this. You can change it any time." failure={failure} footer={<StepFooter back={STEPS[1].path} onContinue={finish} label={STORE ? "Continue" : "Finish"} busy={busy} onSkip={() => void save("preferences", {}, AFTER_STEPS, true)} />}>
       <div className="flex flex-col gap-[18px]">
         <ChipsInput
           id="prefs-titles"
@@ -359,7 +360,7 @@ export function DoneStep() {
   const emailVerified = Boolean(user?.emailVerifiedAt);
 
   return (
-    <StepShell index={STEPS.length} title="You're all set" lead="Nori is finding your first jobs now. They'll be on your dashboard as soon as they're in.">
+    <StepShell title="You're all set" lead="Nori is finding your first jobs now. They'll be on your dashboard as soon as they're in.">
       {!ready ? (
         <StepLoading />
       ) : (

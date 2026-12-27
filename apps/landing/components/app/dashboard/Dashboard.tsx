@@ -6,12 +6,14 @@ import { useEffect, useState } from "react";
 import { api, type ApplicationRow, type InboxMessage, type JobListItem } from "@/lib/api";
 import { mondayOf } from "@/lib/app-state";
 import { useDesk } from "@/lib/desk";
+import { inChrome, STORE } from "@/lib/extension";
 import { useScrollMemory } from "@/lib/scroll-memory";
 import { waitsForChrome } from "@/lib/sending";
 import { byUrgency, isForChrome, offersFirst, stageNow, type Stage } from "@/lib/stage";
 import { useJobFeed } from "@/lib/use-job-feed";
 import { usePolling } from "@/lib/use-polling";
 import { ago, count, on } from "@/lib/words";
+import { AddNori } from "@/components/AddNori";
 import { CheckIcon } from "../Icons";
 import { useJobActions } from "../jobs/actions";
 import { placeOf, reasonOf } from "../jobs/JobCard";
@@ -20,7 +22,7 @@ import { usePlace } from "../send/ChromeSend";
 import { showDialog } from "../send/dialogs";
 import { SendButton } from "../send/SendButton";
 import { Reason, Search, Tile } from "../ui/Bits";
-import { Button, ButtonLink } from "../ui/Button";
+import { Button, ButtonLink, buttonLook } from "../ui/Button";
 import { Card, Page } from "../ui/Page";
 import { ErrorState, Loading, Skeleton } from "../ui/States";
 import { useToast } from "../ui/Toast";
@@ -106,10 +108,17 @@ function useNoChrome() {
   return !sending.data?.lastSeenAt || late ? waitsForChrome(sending.data) : 0;
 }
 
+/** The extension was never here, and can be had. */
+function useNeverAdded() {
+  const { sending } = useDesk();
+  return !!STORE && !!sending.data && inChrome(sending.data) === "never";
+}
+
 function NeedsYou() {
   const { applications, unreadMail, sending } = useDesk();
   const place = usePlace();
   const stuck = useNoChrome();
+  const never = useNeverAdded();
   const { data, error, refresh } = applications;
   if (!data)
     return error ? (
@@ -132,13 +141,24 @@ function NeedsYou() {
     );
   const waiting = data.map((row) => ({ row, s: stageNow(row.application, row.job, sending.data) })).filter(({ s }) => s.needs).sort((a, b) => byUrgency(a.s, b.s));
   const needs = [...offersFirst(unreadMail).map(mailNeed), ...waiting.map(({ row, s }) => applicationNeed(row, s))];
-  const noChrome = stuck > 0 && (
+  const noChrome = (stuck > 0 || never) && (
     <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 pt-1 pb-3">
       <div className="min-w-0 flex-1 basis-40">
-        <h3 className="text-md font-semibold text-ink">{stuck === 1 ? "One application waits" : `${stuck} applications wait`} for your Chrome</h3>
-        <p className="text-sm text-ink-2">{place === "chrome" ? "Nori sends them with its Chrome extension, and that is not on here." : "Open Nori in Chrome on your computer, and Nori sends them."}</p>
+        <h3 className="text-md font-semibold text-ink">{!stuck ? "Add Nori to Chrome" : `${stuck === 1 ? "One application waits" : `${stuck} applications wait`} for your Chrome`}</h3>
+        <p className="text-sm text-ink-2">
+          {!stuck
+            ? place === "chrome" ? "Then Nori can fill in your applications here and send them." : "Do this in Chrome on your computer. Then Nori can fill in your applications there and send them."
+            : place === "chrome" ? "Nori sends them with its Chrome extension, and that is not on here." : "Open Nori in Chrome on your computer, and Nori sends them."}
+        </p>
       </div>
-      {place === "chrome" && <Button look="main" onClick={() => void showDialog({ kind: "extension" })} className="flex-none">Add the extension</Button>}
+      {place === "chrome" &&
+        (never ? (
+          <div className="flex flex-none flex-wrap gap-3">
+            <AddNori check={sending.refresh} label={stuck ? "Add Nori to Chrome" : "Add it"} className={buttonLook("main")} againClassName={buttonLook("outline")} />
+          </div>
+        ) : (
+          <Button look="main" onClick={() => void showDialog({ kind: "extension" })} className="flex-none">Add the extension</Button>
+        ))}
     </div>
   );
   if (!needs.length && noChrome) return <Card soft className="order-1" title="Needs you" id="needs-you">{noChrome}</Card>;
@@ -176,10 +196,12 @@ function NeedsYou() {
   );
 }
 
-/** The first day: three things, in order, instead of empty boxes. */
+/** The first day: a few things, in order, instead of empty boxes. */
 function Start() {
-  const { me, unverified } = useDesk();
+  const { me, unverified, sending } = useDesk();
+  const place = usePlace();
   const say = useToast();
+  const never = useNeverAdded();
   const steps = [
     {
       title: "Confirm your email",
@@ -198,7 +220,15 @@ function Start() {
         </Button>
       ),
     },
-    { title: "Pick your first job", sub: "Press Apply on one you like. Nori makes your resume and answers the questions.", done: false, action: <ButtonLink look={unverified ? "outline" : "main"} href="/jobs">See jobs</ButtonLink> },
+    ...(STORE && sending.data
+      ? [{
+          title: "Add Nori to Chrome",
+          sub: place === "chrome" ? "So Nori can fill in the forms here and send them." : "Do this in Chrome on your computer, so Nori can fill in the forms there and send them.",
+          done: !never,
+          action: place === "chrome" && <AddNori check={sending.refresh} label="Add it" className={buttonLook(unverified ? "outline" : "main")} againClassName={buttonLook("outline")} />,
+        }]
+      : []),
+    { title: "Pick your first job", sub: "Press Apply on one you like. Nori makes your resume and answers the questions.", done: false, action: <ButtonLink look={unverified || never ? "outline" : "main"} href="/jobs">See jobs</ButtonLink> },
     { title: "Send it", sub: "From your own Chrome on a computer. Nori presses Submit, or you do: it asks you once.", done: false, action: null },
   ];
   return (

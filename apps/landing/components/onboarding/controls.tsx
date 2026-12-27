@@ -5,6 +5,7 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { buttonClass } from "@/components/Button";
 import { FormError } from "@/components/auth/fields";
 import { ATTESTATIONS, type Attestation } from "@/lib/api";
+import { STEP_COUNT } from "@/lib/extension";
 import { STEPS, loadOnboarding, takeFocusNext, useOnboarding } from "@/lib/onboarding";
 
 /* Onboarding's parts (onboarding spec section 6). Text fields reuse the auth pages' Field. */
@@ -21,7 +22,8 @@ export function Label({ children, optional = false, fromResume = false }: { chil
   );
 }
 
-type Step = { index: number; title: string; lead: string };
+/** `index`: which step, from 0. Without one: all steps are done. */
+type Step = { index?: number; title: string; lead: string };
 
 /**
  * A step: the progress header, headline and lead, the step's content, the error box and the footer. The headline takes
@@ -36,20 +38,19 @@ export function StepShell({
   footer,
 }: Step & { children: ReactNode; failure?: { text: string } | null; footer?: ReactNode }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const done = index >= STEPS.length;
   useEffect(() => {
     if (takeFocusNext()) heading.current?.focus();
   }, []);
   return (
     <div className="flex flex-col gap-5">
-      {!done && (
+      {index !== undefined && (
         <div className="flex flex-col gap-2 tablet:gap-2.5">
           <p className="text-[0.8125rem] font-medium text-ink-2 tabular-nums">
-            Step {index + 1} of {STEPS.length} · {STEPS[index]?.name}
+            Step {index + 1} of {STEP_COUNT} · {STEPS[index]?.name ?? "Chrome"}
           </p>
-          <div role="progressbar" aria-label="Onboarding progress" aria-valuemin={0} aria-valuemax={STEPS.length} aria-valuenow={index + 1} className="grid grid-cols-3 gap-1.5">
-            {STEPS.map((s, i) => (
-              <span key={s.id} className={`h-1 rounded-full ${i <= index ? "bg-accent" : "bg-line"}`} />
+          <div role="progressbar" aria-label="Onboarding progress" aria-valuemin={0} aria-valuemax={STEP_COUNT} aria-valuenow={index + 1} className="flex gap-1.5">
+            {Array.from({ length: STEP_COUNT }, (_, i) => (
+              <span key={i} className={`h-1 flex-1 rounded-full ${i <= index ? "bg-accent" : "bg-line"}`} />
             ))}
           </div>
         </div>
@@ -67,8 +68,8 @@ export function StepShell({
   );
 }
 
-/** Back and Continue. Below 768 px they're a bar fixed to the bottom of the screen. */
-export function StepFooter({ back, onContinue, label = "Continue", busy = false, extra, onSkip }: { back?: string; onContinue: () => void; label?: string; busy?: boolean; extra?: ReactNode; onSkip?: () => void }) {
+/** Back and Continue (`quiet`: the page has its own main button). Below 768 px they're a bar fixed to the bottom of the screen. */
+export function StepFooter({ back, onContinue, label = "Continue", busy = false, extra, onSkip, quiet = false }: { quiet?: boolean; back?: string; onContinue: () => void; label?: string; busy?: boolean; extra?: ReactNode; onSkip?: () => void }) {
   return (
     <div
       data-step-footer
@@ -88,7 +89,7 @@ export function StepFooter({ back, onContinue, label = "Continue", busy = false,
             Skip
           </button>
         )}
-        <button type="button" onClick={onContinue} aria-disabled={busy || undefined} className={buttonClass("primary", `min-h-12 max-tablet:flex-1 ${busy ? "opacity-80" : ""}`)}>
+        <button type="button" onClick={onContinue} aria-disabled={busy || undefined} className={buttonClass(quiet ? "outline" : "primary", `min-h-12 max-tablet:flex-1 ${busy ? "opacity-80" : ""}`)}>
           {busy ? "Saving…" : label}
         </button>
       </div>
