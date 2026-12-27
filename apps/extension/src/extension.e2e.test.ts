@@ -65,7 +65,7 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
   let dir: string;
   let bundle: Record<string, unknown>;
   let calls: { path: string; body: unknown }[];
-  /** The same words once more: the extension says them again when no answer came in time, and Nori takes them once. */
+  /** The same receipt once more: the extension says it again when no answer came in time, and Nori takes it once. */
   let repeats: number;
   let slowReceipt: number;
   let posts: string[];
@@ -106,7 +106,7 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
         const six = SIX.indexOf(url.pathname.split("/")[3]!) + 1;
         if (url.pathname.endsWith("/autofill-bundle")) return route.fulfill({ status: bundleStatus, headers: cors, json: six ? { ...bundle, applyUrl: `https://jobs.ashbyhq.com/acme/job${six}/application`, answers: {} } : bundle });
         const call = { path: url.pathname.split("/").pop()!, body: req.postDataJSON() as unknown };
-        if (isDeepStrictEqual(calls.at(-1), call)) repeats++;
+        if (call.path === "extension-complete" && isDeepStrictEqual(calls.at(-1), call)) repeats++;
         else calls.push(call);
         if (call.path === "extension-complete" && slowReceipt) await new Promise((r) => setTimeout(r, slowReceipt));
         return route.fulfill({ headers: cors, json: { ok: true } });
