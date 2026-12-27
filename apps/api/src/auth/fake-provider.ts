@@ -40,7 +40,7 @@ export function fakeProvider(db: Db, mails: Mail[]) {
   let googleStatus = 200;
   let idTokenStatus = 200;
   const sent: { exchange?: URLSearchParams; grant?: Record<string, string> } = {};
-  let resendStatus = 200;
+  let mailStatus = 200;
   let logoutStatus = 204;
   let adminStatus = 200;
   let signupStatus = 200;
@@ -132,7 +132,7 @@ export function fakeProvider(db: Db, mails: Mail[]) {
       return issue(prior.user, prior.id);
     }
     if (path === "/recover" || path === "/resend") {
-      if (path === "/resend" && resendStatus !== 200) return new Response(null, { status: resendStatus });
+      if (mailStatus !== 200) return new Response(null, { status: mailStatus });
       if (user && !(path === "/resend" && user.verified)) mail(user, path === "/recover" ? "recovery" : "signup");
       return Response.json({});
     }
@@ -166,7 +166,7 @@ export function fakeProvider(db: Db, mails: Mail[]) {
     }
     return error();
   };
-  return { authFetch, conflict: (email: string) => !!users.get(email)?.conflict, setSignupStatus: (status: number) => { signupStatus = status; }, setAdminStatus: (status: number) => { adminStatus = status; }, setResendStatus: (status: number) => { resendStatus = status; }, setLogoutStatus: (status: number) => { logoutStatus = status; }, sent, setGoogleStatus: (status: number) => { googleStatus = status; }, setIdTokenStatus: (status: number) => { idTokenStatus = status; }, authorize: (location: string) => { google = new URL(location).searchParams; }, expire: (cookie: string) => {
+  return { authFetch, conflict: (email: string) => !!users.get(email)?.conflict, setSignupStatus: (status: number) => { signupStatus = status; }, setAdminStatus: (status: number) => { adminStatus = status; }, setMailStatus: (status: number) => { mailStatus = status; }, setLogoutStatus: (status: number) => { logoutStatus = status; }, sent, setGoogleStatus: (status: number) => { googleStatus = status; }, setIdTokenStatus: (status: number) => { idTokenStatus = status; }, authorize: (location: string) => { google = new URL(location).searchParams; }, expire: (cookie: string) => {
     const token = decodeURIComponent(cookie.split("=")[1]!).split(":")[0]!;
     const s = sessions.get(token)!;
     sessions.delete(token);
