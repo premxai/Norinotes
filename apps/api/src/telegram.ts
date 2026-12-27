@@ -1,13 +1,13 @@
 import { notifyApplyObserver } from "./apply-observer.js";
 import { and, applications, companies, eq, isNull, jobs, users } from "@norinote/db";
-import { approveBeforePrepared, dailyCapReached, transitionApplication } from "@norinote/apply";
+import { approveBeforePrepared, dailyCapReached, goesInLine, outcomeUnknown, transitionApplication } from "@norinote/apply";
 import {
   createBotClient, createUpdateHandler, recordApplyIntent, SendQueue, webhookSecret,
   type BotClient, type TelegramActions, type TgUpdate,
 } from "@norinote/telegram";
 import { SKIP_REASON_LABELS } from "@norinote/shared";
 import { HttpError } from "./http.js";
-import { answerApplication, approveApplication, CANCELLED, ownedApplication, startApplication } from "./routes/applications.js";
+import { answerApplication, approveApplication, CANCELLED, checkRoom, ownedApplication, startApplication, takePlace } from "./routes/applications.js";
 import { dismissShortlistJob } from "./routes/shortlist.js";
 import type { Ctx } from "./types.js";
 
@@ -36,26 +36,32 @@ export function telegramActions(ctx: Ctx): TelegramActions {
         const label = job ? `${job.title} at ${job.company}` : "this job";
         const [user] = await ctx.db.select({ emailVerifiedAt: users.emailVerifiedAt }).from(users).where(eq(users.id, userId)).limit(1);
         if (!user?.emailVerifiedAt) return { ok: false, message: "Confirm your email first. Nori sends applications once you open the link we emailed you." };
-        const full = await capReached(ctx, userId);
+        const line = await goesInLine(ctx.db, userId, jobId);
+        const full = line ? null : await capReached(ctx, userId);
         if (full) return { ok: false, message: `Today's limit of ${full.cap} applications is used up. Raise it in Settings, or apply in the app.` };
+        if (line) await checkRoom(ctx, userId, jobId);
+        const sends = `${label} is in line. Nori sends it from your Chrome while Nori is open there, and asks you on the Dashboard if it needs you.`;
 
         const { application: app } = await startApplication(ctx, userId, jobId);
+        if (outcomeUnknown(app)) return { ok: false, message: `Submit was already pressed for ${label}, and nobody could confirm yet that it arrived. Open Nori and say whether it was sent.` };
         switch (app.status) {
           case "queued":
           case "preparing": {
             // The tap is the approval: it counts against today's cap now, and the worker sends it once it is prepared.
             const now = ctx.now();
-            const res = await approveBeforePrepared(ctx.db, app.id, { now, message: "Approved from Telegram; it will be sent once prepared", data: { approvedBy: "user", via: "telegram" } });
+            const place = await takePlace(ctx, app);
+            const res = await approveBeforePrepared(ctx.db, app.id, { now, limit: place.limit, message: "Approved from Telegram; it will be sent once prepared", data: { approvedBy: "user", via: "telegram" } });
             if (!res.ok) return { ok: false, message: `Today's limit of ${res.cap.cap} applications is used up. Raise it in Settings, or apply in the app.` };
             await recordApplyIntent(ctx.db, userId, app.id, now);
             notifyApplyObserver(ctx, userId, app.id);
-            return { ok: true, message: `Preparing ${label}. You will hear when it is ready to send.` };
+            return { ok: true, message: place.limit ? `Preparing ${label}. Then Nori sends it from your Chrome while Nori is open there, and asks you on the Dashboard if it needs you.` : `Preparing ${label}. You will hear when it is ready to send.` };
           }
           case "prepared":
           case "needs_user": {
+            if (app.status === "needs_user" && !app.pendingQuestions.length) return { ok: false, message: `${label} stopped: ${app.error ?? "it needs you."} Open it in Nori.` };
             const res = await approveApplication(ctx, app);
             if (res.ok || !res.cap) notifyApplyObserver(ctx, userId, app.id);
-            if (res.ok && res.status === "ready_to_finish") return { ok: true, message: `${label} is ready. Open it in Nori on your computer and send it from your own Chrome.` };
+            if (res.ok && res.status === "ready_to_finish") return { ok: true, message: line ? sends : `${label} is ready. Open it in Nori on your computer and send it from your own Chrome.` };
             if (res.ok) return { ok: true, message: `Applying to ${label}.` };
             if (res.cap) return { ok: false, message: `Today's limit of ${res.cap.cap} applications is used up. Raise it in Settings, or apply in the app.` };
             return { ok: true, message: `Approved ${label}. It needs your answers first; they come in a separate message.` };
@@ -64,7 +70,7 @@ export function telegramActions(ctx: Ctx): TelegramActions {
           case "awaiting_code":
             return { ok: true, message: `Already applying to ${label}.` };
           case "ready_to_finish":
-            return { ok: true, message: `${label} is ready. Open it in Nori on your computer and send it from your own Chrome.` };
+            return { ok: true, message: (await takePlace(ctx, app)).limit ? sends : `${label} is ready. Open it in Nori on your computer and send it from your own Chrome.` };
           case "submitted":
             return { ok: true, message: `Already submitted ${label}.` };
           case "failed":

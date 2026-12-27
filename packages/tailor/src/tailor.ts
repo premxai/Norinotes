@@ -20,7 +20,7 @@ import { renderResumePdf, type PdfRenderer } from "./pdf.js";
 import { MAX_REWRITES, optimise, type OptimiseResult, type RejectedRewrite } from "./rewrite.js";
 import { baselineContent, selectContent, yearsOfExperience, type Selection } from "./select.js";
 import { findTerms, joinList, mentionsSkill, norm, numbersIn, sameSkill, wordCount } from "./text.js";
-import { cleanStrength, notCredentials, roleFamily, roleHead, roleNoun, summarySkills } from "./summary.js";
+import { cleanStrength, notCredentials, roleFamily, roleNoun, summarySkills } from "./summary.js";
 import { openerTense } from "./phrases.js";
 import type { AtsReport, FontId, PageSize, ResumeBullet, ResumeChange, ResumeContact, ResumeContent, ResumeTemplate, TailoringReport } from "./types.js";
 import { buildVocab, enforceFactCheckGate, supportOf, validateBullet, validateContent, type ContentCheck, type Support, type Vocab } from "./validate.js";
@@ -114,11 +114,12 @@ export function factsSummary(points: CareerPointT[], selection: Selection, spec:
   // A role noun the person truthfully is (never a raw title with course codes), the target role family when it differs.
   const noun = roleNoun(points, jobTitle, now);
   // Only skills the career points really show; never the posting's list when the person has none of it.
-  const skills = summarySkills(notCredentials(fromEvidence, points), noun);
+  // "Continuous integration" is written with a capital at the start of the posting's line, not in the middle of ours.
+  const skills = summarySkills(notCredentials(fromEvidence, points), noun).map((s) => (/^[A-Z][a-z]+(?: [a-z]+)+$/.test(s) ? s[0]!.toLowerCase() + s.slice(1) : s));
   const family = jobTitle ? roleFamily(jobTitle) : null;
-  const head = jobTitle ? roleHead(jobTitle) : null;
   const years = selection.years;
-  const targeting = family && head && !noun.toLowerCase().includes(head) ? ` targeting ${family} roles` : "";
+  // The posting's own title, unless it is already theirs.
+  const targeting = family && !noun.toLowerCase().includes(family.toLowerCase()) ? ` targeting ${family} roles` : "";
   const first = `${noun}${years !== null && years >= 2 ? ` with ${years} years of experience` : ""}${targeting}${skills.length ? `, working with ${joinList(skills)}` : ""}.`;
   // One concrete strength: the heaviest shown bullet with a number that keeps the summary within 45 words.
   const bullets = selection.content.experience.flatMap((r) => r.bullets).filter((b) => b.weight > 0)
@@ -468,6 +469,10 @@ export async function tailorResume(db: Db, input: TailorInput): Promise<TailorRe
     changes.push({ kind: "trim", before: b.text, after: null, reason: "Left off to keep the resume on one page: it says the least about this job", careerPointIds: b.careerPointIds, bulletId: b.id });
   }
   const finalContent = rendered.content;
+  const [core, theirs] = [finalContent.skills.find((g) => g.group === "Core"), baseline.skills[0]].map((g) => g?.items.join(", "));
+  if (core && core !== theirs) {
+    changes.push({ kind: "skills", before: theirs ?? null, after: core, reason: "The skills this job asks for come first, spelled the way the posting spells them", careerPointIds: [] });
+  }
   const provenanceIssues = validateContent(finalContent, points, jobRow.title, facts);
   // A posting read by rules alone can name skills it never mentions; those are not shown as the person's gaps.
   const posting = specRow?.model === "heuristic" ? `${jobRow.title}\n${jobRow.descriptionText ?? ""}` : null;

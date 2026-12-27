@@ -7,7 +7,8 @@ import { api, type ApplicationRow, type FollowUpItem } from "@/lib/api";
 import { useDesk } from "@/lib/desk";
 import { FROM_PEOPLE } from "@/lib/mail-read";
 import { useScrollMemory } from "@/lib/scroll-memory";
-import { byUrgency, COLUMNS, stageOf, type Column, type Stage } from "@/lib/stage";
+import { sendsItself } from "@/lib/sending";
+import { byUrgency, COLUMNS, isForChrome, stageNow, type Column, type Stage } from "@/lib/stage";
 import { usePolling } from "@/lib/use-polling";
 import { count, daysSince, on } from "@/lib/words";
 import { ChevronDownIcon, MoreIcon } from "../Icons";
@@ -42,7 +43,7 @@ function readView(p: URLSearchParams) {
 export function Tracker() {
   const params = useSearchParams();
   const v = readView(params);
-  const { applications, outcomes, outcomesLoaded, unreadMail } = useDesk();
+  const { applications, outcomes, outcomesLoaded, unreadMail, sending } = useDesk();
   const [text, setText] = useState(v.search);
   const [writing, setWriting] = useState<FollowUpItem | null>(null);
   const quiet = usePolling("followups", api.followups, 600_000);
@@ -62,7 +63,7 @@ export function Tracker() {
   const words = text.toLowerCase().split(/\s+/).filter(Boolean);
   const all: Row[] = (applications.data ?? []).map((r) => {
     const o = outcomes.get(r.application.id);
-    return { ...r, stage: stageOf(r.application, r.job, o), at: o?.outcomes.at(-1)?.at ?? r.application.submittedAt ?? r.application.updatedAt };
+    return { ...r, stage: stageNow(r.application, r.job, sending.data, o), at: o?.outcomes.at(-1)?.at ?? r.application.submittedAt ?? r.application.updatedAt };
   });
   const found = words.length ? all.filter((r) => words.every((w) => `${r.job.title} ${r.job.companyName}`.toLowerCase().includes(w))) : all;
   const isOffer = (r: Row) => Number(r.stage.step === "offer");
@@ -176,10 +177,39 @@ function BoardColumn({ column, rows, act, searching }: { column: (typeof COLUMNS
   );
 }
 
-/** Opens the ready ones in this Chrome, five at a time, each filled in its own tab. They press Submit on each. */
+/** Opens the ready ones in this Chrome, five at a time, each filled in its own tab. They press Submit on each, or Nori does. */
 function StartAll({ rows, look, onNews }: { rows: Row[]; look: Look; onNews: () => void }) {
   const place = usePlace();
   const [said, setSaid] = useState("");
+  const { sending } = useDesk();
+  const itself = rows.filter((r) => sendsItself(sending.data, r.job)).map((r) => r.application.id);
+  const { used = 0, waiting = 25 } = sending.data?.limits ?? {};
+  // No more than fit in line: the server takes all of them or none.
+  const now = itself.slice(0, Math.max(0, waiting - used));
+  if (itself.length > 1 && !now.length)
+    return <p className="px-2 pb-1 text-sm text-ink-2">{count(itself.length, "application")} ready. Nori sends the {waiting} in line first.</p>;
+  if (itself.length > 1)
+    return (
+      <div className="flex flex-col gap-2.5 rounded-row bg-grass-soft p-3.5">
+        <p className="text-sm text-ink">
+          <strong className="font-semibold">{itself.length} are ready to send.</strong> Nori fills in each form in your Chrome and sends it.
+        </p>
+        <Button
+          look={look}
+          busyText="Starting…"
+          className="w-full px-2"
+          onClick={async () => {
+            const r = await api.startSending(now);
+            setSaid(r.ok ? "" : [r.error, r.detail].filter(Boolean).join(". ").replace("..", "."));
+            await sending.refresh();
+            onNews();
+          }}
+        >
+          {now.length === itself.length ? `Send all ${now.length}` : now.length === 1 ? "Send the first one" : `Send the first ${now.length}`}
+        </Button>
+        {said && <p role="alert" className="text-sm font-medium text-danger">{said}</p>}
+      </div>
+    );
   if (place !== "chrome")
     return <p className="px-2 pb-1 text-sm text-ink-2">{count(rows.length, "application")} ready. You send them in Chrome on a computer.</p>;
   return (
@@ -216,7 +246,7 @@ function useAction(row: Row, act: Act) {
   }
   const draft = stage.step === "quiet" ? act.drafts.get(application.id) : undefined;
   if (draft) return <Button onClick={() => act.write(draft)} aria-label={`Write a follow-up: ${about}`} className="relative z-10 w-full">Write a follow-up</Button>;
-  if (stage.step === "send") return <SendButton row={row} look={act.lead === application.id ? "main" : "outline"} className="relative z-10 w-full px-3" />;
+  if (isForChrome(stage)) return <SendButton row={row} look={act.lead === application.id ? "main" : "outline"} className="relative z-10 w-full px-3" />;
   if (stage.needs) return <ButtonLink href={`/applications/${application.id}`} aria-label={`${stage.action}: ${about}`} className="relative z-10 w-full">{stage.action}</ButtonLink>;
   return null;
 }

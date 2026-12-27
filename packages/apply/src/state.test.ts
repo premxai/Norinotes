@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { APPLICATION_STATUSES } from "@norinote/shared";
 import {
-  MAX_ATTEMPTS, TRANSITIONS, canTransition, checkTransition, isTerminal, submitMayHaveHappened, transitionPatch, unansweredQuestions,
+  MAX_ATTEMPTS, TRANSITIONS, canTransition, checkTransition, isTerminal, outcomeUnknown, submitMayHaveHappened, transitionPatch, unansweredQuestions, waitsForCode,
   type AppSnapshot,
 } from "./state.js";
 
 const app = (over: Partial<AppSnapshot> = {}): AppSnapshot => ({
-  status: "queued", resumeId: null, answers: {}, pendingQuestions: [], receipt: null, error: null, attempts: 0, approvedAt: null, ...over,
+  status: "queued", resumeId: null, answers: {}, pendingQuestions: [], receipt: null, error: null, attempts: 0, approvedAt: null, pressOpenAt: null, ...over,
 });
 const q = (id: string, text = id, required = true) => ({ id, text, type: "text", options: [], required });
 
@@ -30,9 +30,13 @@ describe("transition table", () => {
     expect(canTransition("submitted", "applying")).toBe(false);
   });
 
-  it("lets submitted go nowhere, and failed only back to queued or to submitted for the user", () => {
+  it("lets submitted go nowhere, and failed only back to queued, to submitted for the user, or to what a press leaves behind", () => {
     expect(TRANSITIONS.submitted).toEqual([]);
-    expect(TRANSITIONS.failed).toEqual(["queued", "submitted"]);
+    expect(TRANSITIONS.failed).toEqual(["queued", "needs_user", "submitted"]);
+    for (const status of ["queued", "prepared", "failed"] as const) {
+      expect(checkTransition(app({ status }), "needs_user", { by: "user" })).toMatchObject({ ok: false });
+      expect(checkTransition(app({ status, pressOpenAt: new Date() }), "needs_user", { by: "user" })).toEqual({ ok: true });
+    }
     // "Marked as sent by you" from either park, and only by the person.
     expect(checkTransition(app({ status: "needs_user" }), "submitted")).toMatchObject({ ok: false });
     expect(checkTransition(app({ status: "needs_user" }), "submitted", { by: "user" })).toEqual({ ok: true });
@@ -41,6 +45,44 @@ describe("transition table", () => {
     expect(isTerminal("submitted")).toBe(true);
     expect(isTerminal("failed")).toBe(true);
     expect(isTerminal("needs_user")).toBe(false);
+  });
+});
+
+/** The record of a press decides, whatever the receipt says or has lost. */
+describe("after a press", () => {
+  const at = "2026-12-28T18:00:00.000Z", pressOpenAt = new Date(at);
+  it.each([
+    ["nothing pressed", {}, false],
+    ["pressed, and the receipt is gone", {}, true],
+    ["Nori's press", { submitClicked: true }, true],
+    ["the person's own press", { chromeClickedAt: at }, true],
+    ["a code was asked for and the tab was lost", { submitClicked: true, chromeClickedAt: at, awaitingCode: true }, true],
+    ["no code ever came", { submitClicked: true, codeMissing: true }, true],
+    ["held by a captcha", { submitClicked: true, captchaHeld: true }, true],
+  ] as const)("%s", (_name, receipt, maybe) => {
+    const pressed = { pressOpenAt: maybe ? pressOpenAt : null };
+    expect(submitMayHaveHappened(pressed)).toBe(maybe);
+    expect(outcomeUnknown({ status: "needs_user", receipt, ...pressed })).toBe(maybe);
+    // Nothing sends, prepares again or stops it before the person has said what became of it.
+    for (const [from, to] of [["needs_user", "applying"], ["needs_user", "preparing"], ["needs_user", "failed"], ["ready_to_finish", "applying"], ["failed", "queued"], ["prepared", "failed"], ["preparing", "failed"]] as const) {
+      expect(checkTransition(app({ status: from, receipt, ...pressed, approvedAt: new Date(at), resumeId: "r" }), to, { by: "user" }).ok, `${from} -> ${to}`).toBe(!maybe);
+    }
+  });
+
+  it("a refusal is an answer, until they press again", () => {
+    const receipt = { submitClicked: true, needsUser: { kind: "blocked" } };
+    expect(outcomeUnknown({ status: "needs_user", receipt, pressOpenAt })).toBe(false);
+    expect(outcomeUnknown({ status: "needs_user", receipt: { ...receipt, pressedAfterRefusal: true }, pressOpenAt })).toBe(true);
+    expect(outcomeUnknown({ status: "submitted", receipt: { submitClicked: true }, pressOpenAt })).toBe(false);
+  });
+
+  it("while its page waits for a code it can be cancelled, and then the person says what became of it", () => {
+    const receipt = { submitClicked: true, awaitingCode: true }, open = app({ status: "ready_to_finish", receipt, pressOpenAt });
+    expect(waitsForCode(open)).toBe(true);
+    expect(outcomeUnknown(open)).toBe(false);
+    expect(checkTransition(open, "failed", { by: "user" })).toEqual({ ok: true });
+    expect(outcomeUnknown({ ...open, status: "failed" })).toBe(true);
+    expect(waitsForCode({ ...open, receipt: { ...receipt, codePressed: true } })).toBe(false);
   });
 });
 
@@ -81,18 +123,9 @@ describe("guards", () => {
     expect(unansweredQuestions({ pendingQuestions, answers: { "Why do you want to work here?": "x" } })).toHaveLength(0);
   });
 
-  it("never sends again after a submit click, unless the run was only waiting for a code", () => {
-    expect(submitMayHaveHappened({ receipt: { submitClicked: true } })).toBe(true);
-    expect(submitMayHaveHappened({ receipt: { submitClicked: true, awaitingCode: true } })).toBe(false);
-    expect(submitMayHaveHappened({ receipt: null })).toBe(false);
-    const clicked = app({ status: "needs_user", approvedAt: new Date(), receipt: { submitClicked: true } });
+  it("never sends again after a submit click", () => {
+    const clicked = app({ status: "needs_user", approvedAt: new Date(), pressOpenAt: new Date() });
     expect(checkTransition(clicked, "applying")).toMatchObject({ ok: false, reason: expect.stringMatching(/already clicked/) });
-  });
-
-  it("may start again after a submit that stopped on an emailed code that never came", () => {
-    expect(submitMayHaveHappened({ receipt: { submitClicked: true, awaitingCode: false, codeMissing: true } })).toBe(false);
-    const parked = app({ status: "needs_user", approvedAt: new Date(), receipt: { submitClicked: true, awaitingCode: false, codeMissing: true } });
-    expect(checkTransition(parked, "applying")).toEqual({ ok: true });
   });
 
   it("a dry run may return to prepared; a real run may not", () => {
@@ -120,17 +153,11 @@ describe("guards", () => {
     expect(transitionPatch(app({ status: "applying" }), "ready_to_finish", { error: "One step left" })).toMatchObject({ status: "ready_to_finish", error: "One step left", pendingQuestions: [] });
   });
 
-  it("a submit the site stopped with a captcha challenge did not go through, so Finish may send it", () => {
-    expect(submitMayHaveHappened({ receipt: { submitClicked: true, captchaHeld: true } })).toBe(false);
-    const parked = app({ status: "ready_to_finish", approvedAt: new Date(), receipt: { submitClicked: true, captchaHeld: true } });
-    expect(checkTransition(parked, "applying", { by: "user" })).toEqual({ ok: true });
-  });
-
   it("only the user can retry a failed application, and not after a submit click", () => {
     const failed = app({ status: "failed" });
     expect(checkTransition(failed, "queued")).toMatchObject({ ok: false });
     expect(checkTransition(failed, "queued", { by: "user" })).toEqual({ ok: true });
-    expect(checkTransition({ ...failed, receipt: { submitClicked: true } }, "queued", { by: "user" })).toMatchObject({ ok: false });
+    expect(checkTransition({ ...failed, pressOpenAt: new Date() }, "queued", { by: "user" })).toMatchObject({ ok: false });
   });
 });
 

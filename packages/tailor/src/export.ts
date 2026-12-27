@@ -1,5 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import path from "node:path";
+import { resumeFileName } from "@norinote/shared";
 import { renderResumePdf, type RenderedResume, type RenderOptions } from "./pdf.js";
 import { buildSections, dateRange } from "./template.js";
 import type { ResumeContact, ResumeContent } from "./types.js";
@@ -8,14 +9,6 @@ import type { ResumeContact, ResumeContent } from "./types.js";
  * Exports of an ATS Standard resume. PDF is the format applications use. DOCX is not offered: the source exporter needs
  * the `docx` package, which this repo does not install.
  */
-
-const TRANSLIT: Record<string, string> = { "Ł": "L", "ł": "l", "Ø": "O", "ø": "o", "Đ": "D", "đ": "d", "ß": "ss", "Æ": "AE", "æ": "ae", "Œ": "OE", "œ": "oe", "Þ": "Th", "þ": "th", "Ð": "D", "ð": "d", "İ": "I", "ı": "i" };
-
-/** A safe download name: "Jordan Rivera" -> "Jordan-Rivera-Resume". Accents and special letters become plain ASCII. */
-export function resumeFileBase(name: string | undefined, suffix = "Resume"): string {
-  const base = (name ?? "").replace(/[ŁłØøĐđßÆæŒœÞþÐðİı]/g, (c) => TRANSLIT[c] ?? c).normalize("NFKD").replace(/[̀-ͯ]/g, "").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
-  return `${base || "My"}-${suffix}`.slice(0, 80);
-}
 
 const contactParts = (c: ResumeContact): string[] =>
   [c.location, c.phone, c.email, c.linkedin, c.github, c.website].map((x) => x?.trim() ?? "").filter(Boolean);
@@ -59,7 +52,7 @@ export type PdfExport = RenderedResume & { fileName: string };
 /** Render the PDF and name it. Writes it to `dir` when given. */
 export async function exportResumePdf(content: ResumeContent, opts: RenderOptions & { dir?: string } = {}): Promise<PdfExport> {
   const rendered = await renderResumePdf(content, opts);
-  const fileName = `${resumeFileBase(content.name)}.pdf`;
+  const fileName = resumeFileName(content.name);
   if (opts.dir) await writeFile(path.join(opts.dir, fileName), rendered.pdf);
   return { ...rendered, fileName };
 }

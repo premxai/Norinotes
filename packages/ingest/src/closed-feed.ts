@@ -31,7 +31,8 @@ export type ClosedRoleItem = {
 
 /**
  * Auto-closes unsubmitted applications pointing to newly closed job postings so users and workers
- * never waste effort on dead roles. Never touches submitted or in-flight applications.
+ * never waste effort on dead roles. Never touches submitted or in-flight applications, nor one whose Submit was pressed:
+ * the employer may have it, and only the person can say (press.ts in @norinote/apply).
  */
 export async function autoCloseDeadApplications(
   db: Db,
@@ -51,6 +52,7 @@ export async function autoCloseDeadApplications(
         inArray(applications.jobId, [...closedJobIds]),
         inArray(applications.status, [...AUTO_CLOSE_STATUSES]),
         isNull(applications.submittedAt),
+        isNull(applications.pressOpenAt),
       ),
     )
     .returning({ id: applications.id });

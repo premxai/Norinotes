@@ -1,10 +1,10 @@
 import { z } from "zod";
 import { and, companies, eq, evidenceState, jobs, resumes } from "@norinote/db";
-import { asAsked, LEAVE_BLANK, rememberCorrection } from "@norinote/answers";
+import { asAsked, fieldAnswerKey, LEAVE_BLANK, rememberCorrection } from "@norinote/answers";
 import { isAiTrap, safeCorrection, unsafeControl, withoutIds } from "@norinote/shared/autofill";
 import {
-  ashbyFormUrl, formAnswers, greenhouseFormUrl, learnable, leverFormUrl, loadApplicant, loadRecipe,
-  personSends, REFUSED_BY_SITE, resumeFileName, submitMayHaveHappened, transitionApplication, workdayApplyUrl, type ApplicationRow,
+  ashbyFormUrl, endSend, formAnswers, greenhouseFormUrl, learnable, leverFormUrl, loadApplicant, loadApplication, loadRecipe,
+  personSends, REFUSED_BY_SITE, resumeFileName, personPressed, submitMarked, transitionApplication, workdayApplyUrl, type ApplicationRow,
 } from "@norinote/apply";
 import { HttpError, notFound } from "../http.js";
 import type { Ctx } from "../types.js";
@@ -30,14 +30,15 @@ export const sentFromChrome = (receipt: ApplicationRow["receipt"], job: { atsTyp
 /** The address of the form itself, when it can be told from the posting's. */
 const formUrl = (url: string) => ashbyFormUrl(url) ?? leverFormUrl(url);
 
-async function target({ db }: Ctx, app: ApplicationRow) {
+/** The form's address and the job's title. `confirming`: the employer's own answer to a press, which is then no reason to stop. */
+export async function target({ db }: Ctx, app: ApplicationRow, confirming = false) {
   // A positive rejection keeps the click marker to prevent automated retries, but permits manual local completion.
   const [job] = await db.select({ url: jobs.applyUrl, title: jobs.title, atsType: jobs.atsType, externalId: jobs.externalId, token: companies.atsToken })
     .from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, app.jobId));
   if (!job) throw notFound("Job not found");
   const { kind, reason } = (app.receipt?.needsUser ?? {}) as { kind?: string; reason?: string };
   const rejected = app.status === "needs_user" && (kind === "blocked" || (!!reason?.startsWith(REFUSED_BY_SITE) && personSends({ atsType: job.atsType, applyUrl: job.url })));
-  if (!["ready_to_finish", "needs_user", "failed"].includes(app.status) || (!rejected && submitMayHaveHappened(app))) {
+  if (!["ready_to_finish", "needs_user", "failed"].includes(app.status) || (!rejected && !confirming && submitMarked(app))) {
     throw new HttpError(409, "Check the application status before filling again");
   }
   const { url } = job;
@@ -63,7 +64,10 @@ export async function bundle(ctx: Ctx, app: ApplicationRow) {
   const recipe = typeof fingerprint === "string" ? await loadRecipe(ctx.db, fingerprint) : null;
   // An answer kept under its question's text too (forms that rename their fields on every load) is found by the label.
   const texts = new Set(((app.receipt?.prepared as { questions?: { text: string }[] } | undefined)?.questions ?? []).map((q) => asAsked(q.text)));
-  const answers = Object.entries(formAnswers(app, p))
+  // Written by Nori for a question this form no longer lists: the person was never shown it, so the page asks if it does have it.
+  const { questions, drafted } = (app.receipt?.prepared ?? {}) as { questions?: { id: string }[]; drafted?: { key: string; value: string }[] };
+  const unseen = new Set(!questions?.length ? [] : (drafted ?? []).filter((d) => app.answers[fieldAnswerKey(d.key)] === d.value).map((d) => fieldAnswerKey(d.key)).filter((id) => !questions.some((q) => q.id === id)));
+  const answers = Object.entries(formAnswers(app, p)).filter(([key]) => !unseen.has(key))
     // Ashby names a choice "<id of one page load>_<question>": only the question's part is the same on the person's page.
     .flatMap(([key, value]): [string, string][] => key.startsWith("field:") ? [[key.replace(/^field:[0-9a-f]{8}-[0-9a-f-]{27}_/, "field:"), value]] : texts.has(key) ? [["field:" + key, value]] : [])
     .filter(([key]) => !unsafeControl.test(withoutIds(key)) && !isAiTrap(key));
@@ -84,7 +88,13 @@ export async function bundle(ctx: Ctx, app: ApplicationRow) {
 
 export async function complete(ctx: Ctx, app: ApplicationRow, body: z.output<typeof Completion>) {
   if (app.status === "submitted" && app.receipt?.extensionConfirmed) return;
-  const job = await target(ctx, app);
+  // The employer has it, and here it was being prepared again: the word of the press never came. This is that word.
+  const late = ["queued", "preparing", "prepared", "applying"].includes(app.status);
+  if (late) {
+    await personPressed(ctx.db, app.userId, app.id, ctx.now());
+    app = (await loadApplication(ctx.db, app.id)) ?? app;
+  }
+  const job = await target(ctx, app, late || body.detected === true && (app.receipt?.sentByNori === true || typeof app.receipt?.chromeClickedAt === "string"));
   const url = new URL(body.confirmationUrl);
   // Greenhouse answers for one posting on two hosts.
   const site = (u: URL) => u.origin.replace(/^https:\/\/boards\.((eu\.)?greenhouse\.io)$/, "https://job-boards.$1");
@@ -94,7 +104,7 @@ export async function complete(ctx: Ctx, app: ApplicationRow, body: z.output<typ
   delete receipt.needsUser;
   delete receipt.handoff;
   delete receipt.captchaHeld;
-  const said = body.detected ? "Sent from your Chrome: the employer's page confirmed it" : "You confirmed submission in Chrome";
+  const said = body.detected ? app.receipt?.sentByNori ? "Nori sent it from your Chrome: the employer's page confirmed it" : "Sent from your Chrome: the employer's page confirmed it" : "You confirmed submission in Chrome";
   const result = await transitionApplication(ctx.db, app.id, "submitted", {
     from: app.status, by: "user", now, message: said, data: { confirmed: true },
     receipt: { ...receipt, dryRun: false, submitted: true, summary: said, finishedAt: now.toISOString(),
@@ -103,6 +113,7 @@ export async function complete(ctx: Ctx, app: ApplicationRow, body: z.output<typ
   });
   if (!result.ok) throw new HttpError(409, "Application status changed", result.reason);
   if (result.noop) return;
+  await endSend(ctx.db, app.id, now);
   for (const { label, value, kind } of body.changes) {
     if (!safeCorrection(label, value) || !learnable({ label, kind, required: false, selector: "" })) continue;
     await rememberCorrection(ctx.db, app.userId, label, value).catch(() => ctx.log("Could not save an extension correction"));

@@ -35,7 +35,7 @@ const setStatus = (id: string, status: "prepared" | "submitted" | "needs_user", 
 
 describe("Nori settings", () => {
   it("has sensible defaults and keeps what the person saves", async () => {
-    expect(readNoriSettings(undefined, 0)).toEqual({ spacingMinutes: 4, minFit: 0.6, aggressiveness: "balanced", skipCompanies: [], dailyLimit: 20 });
+    expect(readNoriSettings(undefined, 0)).toEqual({ spacingMinutes: 4, minFit: 0.6, aggressiveness: "balanced", skipCompanies: [], dailyLimit: 25 });
     const u = await user();
     const s = await saveNoriSettings(t.db, u, { spacingMinutes: 10, skipCompanies: ["Acme Inc"], dailyLimit: 5 });
     expect(s).toEqual({ spacingMinutes: 10, minFit: 0.6, aggressiveness: "balanced", skipCompanies: ["Acme Inc"], dailyLimit: 5 });
@@ -303,6 +303,15 @@ describe("sending a batch", () => {
     const apps = await t.db.select().from(applications).where(eq(applications.batchId, res.batchId!));
     expect(countBatch(apps)).toMatchObject({ total: 3, sent: 1, cancelled: 2 });
     expect(await stopBatch(t.db, await user(), res.batchId!)).toEqual({ ok: false, cancelled: 0 });
+  });
+
+  it("leaves one whose Submit the person pressed: only they can say what became of it", async () => {
+    const u = await user();
+    const res = await startBatch(t.db, u, [await job("Pressed Co")]);
+    const id = res.added[0]!.applicationId;
+    await setStatus(id, "needs_user", { receipt: { submitClicked: true, chromeClickedAt: new Date().toISOString() } });
+    expect(await stopBatch(t.db, u, res.batchId!)).toEqual({ ok: true, cancelled: 0 });
+    expect(await statusOf(id)).toMatchObject({ status: "needs_user" });
   });
 
   it("treats a failure after the submit click as an application, and a failure before it as none", async () => {

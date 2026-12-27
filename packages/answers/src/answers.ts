@@ -1,6 +1,6 @@
 import { embed } from "@norinote/ai";
 import { approvedEvidence, evidenceState, companies, desc, eq, inboxAddresses, jobSpecs, jobs, profiles, users, type Db } from "@norinote/db";
-import { CareerPoint, JobSpec, type PendingQuestion } from "@norinote/shared";
+import { CareerPoint, JobSpec, statedPay, type JobPay, type PendingQuestion } from "@norinote/shared";
 import { DEFAULT_MATCH_THRESHOLD, SOURCE_RANK, findSimilar, loadBank, markUsed, saveAnswer, type BankRow } from "./bank.js";
 import { defaultAnswer, factsFrom, jobCountry, onlyJobCountry } from "./defaults.js";
 import { draftAnswer, isOpenEnded, type DraftJob } from "./draft.js";
@@ -49,7 +49,7 @@ export function fitAnswer(q: PendingQuestion, raw: string): string | null {
 export type Ctx = {
   version: number;
   facts: ReturnType<typeof factsFrom>;
-  job: DraftJob & { country: string | null; onlyCountry: string | null; location: string | null };
+  job: DraftJob & { country: string | null; onlyCountry: string | null; location: string | null; /** The pay the posting states. */ pay: JobPay | null };
   points: () => Promise<CareerPoint[]>;
 };
 
@@ -77,10 +77,11 @@ export async function loadContext(db: Db, userId: string, jobId: string): Promis
   const parsed = specRow ? JobSpec.safeParse(specRow.spec) : null;
   const spec = parsed?.success ? parsed.data : null;
   let cached: CareerPoint[] | null = null;
+  const country = jobCountry(spec, job.location);
   return {
     version: (await evidenceState(db, userId)).version,
     facts,
-    job: { title: job.title, company: job.company, description: job.description, spec, country: jobCountry(spec, job.location), onlyCountry: onlyJobCountry(spec, job.location), location: job.location },
+    job: { title: job.title, company: job.company, description: job.description, spec, country, onlyCountry: onlyJobCountry(spec, job.location), location: job.location, pay: statedPay(job.description, country) },
     points: async () => (cached ??= (await approvedEvidence(db, userId)).map(({ p }) => CareerPoint.parse(p))),
   };
 }
@@ -124,7 +125,7 @@ export async function answerQuestions(db: Db, input: AnswerQuestionsInput): Prom
   let rest: PendingQuestion[] = [];
   for (const q of input.questions) {
     if (q.type === "file") { skipped.push(q); continue; }
-    const d = defaultAnswer(q, ctx.facts, { jobCountry: ctx.job.country });
+    const d = defaultAnswer(q, ctx.facts, { jobCountry: ctx.job.country, pay: ctx.job.pay });
     const fitted = d === null ? null : fitAnswer(q, d);
     if (fitted !== null) { answers[q.id] = fitted; sources[q.id] = "default"; } else rest.push(q);
   }

@@ -1,8 +1,8 @@
 import type { CareerPoint, FitMapEntry, JobSpec } from "@norinote/shared";
-import { canonicalTerm } from "./aliases.js";
+import { canonicalTerm, definedAcronym } from "./aliases.js";
 import { containsPhrase, keyPhraseOf, softOf, SOFT_BEHAVIOURS } from "@norinote/shared";
 import { verbLemma } from "./phrases.js";
-import { findTerms, mentionsName, mentionsSkill, norm } from "./text.js";
+import { containsExact, containsTerm, findTerms, mentionsName, mentionsSkill, norm } from "./text.js";
 import type { CoverageScore, ResumeContent } from "./types.js";
 
 /**
@@ -189,8 +189,13 @@ export type BuildEvidenceInput = {
 };
 
 export function buildEvidence(input: BuildEvidenceInput): EvidenceIndex {
-  const reqs = buildRequirements(input.spec, input.fitMap);
   const corpora = input.points.map((p) => ({ p, text: pointCorpus(p) }));
+  const reqs = buildRequirements(input.spec, input.fitMap).map((r): Requirement => {
+    // "Continuous renal replacement therapy (CRRT)" is met by someone who writes either name.
+    const pair = r.terms.length === 0 ? definedAcronym(r.text) : null;
+    const own = pair && (corpora.some((c) => containsExact(c.text, pair.acronym)) ? pair.acronym : corpora.some((c) => containsTerm(c.text, pair.long)) ? pair.long : null);
+    return own ? { ...r, terms: [{ key: canonicalTerm(own), jobString: own }], keyPhrase: null, soft: null } : r;
+  });
   const fitByText = new Map(input.fitMap.map((e) => [norm(e.requirement), e]));
 
   const entries: EvidenceEntry[] = reqs.map((r) => {

@@ -9,7 +9,7 @@ import "./globals.css";
 const SITE = process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3400";
 const TITLE = "Nori: Close your laptop. Nori keeps working.";
 const DESCRIPTION =
-  "Set your preferences once. Nori finds jobs, tailors your resume and gets each application ready; you check it and send it from your own Chrome.";
+  "Set your preferences once. Nori finds jobs, tailors your resume and gets each application ready; you check it and send it from your own Chrome, or let Nori press Submit.";
 
 const THEME_SCRIPT = `try{var t=localStorage.getItem("norinote-theme");if(t==="light"||t==="dark")document.documentElement.setAttribute("data-app-theme",t);if(localStorage.getItem("norinote-rail")==="icons")document.documentElement.setAttribute("data-rail","icons")}catch(e){}`;
 

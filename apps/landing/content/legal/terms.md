@@ -1,10 +1,11 @@
 # Terms of service
 
-Last updated: 2026-12-24
+Last updated: 2026-12-26
 
 > **In short.** Nori finds jobs for you, tailors your resume and answers from your own facts, and gets each
-> application ready. You check it and send it yourself, from your own browser. What you give
-> it must be true and yours, and you're responsible for what's sent in your name. It can't promise interviews or jobs.
+> application ready. You check it and send it yourself, from your own browser. If you turn that on, Nori presses
+> Submit for you there on the ones you press Apply or Send on. What you give it must be true and yours, and you're
+> responsible for what's sent in your name. It can't promise interviews or jobs.
 > Nothing is charged today. You can delete your account any time.
 
 ## 1. These terms
@@ -25,10 +26,16 @@ out your other devices on the Account page, and tell us.
 - **Finds jobs** that fit your career graph and your job search, and explains each match.
 - **Tailors your resume and answers** for each job, using only facts from your own resume and what you've told Nori.
   It doesn't invent experience.
-- **Gets applications ready.** You pick jobs one by one with **Apply**, in a batch with **Get several ready**, or
+- **Gets applications ready.** You pick jobs one by one with **Apply**, in Nori or with its Chrome extension on a job's own page, in a batch with **Get several ready**, or
   through **Get new jobs ready by itself**, a schedule you enable and can pause at any time. Nori prepares the resume and answers for each, within your daily limit.
-- **Leaves sending to you.** Nori's Chrome extension fills in the employer's form in your own browser. You check it and
-  press Submit. Some forms save what is filled in before you press Submit.
+- **Leaves sending to you, until you turn on that Nori presses Submit.** Nori's Chrome extension fills in the
+  employer's form in your own browser. You check it and press Submit. Some forms save what is filled in before Submit is pressed.
+- **Presses Submit for you, if you turn that on.** It is off until you do. While it is on, pressing Apply, Approve or
+  Send puts that application in line. The extension opens the employer's form in another tab of your own browser, fills it
+  in and presses Submit. This works on Greenhouse, Lever and Ashby; everywhere else you press Submit. Nori asks you for
+  answers it is missing. You don't see the resume and the answers it wrote before they go out: you can read them on the
+  application's page afterwards. You can cancel an application until Nori presses Submit, and pause this or turn it off at any time. The schedule never puts an
+  application in line by itself.
 - **Separate consent for accounts.** Neither applying nor enabling the schedule authorizes account creation on
   employer sites. That would require a separate opt-in.
 - **Applies through the application systems it supports** (such as Greenhouse, Lever and Ashby). Where it can't, it
@@ -43,7 +50,8 @@ lose applications. A match or a score is Nori's estimate, not a prediction you c
 ## 4. What you agree to
 
 - What you give Nori is true, and yours to give. Your resume and answers describe you.
-- You check every application before you send it. It goes out in your name, and you're responsible for what it says,
+- You check every application before you send it. If you turned on that Nori presses Submit, pressing Apply, Approve or
+  Send is your OK to send that application. Either way it goes out in your name, and you're responsible for what it says,
   including the answers Nori filled in.
 - You follow the terms of the employers and the application systems you apply through.
 - You use Nori only to look for work for yourself.

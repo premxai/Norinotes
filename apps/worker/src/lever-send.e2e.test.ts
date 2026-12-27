@@ -4,7 +4,7 @@
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { applications, eq } from "@norinote/db";
-import { createMemoryInputBus, driveApplication, finishApplications, leverDriver, markSent, retryApplication, runApplication, saveAnswers, storedCorrections, type FinishDeps } from "@norinote/apply";
+import { clearSubmitClick, createMemoryInputBus, driveApplication, finishApplications, leverDriver, markSent, retryApplication, runApplication, saveAnswers, storedCorrections, type FinishDeps } from "@norinote/apply";
 import { LEVER_CHECK, LEVER_THANKS, leverPage, PLACES } from "../../../packages/apply/src/lever-page.js";
 import { chromiumInstalled } from "../../../packages/apply/src/test-helpers.js";
 import { breakOff, formOf, html, json, startSendKit, type SendKit } from "./send-kit.js";
@@ -109,10 +109,17 @@ describe.skipIf(!chromiumInstalled()).concurrent("a Lever application, start to 
     expect(app.e.posts).toMatchObject([{ resume: "Ada_Lovelace_Resume.pdf", org: "" }]);
   }, TIMEOUT);
 
-  it("bot check after the click: the person passes it in the live view, and it is sent once", async () => {
+  /** Submit was pressed, so nothing is tried again before the person says that it did not go out (press.ts). */
+  async function notSent(app: Awaited<ReturnType<typeof kit.approved>>) {
+    expect(await finishApplications(kit.db, app.userId, [app.id], { ...kit.deps(), inputs: createMemoryInputBus() } as FinishDeps)).toMatchObject([{ status: "ready_to_finish", advanced: false }]);
+    expect(app.e.posts).toHaveLength(0);
+    await clearSubmitClick(kit.db, app.id);
+  }
+
+  it("bot check after the click: once the person says it was not sent, they pass it in the live view, and it is sent once", async () => {
     const app = await kit.approved("captcha", WHY);
     expect(await driveApplication(kit.db, app.id, kit.deps()), await kit.said(app.id)).toMatchObject({ status: "ready_to_finish" });
-    expect(app.e.posts).toHaveLength(0);
+    await notSent(app);
     expect(await kit.finish(app, CHECK, "#ok"), await kit.said(app.id)).toMatchObject({ status: "submitted" });
     expect(app.e.posts).toMatchObject([{ "h-captcha-response": "ok", email: app.address }]);
   }, TIMEOUT);
@@ -146,6 +153,7 @@ describe.skipIf(!chromiumInstalled()).concurrent("a Lever application, start to 
   it("bot check closed without passing it: nothing is sent, and it still waits for the person", async () => {
     const app = await kit.approved("captcha", WHY);
     await driveApplication(kit.db, app.id, kit.deps());
+    await notSent(app);
     expect(await kit.finish(app, CHECK, "#close"), await kit.said(app.id)).toMatchObject({ status: "ready_to_finish" });
     expect(app.e.posts).toHaveLength(0);
   }, TIMEOUT);

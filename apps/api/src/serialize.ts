@@ -3,7 +3,8 @@ import { listingFacts } from "./listing-facts.js";
 import path from "node:path";
 import { companies, sql, type applications, type jobs, type resumes, type runEvents } from "@norinote/db";
 import { widenedByOf, withoutWidenedReasons } from "@norinote/match";
-import { postingReference, type JobSpec } from "@norinote/shared";
+import { AnswerGroup, postingReference, type JobSpec } from "@norinote/shared";
+import { outcomeUnknown, submitMayHaveHappened } from "@norinote/apply";
 import { iso } from "./http.js";
 
 type Rec = Record<string, unknown>;
@@ -108,7 +109,7 @@ function pendingQuestions(raw: unknown[]) {
     const id = str(o.id);
     const text = str(o.text);
     if (!id || !text) return [];
-    return [{ id, text, type: str(o.type) ?? "text", options: strs(o.options), required: o.required !== false }];
+    return [{ id, text, type: str(o.type) ?? "text", options: strs(o.options), required: o.required !== false, ...(str(o.suggestion) ? { suggestion: str(o.suggestion) } : {}), ...(str(o.reason) ? { reason: str(o.reason) } : {}), ...(strs(o.basis).length ? { basis: strs(o.basis) } : {}), ...(AnswerGroup.safeParse(o.group).success ? { group: AnswerGroup.parse(o.group) } : {}) }];
   });
 }
 
@@ -160,6 +161,10 @@ export function toApplication(a: AppRow, artifactsDir: string, opts: { batchRunn
     pendingQuestions: pendingQuestions(a.pendingQuestions),
     receipt,
     error: stopReason(a),
+    // Submit was pressed and nobody knows what became of it, until the employer's page or the person says.
+    outcomeUnknown: outcomeUnknown(a),
+    // Pressed once, also when the site refused it: Try again asks first, "It was not sent".
+    pressed: a.status !== "submitted" && submitMayHaveHappened(a),
     attempts: a.attempts,
     batchId: a.batchId,
     sendsOnItsOwn: sendsOnItsOwn(a, opts.batchRunning === true && a.batchId !== null),

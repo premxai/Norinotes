@@ -13,12 +13,30 @@ export type ApplicationStatus = z.infer<typeof ApplicationStatus>;
 export const TERMINAL_APPLICATION_STATUSES: readonly ApplicationStatus[] = ["submitted", "failed"];
 
 /** A question the form asked that the answer bank could not answer. */
+/**
+ * Where an answer comes from.
+ * - known: the person's own (profile, an answer they gave before, or one they changed or read on this application).
+ * - resume: a yes or no, a number, a name or a chosen option that rests on a fact of their career.
+ * - drafted: any sentence Nori wrote, long or short, by a model or by code. In doubt, this one: it is what an application
+ *   waits for the person to read.
+ * - ask: theirs to give.
+ */
+export const AnswerGroup = z.enum(["known", "resume", "drafted", "ask"]);
+export type AnswerGroup = z.infer<typeof AnswerGroup>;
+
 export const PendingQuestion = z.object({
   id: z.string(),
   text: z.string(),
   type: z.enum(["text", "textarea", "select", "multiselect", "boolean", "file"]),
   options: z.array(z.string()),
   required: z.boolean(),
+  /** What Nori would say, for the person to take or change. Never sent on its own. */
+  suggestion: z.string().optional(),
+  /** Why Nori asks, in one plain sentence. */
+  reason: z.string().optional(),
+  group: AnswerGroup.optional(),
+  /** The career facts the suggestion (or, on a prepared answer, the answer) rests on, one line each. */
+  basis: z.array(z.string()).optional(),
 });
 export type PendingQuestion = z.infer<typeof PendingQuestion>;
 

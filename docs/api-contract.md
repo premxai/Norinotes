@@ -43,7 +43,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   The status (citizen, permanent_resident, visa, other) is what the matching gates and form answers read for citizenship
   and permanent residence; being authorised to work says neither.
 - GET `/api/me`, PUT `/api/profile`. `autoApplyDailyCap` (0 to 100) is the daily limit: applications approved per day
-  in the person's own time zone, by any channel. 0 means "not set", so the default 20 applies; turning the limit off is
+  in the person's own time zone, by any channel. 0 means "not set", so the default 25 applies; turning the limit off is
   not offered (docs/api-contract.md, Nori page). `attestations` holds the person's answer per kind of form attestation (`privacy`,
   `demographic_data`, `retention`, `accuracy`, `background_check`, `ai_policy`, `recording`, `arbitration`,
   `contact`, `terms`): `true`, `false` or `null` (not answered, Nori asks). PUT a partial object; `null` forgets one.
@@ -123,6 +123,8 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   related, checked, lookedAt, rolesFrom, roles }`: `checked` is how many open jobs in those roles it chose from. Reading
   either writes nothing.
 - GET `/api/jobs/summary` returning `{ open, newToday, fitsLanes, hasLanes }` over the last 7 days, GET `/api/jobs/:id` returning `{ job, match }`, POST `/api/jobs/url` returning `{ job }` (and saving it for the user, so it always shows in their list).
+- POST `/api/extension/apply` `{ url, title?, links?, posting?, agreed? }`: the extension's Apply on any job page (docs/one-click.md). `{ state: "agree" }` when automatic sending was never turned on: nothing was made, ask once and send `agreed: true`, which turns it on. Else `{ state: "added" | "already", id, status, auto, title, company, applyUrl }`; `auto`: Nori sends it, else the person does on their page. 422 for a list of jobs, a link to another job, LinkedIn, Indeed, Glassdoor, or no job. `posting` (what the person's Chrome shows) is used only when Nori cannot read the page; that job is theirs alone.
+- POST `/api/extension/answers` `{ id, lease?, noAi?, questions: [{ text, type, options }] }`: the open required questions of the form in the person's tab. `{ answers }` by `field:<question>`, with only what Nori may answer (`noAi`: the page asks for answers without AI, so facts and saved answers only); kept on the application and shown in its review list. 409 when the application is in the sending line and the tab does not hold it. 60 an hour.
 - Every `job` also carries what its listing states, else null (never estimated): `pay: { min, max, currency: "USD" |
   "EUR" | "GBP" | "CAD", period: "year" | "month" | "hour" } | null`, `employmentType: "full_time" | "part_time" |
   "contract" | "internship" | "temporary" | null`, `workplace: "remote" | "hybrid" | "onsite" | null`.
@@ -242,8 +244,8 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   that only the person can do. The resume, answers and receipt stay; `error` holds the one-line reason (it names a
   captcha or a sign-in). Approve is 409; Cancel works; Retry runs it again without the person (a captcha is not always
   shown twice); Finish (below) is the way with the person. A submit the site
-  stopped with a captcha challenge carries `receipt.captchaHeld: true`: the challenge held the form, so it may be sent
-  again. Telegram sends one "N applications need one tap" message per new set of these.
+  stopped with a captcha challenge carries `receipt.captchaHeld: true`: the challenge held the form, so most likely it was not
+  sent; Retry and Finish are 409 until `/not-sent`. Telegram sends one "N applications need one tap" message per new set of these.
 - GET `/api/applications/flow` (optional `?days=`): the tracker's Sankey. `{ since, total, nodes: [{ id, label, count,
   stage }], links: [{ source, target, value }] }`. Stage 0 `started`; 1 `sent`, `needs_you`, `in_progress`, `cancelled`,
   `failed`; 2 (from sent) `interview`, `replied`, `rejected`, `waiting`, `silent` (no reply after 30 days); 3 (from
@@ -260,7 +262,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   and only accept `ready_to_finish`, `needs_user` or `failed` without an unresolved submission (409).
   An explicit blocked rejection is resolved as not accepted for this manual flow; the worker click marker stays. So is
   "The site did not accept the form" on a system the person sends from their own Chrome (all, while `SERVER_SENDS` is empty).
-  - GET `/api/applications/:id/autofill-bundle`: private, no-store `{ title, applyUrl, answers, blank, slots, hints, resume }`.
+  - GET `/api/applications/:id/autofill-bundle`: private, no-store `{ title, applyUrl, answers, blank, slots, hints, resume }`. 409 while it is in the sending line (docs/applying.md).
     `blank`: questions the person saw left blank; the profile does not fill them either.
     Answers are prepared `field:<key>` values. Slots use the same inbox preference as cloud filling.
     Hints are the prepared fingerprint's label/slot/strategy triples. Resume is null without an attached PDF,
@@ -273,7 +275,11 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
     story answers remain examples only. Returns `{ ok: true, status: "submitted" }`, including on replay.
     Does not submit a form or enqueue a worker.
   - POST `/api/applications/:id/extension-clicked`: the person pressed Submit in their Chrome. Sets
-    `receipt.chromeClickedAt`; never changes the status.
+    `receipt.chromeClickedAt`. Body `{ lease?, ago?, code? }`: what the tab holds in the sending line, how many milliseconds ago it was, and whether the page was asking for an emailed code. The status stays for an application the person was asked
+    to finish. One that was cancelled, or is being prepared again, moves to `needs_user` with `outcomeUnknown` (docs/applying.md, "Automatic sending").
+- Every `application` carries `outcomeUnknown` (boolean): Submit was pressed and nobody knows what became of it. True from the press until the
+  employer's page confirms it, the site refuses it, or the person answers; never by time. While it is true Approve, Retry and Cancel are 409.
+  `pressed` (boolean) is wider: Submit was pressed and the person has not said that it was not sent, also after a refusal, a cancel or a clear. While it is true Retry is 409: ask "Was it sent?" first.
 - POST `/api/applications/:id/approve` answers `status: "ready_to_finish"` for a job the person sends from their own Chrome.
   GET `/api/applications/:id` adds `emailedCode` for 15 minutes after `chromeClickedAt`, when the employer emailed one to the Nori address.
   `/api/nori/needs-you` calls every `ready_to_finish` application `chrome`. POST `/api/applications/finish` skips them (409 when nothing else was asked for).
@@ -295,8 +301,8 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   - Both are the person's own word: the worker never calls them, and Retry and Approve stay refused until one is used.
 - Receipt fields (`receipt.sections[].fields[]`) Nori drafted carry `noriWrote: true`: show "Nori wrote this" next to
   them. `receipt.prepared.drafted` lists those answers as `{ key, label, value }` (docs/applying.md).
-- Retry after a code that never came is allowed: the receipt carries `codeMissing: true` (the site holds an application
-  until its code is entered), so the duplicate guard does not apply.
+- Retry after a code that never came (`receipt.codeMissing: true`) is 409 until the person says that it was not sent: most likely it was not,
+  as the site holds an application until its code is entered.
 - POST `/api/applications/:id/code` with `{ code }` (3 to 20 letters, digits, spaces or dashes): the verification code
   the employer emailed the person, typed while the run waits on the page (`status: "awaiting_code"`, up to 8 minutes).
   The waiting run picks it up within seconds and carries on. 409 when the application is not waiting for a code, 400
@@ -318,9 +324,10 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
   `{ kind: "done" }` (check now), `{ kind: "cancel" }` (stop; back to one step left). Returns `{ ok: true }`; 409 when Nori
   is not waiting for the person on that application, 400 for anything else. Inputs go straight to the browser and are
   never stored or logged: they may be a password. Nori never types into a sign-in page during a live handoff.
-- Approve is refused with 429 when the daily limit is used up (`autoApplyDailyCap`, or the default 20 when it is 0, all
+- Approve is refused with 429 when the daily limit is used up (`autoApplyDailyCap`, or the default 25 when it is 0, all
   approved today in the person's own time zone); nothing changes and the application stays prepared. An application approved earlier (from
-  Telegram before it was prepared, or before its questions were answered) has already counted and is never refused.
+  Telegram before it was prepared, or before its questions were answered) has already counted and is never refused. With automatic
+  sending on, the limit counts at the press of Submit instead and does not refuse here (docs/applying.md).
 
 ## Outcomes
 - GET `/api/applications/:id/outcomes` returning `{ applicationId, submittedAt, confirmedAt, state, outcomes: [{ id,
@@ -352,10 +359,10 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
 
 ## Nori page ("Apply for me")
 - GET/PUT `/api/nori/settings`: `{ settings: { spacingMinutes (1-60, default 4), minFit, aggressiveness, skipCompanies,
-  dailyLimit (1-100; the profile's daily cap, default 20), paused } }`. PUT takes any of these; unknown keys are 400.
+  dailyLimit (1-100; the profile's daily cap, default 25), paused } }`. PUT takes any of these; unknown keys are 400.
   - `dailyLimit` is the one daily limit: a click, Apply with send, Telegram, Apply now, a batch and the schedule all count
     against it, and the day is the person's own (their schedule's time zone, `America/Los_Angeles` until they set one; see
-    `capDayStart` in packages/apply/src/day.ts). A profile with no limit set (`daily_cap = 0`) has the default 20; turning
+    `capDayStart` in packages/apply/src/day.ts). A profile with no limit set (`daily_cap = 0`) has the default 25; turning
     the limit off is not offered.
   - `paused` is **the one pause** (`preferences.noriPaused`, its own key, so nothing else can clear it). It stops
     everything Nori does on its own: the schedule starts no batch, a running batch sends nothing more (its view reads
@@ -457,7 +464,7 @@ Session cookie: `SESSION_COOKIE_NAME` (default `norinote_session`), httpOnly, se
 
 ## Agent
 - GET `/api/agent/status` returning `{ dailyCap, usedToday, liveSubmit?, lastTickAt?, nextTickAt? }`; `dailyCap` is the
-  limit in force (the person's, else 20) and `usedToday` counts applications approved since their own midnight, the same
+  limit in force (the person's, else 25) and `usedToday` counts applications approved since their own midnight, the same
   count the limit is enforced on.
 - GET `/api/agent/activity?limit=` returning events of kind discovered, scored, queued, skipped, prepared, approved,
   submitted, needs_user (also for ready_to_finish), reply, interview.
@@ -495,7 +502,7 @@ Paid graph imports (Firecrawl, Exa, EnrichLayer) require a confirmed email. Each
 
 ### Optional job coverage and LinkedIn enrichment
 
-- POST `/api/jobs/url` still tries the direct connector first. With `FIRECRAWL_API_KEY` on the API, unsupported public employer pages can be saved via structured Scrape. The same job response, save and understanding queue apply. Pay is retained in the description for salary extraction. Unsafe or robots-disallowed links and missing postings from extraction return 422; exhausted credit returns 429. Direct failures and closed jobs do not trigger paid retries.
+- POST `/api/jobs/url` still tries the direct connector first, then the page's own `JobPosting` markup, read by Nori within robots.txt (free). With `FIRECRAWL_API_KEY` on the API, unsupported public employer pages can be saved via structured Scrape. The same job response, save and understanding queue apply. Pay is retained in the description for salary extraction. Unsafe or robots-disallowed links and missing postings from extraction return 422; exhausted credit returns 429. Direct failures and closed jobs do not trigger paid retries.
 - With that key and `ALEXANDRIA_THIN_LANE_ENABLED=true` on the worker, matching checks each enabled titled lane against fresh local jobs before requesting Hirebase. Only lanes below 20 qualify; no temporary or widened lanes. The provider receives role titles and a US/7-day filter, not a profile. No change to direct ATS polling or submission permissions.
 - Consented, verified `linkedin_api` imports prefer `ENRICHLAYER_API_KEY`; when absent the worker can use Alexandria EnrichLayer with the Firecrawl key. The graph provider start limit still applies. Alexandria requires an enabled Firecrawl team.
 - Set `ALEXANDRIA_DAILY_CREDIT_CAP` consistently on API and worker (default 50 per user per UTC day, zero or invalid disables). The three new paths reserve their maximum before dispatch: 5 for JSON scrape, 10 for a profile and 2 per requested Hirebase job (up to 10 jobs). Failures and short responses retain reservations. Existing portfolio and liveness budgets are separate.

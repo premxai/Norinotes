@@ -133,7 +133,7 @@ function Several({ jobs, running, refresh, onClose }: { jobs: JobListItem[]; run
         <p className="text-md text-ink-2">Nori has every job in this list already. They are on your Tracker.</p>
       ) : (
         <>
-          <p className="-mt-3 text-md text-ink-2">Nori writes the resume and the answers for the first ones in this list, one per company. You check each one and send it yourself.</p>
+          <p className="-mt-3 text-md text-ink-2">Nori writes the resume and the answers for the first ones in this list, one per company. You look at each one before it is sent.</p>
           <SelectField id="ready-many" label="How many" value={String(chosen)} onChange={setMany} options={options.map((n) => ({ value: String(n), label: count(n, "job") }))} />
           {error && <Note tone="error">{error}</Note>}
           <Button

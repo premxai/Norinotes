@@ -19,6 +19,10 @@ describe("summary naming", () => {
     expect(roleFamily("Director, Demand Generation")).toBe("demand generation director");
     expect(roleFamily("Data Scientist ll - RiskOS")).toBe("data scientist");
     expect(roleHead("Registered Nurse | Chemo Infusion")).toBe("nurse");
+    // The last word is the job here, not a level.
+    expect(roleFamily("Warehouse Shift Lead")).toBe("warehouse shift lead");
+    expect(roleFamily("Sales Associate")).toBe("sales associate");
+    expect(roleFamily("Software Engineer Lead")).toBe("software engineer");
   });
 
   it("opens with a role the person truthfully is, or their field as a graduate", () => {

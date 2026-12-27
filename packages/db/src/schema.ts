@@ -518,6 +518,11 @@ export const applications = pgTable("applications", {
   pendingQuestions: jsonb("pending_questions").$type<unknown[]>().notNull().default([]),
   receipt: jsonb("receipt").$type<Record<string, unknown>>(),
   error: text("error"),
+  /** Submit was pressed, or may have been. Only the person's "It was not sent" closes it (packages/apply/src/press.ts; a trigger holds that). */
+  pressOpenAt: ts("press_open_at"),
+  pressHolder: text("press_holder"),
+  pressAnswers: integer("press_answers").notNull().default(0),
+  pressAnsweredAt: ts("press_answered_at"),
   attempts: integer("attempts").notNull().default(0),
   preparedAt: ts("prepared_at"),
   approvedAt: ts("approved_at"),
@@ -559,6 +564,25 @@ export const applyLocks = pgTable("apply_locks", {
   heldUntil: ts("held_until").notNull(),
   freeAt: ts("free_at").notNull(),
 });
+
+/**
+ * Automatic sending (docs/applying.md): one row for each application the person asked Nori to send from their own Chrome. `lease` is
+ * the computer that has it open now. The press itself is on the application (pressOpenAt).
+ */
+export const applicationSends = pgTable("application_sends", {
+  applicationId: uuid("application_id").primaryKey().references(() => applications.id, { onDelete: "cascade" }),
+  userId: uuid("user_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+  step: text("step").$type<"waiting" | "filling" | "captcha" | "page" | "stopped" | "code" | "coded" | "pressed" | "done">().notNull().default("waiting"),
+  stepAt: ts("step_at").notNull().defaultNow(),
+  /** The place in line. */
+  queuedAt: ts("queued_at").notNull().defaultNow(),
+  lease: uuid("lease"),
+  leaseUntil: ts("lease_until"),
+  pressedAt: ts("pressed_at"),
+  codeSince: ts("code_since"),
+  /** What the open page waits for, in words for the person. Never an answer. */
+  message: text("message"),
+}, (t) => [index("application_sends_user_step_idx").on(t.userId, t.step)]);
 
 export const resumes = pgTable("resumes", {
   evidenceVersion: integer("evidence_version").notNull().default(0),
@@ -793,7 +817,7 @@ export const schema = {
   atsAccounts,
   companies, jobs, jobSpecs, jobEmbeddings, users, sessions, authTokens, profiles, lanes, careerPoints, careerEdges,
   careerPointEmbeddings, shortlist, applications, resumes, answerBank, formRecipes, runEvents, inboxAddresses, inboxMessages,
-  channels, channelMessages, firecrawlUsage, llmUsage, systemLlmUsage, outcomes, outcomeEvents, applyLocks,
+  channels, channelMessages, firecrawlUsage, llmUsage, systemLlmUsage, outcomes, outcomeEvents, applyLocks, applicationSends,
 };
 
 /** Sources explicitly named by the person, including provider-specific opt-ins. */

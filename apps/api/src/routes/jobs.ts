@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { DISCOVERY_AGE_HOURS, MAX_JOB_AGE_HOURS, and, companies, desc, eq, isNull, jobBookmarks, jobSpecs, jobs, savedJobs, shortlist, sql } from "@norinote/db";
-import { addFirecrawlJob, CreditLimitError, RobotsDisallowedError, BlockedSourceError, JobNotFoundError, UnsafeUrlError, UnsupportedJobUrlError, addJobByUrl, fillJobDescription, listClosedRolesSince } from "@norinote/ingest";
+import { addFirecrawlJob, addPageJob, PRIVATE_JOB, CreditLimitError, RobotsDisallowedError, BlockedSourceError, JobNotFoundError, UnsafeUrlError, UnsupportedJobUrlError, addJobByUrl, fillJobDescription, listClosedRolesSince, type AddJobResult, type PagePosting } from "@norinote/ingest";
 import { loadCurrentSpec, summarizeSalaryBenchmarks } from "@norinote/match";
 import { JOBS } from "@norinote/queue";
 import { JobSpec } from "@norinote/shared";
@@ -55,12 +55,43 @@ const DESCRIPTION_WAIT_MS = 12_000;
 
 const AddUrl = z.object({ url: z.string().trim().min(4, "Paste the link of a job posting").max(2000) });
 
+/** Adds the job of a link for this person: read from the employer's job system or page. `seen`: what their own Chrome shows, for a page Nori cannot read. */
+export async function addByLink(ctx: Ctx, userId: string, url: string, seen?: PagePosting): Promise<AddJobResult> {
+  const { db } = ctx, addJob = ctx.addJob ?? addJobByUrl, addPage = ctx.addPage ?? addPageJob;
+  let added: AddJobResult;
+  try {
+    const unread = (err: unknown) => { if (!(err instanceof UnsupportedJobUrlError)) throw err; };
+    added = await addJob(db, url, { now: ctx.now(), importer: userId }).catch((err: unknown) => {
+      unread(err);
+      return addPage(db, userId, url, seen, { now: ctx.now() });
+    }).catch((err: unknown) => {
+      unread(err);
+      if (!process.env.FIRECRAWL_API_KEY?.trim()) throw err;
+      return addFirecrawlJob(db, userId, url, { now: ctx.now() });
+    });
+  } catch (err) {
+    if (err instanceof CreditLimitError) throw new HttpError(429, err.message);
+    if (err instanceof RobotsDisallowedError) throw new HttpError(422, "That site disallows reading this posting.");
+    if (err instanceof JobNotFoundError) throw new HttpError(404, err.message);
+    if (err instanceof UnsupportedJobUrlError || err instanceof BlockedSourceError) throw new HttpError(422, err.message);
+    if (err instanceof UnsafeUrlError) throw new HttpError(422, "That link cannot be used. Paste the public link of a job posting.");
+    ctx.log(`[api] adding a job by url failed: ${err instanceof Error ? err.message : String(err)}`);
+    throw new HttpError(503, "We could not read that posting right now. Try again in a moment.");
+  }
+  // The user picked this job: it shows for them whatever its age (see savedJobs).
+  await db.insert(savedJobs).values({ userId, jobId: added.job.id }).onConflictDoNothing();
+  // A job collected earlier may never have been read (it fit nobody's lane) or lost its spec to the storage sweep.
+  if (added.created || !(await loadCurrentSpec(db, added.job.id))) {
+    await enqueueSoft(ctx, JOBS.understandJob, { jobId: added.job.id }, { dedupeKey: added.job.id, dedupeSeconds: 3600 });
+  }
+  return added;
+}
+
 export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
   const r = new Hono<AppEnv>();
   const auth = requireUser(ctx);
   const { db } = ctx;
   const logo = brandfetchLogo(ctx.config.brandfetchClientId);
-  const addJob = ctx.addJob ?? addJobByUrl;
   const fillDescription = ctx.fillDescription ?? fillJobDescription;
 
   r.get("/", auth, async (c) => {
@@ -126,10 +157,20 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
     return c.json(summarizeSalaryBenchmarks(rows.map((row) => parsePay(row.payText))));
   });
 
+  /** A job taken from what one person's Chrome showed is theirs alone (docs/one-click.md). */
+  async function mayRead(userId: string, job: { id: string; externalId: string } | undefined) {
+    if (!job) throw notFound("Job not found");
+    if (!job.externalId.startsWith(PRIVATE_JOB)) return;
+    const [own] = await db.select({ id: savedJobs.jobId }).from(savedJobs).where(and(eq(savedJobs.userId, userId), eq(savedJobs.jobId, job.id))).limit(1);
+    if (!own) throw notFound("Job not found");
+  }
+  const jobOf = async (id: string) => (await db.select({ id: jobs.id, externalId: jobs.externalId }).from(jobs).where(eq(jobs.id, id)).limit(1))[0];
+
   /** The Review tab: the form's questions, which Nori can answer and which it would ask. Read only, no AI. */
   r.get("/:id/preview", auth, async (c) => {
     const userId = c.get("user").id;
     limitUser(ctx, "job-preview", userId, 120, 3_600_000, "Too many previews. Try again in a few minutes.");
+    await mayRead(userId, await jobOf(uuidParam(c)));
     const preview = await jobPreview(db, userId, uuidParam(c), { fetch: ctx.previewFetch });
     if (!preview) throw notFound("Job not found");
     return c.json(preview);
@@ -144,6 +185,7 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
   r.post("/:id/description", auth, async (c) => {
     const id = uuidParam(c);
     const load = async () => (await db.select({ text: jobs.descriptionText }).from(jobs).where(eq(jobs.id, id)).limit(1))[0];
+    await mayRead(c.get("user").id, await jobOf(id));
     const before = await load();
     if (!before) throw notFound("Job not found");
     if (before.text.trim()) return c.json({ state: "ready", descriptionText: before.text });
@@ -170,8 +212,7 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
   /** The Save button: bookmarks a job for the Saved tab (it does not add it to the other lists). */
   r.post("/:id/save", auth, async (c) => {
     const id = uuidParam(c);
-    const [job] = await db.select({ id: jobs.id }).from(jobs).where(eq(jobs.id, id)).limit(1);
-    if (!job) throw notFound("Job not found");
+    await mayRead(c.get("user").id, await jobOf(id));
     try {
       await db.insert(jobBookmarks).values({ userId: c.get("user").id, jobId: id, createdAt: ctx.now() }).onConflictDoNothing();
     } catch (err) {
@@ -191,27 +232,7 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
     const user = c.get("user");
     limitUser(ctx, "job-url", user.id, 30, 3_600_000, "Too many links added. Try again in an hour.");
     const { url } = await parseBody(c, AddUrl);
-    let added;
-    try {
-      added = await addJob(db, url, { now: ctx.now(), importer: user.id }).catch((err: unknown) => {
-        if (!(err instanceof UnsupportedJobUrlError) || !process.env.FIRECRAWL_API_KEY?.trim()) throw err;
-        return addFirecrawlJob(db, user.id, url, { now: ctx.now() });
-      });
-    } catch (err) {
-      if (err instanceof CreditLimitError) throw new HttpError(429, err.message);
-      if (err instanceof RobotsDisallowedError) throw new HttpError(422, "That site disallows reading this posting.");
-      if (err instanceof JobNotFoundError) throw new HttpError(404, err.message);
-      if (err instanceof UnsupportedJobUrlError || err instanceof BlockedSourceError) throw new HttpError(422, err.message);
-      if (err instanceof UnsafeUrlError) throw new HttpError(422, "That link cannot be used. Paste the public link of a job posting.");
-      ctx.log(`[api] adding a job by url failed: ${err instanceof Error ? err.message : String(err)}`);
-      throw new HttpError(503, "We could not read that posting right now. Try again in a moment.");
-    }
-    // The user picked this job: it shows for them whatever its age (see savedJobs).
-    await db.insert(savedJobs).values({ userId: user.id, jobId: added.job.id }).onConflictDoNothing();
-    // A job collected earlier may never have been read (it fit nobody's lane) or lost its spec to the storage sweep.
-    if (added.created || !(await loadCurrentSpec(db, added.job.id))) {
-      await enqueueSoft(ctx, JOBS.understandJob, { jobId: added.job.id }, { dedupeKey: added.job.id, dedupeSeconds: 3600 });
-    }
+    const added = await addByLink(ctx, user.id, url);
     const [company] = await db.select({ name: companies.name, logoDomain: companyLogoDomain }).from(companies).where(eq(companies.id, added.job.companyId)).limit(1);
     return c.json({ job: toJob(added.job, { name: company?.name ?? null, logoUrl: logo(company?.logoDomain) }) }, added.created ? 201 : 200);
   });
@@ -222,6 +243,7 @@ export function jobRoutes(ctx: Ctx): Hono<AppEnv> {
     const [row] = await db.select({ job: jobs, companyName: companies.name, logoDomain: companyLogoDomain }).from(jobs)
       .innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, id)).limit(1);
     if (!row) throw notFound("Job not found");
+    await mayRead(userId, row.job);
     const [spec] = await db.select({ spec: jobSpecs.spec }).from(jobSpecs).where(eq(jobSpecs.jobId, id)).orderBy(desc(jobSpecs.version)).limit(1);
     const [fit] = await db.select().from(shortlist).where(and(eq(shortlist.jobId, id), eq(shortlist.userId, userId))).limit(1);
     const parsedSpec = spec ? JobSpec.safeParse(spec.spec) : null;

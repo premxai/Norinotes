@@ -9,6 +9,12 @@ const changes = [
 ];
 
 describe("sortChanges", () => {
+  it("counts a line that was reworded and then left off once, in the person's own words", () => {
+    const s = sortChanges([{ before: "Ran the desk", after: "Ran the front desk", reason: "Their wording" }, { before: "Ran the front desk", after: "", reason: "Left off" }]);
+    expect(s.reworded).toEqual([]);
+    expect(s.leftOff.map((c) => c.before)).toEqual(["Ran the desk"]);
+  });
+
   it("tells changed lines from lines left off, and only counts wording that never reached the page", () => {
     const s = sortChanges(changes);
     expect(s.reworded.map((c) => c.after)).toEqual(["Led research for the checkout", "Product designer with 6 years of experience."]);

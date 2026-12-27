@@ -73,6 +73,22 @@ export function splitName(full: string, set: { first?: string | null; last?: str
   };
 }
 
+/** Letters that do not come apart into a plain one and its accent. */
+const PLAIN_LETTERS: Record<string, string> = { ł: "l", ø: "o", đ: "d", ð: "d", ß: "ss", æ: "ae", œ: "oe", þ: "th", ı: "i" };
+
+/**
+ * The resume's file name, wherever it goes (the form, a download): "Ada_Lovelace_Resume.pdf", in letters every site and
+ * every header takes. A name with none of those letters is left out: "Resume.pdf".
+ */
+export function resumeFileName(fullName: string | null | undefined): string {
+  const plain = (fullName ?? "").replace(/[łøđðßæœþı]/gi, (c) => {
+    const to = PLAIN_LETTERS[c.toLowerCase()] ?? c;
+    return c === c.toLowerCase() ? to : to[0]!.toUpperCase() + to.slice(1);
+  }).normalize("NFKD").replace(/\p{M}+/gu, "").replace(/['’ʼ`]/g, "");
+  const name = plain.replace(/[^A-Za-z0-9]+/g, "_").slice(0, 60).replace(/^_+|_+$/g, "");
+  return name ? `${name}_Resume.pdf` : "Resume.pdf";
+}
+
 /** Accepts the pinned keys plus the spellings older data used (`fullName`, `mobile`, `linkedIn`, `portfolio`, `zipCode`). */
 export function parseProfileContact(raw: unknown): ProfileContact {
   const o = rec(raw);

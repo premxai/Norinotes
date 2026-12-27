@@ -193,7 +193,7 @@ export function renderResumeHtml(content: ResumeContent, opts: HtmlOptions = {})
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${e(content.name || "Resume")} - Resume</title>
+<title>${e(`${content.name} Resume`.trim())}</title>
 <style>
 ${fontFaceCss(fonts, opts.fontBase ?? "fonts")}
 ${css(theme)}

@@ -1,12 +1,13 @@
 {
   "manifest_version": 3,
   "minimum_chrome_version": "116",
-  "name": "Norinote — Local Autofill",
-  "version": "0.2.0",
-  "description": "Fill a job application from Norinote. You review and submit it yourself.",
+  "name": "Nori",
+  "version": "0.4.0",
+  "description": "Apply to a job in one press. Nori makes your resume for it, fills in the form in your own Chrome and sends it.",
+  "icons": { "16": "icons/16.png", "32": "icons/32.png", "48": "icons/48.png", "128": "icons/128.png" },
   "permissions": ["activeTab", "scripting", "storage", "alarms"],
   "host_permissions": ["https://jobs.lever.co/*", "https://jobs.eu.lever.co/*", "https://jobs.ashbyhq.com/*", "https://job-boards.greenhouse.io/*", "https://job-boards.eu.greenhouse.io/*", "https://boards.greenhouse.io/*", "https://boards.eu.greenhouse.io/*"],
-  "action": { "default_popup": "popup.html", "default_title": "Fill with Norinote" },
+  "action": { "default_popup": "popup.html", "default_title": "Apply with Nori", "default_icon": { "16": "icons/16.png", "32": "icons/32.png" } },
   "background": { "service_worker": "worker.js" },
   "content_scripts": [{
     "matches": ["https://norinote.xyz/*", "https://www.norinote.xyz/*"],

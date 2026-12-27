@@ -12,10 +12,10 @@ import type { AddressInfo } from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { applications, companies, eq, inboxAddresses, inboxMessages, jobs, outcomes, profiles, resumes, runEvents, users } from "@norinote/db";
+import { applications, companies, eq, inboxAddresses, inboxMessages, jobs, outcomes, profiles, resumes, runEvents, sql, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
 import {
-  CompanyGate, createApplication, createBrowserPool, createMemoryInputBus, driveApplication, finishApplications, greenhouseDriver, markSent, retryApplication, runApplication, SERVER_SENDS,
+  CompanyGate, createApplication, createBrowserPool, createMemoryInputBus, driveApplication, finishApplications, greenhouseDriver, markSent, clearSubmitClick, retryApplication, runApplication, SERVER_SENDS,
   type ApplyDeps, type BrowserPool, type Driver, type FinishDeps,
 } from "@norinote/apply";
 import { createStubForwarder, createVerificationWaiter, handleInboxReceive, receiveInbound } from "@norinote/inbox";
@@ -219,6 +219,8 @@ describe.skipIf(!chromiumInstalled()).concurrent("a Greenhouse application, star
       expect((await row(app.id)).error).toMatch(/did not accept the emailed code/);
       expect(app.e.taken).toBe(0);
       app.e.mail = async (to, code) => { app.e.codes.add(code); await codeMail(to, app.name, code); };
+      expect((await retryApplication(t.db, app.id)).ok).toBe(false);
+      expect((await clearSubmitClick(t.db, app.id)).ok).toBe(true); // the person: "It was not sent"
       expect((await retryApplication(t.db, app.id)).ok).toBe(true);
       expect(await driveApplication(t.db, app.id, deps()), await said(app.id)).toMatchObject({ status: "submitted" });
       expect(app.e.posts.map((p) => p.code)).toEqual(["", "Wr0ngAAA", "", [...app.e.codes][0]]);
@@ -229,6 +231,7 @@ describe.skipIf(!chromiumInstalled()).concurrent("a Greenhouse application, star
       const app = await approved(site, "captcha", { captchaExpiresMs: 700 });
       expect(await driveApplication(t.db, app.id, deps())).toMatchObject({ status: "ready_to_finish" });
       expect(app.e.taken).toBe(0);
+      expect((await clearSubmitClick(t.db, app.id)).ok).toBe(true);
       const inputs = createMemoryInputBus();
       const started = Date.now();
       const running = finishApplications(t.db, app.userId, [app.id], { ...deps(), inputs, handoffPollMs: 200, handoffTimeoutMs: 30_000 } as FinishDeps);
@@ -293,6 +296,7 @@ describe.skipIf(!chromiumInstalled()).concurrent("a Greenhouse application, star
     await codeMail(app.address, app.name, "L4teAAAA");
     await new Promise((r) => setTimeout(r, 5500)); // past the few seconds allowed for two machines' clocks
     app.e.mail = async (to, code) => { app.e.codes.add(code); await codeMail(to, app.name, code); };
+    expect((await clearSubmitClick(t.db, app.id)).ok).toBe(true);
     await retryApplication(t.db, app.id);
     expect(await driveApplication(t.db, app.id, deps()), await said(app.id)).toMatchObject({ status: "submitted" });
     expect(app.e.posts.map((p) => p.code)).not.toContain("L4teAAAA");
@@ -339,7 +343,7 @@ describe.skipIf(!chromiumInstalled()).concurrent("a Greenhouse application, star
     expect(app.e.taken).toBe(1);
   }, TIMEOUT);
 
-  it("the worker dies: before the click it starts over, while waiting for a code it asks for a new one, after the click it never sends again", async () => {
+  it("the worker dies: before the click it starts over, after the click it never sends again, also not while it waited for a code", async () => {
     // A worker that dies leaves the row as it last wrote it. Each case puts back a row caught at that moment.
     type Row = typeof applications.$inferSelect;
     const caught: Record<string, Row> = {};
@@ -348,7 +352,7 @@ describe.skipIf(!chromiumInstalled()).concurrent("a Greenhouse application, star
     const wait = createVerificationWaiter(t.db);
     await driveApplication(t.db, app.id, deps({ verification: async (a) => { caught.waiting = await row(app.id); return wait(a); } }));
     expect(app.e.taken).toBe(1);
-    const restore = (r: Row) => t.db.update(applications).set({ status: r.status, receipt: r.receipt, attempts: r.attempts, error: r.error, submittedAt: null }).where(eq(applications.id, app.id));
+    const restore = (r: Row) => t.db.update(applications).set({ status: r.status, receipt: r.receipt, attempts: r.attempts, error: r.error, submittedAt: null, pressOpenAt: r.pressOpenAt, pressHolder: r.pressHolder, pressAnswers: sql`${applications.pressAnswers} + 1` }).where(eq(applications.id, app.id));
 
     app.e.taken = 0;
     await restore(caught.before);
@@ -358,14 +362,14 @@ describe.skipIf(!chromiumInstalled()).concurrent("a Greenhouse application, star
     app.e.taken = 0;
     expect(caught.waiting!.status).toBe("awaiting_code");
     await restore(caught.waiting!);
-    expect(await driveApplication(t.db, app.id, deps()), await said(app.id)).toMatchObject({ status: "submitted" });
-    expect(app.e.taken).toBe(1);
-    expect(app.e.codes.size).toBe(3);
+    expect(await driveApplication(t.db, app.id, deps()), await said(app.id)).toMatchObject({ status: "needs_user" });
+    expect(app.e.taken).toBe(0);
+    expect(app.e.codes.size).toBe(2);
 
     await restore({ ...caught.before, receipt: { submitClicked: true, awaitingCode: false } });
     expect(await runApplication(t.db, app.id, deps())).toMatchObject({ status: "needs_user" });
     expect((await row(app.id)).error).toMatch(/already clicked/);
-    expect(app.e.taken).toBe(1);
+    expect(app.e.taken).toBe(0);
   }, TIMEOUT);
 
   it("the job closed while it waited for the person: Finish says so and opens nothing", async () => {

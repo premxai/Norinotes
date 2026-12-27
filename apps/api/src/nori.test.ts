@@ -16,7 +16,7 @@ describe("the Nori page API", () => {
   afterAll(() => api.close());
 
   it("reads and saves how Nori works for the person", async () => {
-    expect((await api.call("GET", "/api/nori/settings", { cookie })).json).toEqual({ settings: { spacingMinutes: 4, minFit: 0.6, aggressiveness: "balanced", skipCompanies: [], dailyLimit: 20, paused: false } });
+    expect((await api.call("GET", "/api/nori/settings", { cookie })).json).toEqual({ settings: { spacingMinutes: 4, minFit: 0.6, aggressiveness: "balanced", skipCompanies: [], dailyLimit: 25, paused: false } });
     const put = await api.call("PUT", "/api/nori/settings", { cookie, body: { spacingMinutes: 6, skipCompanies: ["Acme"], dailyLimit: 12 } });
     expect(put.json).toEqual({ settings: { spacingMinutes: 6, minFit: 0.6, aggressiveness: "balanced", skipCompanies: ["Acme"], dailyLimit: 12, paused: false } });
     const cautious = await api.call("PUT", "/api/nori/settings", { cookie, body: { aggressiveness: "cautious" } });

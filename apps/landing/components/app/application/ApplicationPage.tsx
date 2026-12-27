@@ -6,11 +6,12 @@ import { CANCELLABLE, isCancelled, isMoving, isSent } from "@/lib/app-state";
 import { noriReact } from "@/lib/auth-flow";
 import { useDesk } from "@/lib/desk";
 import { corrections, emptied, type Edits } from "@/lib/review-answers";
-import { stageOf } from "@/lib/stage";
+import { lineOf, sendsItself } from "@/lib/sending";
+import { stageNow } from "@/lib/stage";
 import { usePolling } from "@/lib/use-polling";
 import { useJobActions } from "../jobs/actions";
 import { JobPanel } from "../jobs/JobPanel";
-import { ChromeButton, usePlace } from "../send/ChromeSend";
+import { ChromeButton, TabButton, usePlace } from "../send/ChromeSend";
 import { Button, ButtonLink } from "../ui/Button";
 import { Confirm } from "../ui/Over";
 import { Card, Page } from "../ui/Page";
@@ -93,7 +94,7 @@ function answersOf({ application: a }: ApplicationDetail): ReviewAnswer[] {
 
 function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => Promise<void> }) {
   const { application: a, job, resume } = detail;
-  const { outcomes: all, me, unverified } = useDesk();
+  const { outcomes: all, me, unverified, sending } = useDesk();
   const outcomes = all.get(a.id);
   const place = usePlace();
   const say = useToast();
@@ -107,12 +108,26 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
   const [cancelling, setCancelling] = useState(false);
   const [saving, setSaving] = useState(false);
 
-  const stage = stageOf(a, job, outcomes);
+  const stage = stageNow(a, job, sending.data, outcomes);
+  // Nori sends this one by itself: then the page says where that is, and offers no second way to send it.
+  const itself = sendsItself(sending.data, job);
+  const item = sending.data?.items.find((i) => i.applicationId === a.id);
+  const line = isSent(a) ? null : lineOf(sending.data, a.id);
   const step = stage.step;
   const sent = isSent(a);
   const questions = answersOf(detail);
   const checking = step === "check";
   const gaps = checking ? emptied(questions, edits).map((q) => q.id) : [];
+
+  // It moved on in its tab: this page looks again too.
+  const at = item?.state;
+  const look = useRef(refresh);
+  useEffect(() => {
+    look.current = refresh;
+  });
+  useEffect(() => {
+    if (at) void look.current();
+  }, [at]);
 
   // Nori plays each new state once. A cancelled one was their choice: no reaction.
   const played = useRef<string | null>(null);
@@ -134,7 +149,7 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
     if (r.ok) {
       if (done) say(done);
     } else setError([r.error ?? "That did not work. Try again.", r.detail].filter(Boolean).join(" "));
-    await refresh();
+    await Promise.all([refresh(), sending.refresh()]);
     return r.ok;
   };
 
@@ -151,20 +166,44 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
     return ok;
   }
 
+  /** The same for a form they send themselves. Sending may have been turned on elsewhere meanwhile: then it is Nori's now, and no form opens. */
+  async function approveByHand() {
+    if (!(await approve())) return false;
+    const now = await api.sending();
+    if (!now.ok || !sendsItself(now.data, job)) return true;
+    setTold("Nori sends this one for you.");
+    return false;
+  }
+
   // ---- the bar at the foot: one main button, always in the same place
-  const chrome = ["check", "send", "refused", "help"].includes(step) || (step === "unsure" && typeof a.receipt?.chromeClickedAt === "string" && stage.action === "Tell Nori");
+  const chrome = ["check", "send", "refused", "help"].includes(step);
+  // Until it is known whether Nori sends this one, no button that says otherwise.
+  const unknown = !sending.data && !sending.error;
   const formId = `questions-${a.id}`;
   let main = null;
-  if (step === "questions")
+  if (line?.resume)
+    main = (
+      <Button look="main" onClick={() => act(() => api.saveSending({ resume: job.atsType ?? "" }))} busyText="Starting…" className="max-tablet:flex-1">
+        Send there again
+      </Button>
+    );
+  else if (line) main = line.needs && place === "chrome" ? <TabButton id={a.id} onSay={setTold} className="max-tablet:flex-1" /> : null;
+  else if (step === "questions")
     main = (
       <Button look="main" type="submit" form={formId} busy={saving} busyText="Saving…" className="max-tablet:flex-1">
         Save my answers
       </Button>
     );
+  else if (itself && (checking || step === "send"))
+    main = (
+      <Button look="main" disabled={checking && unverified} onClick={() => (checking ? approve() : act(() => api.startSending([a.id])))} busyText="Sending…" className="max-tablet:flex-1">
+        Send
+      </Button>
+    );
   else if (chrome && place === "chrome")
     main = (
-      <ChromeButton id={a.id} look={step === "unsure" ? "outline" : "main"} before={checking ? approve : undefined} onNews={() => void refresh()} onSay={setTold} disabled={checking && unverified} className="max-tablet:flex-1">
-        {step === "unsure" ? "Send it again" : "Send from my Chrome"}
+      <ChromeButton id={a.id} busy={unknown} before={checking ? approveByHand : undefined} onNews={() => void refresh()} onSay={setTold} disabled={checking && unverified} className="max-tablet:flex-1">
+        Send from my Chrome
       </ChromeButton>
     );
   else if (checking)
@@ -173,20 +212,28 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
         Looks good
       </Button>
     );
-  const canCancel = CANCELLABLE.includes(a.status) && step !== "unsure";
-  const lead = checking ? "Ready to send" : stage.line;
-  const under = checking
+  // Refused after a press: it leaves the board, and stays marked as pressed.
+  const clears = step === "refused" && !!item?.canClear;
+  const canCancel = line ? !!item?.canCancel : clears || (CANCELLABLE.includes(a.status) && step !== "unsure" && !(step === "refused" && a.receipt?.submitClicked === true));
+  const lead = line?.title ?? (checking ? "Ready to send" : stage.line);
+  const under = line
+    ? line.resume ? "It waits in line until then." : line.needs ? "Its form is open in a tab of your Chrome." : "You can leave this page."
+    : checking
     ? unverified
       ? `Confirm your email first. The link went to ${me.data?.user.email ?? "your email"}.`
+      : itself
+        ? "Nori fills in the form in your Chrome and sends it."
       : place === "chrome"
         ? "It opens in a new tab. Nothing is sent until you press Submit there."
         : "Check it here, then send it from Chrome on your computer."
+    : itself && step === "send"
+      ? "Nori fills in the form in your Chrome and sends it."
     : step === "questions"
-      ? "Then you check it before it is sent."
+      ? itself && a.approvedAt ? "Then Nori sends it." : "Then you check it before it is sent."
       : step === "working"
         ? "Nothing is sent without you."
         : step === "unsure"
-          ? "If it did not go through, open it again. Nothing is sent until you press Submit there."
+          ? "Nori does not send it again before you say so."
         : "Nothing is sent until you press Submit on their site.";
   const foot = !sent && (main || canCancel) && (
     <div className="mx-auto flex max-w-[calc(1536px+2*var(--gutter))] flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-(--gutter) py-3">
@@ -237,7 +284,7 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
       </Card>
     ) : null;
   const right = step === "working" && !resume ? null : (
-    <ResumeCard id={a.id} resume={resume} working={step === "working"} sent={sent} refresh={refresh} canMake={!sent && !["working", "code", "unsure", "cancelled"].includes(step)} />
+    <ResumeCard id={a.id} resume={resume} working={step === "working"} sent={sent} refresh={refresh} canMake={!sent && !item?.tab && !["working", "code", "unsure", "cancelled"].includes(step)} />
   );
   return (
     <Page
@@ -252,7 +299,13 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
       }
     >
       {job.closedAt && !sent && !["cancelled", "failed"].includes(step) && <p className="rounded-row bg-soft px-5 py-3 text-md text-ink">This job has closed. Their site may not take it any more.</p>}
-      {!sent && <Moment detail={detail} stage={stage} act={act} place={place} />}
+      {line ? (
+        <Card soft title={line.title} id="moment" className="pb-6">
+          <p role="status" className="text-md text-ink [overflow-wrap:anywhere]">{line.text}</p>
+        </Card>
+      ) : (
+        !sent && <Moment detail={detail} stage={stage} act={act} place={place} />
+      )}
       {error && !foot && (
         <p role="alert" className="text-sm font-medium text-danger">
           {error}
@@ -280,7 +333,7 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
           busyText="Cancelling…"
           onClose={() => setCancelling(false)}
           onYes={async () => {
-            await act(() => api.cancel(a.id));
+            await act(() => (clears ? api.clearSending(a.id) : api.cancel(a.id)));
             setCancelling(false);
           }}
         >

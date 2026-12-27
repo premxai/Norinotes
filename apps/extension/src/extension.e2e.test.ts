@@ -1,11 +1,12 @@
 /**
  * The built extension in a real Chromium: Nori's page, its API and the job sites are all answered from this file, and the
- * browser can reach nothing else. The person's clicks are real input; the extension must never press Submit.
+ * browser can reach nothing else. The person's clicks are real input. Automatic sending is off: the extension must never press Submit.
  */
 import { execFileSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { chromium, type BrowserContext, type Page, type Route } from "playwright";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ASHBY_PLACES, AshbyServer, type AshbyPage } from "../../../packages/apply/src/ashby-page.js";
@@ -46,12 +47,12 @@ const greenhousePage = `<title>Acme</title><form id="application-form">
     box.querySelector("label").textContent = label;
     const input = box.querySelector("input"), many = id === "question_2";
     const close = () => box.querySelector(".select__menu")?.remove();
-    const open = list => { close(); if (!list.length) return; const menu = document.createElement("div"); menu.className = "select__menu";
+    const open = list => { close(); if (!list.length) return; const menu = document.createElement("div"); menu.className = "select__menu"; menu.addEventListener("mousedown", e => e.preventDefault());
       for (const text of list) { const o = document.createElement("div"); o.className = "select__option"; o.textContent = text; menu.append(o);
         o.addEventListener("click", () => { const v = document.createElement("div"); v.className = many ? "select__multi-value" : "select__single-value"; v.textContent = text;
           if (!many) box.querySelector("span").replaceChildren(); box.querySelector("span").append(v); input.value = ""; close(); }); }
       box.append(menu); };
-    box.querySelector(".select__control").addEventListener("mousedown", () => { input.focus(); open(options ?? []); });
+    box.querySelector(".select__control").addEventListener("mousedown", e => { e.preventDefault(); input.focus(); open(options ?? []); });
     input.addEventListener("input", () => { if (!options) setTimeout(() => open(input.value ? places.filter(p => p.toLowerCase().includes(input.value.toLowerCase())) : []), 300); });
     input.addEventListener("blur", () => { input.value = ""; close(); });
   }
@@ -64,8 +65,11 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
   let dir: string;
   let bundle: Record<string, unknown>;
   let calls: { path: string; body: unknown }[];
+  /** The same receipt once more: the extension says it again when no answer came in time, and Nori takes it once. */
+  let repeats: number;
+  let slowReceipt: number;
   let posts: string[];
-  let lever: { captcha?: boolean; refuse?: boolean };
+  let lever: { captcha?: boolean; refuse?: boolean; more?: string };
   let ashby: string;
   let greenhouse: string;
   let own: AshbyPage | null;
@@ -95,9 +99,16 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
       if (url.host === "api.norinote.xyz") {
         if (req.method() === "OPTIONS") return route.fulfill({ status: 204, headers: cors });
         if (url.pathname.endsWith(".pdf")) return route.fulfill({ headers: cors, contentType: "application/pdf", body: "%PDF-fixture" });
+        // Automatic sending is off here; the extension asks all the same.
+        if (url.pathname === "/api/sending/next") return route.fulfill({ headers: cors, json: { on: false, open: [], held: [] } });
+        // These are about filling: Nori knows no more here than it did.
+        if (url.pathname === "/api/extension/answers") return route.fulfill({ headers: cors, json: { answers: {} } });
         const six = SIX.indexOf(url.pathname.split("/")[3]!) + 1;
         if (url.pathname.endsWith("/autofill-bundle")) return route.fulfill({ status: bundleStatus, headers: cors, json: six ? { ...bundle, applyUrl: `https://jobs.ashbyhq.com/acme/job${six}/application`, answers: {} } : bundle });
-        calls.push({ path: url.pathname.split("/").pop()!, body: req.postDataJSON() });
+        const call = { path: url.pathname.split("/").pop()!, body: req.postDataJSON() as unknown };
+        if (call.path === "extension-complete" && isDeepStrictEqual(calls.at(-1), call)) repeats++;
+        else calls.push(call);
+        if (call.path === "extension-complete" && slowReceipt) await new Promise((r) => setTimeout(r, slowReceipt));
         return route.fulfill({ headers: cors, json: { ok: true } });
       }
       if (url.host === "jobs.ashbyhq.com" && own) {
@@ -129,7 +140,7 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
       if (url.pathname === "/searchLocations") return route.fulfill({ json: PLACES.filter((p) => p.name.toLowerCase().startsWith(url.searchParams.get("text")!.toLowerCase())) });
       if (url.pathname === "/parseResume") return route.fulfill({ json: { ok: true } });
       if (url.pathname.endsWith("/thanks")) return html(route, LEVER_THANKS);
-      if (req.method() !== "POST") return html(route, leverPage({ location: true, captcha: lever.captcha }));
+      if (req.method() !== "POST") return html(route, leverPage({ location: true, captcha: lever.captcha }).replace('<div id="sign">', (lever.more ?? "") + '<div id="sign">'));
       posts.push(req.postDataBuffer()?.toString("latin1") ?? "");
       if (lever.refuse) return html(route, leverPage({ location: true, error: "There was an error verifying your application. Please try again." }), 400);
       return html(route, `<script>location.replace("/acme/abc/thanks")</script>`);
@@ -142,6 +153,7 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
   beforeEach(async () => {
     for (const page of context.pages().slice(1)) await page.close();
     calls = [];
+    repeats = slowReceipt = 0;
     posts = [];
     lever = {};
     ashby = ashbyPage();
@@ -206,6 +218,42 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     await job.reload();
     await job.waitForTimeout(1500);
     expect(calls).toHaveLength(2);
+  }, 180_000);
+
+  it("Nori answers too late: the receipt is said again, word for word, and nothing is sent twice", async () => {
+    slowReceipt = 22_000;
+    const { job } = await open();
+    await filled(job);
+    await job.click("#btn-submit");
+    await expect.poll(() => repeats, { timeout: 90_000 }).toBeGreaterThan(0);
+    expect(calls).toMatchObject([{ path: "extension-clicked" }, { path: "extension-complete" }]);
+    expect(posts).toHaveLength(1);
+  }, 180_000);
+
+  it("Lever: Nori hears the answers typed on the page once it is sent, and nothing from the survey", async () => {
+    const ask = (question: string, answer: string) => `<li class="application-question custom-question"><div><div class="application-label full-width"><div class="text">${question}<span class="required">✱</span></div></div><div class="application-field">${answer}</div></div></li>`;
+    const pick = (type: string, name: string, options: string[]) => `<ul>${options.map((o) => `<li><label><input type="${type}" name="${name}" value="${o}"><span class="application-answer-alternative">${o}</span></label></li>`).join("")}</ul>`;
+    const card = (n: number) => `cards[00000000-0000-4000-8000-000000000001][field${n}]`;
+    lever = { more: ask("Are you willing to relocate?", pick("radio", card(0), ["Yes", "No"]))
+      + ask("What is your full address?", `<textarea name="${card(1)}" required></textarea>`)
+      + ask("Do you have at least 5 years of experience?", `<textarea name="${card(2)}" required></textarea>`)
+      + ask("Which languages do you speak?", pick("checkbox", card(3), ["English", "French", "Hindi"]))
+      + ask("I identify my ethnicity as...", pick("checkbox", "surveysResponses[00000000-0000-4000-8000-000000000002][responses][field0]", ["Asian", "White"])) };
+    const { job } = await open();
+    await filled(job);
+    await job.getByLabel("Yes").check();
+    await job.locator(`[name="${card(1)}"]`).fill("1 Example Street, Sampletown");
+    await job.locator(`[name="${card(2)}"]`).fill("Yes, six.");
+    for (const box of ["English", "Hindi", "Asian"]) await job.getByLabel(box).check();
+    await job.click("#btn-submit");
+    await job.getByText(/Nori: Sent/).waitFor();
+    await completed();
+    const { changes } = calls.at(-1)!.body as { changes: { label: string }[] };
+    expect(changes.sort((a, b) => a.label.localeCompare(b.label))).toEqual([
+      { label: "Are you willing to relocate?", kind: "radio", value: "Yes" },
+      { label: "Do you have at least 5 years of experience?", kind: "textarea", value: "Yes, six." },
+      { label: "Which languages do you speak?", kind: "checkbox", value: "English; Hindi" },
+    ]);
   }, 180_000);
 
   it("Lever: a check for humans is the person's; the application is sent once they pass it", async () => {
@@ -291,6 +339,10 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     expect(await job.getByText(/Nori: I filled/).innerText()).toContain("1 outlined in orange needs you");
     expect(await job.inputValue("#last_name")).toBe("Lovelace");
     expect(await job.evaluate("pressed")).toBe(0);
+    // The person chooses it themselves.
+    await job.locator(".select__control:has(#question_3)").click();
+    await job.locator(".select__option", { hasText: "Red" }).click();
+    expect(await shows("question_3")).toEqual(["Red"]);
     await job.click("button[type=submit]");
     await job.getByText(/emailed you a code/).waitFor();
     await reported(["extension-clicked"]);
@@ -299,6 +351,8 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     await job.getByText(/Nori: Sent/).waitFor();
     await completed();
     expect(calls.at(-1)).toMatchObject({ path: "extension-complete", body: { detected: true, confirmationUrl: "https://job-boards.greenhouse.io/acme/jobs/1/confirmation" } });
+    // A choice from such a menu is not learned yet: only what is typed and ticked is.
+    expect(calls.at(-1)!.body).toMatchObject({ changes: [] });
   }, 180_000);
 
   const forGreenhouse = (applyUrl: string) => ({

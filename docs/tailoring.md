@@ -18,7 +18,8 @@ person lacks is a gap in the report, never a line on the resume.
    named) or the fit map. Each names terms found through the alias table (`aliases.ts`, about 290 canonical terms with
    aliases and acronyms across tech, business and healthcare; short ambiguous names such as Go, R, ED, Epic match only
    in their exact case; false friends such as "MQL to SQL" are ignored). A term requirement is supported only by a point
-   that names one of its terms, exactly or by alias. A descriptive requirement is supported by shared words, then the fit
+   that names one of its terms, exactly or by alias. An acronym the posting spells out itself ("continuous renal
+   replacement therapy (CRRT)") counts as a term when a career point names either form. A descriptive requirement is supported by shared words, then the fit
    map, then embedding similarity (cosine 0.45 or more) when vectors are available. A soft requirement (ownership,
    end-to-end, startup pace, stakeholder work, self-direction, ambiguity, mentoring, people leadership; `key-phrases.ts`)
    counts only where a point shows the behaviour ("from design through on-call", "partnered with supply chain"), and only
@@ -31,7 +32,9 @@ person lacks is a gap in the report, never a line on the resume.
    a gap in the career. Bullets in a role go best first, except that the latest role's first three each lead with a different
    supported must-have (its `focus`); the one-page fitter never cuts a role's heaviest bullet. Skills:
    every skill the job names that the person shows anywhere (skills lists or text), in the job's spelling and order, with
-   the long form or acronym once when the person writes the other one ("Amazon Web Services (AWS)"), then the rest.
+   the long form or acronym once when the person writes the other one ("Amazon Web Services (AWS)"), then the
+   person's own skills that the posting's requirement and responsibility lines name, then the rest. A degree takes the
+   posting's initials the same way ("Bachelor of Science in Nursing (BSN)"). The new order is one `skills` change.
    Years for the summary: whole years from the person's own dates in roles sharing a title word with the job title,
    rounded down; none (no year count at all) below 2.
 3. **Rewrite** (`rewrite.ts`). One large-model call (gpt-4.1, temperature 0.2, strict JSON). Input: up to 6 bullets (every
@@ -67,7 +70,8 @@ person lacks is a gap in the report, never a line on the resume.
    family once, 2 to 4 of the posting's skills in its spelling and one concrete strength with its number; no job-ad
    wording; a year count only if it equals the target-function years (2 or more), and never tied to a
    skill or field ("9 years of experience in HubSpot" fails); every alias-table term in the career points; no title the person has
-   not held (except "for X roles"), banned phrases, overuse. A rejected summary falls back to one built from facts.
+   not held (except "for X roles"), banned phrases, overuse. A rejected summary falls back to one built from facts,
+   which says "targeting <role family> roles" unless the person's own noun already does.
 5. **Critique and revise**, at most 2 rounds. A small-model reviewer sees the open gaps (supported requirements not shown,
    or supported must-haves whose key phrase is not on the resume word for word, with the bullets whose sources support them) and the rewrites with their sources, and may return only coverage gaps or
    faithfulness fixes. Revisions go through the same gate; an unfaithful rewrite that cannot be fixed reverts; a round
@@ -80,9 +84,10 @@ person lacks is a gap in the report, never a line on the resume.
    rounds; calls and cost).
 
 **What the person sees.** `toResume` (apps/api) sends the gaps of version 2 reports and whether the AI service was down.
-The Resume tab, the approval box and the Resume page show each changed line before and after with the reason, what was
-left off, how many of its own wordings Nori threw out, and what the job asks for that Nori could not match
-(`ResumeNotes.tsx`). `honestGaps` leaves out what the facts answer in other words (a degree, years, "NetSuite or similar", a licence
+The application page (`Resume.tsx`, `ResumePdf.tsx`) draws the PDF itself and marks each changed line on it; a press on a
+mark says before, now and why. The marks are found by looking up the changed text in the PDF's own text
+(`resume-lines.ts`). Below it: the same changes as a list, what was left off, how many of its own wordings Nori threw
+out, and what the job asks for that Nori could not match. If the PDF does not load, the resume shows as text. `honestGaps` leaves out what the facts answer in other words (a degree, years, "NetSuite or similar", a licence
 by its initials). The person can make a fresh copy until the application is under way. The PDF shown is the stored file
 the application uploads.
 

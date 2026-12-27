@@ -1,11 +1,12 @@
 import { learnProfileFacts } from "@norinote/answers";
 import { PendingQuestion, type ApplicationStatus } from "@norinote/shared";
-import { and, resumes, applications, companies, eq, gte, inboxAddresses, inArray, isNull, jobs, ne, or, profiles, runEvents, shortlist, sql, users } from "@norinote/db";
+import { and, resumes, applications, applicationSends, companies, eq, gte, inboxAddresses, inArray, isNull, jobs, ne, or, profiles, runEvents, shortlist, sql, users } from "@norinote/db";
 import type { Db } from "@norinote/db";
 import { pipelineEventsForTransition, recordOutcomeEvent, shortlistStatuses } from "@norinote/match";
 import { capDayStart, effectiveDailyCap, readTimeZone } from "./day.js";
 import { parkForChrome, personSends } from "./person-sends.js";
-import { checkTransition, submitMayHaveHappened, transitionPatch, type AppSnapshot, type TransitionOptions } from "./state.js";
+import { closePress, pressOpenSql } from "./press.js";
+import { checkTransition, submitMayHaveHappened, transitionPatch, unansweredQuestions, type AppSnapshot, type TransitionOptions } from "./state.js";
 import { canonicalJobUrl } from "./schema.js";
 
 export type ApplicationRow = typeof applications.$inferSelect;
@@ -23,7 +24,7 @@ const snapshot = (row: ApplicationRow): AppSnapshot => ({
   receipt: row.receipt,
   error: row.error,
   attempts: row.attempts,
-  approvedAt: row.approvedAt,
+  approvedAt: row.approvedAt, pressOpenAt: row.pressOpenAt,
 });
 
 export async function loadApplication(db: Db, applicationId: string): Promise<ApplicationRow | null> {
@@ -97,6 +98,7 @@ export async function transitionApplication(db: Db, applicationId: string, to: A
     .where(and(eq(applications.id, applicationId), eq(applications.status, row.status)))
     .returning();
   if (!updated) return { ok: false, reason: "status changed concurrently", application: await loadApplication(db, applicationId) };
+  if (to === "queued") await dropPlace(db, applicationId);
 
   // Stamped at submission (docs/outcomes.md): employer mail is mapped back to this application by matching a message's
   // recipient headers against these addresses. Best effort - missing profile or inbox address just means no keys.
@@ -197,11 +199,11 @@ export async function createApplication(db: Db, userId: string, jobId: string, o
 
 /**
  * Whether this application counts as one the employer may have: anything but a failure, and a failure that came after
- * the submit click (the receipt's mark is set). A failed row the person cancelled, or one that never reached the
+ * the submit click (press.ts). A failed row the person cancelled, or one that never reached the
  * click, does not hold the job or the company.
  */
-export function countsAsApplication(row: Pick<ApplicationRow, "status" | "receipt">): boolean {
-  return row.status !== "failed" || submitMayHaveHappened({ receipt: row.receipt });
+export function countsAsApplication(row: Pick<ApplicationRow, "status" | "pressOpenAt">): boolean {
+  return row.status !== "failed" || submitMayHaveHappened(row);
 }
 
 export type ApproveResult =
@@ -214,15 +216,32 @@ export type DailyCap = { cap: number; used: number };
 /** The day a daily limit counts in, and how a stored 0 reads: see day.ts. Re-exported here for the callers that use it. */
 export { capDayStart, DEFAULT_DAILY_CAP, effectiveDailyCap } from "./day.js";
 
+/** Pressed, and the page then asked for an emailed code that nobody has entered: the site holds the form, so it is not sent. */
+const heldForCode = sql`(${applications.receipt}->>'awaitingCode' is not distinct from 'true' and ${applications.receipt}->>'codePressed' is distinct from 'true')`;
 /**
- * The daily limit (`profiles.daily_cap`, 0 = not set, so `DEFAULT_DAILY_CAP`) and how many applications were approved in
- * the person's own day (their schedule's time zone, see day.ts; an application counts from its approval, by a click,
- * Telegram, autopilot or a batch). `except` leaves one application out.
+ * When an application went out, for the day it counts in: the press of Submit, else the moment it was marked as sent. One moment, so a
+ * send counts once. A form whose tab was lost while it waited for a code never went out.
+ */
+export const sentAtSql = (now: Date) => sql`coalesce(case when not (${heldForCode} and coalesce(${applicationSends.leaseUntil} <= ${now.toISOString()}::timestamptz, true)) then ${applicationSends.pressedAt} end, ${applications.submittedAt})`;
+/**
+ * The moment that counts against the daily limit: the approval, or for one in the sending line the press. One that left the line and was
+ * approved again after that counts from its approval. Needs `application_sends` joined.
+ */
+export const countsAtSql = (now: Date) => sql`case when ${applicationSends.applicationId} is null
+  or (${applicationSends.step} = 'done' and ${applications.submittedAt} is null and coalesce(${applications.approvedAt} > ${applicationSends.pressedAt}, true)) then ${applications.approvedAt} else ${sentAtSql(now)} end`;
+
+/** Its approval is gone, so is its place in the sending line: the next approval may be autopilot's, and only the person's click puts one in. */
+export const dropPlace = (db: Db, applicationId: string) => db.update(applicationSends).set({ step: "done", lease: null, leaseUntil: null }).where(eq(applicationSends.applicationId, applicationId));
+
+/**
+ * The daily limit (`profiles.daily_cap`, 0 = not set, so `DEFAULT_DAILY_CAP`) and how many applications count against it in
+ * the person's own day (their schedule's time zone, see day.ts). An application counts from its approval, by a click,
+ * Telegram, autopilot or a batch; one in the sending line (sending.ts) when it goes out. `except` leaves one application out.
  */
 export async function dailyCapUse(db: Db, userId: string, now: Date, except?: string): Promise<DailyCap> {
   const [profile] = await db.select({ cap: profiles.dailyCap, preferences: profiles.preferences }).from(profiles).where(eq(profiles.userId, userId)).limit(1);
-  const [used] = await db.select({ n: sql<number>`count(*)::int` }).from(applications)
-    .where(and(eq(applications.userId, userId), gte(applications.approvedAt, capDayStart(now, readTimeZone(profile?.preferences))), except ? ne(applications.id, except) : undefined));
+  const [used] = await db.select({ n: sql<number>`count(*)::int` }).from(applications).leftJoin(applicationSends, eq(applicationSends.applicationId, applications.id))
+    .where(and(eq(applications.userId, userId), sql`${countsAtSql(now)} >= ${capDayStart(now, readTimeZone(profile?.preferences)).toISOString()}::timestamptz`, except ? ne(applications.id, except) : undefined));
   return { cap: effectiveDailyCap(profile?.cap), used: used?.n ?? 0 };
 }
 
@@ -255,14 +274,14 @@ export type ApproveLaterResult = { ok: true; approved: boolean } | { ok: false; 
  * worker sends it once it is prepared. Counts against the daily limit under the user's lock. `approved` is false when
  * nothing changed (already approved, or no longer queued or preparing).
  */
-export async function approveBeforePrepared(db: Db, applicationId: string, opts: { now?: Date; message: string; data?: Record<string, unknown> }): Promise<ApproveLaterResult> {
+export async function approveBeforePrepared(db: Db, applicationId: string, opts: { now?: Date; message: string; data?: Record<string, unknown>; limit?: number }): Promise<ApproveLaterResult> {
   const head = await loadApplication(db, applicationId);
   if (!head) return { ok: true, approved: false };
   const now = opts.now ?? new Date();
   return withUserLock(db, head.userId, async (tx) => {
     const row = await loadApplication(tx, applicationId);
     if (!row || row.approvedAt || (row.status !== "queued" && row.status !== "preparing")) return { ok: true, approved: false };
-    const cap = await dailyCapReached(tx, row.userId, now, row.id);
+    const cap = await dailyCapReached(tx, row.userId, now, row.id, opts.limit);
     if (cap) return { ok: false, cap };
     const marked = await tx.update(applications).set({ approvedAt: now, updatedAt: now })
       .where(and(eq(applications.id, applicationId), isNull(applications.approvedAt))).returning({ id: applications.id });
@@ -299,6 +318,12 @@ async function stopClosedJob(db: Db, row: ApplicationRow, now: Date): Promise<Ap
   return { ok: false, status: res.ok ? "failed" : row.status, reason: JOB_CLOSED_PARK_REASON };
 }
 
+/** It has a place in the sending line (sending.ts). */
+async function hasPlace(db: Db, applicationId: string): Promise<boolean> {
+  const [send] = await db.select({ step: applicationSends.step }).from(applicationSends).where(eq(applicationSends.applicationId, applicationId)).limit(1);
+  return !!send && send.step !== "done";
+}
+
 async function approveLocked(db: Db, applicationId: string, opts: { now?: Date; by?: "system" | "user"; limit?: number }): Promise<ApproveResult> {
   const row = await loadApplication(db, applicationId);
   if (!row) return { ok: false, status: null, reason: "application not found" };
@@ -316,6 +341,13 @@ async function approveLocked(db: Db, applicationId: string, opts: { now?: Date; 
     if (cap) return { ok: false, status: row.status, reason: `today's limit of ${cap.cap} applications is used up`, cap };
   }
 
+  // In the sending line nothing waits in Nori for an answer: the form opens, and the person fills in there what is missing.
+  if (row.status === "needs_user" && (row.approvedAt || opts.by === "user") && await hasPlace(db, applicationId)) {
+    const left = unansweredQuestions(row);
+    if (left.length) await db.update(applications).set({
+      pendingQuestions: [], receipt: { ...row.receipt, leftForPage: left.map((q) => (q as { text?: unknown }).text).filter((t) => typeof t === "string") },
+    }).where(and(eq(applications.id, applicationId), eq(applications.status, "needs_user")));
+  }
   const res = await transitionApplication(db, applicationId, "applying", {
     now: opts.now, approve: true, from: row.status, by: opts.by,
     message: row.status === "prepared" ? "Approved by the user; applying" : "Approved; applying with the new answers",
@@ -370,32 +402,34 @@ export async function markSent(db: Db, applicationId: string, opts: { now?: Date
 
 /**
  * The person says it did not reach the employer: the submit-click mark goes, so Retry may send it again and Cancel is
- * allowed. Only a parked application with a marked click can be cleared, and only by the person.
+ * allowed. Only a parked application with a press can be cleared, and only by the person: this is the one place that closes the record (press.ts).
  */
-export async function clearSubmitClick(db: Db, applicationId: string, opts: { now?: Date } = {}): Promise<{ ok: boolean; reason?: string; application: ApplicationRow | null }> {
+export async function clearSubmitClick(db: Db, applicationId: string, opts: { now?: Date } = {}): Promise<{ ok: boolean; reason?: string; /** A career fact changed since: the resume, the answers and the approval are gone. */ stale?: boolean; application: ApplicationRow | null }> {
   const row = await loadApplication(db, applicationId);
   if (!row) return { ok: false, reason: "application not found", application: null };
-  if (row.status !== "needs_user" && row.status !== "failed") return { ok: false, reason: `this application is ${row.status}`, application: row };
+  if (!["needs_user", "failed", "ready_to_finish"].includes(row.status)) return { ok: false, reason: `this application is ${row.status}`, application: row };
   if (!submitMayHaveHappened(row)) return { ok: false, reason: "no submit click is marked on this application", application: row };
   const now = opts.now ?? new Date();
-  const { submitClicked: _clicked, awaitingCode: _code, codeMissing: _missing, captchaHeld: _held, ...rest } = (row.receipt ?? {}) as Record<string, unknown>;
+  const { submitClicked: _clicked, awaitingCode: _code, codeMissing: _missing, captchaHeld: _held, chromeClickedAt: _chrome, codePressed: _entered, personPressed: _theirs, pressedAfterRefusal: _again, sentByNori: _nori, ...rest } = (row.receipt ?? {}) as Record<string, unknown>;
+  let stale = false;
   const [updated] = await db.transaction(async (tx) => {
     const [owner] = await tx.select({ version: users.evidenceVersion }).from(users)
       .where(eq(users.id, row.userId)).for("update");
     const [attachment] = row.resumeId ? await tx.select({ version: resumes.evidenceVersion }).from(resumes)
       .where(and(eq(resumes.id, row.resumeId), eq(resumes.applicationId, applicationId))) : [];
-    const stale = attachment && attachment.version !== owner?.version;
+    stale = !!attachment && attachment.version !== owner?.version;
     return tx.update(applications).set({
       ...(stale ? {
         resumeId: null, approvedAt: null, pendingQuestions: [], answers: {},
         answersBeforeGraphReview: sql`coalesce(${applications.answersBeforeGraphReview}, '{}'::jsonb) || ${applications.answers}`,
       } : {}),
+      ...closePress(now),
       receipt: { ...(stale ? { needsUser: rest.needsUser } : rest), clickClearedAt: now.toISOString() }, updatedAt: now,
-    }).where(and(eq(applications.id, applicationId), eq(applications.status, row.status))).returning();
+    }).where(and(eq(applications.id, applicationId), eq(applications.status, row.status), pressOpenSql)).returning();
   });
   if (!updated) return { ok: false, reason: "status changed concurrently", application: await loadApplication(db, applicationId) };
   await logEvent(db, applicationId, "click_cleared", "You said it did not go through; the submit mark is cleared", { level: "warn", data: { from: row.status } });
-  return { ok: true, application: updated };
+  return { ok: true, stale, application: updated };
 }
 
 /** The user asks to try again: a failed application goes back to the queue, a parked one resumes. */

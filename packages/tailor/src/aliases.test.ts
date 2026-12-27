@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ALIAS_GROUPS, acronymPair, aliasGroupOf, canonicalTerm, parseAliasTable } from "./aliases.js";
+import { definedAcronym, ALIAS_GROUPS, acronymPair, aliasGroupOf, canonicalTerm, parseAliasTable } from "./aliases.js";
 import { countTerm, findTerms, mentionsSkill, sameSkill } from "./text.js";
 import { BANNED_PHRASES, bannedIn, bannedPhraseExamples, boilerplateIn, isStrongVerb, isWeakVerb, openerTense, sameVerb, tackedOnPhrases, verbLemma } from "./phrases.js";
 import { releaseYearOf } from "./release-years.js";
@@ -120,4 +120,12 @@ describe("readability helpers", () => {
     expect(tackedOnPhrases("Built production services in Go that process 18 million events per day", ["production services"])).toEqual([]);
     expect(tackedOnPhrases("Coordinated rollouts with business stakeholders", ["business stakeholders"])).toEqual([]);
   });
+});
+
+describe("definedAcronym", () => {
+  it.each([
+    ["Experience with continuous renal replacement therapy (CRRT)", { acronym: "CRRT", long: "continuous renal replacement therapy" }],
+    ["Certified Case Manager (CCM) required within 12 months", { acronym: "CCM", long: "Certified Case Manager" }],
+    ["Power of attorney filings (POA)", null], ["Work at our office (NYC)", null], ["Shifts (nights)", null],
+  ])("%s", (text, pair) => expect(definedAcronym(text)).toEqual(pair));
 });

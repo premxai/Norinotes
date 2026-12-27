@@ -302,14 +302,17 @@ describe("applications", () => {
     expect((await api.call("GET", `/api/applications/${app.id}`, { cookie })).status).toBe(404);
   });
 
-  it("lets the person try again after a code that never came", async () => {
+  it("asks the person before it tries again after a code that never came", async () => {
     const { job } = await seedJob(api.db, { company: "Late Code Co" });
     const app = await seedApplication(api.db, userId, job.id, {
       status: "needs_user", approvedAt: new Date(), preparedAt: new Date(), resumeId: null, attempts: 1,
       receipt: { submitClicked: true, awaitingCode: false, codeMissing: true }, error: "The employer emailed you a verification code and none reached Nori in time.",
     });
-    const res = await api.call("POST", `/api/applications/${app.id}/retry`, { cookie });
-    expect(res.status).toBe(200);
+    const retry = async () => (await api.call("POST", `/api/applications/${app.id}/retry`, { cookie })).status;
+    expect(await retry()).toBe(409);
+    expect((await api.call("GET", `/api/applications/${app.id}`, { cookie })).json.application).toMatchObject({ pressed: true, outcomeUnknown: true });
+    expect((await api.call("POST", `/api/applications/${app.id}/not-sent`, { cookie })).status).toBe(200);
+    expect(await retry()).toBe(200);
   });
 
   it("cancels an application the person no longer wants, but never one Nori is sending", async () => {

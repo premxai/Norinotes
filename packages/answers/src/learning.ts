@@ -5,8 +5,9 @@ import { saveAnswer } from "./bank.js";
 import { CITIZENSHIP_QUESTION, UNKNOWN_COUNTRY, workCountryIn, factsFrom } from "./defaults.js";
 import { isAiTrap } from "./draft.js";
 import { STORY_QUESTION } from "./plan.js";
+import { aboutThisEmployer, generalQuestion } from "./kinds.js";
 import { careerFacts, classifySlot, slotValue, type Slot, type SlotField } from "./slots.js";
-import { normalizeQuestion } from "./text.js";
+import { asAsked, normalizeQuestion } from "./text.js";
 
 // Conservative edits only: no generative paraphrase can introduce a claim.
 export function polish(answer: string) {
@@ -30,7 +31,8 @@ export async function suggestAchievements(db: Db, userId: string, answer: string
 
 export async function rememberCorrection(db: Db, userId: string, label: string, answer: string) {
   if (!label.trim() || !answer.trim() || isAiTrap(label, answer)) return;
-  if (STORY_QUESTION.test(label.toLowerCase())) {
+  // A text about their own work is the answer wherever it is asked. One about this employer only shows how they write.
+  if (STORY_QUESTION.test(label.toLowerCase()) && !generalQuestion(label)) {
     const [existing] = await db.select({ id: answerBank.id }).from(answerBank)
       .where(and(eq(answerBank.userId, userId), eq(answerBank.kind, "story"), eq(answerBank.questionText, label))).limit(1);
     if (existing) await db.update(answerBank).set({ answer }).where(eq(answerBank.id, existing.id));
@@ -128,8 +130,12 @@ export async function learnProfileFacts(db: Db, userId: string, jobId: string, q
 /** Keep a person's answers to an application's questions for next time. Answers are keyed by question id. */
 export async function rememberAnswers(db: Db, userId: string, jobId: string, questions: readonly PendingQuestion[], answers: Record<string, string>): Promise<void> {
   await learnProfileFacts(db, userId, jobId, questions, answers);
+  const { company } = (await loadContext(db, userId, jobId)).job;
+  const names = company.length > 2 ? new RegExp(`(?<![\\p{L}\\p{N}])${company.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu") : null;
   for (const q of questions) {
     const value = answers[q.id]?.trim();
-    if (value) await saveAnswer(db, userId, q.text, value, "user");
+    // "Why us?" and "Have you worked here?" are kept for this employer only, by the name planForm looks for.
+    const here = aboutThisEmployer(q.text) || (q.options.length === 0 && !!names?.test(value ?? ""));
+    if (value) await saveAnswer(db, userId, here ? `${asAsked(q.text)} [${company}]` : q.text, value, "user");
   }
 }

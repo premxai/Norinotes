@@ -1,7 +1,7 @@
 // QA for the signed-in dashboard: every page and state at many sizes, light and dark, axe, and the things people do on it.
 // It runs on the made-up data (?demo=…), which only a development server has, so no API, account or employer is involved:
 //   npm run dev -- -p 3400
-//   node tests/qa-dashboard.mjs [--base http://localhost:3400] [--only matrix,states,axe,flows] [--page /jobs]
+//   node tests/qa-dashboard.mjs [--base http://localhost:3400] [--only matrix,states,axe,flows] [--page /jobs] [--flow "resume"]
 // Writes test-results/qa-dashboard/report.json; exits 1 if a check fails.
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -192,6 +192,42 @@ const flows = {
     await button.click();
     await page.waitForFunction(() => window.__ready.length > 0);
     ok("then says it is ready, once", JSON.stringify(await page.evaluate(() => window.__ready)) === "[true]", await page.evaluate(() => window.__ready));
+  },
+  async "application: the resume's PDF with what changed"({ page, context, ok }) {
+    // Without an API there is no PDF: the same resume as text.
+    await go(page, app("02"));
+    const card = page.getByRole("region", { name: "Your resume for this job" });
+    await card.getByText("The PDF did not load").waitFor();
+    ok("the text stands in for the PDF", await card.getByText("Run a research session with travellers every two weeks").isVisible());
+    // A PDF with some of the sample's lines, one broken over two rows.
+    const maker = await context.newPage();
+    await maker.setContent("<body style='font:14px serif'><h1>Alex Rivera</h1><ul><li>Cut support calls by 30% with a clearer trip page</li><li style='width:20em'>Tested early ideas with 40 patients, then built prototypes in Figma</li><li>Run a research session with travellers every two weeks</li></ul>");
+    const body = await maker.pdf({ format: "Letter" });
+    await maker.close();
+    await page.route("**/api/resumes/*.pdf", (r) => r.fulfill({ contentType: "application/pdf", headers: { "access-control-allow-origin": new URL(BASE).origin, "access-control-allow-credentials": "true" }, body }));
+    await go(page, app("02"));
+    const marks = card.getByRole("button", { name: /^Changed line:/ });
+    await marks.first().waitFor();
+    ok("only changed lines are marked", (await marks.count()) === 2, await marks.count());
+    ok("a line over two rows has two marks", (await marks.nth(1).locator("span").count()) === 2, await marks.nth(1).locator("span").count());
+    ok("sharp: two dots for each point", await card.locator("canvas").evaluate((c) => c.width >= 2 * c.clientWidth - 2));
+    const note = card.getByRole("note");
+    for (const key of ["Enter", "Space"]) {
+      await marks.first().focus();
+      await page.keyboard.press(key);
+      ok(`${key} says what it was and why`, /Trip page redesign.*Cut support calls.*Shows the result first/s.test((await note.textContent()) ?? ""), await note.textContent());
+      await page.keyboard.press("Escape");
+      ok(`Escape closes it and keeps the place (${key})`, !(await note.count()) && (await marks.first().evaluate((el) => el === document.activeElement)));
+    }
+    await marks.nth(1).click();
+    await marks.first().click();
+    ok("one note at a time", (await note.count()) === 1 && (await note.textContent())?.includes("Trip page redesign"));
+    await card.getByRole("heading", { name: "Your resume for this job" }).click();
+    ok("a press outside closes it", !(await note.count()));
+    await card.getByRole("button", { name: "Hide highlights" }).click();
+    ok("the highlights can be hidden", !(await marks.count()));
+    await card.getByText("4 changed lines, as a list").click();
+    ok("the same changes as a list", (await card.locator("details[open] dl").count()) === 4);
   },
   async "tracker: Start opens the ready ones, at most five"({ page, ok }) {
     await go(page, "/tracker", "states");
@@ -424,7 +460,7 @@ if (ONLY.includes("matrix")) await sweep("matrix", [[360, 740, "light", "1"], [3
 if (ONLY.includes("states")) await sweep("states", [[1280, 800, "light", "new"], [390, 844, "light", "empty"], [390, 844, "light", "many"], [1280, 800, "dark", "many"], [1280, 800, "light", "error"], [390, 844, "dark", "states"]]);
 if (ONLY.includes("axe")) await sweep("axe", [[1440, 900, "light", "1"], [390, 844, "dark", "1"], [1280, 800, "light", "states"]]);
 if (ONLY.includes("flows"))
-  for (const [name, run] of Object.entries(flows)) {
+  for (const [name, run] of Object.entries(flows).filter(([n]) => n.includes(arg("flow", "")))) {
     const { context, page, errors } = await open();
     try {
       await run({ page, context, ok: (what, good, detail) => check(name, what, good, detail) });

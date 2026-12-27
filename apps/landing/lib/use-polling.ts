@@ -73,6 +73,7 @@ export function usePolling<T>(key: string | null, fetcher: () => Promise<Result<
     document.addEventListener("visibilitychange", onShow);
     return () => {
       live = false;
+      run.current = async () => {}; // a refresh asked for later has nobody to show it to
       running.delete(again);
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", onShow);

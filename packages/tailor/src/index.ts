@@ -9,7 +9,7 @@ export type { RenderOptions, RenderedResume, PdfRenderer, Measure, Measured, Fit
 export { renderResumeHtml, escapeHtml, formatDate, dateRange, themeFor, buildSections, DEFAULT_TEMPLATE, ATS_STANDARD } from "./template.js";
 export type { ResumeTheme, SectionId, HtmlOptions } from "./template.js";
 export { normalizeTheme, applyDensity, ATS_THEME } from "./theme.js";
-export { exportResumePdf, renderResumeText, resumeFileBase } from "./export.js";
+export { exportResumePdf, renderResumeText } from "./export.js";
 export type { PdfExport } from "./export.js";
 export { SAMPLE_RESUME, SAMPLE_PERSONAS, STUDENT_RESUME, UNICODE_RESUME, longResume } from "./sample-content.js";
 export { atsChecks, postingKeywords, contentText } from "./ats.js";

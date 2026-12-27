@@ -69,6 +69,26 @@ it("scopes the handoff, signed PDF and confirmation to one owner and application
   expect((await api.call("GET", get, { cookie })).status).toBe(409);
 });
 
+it("keeps what was answered on the employer's page, and nothing about who the person is, even from an older extension", async () => {
+  const owner = await api.signup("older-extension@example.com");
+  const { job } = await seedJob(api.db);
+  const app = await seedApplication(api.db, owner.user.id, job.id, { status: "ready_to_finish" });
+  const base = "/api/applications/" + app.id;
+  const { json } = await api.call("GET", base + "/autofill-bundle", { cookie: owner.cookie });
+  const boxes = ["Asian", "Black or African American", "Female", "25-34", "I am not a protected veteran", "No, I do not have a disability"];
+  const changes = [
+    ...boxes.map((label) => ({ label, kind: "checkbox", value: "Yes" })),
+    ...boxes.filter((b) => b !== "25-34").map((value, i) => ({ label: `Which of these describes you? (${i + 1})`, kind: "radio", value })),
+    { label: "What is your age range?", kind: "radio", value: "25-34" },
+    { label: "Are you willing to relocate?", kind: "radio", value: "Yes" },
+    { label: "Which languages do you speak?", kind: "checkbox", value: "English; Hindi" },
+  ];
+  const body = { submitted: true, confirmationText: "Received", confirmationUrl: new URL(json.applyUrl).origin + "/thanks", changes };
+  expect((await api.call("POST", base + "/extension-complete", { cookie: owner.cookie, body })).status).toBe(200);
+  const bank = await api.db.select().from(answerBank).where(eq(answerBank.userId, owner.user.id));
+  expect(Object.fromEntries(bank.map((r) => [r.questionText, r.answer]))).toEqual({ "Are you willing to relocate?": "Yes", "Which languages do you speak?": "English; Hindi" });
+});
+
 it("keeps parked cards in both queue lanes and blocks duplicate sends", async () => {
   for (const atsType of ["ashby", "workday", "greenhouse"] as const) {
     const { job } = await seedJob(api.db);

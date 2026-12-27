@@ -78,23 +78,34 @@ copy later.
      may say "unsure", which becomes a pending question. Short answers are checked against the person's own facts only
      (career points, name, location; the job's title and company may be named): numbers, names, and every skill or tool
      the alias table knows, in any case or alias, must appear there;
-   - **required long free text** (`questionKind`): only **story and motivation** questions are drafted (why this company
-     or role, a project you are proud of, anything else, a cover note). **Factual** questions in a text box (years with
-     a skill, have you used X, visa, citizenship, salary, start date, location, legal, EEO, past dealings with the
-     company, or any question that names a tool) are never drafted; a question that is neither is not drafted either.
-     Both go to the person. At most **one large-model call** (gpt-4.1) for the form drafts up to 4 of them (about 1 to 2
-     cents; the rest go to the person) in Prem's three-part format: one sentence on what the role needs, quoting the
-     posting; one or two real examples from the career points, each quoting one, with the person's actual titles, tools
-     and numbers; one sentence tying it to this team or product, quoting the posting. The need and the tie may not say
-     anything about the candidate (no first person, no year count). Each example passes the quote check: its numbers,
-     names and tools must be in its quote and most of its content words must come from it. At least one example must
-     share a term or two content words with the posting, or nothing in the career fits well enough. Anything that fails
-     is pending. A draft that is a near-copy of one Nori wrote for the same person is pending too: compared with every
-     `receipt.prepared.drafted` answer on their other applications from the last 90 days and with the drafts already
-     accepted on this form, a copy is three-word-shingle Jaccard 0.7 or more, or 0.45 or more when the same company reads
-     both (`nearCopyOf`). The same real example in answers to different companies is expected and allowed. Drafts are
-     not saved to the answer bank (they are about this posting), and the receipt marks their fields "Nori wrote this". Optional long free text is left blank.
-   - **Legal questions** (work authorisation, sponsorship, criminal history, salary, relocation, start date, age,
+   - **years with something, "have you used X"** (`answerExperience`, packages/answers/src/experience.ts): counted by code from the
+     dated career points, also for a question first seen at the click. Nothing about it there: the person, once, then kept;
+   - **required free text about their career or this job**, up to 8 per form (`MAX_DRAFTS_PER_FORM`). `generalQuestion` and
+     `openQuestion` (packages/answers/src/kinds.ts) say what a question is about: the person's **own work** ("what did you
+     build", "your strengths", "how do you approach X") or **them and this job** ("why us", "what would you bring", anything
+     else, a cover note typed on the form). Weaknesses, failures, opinions, tastes, plans, legal matters and past dealings with
+     the company go to the person. One **large-model call** (gpt-4.1) drafts them all. A text about their own work is 2 to 4
+     sentences, each quoting one career point. A text about the job has Prem's three parts: what the role needs, quoting the
+     posting; one or two real examples, each quoting a career point; one sentence about this team or product, quoting the
+     posting. The model is told which of the posting's own terms the career points support (`use_terms`). Every sentence
+     about the person passes the quote check: its numbers, names, tools and verbs must be in its quote. The need and the tie
+     may not say anything about the candidate, and at least one example must fit the posting.
+     What a check throws out is written **once more**, in one more large call, with the reason (and, for a near-copy, the text
+     not to repeat). Fails that too: a shorter text that code builds from the career points alone (`plainAnswers`, `plainMotive`),
+     under the same checks. Only then is it pending. A near-copy (`nearCopyOf`) is compared with every
+     `receipt.prepared.drafted` answer on their other applications from the last 90 days and with the drafts already accepted
+     on this form: three-word-shingle Jaccard 0.7 or more, or 0.45 or more when the same company reads both. A text about
+     their own work may go to every employer, but only once on a form. Drafts are not saved to the answer bank, and the receipt
+     marks their fields "Nori wrote this". Optional long free text is left blank. No model writes on a preview, for an
+     employer that asks for no AI, or for a question first seen at the click;
+   - **Pay expected** (packages/answers/src/pay.ts), first of: the posting's pay (one figure as it is, a range two thirds of the
+     way up); the figure in Settings; "Negotiable" where words are taken; for a required number, the middle pay of at least 8
+     open US jobs with the same title and level (`similarJobsPay`); the person. In the period asked for; a choice of ranges gets the
+     one that holds the figure. The person's: another currency, daily or weekly pay, bonus and equity, total pay unless the
+     posting states it as such, and always what they earn or earned. The posting's pay is never learned as their wish.
+   - **Where they live** is always the real place. "Are you located in X?" gets yes only for their own city or state, else in
+     words where they live, with "open to relocating" only when they said so. Never a bare no.
+   - **Legal questions** (work authorisation, sponsorship, criminal history, relocation, start date, age,
      consent) come only from the profile, even when the model classified them; otherwise pending. The model never
      supplies their value. A legal question answers only the fact it asks for: a nearby fact is not that fact, so
      salary history (current or previous salary) is not the expected salary, past sponsorship is not the answer for
@@ -358,6 +369,165 @@ person's own Chrome. Nothing goes out while their computer is off, and on a phon
   the extension's icon on each step, then says it was sent. Rippling's resume box is filled by hand.
 - **Access.** Only the job hosts in apps/extension/manifest.json, only in tabs opened from Nori, only on that posting. A small
   script on Greenhouse's embed pages tells the extension the frame is there; it reads nothing.
+
+## Automatic sending (contract)
+
+Decided 25 Dec 2026: the person presses Apply and stays on the job board. Nori opens the form in a background tab of their
+own Chrome, fills it and presses Submit. Since 26 Dec 2026 ([one-click.md](one-click.md)) nothing is read or answered first: only a check
+for humans, or something Nori does not know, brings them to the tab. Greenhouse, Lever and Ashby; every other system stays "Send from my Chrome" above.
+
+**The rules**
+
+- **Apply is the approval.** Only a person's own click puts an application in line: Apply or Approve (web or Telegram), or
+  Send on one that is `ready`. Autopilot, batches and applications approved before sending was turned on are not in line: they are
+  `ready` and wait for Send. An approval that is gone (Try again, a changed career fact) takes the place in line with it.
+- **Off until turned on**, once, by the person. Off is today's behaviour. Pause keeps everybody's place; turning it off empties
+  the line (they become `ready`). Pausing Nori altogether (`noriPaused`) pauses this too.
+- **Reading first is the person's choice.** Off unless they turn `showWritten` on. While it is on, an application with an answer
+  Nori wrote (`group: "drafted"`) that they have not read is `needs_check`: no tab, no press. Asked on the server when it is put in line, at the claim and
+  at the press. Approve is the reading; Apply alone is not. An answer they change is theirs. Turned off, the ones that wait go on waiting and
+  new ones go straight on. A form that could not be read ahead has nothing to show and does not wait; one prepared before Nori kept
+  where answers come from waits when it has a text answer.
+- **The server is the truth.** The extension asks the API, through the signed-in Nori tab, what to open and whether it may press.
+  A page event only ever means "look again".
+- **Numbers** (`SENDING` in packages/apply/src/sending.ts, the one place; the API sends them in `limits`): 25 on their way per person, 5
+  filled at once, 1 per company at a time, 10 tabs waiting for the person, which take none of the 5. With 10 waiting tabs nothing new opens; the ones being filled
+  at that moment may join them, so at most 14 tabs. The others are still prepared.
+  `limits.used` is the count that refuses at Apply: `preparing`, `needs_answers`, `needs_check`, `waiting`, `filling`, `needs_captcha`, `needs_page`
+  and `awaiting_code`, of those in line. Not what is pressed, over, or `outside`.
+- **Lease.** An application is claimed for 3 minutes at a time, renewed about every 30 seconds. Two tabs or two computers never have
+  the same one. A claim that runs out before the press goes back in line. While it is in line only the tab with the lease gets its answers: `autofill-bundle` is 409,
+  and Start does not offer it. In one Chrome there is never a second tab with the same form: one the person has open is the one that counts (`needs_page` says so), an older one of Nori's is closed.
+- **One record, one gate** (packages/apply/src/press.ts, migration 0039). `applications.press_open_at` is set before anything is pressed, by the tab, by a run on the server or
+  by the person's own Submit. Cancel, Clear, Try again, a pause, a changed career fact, a new tab, a restart: none of them closes it, and the database refuses to. Only the person's "It was not sent" does.
+  Every press by Nori goes through `takePress`, which says yes once; while the record is open nothing in Nori opens, prepares or sends the application. `press_holder` is the tab (or run) that
+  pressed: only it may press again, with an emailed code. `apps/api/src/press-walk.test.ts` walks through long random orders of everything that can happen and checks this after every step.
+- **The press.** `POST /press` opens the record and only then says yes; no yes, no press. It says no when the person cancelled, paused or
+  turned it off, when an answer waits to be read, when today's limit is used, when the lease is gone, or when a press was already allowed. It says yes a second time
+  only after the page asked for an emailed code. The person's own Submit counts as the press, in whatever tab and whatever became of the application since: cancelled, turned off, tried again.
+  Only the tab that holds the lease is followed to the page's answer; after a press in any other one it is `unsure` at once. Once they pressed themselves, Nori
+  does not press after them and looks for no code: the page asks them to type it. When the tab is lost, or the person cancels, while its form waits for a code, it is `unsure` like any press
+  (most likely it was not sent, and `message` says so): Nori does not start over by itself. `ALLOW_REAL_SUBMIT` must be `true` on the API; otherwise the form is filled and stays.
+- **No clear result is `unsure`**, also when the tab or Chrome closes after the press. Never pressed again by Nori. It stays in `items` until the employer's
+  page or the person says what became of it, however old. Every `application` of the API says the same as `outcomeUnknown: true` (`pressed` is the wider word: also while a code is awaited, and after a refusal, until the person says it was not sent): while it is, no page says "nothing was sent", and
+  it offers "It was sent" and "It was not". The person says "It was sent"
+  (`/marked-sent`) or "It was not" (`/not-sent`): then it is `ready` and waits for Send, or `stopped` with Try again when its approval or resume is gone. While the tab is still open after the press, `/not-sent` is 409, for 15 minutes at most: a tab that has said nothing by then is `unsure` too. A confirmation page that shows up later still counts as sent.
+- **Cancel** (`POST /api/applications/:id/cancel`) works until the press, and the open tab stops. After it: 409, until the person has said it was not sent. While a code is awaited
+  Cancel works too, and then the item is `unsure`. `canCancel` is the word on it, in every state.
+- **Clear** (`POST /api/sending/:id/clear`) takes one off the board that is not going out, without saying it was sent: `refused`, `stopped` or `ready`
+  (`canClear`). It becomes a cancelled application, a `stopped` one keeps its reason; Try again on its own page brings it back. That is no answer about the press: a refused one goes on being `pressed`,
+  so Try again is 409 until `/not-sent`, and a press that is told later brings it back as `unsure`. `unsure` ones first need the person's answer.
+- **Daily limit** (25 unless the person set one, up to 100). In line it counts once, at the press: Apply never answers 429 for it, and what is over
+  the limit goes out the next day. Outside the line it counts at the approval, as always.
+- **A check for humans** is the person's. Nori looks for it, stops and says so. Nothing imitates a person or hides from the site.
+- **A refusal that reads like a bot or spam check** pauses that job system for this person until they resume it.
+
+**States** (`state` of an item; the board needs no other source)
+
+| state | meaning | the board offers |
+|---|---|---|
+| `preparing` | resume and answers being made | Cancel |
+| `needs_answers` | `questions` wait, for one that is not in line. In line they are filled in on the form (`needs_page`) | answer (`POST /api/applications/:id/answer`), Cancel |
+| `needs_check` | Nori wrote an answer the person has not read | read and approve (`POST /api/applications/:id/approve` `{ answers }`; several at once: `/start` with their ids in `read`), Cancel |
+| `ready` | prepared, not in line | Send (`POST /api/sending/start`), Cancel, Clear |
+| `waiting` | in line; `reason` says for what | Cancel |
+| `filling` | a tab is being filled | Cancel |
+| `needs_captcha` | a check for humans shows, before or after the press | Open the tab, Cancel while `canCancel` |
+| `needs_page` | something the person fills in or does on the form: a question Nori has no answer to, a sign-in, a file, a Submit that did not react, or they pressed Stop. `message` says what | Open the tab, Cancel while `canCancel` |
+| `awaiting_code` | Nori looks in the inbox. `reason: "no_code"` after 3 minutes | type the code (`POST /api/applications/:id/code`), Cancel |
+| `sending` | pressed, waiting for the employer's page | nothing |
+| `sent` | the employer's page confirmed it, or the person said so | |
+| `refused` | the site said no; `message` has its own words | Send from my Chrome, Clear |
+| `unsure` | pressed, by Nori or the person, no clear answer | It was sent / It was not |
+| `stopped` | cancelled, the job closed, or it could not be prepared; `message` | Try again (`/retry`), Clear |
+
+`reason` for `waiting`: `next` (its turn comes), `company` (another at the same company is open), `tabs_waiting` (10 tabs wait for the
+person), `daily_limit` (goes on at `today.resetsAt`), `chrome_closed` (no Nori tab with the extension in the last 90 seconds),
+`paused`, `system_paused` (see `pausedSystems`), `limit_off` (this server does not send).
+
+**For the board** (session cookie, as every route)
+
+- `GET /api/sending`: poll every 5 seconds while the page is visible, and after `nori-news`.
+  ```ts
+  type Sending = {
+    mode: "off" | "on" | "paused";
+    showWritten: boolean;                      // show written answers before sending
+    noriPaused: boolean;                       // Nori as a whole is paused
+    connected: boolean; lastSeenAt: string | null; // the extension in a Nori tab
+    limits: { used: number; waiting: number; filling: number; perCompany: number; tabs: number };
+    today: { sent: number; limit: number; resetsAt: string };
+    pausedSystems: { ats: string; since: string; message: string }[];
+    items: {
+      applicationId: string; jobId: string; title: string; companyName: string; atsType: string;
+      state: State; reason: Reason | null; message: string | null;
+      since: string;                           // when it came into this state
+      questions: PendingQuestion[];
+      tab: boolean;                            // a tab is open: show "Open the tab"
+      canCancel: boolean;
+      canClear: boolean;                       // refused, stopped or ready: `/clear` takes it off the board
+      outside?: true;                          // not in line, so it takes no place
+    }[];                                       // the ones on their way, in line order, then those finished in the last 24 hours; `unsure` ones until they are answered
+  };
+  ```
+- `PUT /api/sending` `{ mode: "on" | "paused" | "off" }` , `{ showWritten: boolean }` or `{ resume: "<ats>" }` → the same body as GET. `on` needs a confirmed email.
+- `POST /api/sending/start` `{ applicationIds: string[], read?: string[] }` (up to 25) → the same body. Puts `ready` ones in line. `read`: the ones whose
+  written answers were in front of the person when they pressed; those go on. Without it, one with an unread answer is `needs_check`, however often Send is pressed. 409 when sending is off, 429 past 25, and then none of them.
+- `POST /api/applications/:id/approve` `{ answers? }`: read, changed or not, and in line. 409 when the form is open already and a change comes too late.
+- `POST /api/sending/:id/clear` → the same body as GET. 409 when it is in line, open, sent or `unsure`.
+- `questions` carry `group`, `basis`, `suggestion` and `reason` where the preparation has them. The answers to read are `review` of `GET /api/applications/:id`.
+- Apply stays `POST /api/applications` `{ jobId, send: true }`. New: 429 "25 applications are already waiting" while sending is on.
+- `POST /api/applications/:id/code` now also works in `awaiting_code` here.
+
+**On the page** (the extension's script runs in every Nori tab)
+
+- `<button data-nori-tab="<applicationId>">`: a real click brings that application's tab to the front. If this Chrome has no such tab the button gets
+  `nori-status` with the words to show.
+- `document.dispatchEvent(new Event("nori-look"))`: after Apply, an answer, a code, Cancel or a change of mode, so Nori goes on at once
+  instead of within 30 seconds. It carries nothing and grants nothing.
+- `nori-news` on `document`: something changed; fetch again.
+- "Send from my Chrome" and Start (`data-nori-fill`) stay for `off`, `refused` and the other systems.
+- Words for the first time: "When you press Apply, Nori opens the company's form in another tab of your Chrome, fills it in and presses Submit for
+  you. If something is missing, Nori says so here and you fill it in on that form. A check for humans is yours to do. Pause or turn this off whenever you like."
+
+**For the extension** (through the Nori tab; every call after the claim carries the `lease`)
+
+- `POST /api/sending/next` `{ version, held: [{ id, lease }], pressed?: [{ id, lease?, ago, code? }] }`, every 30 seconds and on news → `{ on, open: [{ id, lease, applyUrl, title }],
+  held: [{ id, do: "go" | "stop" }], pressed: [id] }`. Renews what is held, claims what fits the numbers. `stop`: cancelled, off, or no longer its own.
+  `pressed`: the person's presses whose `extension-clicked` did not arrive, `ago` in milliseconds. They count before anything is opened; one from before a "not sent" is dropped. `code`: the page was asking
+  for an emailed code. The answer names those that were heard: one that belongs to another account is not, and waits until that person is signed in. The extension
+  keeps them on the computer (`chrome.storage.local`: id, lease, time and `code`) until the API has them, also when Chrome is closed.
+- `POST /api/sending/:id/bundle` `{ lease }` → what `autofill-bundle` gives, for the tab that holds it.
+- `POST /api/sending/:id/state` `{ lease, state: "filling" | "needs_captcha" | "needs_page" | "stopped" | "resumed" | "cannot_open" | "closed", message? }`. `stopped`: the person pressed Stop. It holds, whatever the tab says next, until `resumed` ("Send it now"); `press` answers `stopped`; when the tab goes, the application is `ready` and opens only after a new Send. `cannot_open`: no tab can open the form; out of the line, with the reason. `closed`: the person closed the tab; before the press the application is `ready` again, after it `unsure`.
+- `POST /api/sending/:id/press` `{ lease }` → `{ press: true }` or `{ press: false, why }`.
+- `POST /api/sending/:id/code` `{ lease }` → `{ code }` or `{ code: null, waiting }`. 409 when the last press was the person's: the code is theirs to type.
+- `POST /api/sending/:id/result` `{ lease, result: "refused" | "unsure", message }`. Sent is `extension-complete`, as today.
+  Said again every 10 seconds until it arrives.
+
+**What cannot be known**: the person presses Submit while this computer cannot reach Nori, and another computer with Nori open takes the application over after 3 minutes. The server has not
+heard of the press then, and the second one opens the form. When the first computer is back its word still counts, and the item says `unsure`. Nor does it hear of a press in a tab opened from Nori more than 12 hours before, or in one the person opened themselves.
+
+**Stored**: `applications.status` stays what it was (`ready_to_finish` until sent; `needs_user` for questions, refused and unsure; docs/state-machines.md).
+The line itself is one row per application in `application_sends` (migration 0038, which also ends the place in line
+of what a changed career fact stops): step, lease, press time. The press itself is on `applications` (migration 0039: `press_open_at`, `press_holder`, `press_answers`, `press_answered_at`). The mode and paused systems
+are in `profiles.preferences.sending`.
+
+**In the tab** (apps/extension/src/send.ts). Fill, and fill again while answers bring up questions; then, in this order: a check for humans, what
+is still required and empty, the press, and what the page says to it.
+
+- The press is a plain `click()` on the site's own button. A site that does not react to one within a minute is `unsure`, and the message says so:
+  Nori has no other way to press.
+- Stop works up to the click itself. When the server had said yes already, nothing is pressed and the item is `unsure`: the person says that it was not sent, or presses Submit.
+- A tab in line keeps its place however long it waits. One whose page does not answer for three rounds while Nori is busy with it: `needs_page`. A closed tab the API did not hear of is told again before anything opens.
+- Something required, or the resume box, is empty: `needs_page`, with the questions in `message`. The person fills it in there; menus and answers of Nori's stay as they are.
+- After the person did anything on the page, Nori waits until they have stopped (2.5 seconds, 8 in a text box), counts down 5 seconds and presses. Whatever they do
+  meanwhile starts it again; Stop holds it until they press "Send it now"; their own Submit is followed instead. A page nobody touched is sent at once.
+- Sent: the tab says so and closes. When the person is looking at it, Nori's tab comes to the front first.
+- Ashby stores each answer as it is given and ignores Submit meanwhile, so Nori waits until its saves have been quiet. A save that failed
+  without a word shows as Ashby's own "needs corrections" after the press: `refused`, for the person to finish.
+- Chrome slows the timers of tabs nobody looks at. The extension's worker is not slowed, so the tab asks it to do the waiting.
+- When Nori cannot be reached there is no press. A yes that got lost on the way counts as a press: `unsure`, never a second one.
+
+`apps/api/src/sending.e2e.test.ts` runs the built extension against the real API and made-up sites, in background tabs.
 
 ## Lever
 

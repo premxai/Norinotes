@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { api, type ApplicationRow, type InboxMessage, type JobListItem } from "@/lib/api";
 import { mondayOf } from "@/lib/app-state";
 import { useDesk } from "@/lib/desk";
 import { useScrollMemory } from "@/lib/scroll-memory";
-import { byUrgency, offersFirst, stageOf, type Stage } from "@/lib/stage";
+import { waitsForChrome } from "@/lib/sending";
+import { byUrgency, isForChrome, offersFirst, stageNow, type Stage } from "@/lib/stage";
 import { useJobFeed } from "@/lib/use-job-feed";
 import { usePolling } from "@/lib/use-polling";
 import { ago, count, on } from "@/lib/words";
@@ -15,6 +16,8 @@ import { CheckIcon } from "../Icons";
 import { useJobActions } from "../jobs/actions";
 import { placeOf, reasonOf } from "../jobs/JobCard";
 import { NoriChat } from "../nori/NoriChat";
+import { usePlace } from "../send/ChromeSend";
+import { showDialog } from "../send/dialogs";
 import { SendButton } from "../send/SendButton";
 import { Reason, Search, Tile } from "../ui/Bits";
 import { Button, ButtonLink } from "../ui/Button";
@@ -81,7 +84,7 @@ export function Dashboard() {
 
 // ---- what waits for them ------------------------------------------------------------------------------------------------
 
-type Need = { key: string; title: string; sub: string; action: string; href: string; /** Ready: the button hands it to Chrome. */ send?: Pick<ApplicationRow, "application" | "job"> };
+type Need = { key: string; title: string; sub: string; action: string; href: string; /** Ready, or its open tab needs them: the button is about Chrome. */ send?: Pick<ApplicationRow, "application" | "job"> };
 
 function mailNeed(m: InboxMessage): Need {
   const who = m.application?.companyName ?? m.fromName ?? m.fromAddress;
@@ -89,11 +92,24 @@ function mailNeed(m: InboxMessage): Need {
 }
 function applicationNeed({ application, job }: ApplicationRow, s: Stage): Need {
   const title = s.step === "questions" ? `Answer ${count(application.pendingQuestions.length, "question")}` : s.step === "check" ? "Check it before you send it" : s.line;
-  return { key: application.id, title, sub: `${job.title} at ${job.companyName}`, action: s.action ?? "See it", href: `/applications/${application.id}`, ...(s.step === "send" ? { send: { application, job } } : {}) };
+  return { key: application.id, title, sub: `${job.title} at ${job.companyName}`, action: s.action ?? "See it", href: `/applications/${application.id}`, ...(isForChrome(s) ? { send: { application, job } } : {}) };
+}
+
+/** Nori has some to send, and no Chrome to send them from. A Chrome that has only just opened gets a moment to say it is there. */
+function useNoChrome() {
+  const { sending } = useDesk();
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setLate(true), 40_000);
+    return () => clearTimeout(t);
+  }, []);
+  return !sending.data?.lastSeenAt || late ? waitsForChrome(sending.data) : 0;
 }
 
 function NeedsYou() {
-  const { applications, unreadMail } = useDesk();
+  const { applications, unreadMail, sending } = useDesk();
+  const place = usePlace();
+  const stuck = useNoChrome();
   const { data, error, refresh } = applications;
   if (!data)
     return error ? (
@@ -114,8 +130,18 @@ function NeedsYou() {
         </div>
       </Card>
     );
-  const waiting = data.map((row) => ({ row, s: stageOf(row.application, row.job) })).filter(({ s }) => s.needs).sort((a, b) => byUrgency(a.s, b.s));
+  const waiting = data.map((row) => ({ row, s: stageNow(row.application, row.job, sending.data) })).filter(({ s }) => s.needs).sort((a, b) => byUrgency(a.s, b.s));
   const needs = [...offersFirst(unreadMail).map(mailNeed), ...waiting.map(({ row, s }) => applicationNeed(row, s))];
+  const noChrome = stuck > 0 && (
+    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 pt-1 pb-3">
+      <div className="min-w-0 flex-1 basis-40">
+        <h3 className="text-md font-semibold text-ink">{stuck === 1 ? "One application waits" : `${stuck} applications wait`} for your Chrome</h3>
+        <p className="text-sm text-ink-2">{place === "chrome" ? "Nori sends them with its Chrome extension, and that is not on here." : "Open Nori in Chrome on your computer, and Nori sends them."}</p>
+      </div>
+      {place === "chrome" && <Button look="main" onClick={() => void showDialog({ kind: "extension" })} className="flex-none">Add the extension</Button>}
+    </div>
+  );
+  if (!needs.length && noChrome) return <Card soft className="order-1" title="Needs you" id="needs-you">{noChrome}</Card>;
   if (!needs.length)
     return (
       <Card soft className="order-1" title="Needs you" id="needs-you">
@@ -128,6 +154,7 @@ function NeedsYou() {
   const left = needs.length - MOST;
   return (
     <Card soft className="order-1" title="Needs you" id="needs-you" action={left > 0 && <Link href="/tracker" className="link text-sm">See all {needs.length}</Link>}>
+      {noChrome}
       <ul className="-mb-2 divide-y divide-line">
         {needs.slice(0, MOST).map((n, i) => (
           <li key={n.key} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2.5 py-3">
@@ -136,9 +163,9 @@ function NeedsYou() {
               <p className="line-clamp-2 text-sm text-ink-2 [overflow-wrap:anywhere]">{n.sub}</p>
             </div>
             {n.send ? (
-              <SendButton row={n.send} look={i === 0 ? "main" : "outline"} className="flex-none" />
+              <SendButton row={n.send} look={i === 0 && !noChrome ? "main" : "outline"} className="flex-none" />
             ) : (
-              <ButtonLink look={i === 0 ? "main" : "outline"} href={n.href} className="min-w-23 flex-none" aria-label={`${n.action}: ${n.title}, ${n.sub}`}>
+              <ButtonLink look={i === 0 && !noChrome ? "main" : "outline"} href={n.href} className="min-w-23 flex-none" aria-label={`${n.action}: ${n.title}, ${n.sub}`}>
                 {n.action}
               </ButtonLink>
             )}
@@ -171,8 +198,8 @@ function Start() {
         </Button>
       ),
     },
-    { title: "Pick your first job", sub: "Press Apply on one you like. Nori gets your resume and answers ready.", done: false, action: <ButtonLink look={unverified ? "outline" : "main"} href="/jobs">See jobs</ButtonLink> },
-    { title: "Check it and send it", sub: "You read it first, then send it from your own Chrome on a computer.", done: false, action: null },
+    { title: "Pick your first job", sub: "Press Apply on one you like. Nori makes your resume and answers the questions.", done: false, action: <ButtonLink look={unverified ? "outline" : "main"} href="/jobs">See jobs</ButtonLink> },
+    { title: "Send it", sub: "From your own Chrome on a computer. Nori presses Submit, or you do: it asks you once.", done: false, action: null },
   ];
   return (
     <Card soft className="order-1" title="Start here" id="start">

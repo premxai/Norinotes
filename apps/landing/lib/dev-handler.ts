@@ -2,6 +2,7 @@ import type { ApplicationRow, Batch, Flow, GraphNode, InboxSettings, JobListItem
 import { demoKind } from "./dev-preview";
 import * as S from "./dev-sample";
 import { mondayOf } from "./app-state";
+import type { Sending, SendingItem } from "./sending";
 
 /** Answers every API call from the sample data (lib/dev-sample.ts), and remembers what was pressed until the page reloads. */
 
@@ -28,6 +29,7 @@ const store = {
   telegram: structuredClone(S.TELEGRAM),
   sessions: structuredClone(S.SESSIONS),
   batch: null as Batch | null,
+  sending: { mode: "off" as Sending["mode"], asked: false, at: new Map<string, number>() },
 };
 const mail = S.inbox(store.apps);
 let made = 0;
@@ -76,6 +78,17 @@ function start(jobId: string): S.SampleApplication | null {
   return row;
 }
 
+/** One in line gets ready, is filled in, and then waits for the person in its tab. */
+function sending(): Sending {
+  const items = [...store.sending.at].flatMap(([applicationId, at]): SendingItem[] => {
+    const a = store.apps.find((x) => x.application.id === applicationId)?.application, s = (Date.now() - at) / 1000;
+    if (!a || a.status === "submitted" || a.status === "failed" || store.sending.mode === "off") return [];
+    const now = store.sending.mode === "paused" ? ["waiting", "paused"] : s < 7 ? ["preparing"] : s < 15 ? ["filling"] : ["needs_page", null, "Answer: “How did you hear about us?”."];
+    return [{ applicationId, state: now[0]!, reason: now[1] ?? null, message: now[2] ?? null, tab: s >= 7, canCancel: true, canClear: false }];
+  });
+  return { mode: store.sending.mode, asked: store.sending.asked, connected: true, lastSeenAt: iso(), pausedSystems: [], noriPaused: store.settings.paused, limits: { used: items.length, waiting: 25 }, items };
+}
+
 const plainRow = ({ application, job, resume }: S.SampleApplication): ApplicationRow => ({ application, job: { ...job, descriptionText: undefined }, resume: resume && { ...resume, content: undefined } });
 const sent = () => store.apps.filter((a) => a.application.submittedAt);
 const stats = (key: string, rows: S.SampleApplication[]): OutcomeStats => {
@@ -108,6 +121,11 @@ export async function handleDevPreview<T>(path: string, method = "GET", body?: u
   const [, area, second, third, fourth] = clean.split("/").map(decodeURIComponent);
   settle();
 
+  if (area === "sending") {
+    if (second === "start") for (const id of b.applicationIds as string[]) store.sending.at.set(id, Date.now());
+    else if (method === "PUT" && b.mode) Object.assign(store.sending, { mode: b.mode, asked: true });
+    return ok(sending());
+  }
   if (area === "auth") {
     if (second === "session") return /^\/(signup|signin|forgot-password|reset-password|verify-email)(\/|$)/.test(location.pathname) ? no(401, "Sign in required") : ok({ user: store.user });
     if (second === "providers") return ok({ google: true });
@@ -170,6 +188,7 @@ export async function handleDevPreview<T>(path: string, method = "GET", body?: u
   if (area === "applications") {
     if (!second && method === "POST") {
       const row = start(String(b.jobId));
+      if (row && b.send) store.sending.at.set(row.application.id, Date.now());
       return row ? ok(row.application) : no(404, "This job is no longer listed.");
     }
     if (!second) return ok(q.get("view") === "activity" ? store.apps.map((a) => ({ id: a.application.id, status: a.application.status, sendsOnItsOwn: false, receipt: a.application.receipt })) : store.apps.map(plainRow));

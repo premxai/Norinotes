@@ -1,3 +1,4 @@
+import type { Sending } from "./sending";
 import { isDevPreview } from "./dev-preview";
 
 /**
@@ -66,7 +67,7 @@ export type Profile = {
   onboarding?: { step: Progress; completedAt: string | null; skipped: StepId[] };
   rawResumeText: string | null;
   location: string | null;
-  /** The daily limit in force today: the person's own, or the default 20 when they set none (Never 0). */
+  /** The daily limit in force today: the person's own, or the default 25 when they set none (Never 0). */
   autoApplyDailyCap: number;
 };
 
@@ -206,6 +207,10 @@ export type Application = {
   /** The Apply now batch it belongs to, if any (backend audit fix; absent until that backend is deployed). */
   batchId?: string | null;
   /** True when the worker sends it by itself once its spacing slot comes up: it doesn't wait for the person's OK. */
+  /** Submit was pressed and nobody knows what became of it. Never say "nothing was sent" then: ask whether it was sent. */
+  outcomeUnknown?: boolean;
+  /** Submit was pressed and the person has not said it was not sent. Try again is 409 until they do. */
+  pressed?: boolean;
   sendsOnItsOwn?: boolean;
   /** Every question and its answer, to check before sending. Only on one prepared application; null: the form could not be read yet. */
   review?: ReviewAnswer[] | null;
@@ -762,6 +767,12 @@ export const api = {
   /** Save (bookmark) a job for the Saved tab, or take it off. */
   saveJob: (id: string, on: boolean) => call<{ saved: boolean }>(`/jobs/${encodeURIComponent(id)}/save`, on ? { json: {} } : { method: "DELETE" }),
   applications: () => call<ApplicationRow[]>("/applications"),
+  sending: () => call<Sending>("/sending"),
+  /** `resume`: go on with a job site Nori had stopped sending to. */
+  saveSending: (change: { mode: Sending["mode"] } | { resume: string }) => call<Sending>("/sending", { method: "PUT", json: change }),
+  /** Off the board without a word that it was sent: one the site refused. */
+  clearSending: (id: string) => call<Sending>(`/sending/${encodeURIComponent(id)}/clear`, { json: {} }),
+  startSending: (applicationIds: string[]) => call<Sending>("/sending/start", { json: { applicationIds } }),
   applicationActivity: () => call<Pick<Application, "id" | "status" | "sendsOnItsOwn" | "receipt">[]>("/applications?view=activity"),
   application: (id: string) => call<ApplicationDetail>(`/applications/${encodeURIComponent(id)}`),
   apply: (jobId: string) => call<Application>("/applications", { json: { jobId } }),

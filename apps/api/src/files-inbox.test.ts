@@ -51,8 +51,13 @@ describe("resumes", () => {
 
     const download = `/api/resumes/${resume!.id}.pdf?download=1`;
     const attachment = await api.app.request(download, { headers: { cookie: a.cookie } });
-    expect(attachment.headers.get("content-disposition")).toBe('attachment; filename="resume.pdf"');
+    expect(attachment.headers.get("content-disposition")).toBe('attachment; filename="Ada_Lovelace_Resume.pdf"');
     expect(await attachment.text()).toBe("%PDF-1.4 fake");
+    // The application's page reads the file itself, from the web app's own address and with the session cookie.
+    const page = await api.app.request(`/api/resumes/${resume!.id}.pdf`, { headers: { cookie: a.cookie, origin: api.config.webUrl } });
+    expect(page.headers.get("content-disposition")).toBe('inline; filename="Ada_Lovelace_Resume.pdf"');
+    expect(page.headers.get("access-control-allow-origin")).toBe(api.config.webUrl);
+    expect(page.headers.get("access-control-allow-credentials")).toBe("true");
     expect((await api.call("GET", download, { cookie: b.cookie })).status).toBe(404);
 
     expect((await api.call("GET", `/api/resumes/${resume!.id}`, { cookie: b.cookie })).status).toBe(404);
@@ -310,7 +315,7 @@ describe("agent", () => {
     expect(res.json).toMatchObject({ dailyCap: 4, usedToday: 1, liveSubmit: false });
     const live = await makeApi({ config: { allowRealSubmit: true } });
     const s = await live.signup("live@example.com");
-    expect((await live.call("GET", "/api/agent/status", { cookie: s.cookie })).json).toMatchObject({ dailyCap: 20, usedToday: 0, liveSubmit: true });
+    expect((await live.call("GET", "/api/agent/status", { cookie: s.cookie })).json).toMatchObject({ dailyCap: 25, usedToday: 0, liveSubmit: true });
     await live.close();
     expect((await api.call("GET", "/api/agent/status")).status).toBe(401);
     expect(await api.db.select().from(profiles).where(eq(profiles.userId, a.user.id))).toHaveLength(1);

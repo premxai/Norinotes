@@ -97,14 +97,12 @@ export function Moment({ detail, stage, act, place }: { detail: ApplicationDetai
       return (
         <Box title={fresh ? "Waiting for their site to answer" : "Did it go through?"}>
           <p>
-            {at ? `You pressed Submit ${moment(at).replace(/^./, (c) => c.toLowerCase())}, and Nori has not seen them say thank you.` : "Submit was pressed, and their page never answered."}{" "}
+            {at ? `${a.receipt?.sentByNori === true ? "Nori" : "You"} pressed Submit ${moment(at).replace(/^./, (c) => c.toLowerCase())}, and Nori has not seen them say thank you.` : "Submit was pressed, and their page never answered."}{" "}
             {fresh ? "This can take a minute. If they email you a code, it shows up here." : "Look for a thank you email, or check their page. Nori will not send it twice."}
           </p>
           <Row>
             {sent("Yes, it was sent", "button")}
-            {!at && (
-              <Button onClick={() => act(() => api.notSent(a.id), "Thanks. You can send it again now.")}>No, it was not</Button>
-            )}
+            {!fresh && <Button onClick={() => act(() => api.notSent(a.id), "Thanks. You can send it again now.")}>No, it was not</Button>}
             {theirSite()}
           </Row>
         </Box>
@@ -169,11 +167,11 @@ export function Moment({ detail, stage, act, place }: { detail: ApplicationDetai
 /** What happens after the button, in order: orange is what the extension leaves for the person. */
 function Steps({ fills }: { fills: boolean }) {
   const steps = [
-    fills ? "Press “Send from my Chrome”. Their form opens in a new tab, and Nori fills it in." : "Press “Send from my Chrome”. Their page opens in a new tab. Sign in if it asks, then press the Norinote icon at the top of Chrome to fill in each page.",
+    fills ? "Press “Send from my Chrome”. Their form opens in a new tab, and Nori fills it in." : "Press “Send from my Chrome”. Their page opens in a new tab. Sign in if it asks, then press the Nori icon at the top of Chrome to fill in each page.",
     <>
       Answer anything with an <strong className="font-semibold underline decoration-[#d97706] decoration-2 underline-offset-4">orange outline</strong>. Nori left those for you.
     </>,
-    fills ? "Read it once more, then press Submit there. Nori marks it as sent when their page says so." : "Press Submit there, then tell Norinote you sent it.",
+    fills ? "Read it once more, then press Submit there. Nori marks it as sent when their page says so." : "Press Submit there, then tell Nori you sent it.",
   ];
   return (
     <ol className="grid gap-4 laptop:grid-cols-3 laptop:gap-6">

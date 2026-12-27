@@ -12,22 +12,24 @@ Change a machine here first, then in code.
 
 | From | May move to |
 |---|---|
-| `queued` | `preparing`, `failed` |
+| `queued` | `preparing`, `needs_user`, `failed` |
 | `preparing` | `prepared`, `needs_user`, `failed` |
-| `prepared` | `applying`, `failed` |
+| `prepared` | `applying`, `needs_user`, `failed` |
 | `applying` | `awaiting_code`, `submitted`, `needs_user`, `ready_to_finish`, `failed`, `prepared` |
 | `awaiting_code` | `applying`, `submitted`, `needs_user`, `failed` |
 | `needs_user` | `preparing`, `applying`, `failed`, `submitted` |
-| `ready_to_finish` | `applying`, `failed`, `submitted` (user only) |
+| `ready_to_finish` | `applying`, `needs_user`, `failed`, `submitted` (user only) |
 | `submitted` | — (final) |
-| `failed` | `queued`, `submitted` |
+| `failed` | `queued`, `needs_user`, `submitted` |
 
 - **What each move needs** (`checkTransition`): `preparing → prepared` needs a resume; `applying` needs
   `approvedAt` (the person's click, a batch's turn, or autopilot); `ready_to_finish → applying` only for the person
   (`by: "user"`, Finish or Retry); `failed → queued` only for the person (Retry), which clears the old approval;
   `needs_user → applying` and `needs_user → preparing` need every required question answered; `applying → prepared` only
-  for a dry run (it resets the attempts); no move into `applying` while `submitMayHaveHappened` (the click was recorded
-  and no code or captcha held the form), and none once the worker's 3 attempts are used up (the person's own answers and
+  for a dry run (it resets the attempts); `queued`, `prepared` and `failed → needs_user` only when the person pressed Submit in a form
+  that was still open (`personPressed`); no move into `applying`, `preparing` or `failed` while the outcome of a press is unknown, a run on
+  the page excepted; no move into `applying` or `queued` while `submitMayHaveHappened` (a press is on record, Nori's or the person's,
+  and the person has not said that it was not sent; the run that waits for a code goes on), and none once the worker's 3 attempts are used up (the person's own answers and
   Retry start a fresh set).
 
 - **Managed fallback:** SmartRecruiters, iCIMS, BambooHR, JazzHR and unsupported HTTPS forms require
@@ -71,13 +73,17 @@ Change a machine here first, then in code.
   a visible captcha or a sign-in page is all that is left (a bot-check page shown instead of the form, such as Cloudflare's
   "Performing security verification", counts as a captcha; a job system's own account step, such as Workday's Create
   Account/Sign In page, is kind `account`), or when the submit click met a captcha challenge (receipt `captchaHeld`: the
-  challenge held the form, so it was not sent). A careers-site application's sign-in page parks the same way: the
+  challenge held the form, so most likely it was not sent; Retry still asks the person first). A careers-site application's sign-in page parks the same way: the
   company's own site asks for an account before its form, so the application is one step left with kind `account`. `ready_to_finish → applying` only for the person
   (`by: "user"`, approved), with a fresh set of attempts: Retry (or the unused Finish session below). `ready_to_finish → failed` on
   Cancel. The worker never moves it on its own; Telegram groups these into "N applications ready to send". A site that
   refuses the browser outright (Access Denied, 403) is `needs_user` with kind `blocked`, not `failed` and not one step left.
   An explicit Ashby rejection after submit also parks as `blocked`, even after a human CAPTCHA handoff.
   Keep the click recorded; never automatically retry or treat this as a held challenge.
+- **Automatic sending** (docs/applying.md): an application in the sending line stays `ready_to_finish` while its form is open in the person's Chrome.
+  `needs_user → applying → ready_to_finish` in line although answers are missing (`receipt.leftForPage`): the person fills them in on the form. `ready_to_finish → needs_user` when the site refuses
+  (`blocked`), or gives no clear answer to Submit. The press is recorded (`submitClicked`, `sentByNori`) before it happens; only the employer's
+  confirmation or the person moves it on after that.
 - **Finish session, not used by the app since 24 Dec 2026** (`apply.finish`, `finishApplications`): up to 5 applications in order. Consecutive local runs share
   one fresh context; managed runs get one session each. Each moves `ready_to_finish → applying` when its turn comes, never earlier. While the person is at the wall the
   receipt holds `handoff`; afterwards the usual `applying` exits apply. A wall the person did not get past, or a run that
@@ -91,14 +97,14 @@ Change a machine here first, then in code.
     (`Autopilot Calibration (n/5)`). The target and explicit override are profile preferences. Pending automatic
     batches wait; manual approval and explicitly selected batches remain available. Unlocking does not rewrite
     the stored lane or bypass a hard veto, pause, pace or cap.
-  - `approvedAt`: the person said send. Cleared on retry. Today's approvals count against the daily limit, counted in the person's own day (their schedule's time zone, `packages/apply/src/day.ts`; UTC before) against one limit: their own, or the default 20 when the profile has none (0). Every approval (`approveAndSubmit`, `approveBeforePrepared`) counts and stamps inside one transaction that holds the user's row lock, so two at once cannot both take the last place.
+  - `approvedAt`: the person said send. Cleared on retry. Today's approvals count against the daily limit, counted in the person's own day (their schedule's time zone, `packages/apply/src/day.ts`; UTC before) against one limit: their own, or the default 25 when the profile has none (0). One in the sending line counts at the press instead (docs/applying.md, "Automatic sending"). Every approval (`approveAndSubmit`, `approveBeforePrepared`) counts and stamps inside one transaction that holds the user's row lock, so two at once cannot both take the last place.
   - `batchId`: the batch drain sends it when its spacing slot comes.
-  - Receipt flags `submitClicked` / `awaitingCode` / `codeMissing` / `captchaHeld` decide whether a re-run could duplicate an application. `submitClicked` is written, and the write confirmed, before every submit click; no confirmed write, no click.
+  - `pressOpenAt` alone decides whether a re-run could duplicate an application (packages/apply/src/press.ts). It is written, and the write confirmed, before every submit click; no confirmed write, no click. The receipt flags (`submitClicked`, `awaitingCode`, `codeMissing`, `captchaHeld`) only tell the story.
 - **A click nobody could confirm:** Nori clicked submit and the employer's answer never arrived (`receipt.submitClicked`).
   The worker will not send it again (the employer may have it) and will not call it sent (it may not), so Approve and
   Retry are refused and Cancel is too: the person answers it, and both answers are final. `needs_user | failed →
   submitted` by `markSent` (their word that it went out; receipt `markedSent`), or `clearSubmitClick` on `needs_user` /
-  `failed`, which drops the mark (receipt `clickClearedAt`) so Retry may send it and Cancel is allowed again. Only the
+  `failed`, which closes the record of the press (receipt `clickClearedAt`) so Retry may send it and Cancel is allowed again. Only the
   person (`by: "user"`); the worker never moves an application this way.
 - **Closed job:** an approval (`approveAndSubmit`) refuses a job whose board already took it down (`jobs.closed_at` set by
   any earlier check): `prepared → failed` or `needs_user → failed` with error "This job has closed", and no run starts. A

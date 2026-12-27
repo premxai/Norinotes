@@ -102,7 +102,7 @@ export { RECENT_COMPANY_DAYS };
  */
 export async function recentlyAppliedCompanies(db: Db, userId: string, now: Date): Promise<{ blocks: (companyId: string, jobId: string) => boolean }> {
   const since = new Date(now.getTime() - RECENT_COMPANY_DAYS * 86_400_000);
-  const rows = await db.select({ companyId: jobs.companyId, jobId: jobs.id, status: applications.status, receipt: applications.receipt })
+  const rows = await db.select({ companyId: jobs.companyId, jobId: jobs.id, status: applications.status, pressOpenAt: applications.pressOpenAt })
     .from(applications).innerJoin(jobs, eq(jobs.id, applications.jobId))
     .where(and(eq(applications.userId, userId), gte(applications.createdAt, since)));
   const byCompany = new Map<string, Set<string>>();

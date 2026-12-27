@@ -1,11 +1,12 @@
 # Privacy policy
 
-Last updated: 2026-12-24
+Last updated: 2026-12-26
 
 > **In short.** Nori keeps what it needs to find jobs for you and apply with your OK: your account, your resume and
 > the career graph built from it, your profile and preferences, and a record of every application. A few services run
 > it for us, and employers get an application only when you open its form and send it
-> from your own browser. There's no tracking, no advertising, and we
+> from your own browser, or when Nori does this for you there, after you turned that on and pressed Apply or Send.
+> There's no tracking, no advertising, and we
 > don't sell your data. You can change or delete it in the app, and deleting your account deletes all of it.
 
 ## 1. Who we are
@@ -30,14 +31,17 @@ elsewhere.
 | **Resume text** | Building your career graph, and tailoring | Until you replace the text or delete the account. Deleting an original file does not remove extracted text or graph facts. |
 | **Your career graph:** your roles, projects, skills and achievements, and facts you add | Matching you to jobs, and writing only from what's true about you | Until you remove them or delete the account |
 | **Your profile:** contact details, work authorisation, salary, start date, notice period, relocation, clearance, and that you're over 18 | Filling in application forms | Until you change them or delete the account |
-| **Voluntary self-identification:** gender, race or ethnicity, veteran status, disability, only if you give them | Answering these questions where an application asks, the way you chose (including "decline to answer") | Until you change them or delete the account |
 | **Your job search:** your roles, places, salary floor and other preferences | Finding jobs that fit | Until you change them or delete the account |
 | **Answers Nori remembered:** your answers to application questions | Reusing them on later forms, so you're not asked twice | Until you edit or delete them, or delete the account |
 | **Applications:** each job, what was sent, the tailored resume, screenshots of the filled-in form, and a log of what Nori did | Your record of what was sent in your name | Until you delete the account |
-| **Nori's private inbox:** a dedicated `@in.norinote.xyz` address used on your applications by default (so we never ask for access to your personal Gmail or mailbox). We keep the sender, subject and text; for attachments, only their names and sizes (never the files) | Showing you the codes employers email, tracking employer replies, and forwarding recruiter messages to your personal email | 90 days by default; you can choose 1 to 365 |
+| **Nori's private inbox:** a dedicated `@in.norinote.xyz` address used on your applications by default (so we never ask for access to your personal Gmail or mailbox). We keep the sender, subject and text; for attachments, only their names and sizes (never the files) | Showing you the codes employers email, typing them into the form when Nori presses Submit for you, tracking employer replies, and forwarding recruiter messages to your personal email | 90 days by default; you can choose 1 to 365 |
 | **Telegram, if you connect it:** your Telegram chat id | Sending you the messages you chose (the daily list, questions, updates) | Until you disconnect |
 
-Voluntary self-identification, using your private Nori inbox on applications, and Telegram are up to you: you can leave
+**Self-identification.** Nori doesn't keep a record of your gender, race or ethnicity, veteran status or disability in your profile. Where a
+form asks, Nori leaves it empty, or picks "prefer not to say" when the form insists. If a form insists and has no such choice,
+Nori asks you: that answer is kept with that one application and never used for another.
+
+Using your private Nori inbox on applications and Telegram are up to you: you can leave
 them out or change them any time in the app, which stops that use from then on. Nori never asks for OAuth access to
 your personal Gmail or email inbox. We also use what's above to keep Nori secure and prevent abuse, for example the
 sessions list and limits on sign-in attempts.
@@ -49,9 +53,15 @@ across other sites, there's nothing for a browser's Do Not Track signal to chang
 
 **In Nori's Chrome extension.** If you install it, it fills in application forms in tabs you open from Nori. It takes your
 answers and tailored resume from Nori when it fills a form, and keeps notes about the open tabs in the browser only until
-it is closed. It works on the forms of Greenhouse, Lever and Ashby, and on another page only when you press its button
-there. It tells Nori when you press Submit, what the confirmation page says, and answers you changed on the form so Nori
-can remember them. It doesn't read your other tabs or your browsing history.
+it is closed. That Submit was pressed (which application, and when) stays on your computer until Nori has heard it. It works on the forms of Greenhouse, Lever and Ashby, and on another page only when you press its button
+there. It tells Nori when Submit is pressed, what the confirmation page says, and answers you changed on the form so Nori
+can remember them. If you turn on that Nori presses Submit, the extension also opens the forms of the applications in line
+in tabs of its own, fills them in and presses Submit. It then tells Nori how far each one is, which questions on the form
+still need an answer, and what the site says if it needs you or doesn't accept the application.
+When you press **Apply with Nori** on a job's page, the page's address, its links to application forms and the job's text go
+to Nori, and never what you typed there. A job Nori knows only from such a page is shown to nobody else. It doesn't
+read your other tabs or your browsing history.
+The extension's use of information follows the Chrome Web Store User Data Policy, including the Limited Use requirements.
 
 ## 3. Who else handles it
 
@@ -71,10 +81,11 @@ data processing terms.
 **Company logos** on job cards load from Brandfetch's image server, which sees your IP address and that the request
 came from Nori, as any website you visit would.
 
-**Employers.** When you open an application form from Nori and send it, what the form holds (your answers, your tailored resume, and the profile
+**Employers.** When you open an application form from Nori and send it, or Nori sends it for you because you turned that
+on, what the form holds (your answers, your tailored resume, and the profile
 details the form asks for) goes to that employer through its own application system (such as Greenhouse, Lever or
 Ashby). From then on the employer handles it under its own privacy policy. Some forms save
-answers and files as they are filled in, before you press Submit. Nori does not use your details to create an employer portal account. Sharing data for that purpose would require a separate opt-in.
+answers and files as they are filled in, before Submit is pressed. Nori does not use your details to create an employer portal account. Sharing data for that purpose would require a separate opt-in.
 
 We don't sell your personal information, share it for advertising, or give it to anyone else, except where the law
 requires us to.
@@ -95,7 +106,7 @@ You can:
 - **See and correct** your data: most of it is on the You and Applications pages, where you can change it.
 - **Delete** it: remove any fact, answer or role in the app, or delete your account.
 - **Get a copy** of it in a machine-readable form: email us and we'll send it.
-- **Stop** an optional use: remove your voluntary self-identification, or disconnect Telegram.
+- **Stop** an optional use: turn off sending for you in Settings, or disconnect Telegram.
 
 **California.** You have the right to know what personal information we collect, use and disclose (this policy sets it
 out), to delete it, and to correct it, and not to be treated differently for using these rights. We don't sell or
@@ -120,8 +131,9 @@ answers. What it sends is what that task needs: your resume, your career graph, 
 questions. OpenAI's API terms say this isn't used to train their models; OpenAI may keep it for up to 30 days to check
 for abuse.
 
-Nori writes only from your own facts. It doesn't invent experience, and you see and approve every application before
-it's sent.
+Nori writes only from your own facts. It doesn't invent experience, and nothing is sent without your OK. You see and approve
+every application you send yourself. If you turned on that Nori presses Submit, pressing Apply, Approve or Send is your OK:
+the resume and the answers go out without you seeing them first, and you can read them in Nori afterwards.
 
 ## 8. Children
 

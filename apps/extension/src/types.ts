@@ -14,15 +14,29 @@ export type Bundle = {
   resume: { url: string; filename: string } | null;
   pdf?: string;
 };
+/** A required question of the form that is still open. */
+export type Asked = { id: string; text: string; type: "text" | "textarea" | "select" | "multiselect" | "boolean"; options: string[]; required: boolean };
 export type Handoff = {
   id: string;
+  /** Automatic sending: the server's word that this tab, and no other, sends the application. Gone once it ended or the person took over. */
+  lease?: string;
+  /** What this tab said last. `stopped` holds over a reload: only "Send it now" there ends it. */
+  said?: "filling" | "needs_captcha" | "needs_page" | "stopped" | "resumed";
+  /** Rounds in a row in which the page did not answer. */
+  silent?: number;
+  /** Nori opened this tab by itself. */
+  nori?: true;
+  /** Taken from the page the person pressed the icon on. The job's own address, for when they say it was sent. */
+  here?: string;
+  /** The form is in a frame of the company's own page, and a script of ours runs there. */
+  framed?: true;
   dashboard: number;
   origin: string;
   applyUrl: string;
   title: string;
   expires: number;
-  /** The person pressed Submit in this tab. `seen`: receipt-like messages already on the page then, never proof. */
-  clicked?: { seen: string[] };
+  /** Submit was pressed in this tab, by the person or by Nori. `seen`: receipt-like messages already on the page then, never proof. */
+  clicked?: { seen: string[]; code?: boolean };
 };
 /** What the employer page's script asks the worker. */
 export type Ask =
@@ -30,9 +44,18 @@ export type Ask =
   | { frame: true }
   | { need: true }
   | { form: true }
-  | { clicked: { seen: string[] } }
+  /** Questions Nori had not seen before this page. */
+  | { answers: Asked[]; noAi: boolean }
+  /** `code`: the page was asking for an emailed code. */
+  | { clicked: { seen: string[]; code: boolean } }
   | { confirmed: { text: string; url: string } }
-  | { change: Change };
+  | { change: Change }
+  // Automatic sending (send.ts).
+  | { auto: "filling" | "needs_captcha" | "needs_page" | "stopped" | "resumed"; message?: string }
+  | { press: { seen: string[] } }
+  | { code: true }
+  | { result: "refused" | "unsure"; message: string }
+  | { sleep: number };
 
 /** Sites the extension may fill without its popup: the ones in the manifest's host_permissions. */
 export const AUTO = /^https:\/\/(jobs(\.eu)?\.lever\.co|jobs\.ashbyhq\.com|(job-)?boards(\.eu)?\.greenhouse\.io)$/;

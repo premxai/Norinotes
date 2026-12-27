@@ -4,7 +4,9 @@ import { stat } from "node:fs/promises";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { Hono } from "hono";
-import { and, applications, eq, resumes, sql, type Db } from "@norinote/db";
+import { profileFromRows } from "@norinote/apply";
+import { and, applications, eq, profiles, resumes, sql, type Db } from "@norinote/db";
+import { resumeFileName } from "@norinote/shared";
 import { storageKey, userApplicationsDir, type FileStore } from "@norinote/shared/files";
 import { requireUser } from "../auth/session.js";
 import { notFound } from "../http.js";
@@ -87,8 +89,9 @@ export function resumeRoutes(ctx: Ctx): Hono<AppEnv> {
         throw notFound("Resume not found");
       }
     }
-    const [row] = await db.select({ resume: resumes }).from(resumes)
+    const [row] = await db.select({ resume: resumes, profile: profiles }).from(resumes)
       .innerJoin(applications, eq(applications.id, resumes.applicationId))
+      .leftJoin(profiles, eq(profiles.userId, applications.userId))
       .where(and(eq(resumes.id, id), eq(applications.userId, c.get("user").id),
         sql`(${applications.submittedAt} is not null or ${resumes.evidenceVersion} = (select evidence_version from users where id = ${applications.userId}))`)).limit(1);
     if (!row) throw notFound("Resume not found");
@@ -97,7 +100,9 @@ export function resumeRoutes(ctx: Ctx): Hono<AppEnv> {
     if (!stored) throw notFound("This resume has no PDF yet");
     const target = path.resolve(stored);
     if (!ownedPath(ctx.config.artifactsDir, target, c.get("user").id)) throw notFound("Resume not found");
-    return sendFile(target, c.req.query("download") !== "1", "resume.pdf", ctx.config.artifactsDir, ctx.files);
+    // Named like the file the form gets.
+    const name = profileFromRows(c.get("user"), row.profile).fullName || String(row.resume.content.name ?? "");
+    return sendFile(target, c.req.query("download") !== "1", resumeFileName(name), ctx.config.artifactsDir, ctx.files);
   });
 
   return r;

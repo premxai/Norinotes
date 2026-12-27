@@ -1,7 +1,8 @@
 import { profiles, resumes, evidenceState, and, applications, companies, desc, eq, inArray, jobs, runEvents, shortlist, sql, type Db } from "@norinote/db";
-import { STRONG_FIT_STEP, applyYourselfReason, logEvent, prepareForm, saveAnswers, questionId, type BrowserPool, type PrepareFormDeps, type PrepareResult, type Preparer } from "@norinote/apply";
-import { answerQuestions, applicationInbox } from "@norinote/answers";
+import { STRONG_FIT_STEP, applyYourselfReason, dropPlace, logEvent, prepareForm, pressOpenSql, saveAnswers, questionId, type BrowserPool, type PrepareFormDeps, type PrepareResult, type Preparer } from "@norinote/apply";
+import { answerQuestions, applicationInbox, loadBank } from "@norinote/answers";
 import { assignInboxAddress } from "@norinote/inbox";
+import { isHandedIn } from "@norinote/ingest";
 import { tailorResume, type RenderScorer } from "@norinote/tailor";
 import { checkJobLiveness, type LivenessResult } from "./liveness.js";
 import type { RenderLoopDeps } from "./render-score.js";
@@ -84,7 +85,7 @@ async function parkForReview(db: Db, applicationId: string, userId: string, jobI
  * the standard questions (answers package) and stores the answers on the application. A form Nori will not fill at all
  * (Workday, a job system it does not send through, an unknown form: `applyYourselfReason`) is parked before any of that,
  * so no resume is tailored and no model call is made for a job the person sends themselves (`tailorForApplication` makes
- * the resume on demand). A user with no career points yet is parked as `needs_user` instead of failing; any other error
+ * the resume on demand), unless they pressed Apply on it. A user with no career points yet is parked as `needs_user` instead of failing; any other error
  * throws so the queue retries with backoff.
  */
 export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
@@ -100,14 +101,15 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
 
       // A job whose form Nori never fills is parked first: tailoring it would spend the model budget on an application
       // nobody sends.
-      const [job] = await db.select({ applyUrl: jobs.applyUrl, atsType: jobs.atsType, closedAt: jobs.closedAt }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, app.jobId)).limit(1);
+      const [job] = await db.select({ applyUrl: jobs.applyUrl, atsType: jobs.atsType, externalId: jobs.externalId, closedAt: jobs.closedAt }).from(jobs).innerJoin(companies, eq(companies.id, jobs.companyId)).where(eq(jobs.id, app.jobId)).limit(1);
       if (job?.closedAt) {
         const msg = "This role closed before Nori could apply — skipped before tailoring.";
         await logEvent(db, applicationId, "prepare_closed", msg, { level: "warn" });
         return { outcome: "failed", error: msg };
       }
       const applyYourself = job ? applyYourselfReason(job.applyUrl, job.atsType) : null;
-      if (applyYourself) {
+      // The person's own Apply is another matter: the extension fills in the form in front of them, with the resume made here.
+      if (applyYourself && !app.approvedAt) {
         await logEvent(db, applicationId, "prepare_parked", applyYourself, { level: "warn" });
         return { outcome: "needs_user", reason: applyYourself };
       }
@@ -124,16 +126,19 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
           eq(resumes.evidenceVersion, version))) : [];
 
       if (app.resumeId && !current) {
-        await db.update(applications).set({
+        const [reset] = await db.update(applications).set({
           resumeId: null, approvedAt: null, pendingQuestions: [], answers: {},
           answersBeforeGraphReview: sql`coalesce(${applications.answersBeforeGraphReview}, '{}'::jsonb) || ${applications.answers}`,
           receipt: null,
-        }).where(and(eq(applications.id, applicationId), eq(applications.resumeId, app.resumeId)));
+        }).where(and(eq(applications.id, applicationId), eq(applications.resumeId, app.resumeId), sql`not ${pressOpenSql}`)).returning({ id: applications.id });
+        // They pressed Submit in the old form meanwhile. The receipt that says so stays, and this preparation is over.
+        if (!reset) return { outcome: "failed", error: "Submit was pressed while this was being prepared" };
         app.approvedAt = null;
+        await dropPlace(db, applicationId);
       }
 
       // Pre-tailor liveness check: verify the posting is still live before spending LLM tokens on tailoring.
-      if (!current && job?.applyUrl) {
+      if (!current && job?.applyUrl && !isHandedIn(job.externalId)) {
         const probe = await (deps.checkLiveness ?? checkJobLiveness)(job.applyUrl);
         if (!probe.live) {
           await db.update(jobs).set({ closedAt: new Date() }).where(eq(jobs.id, app.jobId));
@@ -177,13 +182,19 @@ export function createPreparer(db: Db, deps: PreparerDeps = {}): Preparer {
         }
       }
 
-      const res = await answer(db, { userId: app.userId, jobId: app.jobId, questions: [...STANDARD_QUESTIONS] });
+      // What is stored here reads as the person's own answer, so nothing a model wrote may be in it, now or earlier: such a sentence comes
+      // from the form's own plan, which marks it for the person to read.
+      const res = await answer(db, { userId: app.userId, jobId: app.jobId, questions: [...STANDARD_QUESTIONS], maxDrafts: 0 });
+      const wrote = new Set((await loadBank(db, app.userId)).filter((r) => r.source === "model").map((r) => r.answer));
       // Keyed the way the form drivers look answers up: by the id derived from the question text.
       const keyed: Record<string, string> = {};
       for (const q of STANDARD_QUESTIONS) {
         const a = res.answers[q.id];
-        if (a) keyed[questionId(q.text)] = a;
+        if (a && res.sources[q.id] !== "model" && !wrote.has(a)) keyed[questionId(q.text)] = a;
       }
+      const [before] = await db.select({ answers: applications.answers }).from(applications).where(eq(applications.id, applicationId)).limit(1);
+      const old = STANDARD_QUESTIONS.filter((q) => q.type === "text" && !keyed[questionId(q.text)] && before?.answers[questionId(q.text)] && !before.answers[q.text]).map((q) => questionId(q.text));
+      if (old.length) await db.update(applications).set({ answers: Object.fromEntries(Object.entries(before!.answers).filter(([k]) => !old.includes(k))) }).where(eq(applications.id, applicationId));
       if (Object.keys(keyed).length > 0) await db.transaction(async (tx) => {
         await evidenceState(tx, app.userId, version);
         await saveAnswers(tx, applicationId, keyed, { learn: false });

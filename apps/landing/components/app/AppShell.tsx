@@ -9,13 +9,15 @@ import { DeskContext, type Desk } from "@/lib/desk";
 import { isDevPreview, setDevPreview } from "@/lib/dev-preview";
 import { FROM_PEOPLE, isUnread, useMailRead } from "@/lib/mail-read";
 import { toggleRail, useRailFolded } from "@/lib/rail";
-import { stageOf } from "@/lib/stage";
+import { isSending, lineOf } from "@/lib/sending";
+import { stageNow } from "@/lib/stage";
 import { setTheme, useTheme, type Theme } from "@/lib/theme";
 import { useOutcomes } from "@/lib/use-outcomes";
 import { usePolling } from "@/lib/use-polling";
 import {
   BoardIcon, BriefcaseFilledIcon, BriefcaseIcon, FileTextIcon, HomeFilledIcon, HomeIcon, InboxFilledIcon, InboxIcon, MenuIcon, MonitorIcon, MoonIcon, NetworkFilledIcon, NetworkIcon, PanelLeftIcon, SettingsIcon, SlidersIcon, SunIcon,
 } from "./Icons";
+import { SendingDialogs } from "./send/Consent";
 import { SignOutButton } from "./SignOutButton";
 import { Menu, menuItem } from "./ui/Menu";
 import { Loading, Skeleton, useOnline } from "./ui/States";
@@ -71,6 +73,7 @@ export function AppShell({ children, fonts }: { children: ReactNode; fonts: stri
   const me = usePolling(open ? "me" : null, api.me, 300_000);
   const applications = usePolling(open && listing ? "applications" : null, api.applications, (rows) => (rows?.some((r) => isMoving(r.application)) ? 4000 : 30_000));
   const activity = usePolling(open && !listing ? "application-activity" : null, api.applicationActivity, (rows) => (rows?.some(isMoving) ? 4000 : 30_000));
+  const sending = usePolling(open ? "sending" : null, api.sending, (s) => (isSending(s) ? 5000 : 30_000));
   const inbox = usePolling(open ? "inbox" : null, api.inbox, 60_000);
   const mail = Array.isArray(inbox.data) ? inbox.data : [];
   // New mail about an application may have changed what came of it.
@@ -78,9 +81,21 @@ export function AppShell({ children, fonts }: { children: ReactNode; fonts: stri
   for (const m of mail) if (m.applicationId && (stamps.get(m.applicationId) ?? "") < m.receivedAt) stamps.set(m.applicationId, m.receivedAt);
   const outcomes = useOutcomes(applications.data, stamps);
 
+  // One moved on, or the extension says so: the lists hear it at once.
+  const moves = sending.data?.items.map((i) => `${i.applicationId}:${i.state}`).join() ?? "";
+  const { refresh: again } = applications, { refresh: recount } = activity, { refresh: look } = sending;
+  useEffect(() => {
+    if (moves) void Promise.all([again(), recount()]);
+  }, [moves, again, recount]);
+  useEffect(() => {
+    const news = () => void Promise.all([look(), again()]);
+    document.addEventListener("nori-news", news);
+    return () => document.removeEventListener("nori-news", news);
+  }, [look, again]);
+
   const opened = useMailRead();
   const unreadMail = mail.filter((m) => FROM_PEOPLE.includes(m.kind) && isUnread(m, opened));
-  const waiting = applications.data ? applications.data.filter((r) => stageOf(r.application, r.job).needs).length : (activity.data ?? []).filter(inputRequest).length;
+  const waiting = applications.data ? applications.data.filter((r) => stageNow(r.application, r.job, sending.data).needs).length : (activity.data ?? []).filter((a) => lineOf(sending.data, a.id)?.needs ?? (!lineOf(sending.data, a.id) && inputRequest(a))).length;
   const signedOut = [me, applications, activity, inbox].some((x) => x.status === 401);
   const unverified = !!me.data && !me.data.user.emailVerifiedAt;
   // On the first day the Dashboard's first step asks for it, so the line over the page does not ask again.
@@ -104,7 +119,7 @@ export function AppShell({ children, fonts }: { children: ReactNode; fonts: stri
     return () => removeEventListener("keydown", onKey);
   }, []);
 
-  const desk: Desk = { me, applications, outcomes: outcomes.map, outcomesLoaded: outcomes.loaded, inbox, unreadMail, unverified };
+  const desk: Desk = { me, applications, sending, outcomes: outcomes.map, outcomesLoaded: outcomes.loaded, inbox, unreadMail, unverified };
   return (
     <DeskContext.Provider value={desk}>
       <div className={`desk ${fonts} min-h-dvh`}>
@@ -116,6 +131,7 @@ export function AppShell({ children, fonts }: { children: ReactNode; fonts: stri
             {open ? children : <Opening />}
           </div>
           <PhoneTabs path={path} badge={badge} />
+          <SendingDialogs />
         </ToastProvider>
       </div>
     </DeskContext.Provider>

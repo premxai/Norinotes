@@ -6,10 +6,12 @@ import { applicationInbox } from "@norinote/answers";
 import { evidenceState, applications, companies, eq, jobs, profiles, resumes, users } from "@norinote/db";
 import { loadRecipe, type WidgetStrategy } from "./recipes.js";
 import type { Db } from "@norinote/db";
-import { parseWorkAuthMap, splitName } from "@norinote/shared";
+import { parseWorkAuthMap, resumeFileName, splitName } from "@norinote/shared";
 import { artifactsRoot, ensureLocalFile, fileStoreFromEnv } from "@norinote/shared/files";
 import { leftBlank } from "./review.js";
 import type { ApplicantProfile } from "./types.js";
+
+export { resumeFileName };
 
 /** Everything the driver needs, read from the database at the moment the browser step starts. */
 export type ApplyInputs = {
@@ -93,12 +95,6 @@ export async function loadApplicant(db: Db, userId: string): Promise<Applicant> 
   const applicant = profileFromRows(user, profile ?? null);
   const inbox = await applicationInbox(db, userId, profile?.preferences);
   return inbox ? { ...applicant, email: inbox, ownEmail: applicant.email } : applicant;
-}
-
-/** The name the employer sees on the uploaded resume: "Ada_Lovelace_Resume.pdf", in letters every site takes. */
-export function resumeFileName(fullName: string): string {
-  const name = fullName.normalize("NFKD").replace(/\p{M}+/gu, "").replace(/['’]/g, "").replace(/[^A-Za-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 60);
-  return name ? `${name}_Resume.pdf` : "Resume.pdf";
 }
 
 /** The answers as the form gets them: what the person was shown, the boxes left blank marked LEAVE_BLANK. */

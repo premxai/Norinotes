@@ -49,7 +49,7 @@ it("upgrades populated legacy evidence without changing decisions or existing ar
       career_point_embeddings: ["revision"],
       companies: [],
       jobs: [],
-      applications: [],
+      applications: ["press_open_at","press_holder","press_answers","press_answered_at"],
       resumes: ["evidence_version"],
       answer_bank: ["evidence_version"],
       shortlist: ["evidence_version"],

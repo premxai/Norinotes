@@ -1,9 +1,10 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, it, vi } from "vitest";
 import { boardCandidates, firecrawlUsage, jobs, savedJobs, users } from "@norinote/db";
 import { createTestDb, type TestDb } from "@norinote/db/testing";
+import { JobNotFoundError } from "../add-job.js";
 import { RobotsDisallowedError } from "../robots.js";
 import { UnsafeUrlError } from "../ssrf.js";
-import { addFirecrawlJob, CreditLimitError, discoverHirebase, enrichLinkedIn } from "./firecrawl-alexandria.js";
+import { addFirecrawlJob, addPageJob, CreditLimitError, discoverHirebase, enrichLinkedIn } from "./firecrawl-alexandria.js";
 
 let t: TestDb;
 let userId: string;
@@ -129,4 +130,33 @@ it("refreshes corrected Hirebase details and dates when nobody imported the post
   expect((await t.db.select().from(jobs)).filter((j) => j.applyUrl === url)).toMatchObject([{
     title: "Senior Engineer", location: "Dallas, TX", descriptionText: "Work in Dallas, TX", postedAt: now,
   }]);
+});
+
+const ld = (over: object = {}) => `<script type="application/ld+json">${JSON.stringify({ "@type": "JobPosting", title: "Cook", description: "<p>Bake bread.</p>", hiringOrganization: { name: "Old Bakery" }, ...over })}</script>`;
+const web = (body: string, robots = "") => vi.fn(async (input: string | Request | URL) => String(input).endsWith("/robots.txt")
+  ? new Response(robots, { status: robots ? 200 : 404 }) : new Response(body, { headers: { "content-type": "text/html" } })) as unknown as typeof fetch;
+const seen = { title: "Cook at home", company: "Old Bakery", description: "What the person sees." };
+
+it("reads a company's own page itself, for nothing, and prefers that to what somebody sends in", async () => {
+  vi.stubEnv("FIRECRAWL_API_KEY", "");
+  const url = "https://bakery.test/jobs/1#top";
+  const { job, created } = await addPageJob(t.db, userId, url, seen, { now, lookup, fetch: web(ld()) });
+  expect({ job, created }).toMatchObject({ created: true, job: { title: "Cook", descriptionText: "Bake bread.", applyUrl: "https://bakery.test/jobs/1", postedAt: null } });
+  expect(job.externalId).not.toContain("page:");
+  expect(await addPageJob(t.db, userId, url, undefined, { now, lookup, fetch: web(ld()) })).toMatchObject({ created: false, job: { id: job.id } });
+  await expect(addPageJob(t.db, userId, "https://bakery.test/jobs/2", seen, { now, lookup, fetch: web(ld({ validThrough: "2026-01-01" })) })).rejects.toThrow(JobNotFoundError);
+});
+
+it("takes what the person sees when it may not read the page or finds no job there, for that person alone", async () => {
+  const [other] = await t.db.insert(users).values({ email: "second@example.test", passwordHash: "x" }).returning();
+  const forbidden = web(ld(), "User-agent: *\nDisallow: /jobs");
+  const mine = await addPageJob(t.db, userId, "https://closed.test/jobs/1", seen, { now, lookup, fetch: forbidden });
+  expect(forbidden).toHaveBeenCalledTimes(1);
+  expect(mine.job).toMatchObject({ title: "Cook at home", postedAt: null, externalId: expect.stringMatching(/^page:/) });
+  const theirs = await addPageJob(t.db, other!.id, "https://closed.test/jobs/1", { ...seen, title: "Something else" }, { now, lookup, fetch: web("<p>No job</p>") });
+  expect(theirs.job.id).not.toBe(mine.job.id);
+  expect(theirs.job.companyId).not.toBe(mine.job.companyId);
+  await expect(addPageJob(t.db, userId, "https://closed.test/jobs/3", undefined, { now, lookup, fetch: web(ld() + ld()) })).rejects.toThrow(/could not find a job/);
+  await expect(addPageJob(t.db, userId, "http://127.0.0.1/jobs/1", seen, { now, fetch: web(ld()) })).rejects.toThrow(UnsafeUrlError);
+  await expect(addPageJob(t.db, userId, "https://www.linkedin.com/jobs/view/1", seen, { now, lookup, fetch: web(ld()) })).rejects.toThrow(/own site/);
 });

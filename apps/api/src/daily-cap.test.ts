@@ -49,16 +49,16 @@ describe("the daily limit", () => {
     expect(res.status).not.toBe(429);
   });
 
-  it("uses the default 20 where the person set no limit (0), the same number everywhere", async () => {
+  it("uses the default 25 where the person set no limit (0), the same number everywhere", async () => {
     const s = await api.signup("cap-none@example.com");
-    expect((await api.call("GET", "/api/agent/status", { cookie: s.cookie })).json).toMatchObject({ dailyCap: 20, usedToday: 0 });
+    expect((await api.call("GET", "/api/agent/status", { cookie: s.cookie })).json).toMatchObject({ dailyCap: 25, usedToday: 0 });
     for (let i = 0; i < 3; i++) {
       const id = await prepared(s.user.id);
       expect((await api.call("POST", `/api/applications/${id}/approve`, { cookie: s.cookie, body: {} })).status).toBe(200);
     }
-    expect((await api.call("GET", "/api/agent/status", { cookie: s.cookie })).json).toMatchObject({ dailyCap: 20, usedToday: 3 });
+    expect((await api.call("GET", "/api/agent/status", { cookie: s.cookie })).json).toMatchObject({ dailyCap: 25, usedToday: 3 });
     // The Nori page reads the same limit, so a batch cannot use a different number than a click.
-    expect((await api.call("GET", "/api/nori/settings", { cookie: s.cookie })).json.settings.dailyLimit).toBe(20);
+    expect((await api.call("GET", "/api/nori/settings", { cookie: s.cookie })).json.settings.dailyLimit).toBe(25);
   });
 
   it("counts the day in the person's own time zone, not UTC", async () => {
