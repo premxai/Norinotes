@@ -6,6 +6,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { chromium, type BrowserContext, type Page, type Route } from "playwright";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { ASHBY_PLACES, AshbyServer, type AshbyPage } from "../../../packages/apply/src/ashby-page.js";
@@ -64,6 +65,9 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
   let dir: string;
   let bundle: Record<string, unknown>;
   let calls: { path: string; body: unknown }[];
+  /** The same words once more: the extension says them again when no answer came in time, and Nori takes them once. */
+  let repeats: number;
+  let slowReceipt: number;
   let posts: string[];
   let lever: { captcha?: boolean; refuse?: boolean; more?: string };
   let ashby: string;
@@ -101,7 +105,10 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
         if (url.pathname === "/api/extension/answers") return route.fulfill({ headers: cors, json: { answers: {} } });
         const six = SIX.indexOf(url.pathname.split("/")[3]!) + 1;
         if (url.pathname.endsWith("/autofill-bundle")) return route.fulfill({ status: bundleStatus, headers: cors, json: six ? { ...bundle, applyUrl: `https://jobs.ashbyhq.com/acme/job${six}/application`, answers: {} } : bundle });
-        calls.push({ path: url.pathname.split("/").pop()!, body: req.postDataJSON() });
+        const call = { path: url.pathname.split("/").pop()!, body: req.postDataJSON() as unknown };
+        if (isDeepStrictEqual(calls.at(-1), call)) repeats++;
+        else calls.push(call);
+        if (call.path === "extension-complete" && slowReceipt) await new Promise((r) => setTimeout(r, slowReceipt));
         return route.fulfill({ headers: cors, json: { ok: true } });
       }
       if (url.host === "jobs.ashbyhq.com" && own) {
@@ -146,6 +153,7 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
   beforeEach(async () => {
     for (const page of context.pages().slice(1)) await page.close();
     calls = [];
+    repeats = slowReceipt = 0;
     posts = [];
     lever = {};
     ashby = ashbyPage();
@@ -210,6 +218,16 @@ describe.skipIf(!chromiumInstalled())("send from my Chrome (built extension, not
     await job.reload();
     await job.waitForTimeout(1500);
     expect(calls).toHaveLength(2);
+  }, 180_000);
+
+  it("Nori answers too late: the receipt is said again, word for word, and nothing is sent twice", async () => {
+    slowReceipt = 22_000;
+    const { job } = await open();
+    await filled(job);
+    await job.click("#btn-submit");
+    await expect.poll(() => repeats, { timeout: 90_000 }).toBeGreaterThan(0);
+    expect(calls).toMatchObject([{ path: "extension-clicked" }, { path: "extension-complete" }]);
+    expect(posts).toHaveLength(1);
   }, 180_000);
 
   it("Lever: Nori hears the answers typed on the page once it is sent, and nothing from the survey", async () => {

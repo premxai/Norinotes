@@ -207,8 +207,11 @@ describe("the press", () => {
     expect((await post(`/api/applications/${h.id}/retry`)).status).toBe(409);
 
     const [job] = await api.db.select().from(jobs).where(eq(jobs.id, (await row(h.id)).jobId));
-    const done = await post(`/api/applications/${h.id}/extension-complete`, { submitted: true, detected: true, confirmationText: "Application submitted!", confirmationUrl: `${new URL(job!.applyUrl).origin}/x/thanks`, changes: [] });
-    expect(done).toMatchObject({ status: 200, json: { status: "submitted" } });
+    // Twice: the extension says it again when the first answer took too long.
+    for (let i = 0; i < 2; i++) {
+      const done = await post(`/api/applications/${h.id}/extension-complete`, { submitted: true, detected: true, confirmationText: "Application submitted!", confirmationUrl: `${new URL(job!.applyUrl).origin}/x/thanks`, changes: [] });
+      expect(done).toMatchObject({ status: 200, json: { status: "submitted" } });
+    }
     expect(await item(h.id)).toMatchObject({ state: "sent" });
     expect((await view()).today.sent).toBe(1);
     expect((await next([h])).held).toEqual([{ id: h.id, do: "stop" }]);

@@ -17,7 +17,7 @@ import { ASHBY_CHECK, ASHBY_GATE, ASHBY_PLACES, AshbyServer, type AshbyPage } fr
 import { LEVER_CHECK, LEVER_THANKS, leverPage } from "../../../packages/apply/src/lever-page.js";
 import { chromiumInstalled } from "../../../packages/apply/src/test-helpers.js";
 
-type Lever = { captcha?: boolean; refuse?: boolean; more?: string; dead?: boolean };
+type Lever = { captcha?: boolean; refuse?: boolean; more?: string; dead?: boolean; formAfter?: number };
 type Item = { applicationId: string; state: string; reason: string | null; message: string | null; tab: boolean };
 
 type Chrome = { chrome: { tabs: { query(q: object): Promise<{ url?: string; active: boolean }[]> } } };
@@ -139,6 +139,7 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
       const own = lever[company] ?? {};
       if (req.method() !== "POST") {
         const page = leverPage({ captcha: own.captcha }).replace('<div id="sign">', (own.more ?? "") + '<div id="sign">');
+        if (own.formAfter) return html(route, `<h1>Engineer</h1><script>setTimeout(() => { const d = new DOMParser().parseFromString(${JSON.stringify(page).replaceAll("</script", "<\\/script")}, "text/html"); document.head.append(d.querySelector("style")); document.body.replaceChildren(...d.body.childNodes); for (const s of document.body.querySelectorAll("script")) { const n = document.createElement("script"); n.textContent = s.textContent; s.replaceWith(n); } }, ${own.formAfter})</script>`);
         return html(route, own.dead ? page.replace("function solved() {", "function solved() { return;") : page);
       }
       count(company, req.postDataBuffer()?.toString("latin1") ?? "");
@@ -176,7 +177,10 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
 
   const call = (method: string, url: string, body?: unknown) => api.call(method, url, { cookie, ...(body ? { body } : {}) });
   const item = async (id: string): Promise<Item> => (await call("GET", "/api/sending")).json.items.find((i: Item) => i.applicationId === id);
-  const state = (id: string, want: string, timeout = SLOW) => expect.poll(async () => (await item(id)).state, { timeout, interval: 300 }).toBe(want);
+  const state = async (id: string, want: string, timeout = SLOW) => {
+    let last: Item | undefined;
+    await expect.poll(async () => (last = await item(id)).state, { timeout, interval: 300 }).toBe(want).catch((e) => { throw new Error(`${e.message}: ${JSON.stringify(last)}`); });
+  };
   const row = async (id: string) => (await api.db.select().from(applications).where(eq(applications.id, id)))[0]!;
 
   /** An approved, prepared application at a made-up company. */
@@ -234,6 +238,15 @@ describe.skipIf(!chromiumInstalled())("automatic sending (built extension, real 
     await expect.poll(() => tabs().length, { timeout: SLOW }).toBe(0);
     expect((await row(a)).receipt).toMatchObject({ submitted: true, extensionConfirmed: true, sentByNori: true });
     expect(await nori.evaluate("news")).toBeGreaterThan(0);
+  }, LONG);
+
+  it("a form that comes after Nori said there is none is still filled in and sent", async () => {
+    lever.late = { formAfter: 24_000 };
+    const id = await ready("late");
+    await send(await board(), id);
+    await state(id, "needs_page");
+    await state(id, "sent", 120_000);
+    expect(got.late).toHaveLength(1);
   }, LONG);
 
   it("two Nori tabs and a page that asks again and again: one tab and one press for each", async () => {

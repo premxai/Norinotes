@@ -105,18 +105,20 @@ const needs = (left: string[]) => {
   return left.length === 1 ? `One thing needs you: ${few}.` : `${left.length} things need you: ${few}${left.length > 2 ? ` and ${left.length - 2} more` : ""}.`;
 };
 
-/** A page that just loaded. True: there is a form to fill. A check for humans may stand in front of it. */
+/** A page that just loaded. True: there is a form to fill. A check for humans may stand in front of it, and a slow one may still come after Nori said that there is none. */
 export async function reached(page: SendPage): Promise<boolean> {
+  let said = false;
   for (let end = Date.now() + 20_000; !page.hasForm();) {
     if (stopped) return false;
     if (captcha()) { await passedByPerson(page); end = Date.now() + 20_000; }
-    if (Date.now() > end) {
+    if (!said && Date.now() > end) {
+      said = true;
       page.note("I can't find the form on this page. The job may be closed.");
       await tell("needs_page", "Nori could not find the form on this page. The job may be closed.");
-      return false;
     }
-    await wait(300);
+    await (said ? pause(1000) : wait(300));
   }
+  if (said) await tell("filling");
   return true;
 }
 
