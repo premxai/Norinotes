@@ -2,16 +2,16 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PDFPageProxy } from "unpdf/pdfjs";
-import { API_URL, type ResumeView } from "@/lib/api";
+import type { ResumeView } from "@/lib/api";
 import { Loading, Skeleton } from "../ui/States";
 import { findWords, type Mark, type Piece } from "./resume-lines";
 
 type Change = ResumeView["changes"][number];
 type Sheet = { page: PDFPageProxy; width: number; height: number; pieces: Piece[] };
 
-/** Fetches the PDF and reads its pages. The reader is a big file, so it comes only when a resume is on the screen. */
-async function open(id: string, signal: AbortSignal): Promise<Sheet[]> {
-  const [{ getDocument }, res] = await Promise.all([import("unpdf/pdfjs"), fetch(`${API_URL}/api/resumes/${encodeURIComponent(id)}.pdf`, { credentials: "include", signal })]);
+/** Fetches a PDF and reads its pages. The reader is a big file, so it comes only when a resume is on the screen. */
+async function open(url: string, signal: AbortSignal): Promise<Sheet[]> {
+  const [{ getDocument }, res] = await Promise.all([import("unpdf/pdfjs"), fetch(url, { credentials: "include", signal })]);
   if (!res.ok) throw new Error(`The PDF answered ${res.status}`);
   const task = getDocument({ data: new Uint8Array(await res.arrayBuffer()) });
   signal.addEventListener("abort", () => void task.destroy());
@@ -31,6 +31,8 @@ async function open(id: string, signal: AbortSignal): Promise<Sheet[]> {
   );
 }
 
+const NONE: string[] = [];
+
 /** How wide words are next to each other, in a letter much like the resume's. */
 function measurer() {
   const pen = document.createElement("canvas").getContext("2d")!;
@@ -39,24 +41,24 @@ function measurer() {
 }
 
 /**
- * The PDF that is sent, page by page, with the words that are also in the job post marked green. `children` is the same
+ * A resume's PDF, page by page, with `words` (those that are also in the job post) marked green. `children` is the same
  * resume as text: what a screen reader reads, and what everyone sees when the PDF does not load.
  */
-export function ResumePdf({ id, words, children }: { id: string; words: string[]; children: ReactNode }) {
+export function ResumePdf({ url, words = NONE, failed = "The PDF did not load, so this is its text.", children }: { url: string; words?: string[]; failed?: string; children: ReactNode }) {
   const [sheets, setSheets] = useState<Sheet[] | "failed" | null>(null);
   useEffect(() => {
     const stop = new AbortController();
-    open(id, stop.signal).then(
+    open(url, stop.signal).then(
       (s) => !stop.signal.aborted && setSheets(s),
       () => !stop.signal.aborted && setSheets("failed"),
     );
     return () => stop.abort();
-  }, [id]);
+  }, [url]);
   const marks = useMemo(() => (Array.isArray(sheets) && words.length ? findWords(sheets.map((s) => s.pieces), words, measurer()) : []), [sheets, words]);
   if (sheets === "failed")
     return (
       <>
-        <p role="status" className="text-sm text-ink-2">The PDF did not load, so this is its text.</p>
+        <p role="status" className="text-sm text-ink-2">{failed}</p>
         {children}
       </>
     );

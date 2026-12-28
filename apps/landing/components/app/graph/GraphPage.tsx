@@ -7,10 +7,10 @@ import { dates, used } from "@/lib/graph-words";
 import { useScrollMemory } from "@/lib/scroll-memory";
 import { usePolling } from "@/lib/use-polling";
 import { useWide } from "@/lib/use-wide";
-import { MoreIcon, PlusIcon } from "../Icons";
-import { Search, Segmented } from "../ui/Bits";
+import { count } from "@/lib/words";
+import { CopyIcon, PlusIcon, QuestionIcon } from "../Icons";
+import { Mark, Search } from "../ui/Bits";
 import { Button, ButtonLink } from "../ui/Button";
-import { Menu, menuItem } from "../ui/Menu";
 import { SidePanel } from "../ui/Over";
 import { Page } from "../ui/Page";
 import { Empty, ErrorState, Loading, Skeleton } from "../ui/States";
@@ -26,13 +26,22 @@ import { Sources } from "./Sources";
  * where it came from and what it goes with. The address keeps the view, the kind, the search and the open one.
  */
 
+/** Four colors, as on the picture. Each is also a filter. */
+const GROUPS: { id: string; label: string; kinds: GraphKind[] }[] = [
+  { id: "work", label: "Work", kinds: ["role"] },
+  { id: "did", label: "What you did", kinds: ["project", "metric"] },
+  { id: "school", label: "School", kinds: ["education", "certification"] },
+  { id: "skills", label: "Skills", kinds: ["skill"] },
+];
 const STEP = 60;
 const wordsOf = (n: GraphNode) => `${titleOfNode(n)} ${n.props.org ?? ""} ${n.props.statement ?? ""}`.toLowerCase();
+
+const SPLIT = "grid min-h-0 flex-1 grid-cols-1 gap-(--gap) laptop:grid-cols-[minmax(0,12fr)_minmax(280px,5fr)] laptop:grid-rows-[minmax(0,1fr)]";
 
 export function GraphPage() {
   const params = useSearchParams();
   const list = params.get("view") === "list";
-  const kind = GRAPH_KINDS.find((k) => k.kind === params.get("show"))?.kind ?? null;
+  const group = GROUPS.find((g) => g.id === params.get("show")) ?? null;
   const query = params.get("q") ?? "";
   const at = params.get("at");
   const set = (patch: Record<string, string | null>) => {
@@ -44,7 +53,7 @@ export function GraphPage() {
   const graph = usePolling("graph", api.graph, 300_000);
   const sources = usePolling("graph-sources", api.graphSources, (d) => (d?.sources.some((s) => s.status === "pending" || s.status === "reading") ? 4000 : 300_000));
   const review = usePolling("graph-review", api.reviewPoints, 300_000);
-  const [over, setOver] = useState<"add" | "sources" | null>(null);
+  const [over, setOver] = useState<"add" | "sources" | "review" | null>(null);
   const [only, setOnly] = useState(false);
   const wide = useWide();
   const canvas = useRef<GraphHandle>(null);
@@ -52,7 +61,7 @@ export function GraphPage() {
 
   const data = graph.data;
   const q = useDeferredValue(query).trim().toLowerCase();
-  const nodes = useMemo(() => (data?.nodes ?? []).filter((n) => !kind || kindOfNode(n) === kind), [data, kind]);
+  const nodes = useMemo(() => (data?.nodes ?? []).filter((n) => !group || group.kinds.includes(kindOfNode(n))), [data, group]);
   const edges = useMemo(() => {
     const ids = new Set(nodes.map((n) => n.id));
     return (data?.edges ?? []).filter((e) => ids.has(e.src) && ids.has(e.dst));
@@ -63,7 +72,7 @@ export function GraphPage() {
   const choose = (id: string, fly = false) => {
     const node = data?.nodes.find((n) => n.id === id);
     // One it goes with can be of a kind that is filtered out: show them all, so it is there to see.
-    set({ at: id, ...(kind && node && kindOfNode(node) !== kind ? { show: null } : {}) });
+    set({ at: id, ...(group && node && !group.kinds.includes(kindOfNode(node)) ? { show: null } : {}) });
     if (fly) requestAnimationFrame(() => canvas.current?.flyTo(id));
   };
 
@@ -84,55 +93,74 @@ export function GraphPage() {
   );
   const actions = (
     <>
-      <Segmented
-        label="Show as"
-        options={[
-          { id: "graph", label: "Graph" },
-          { id: "list", label: "List" },
-        ]}
-        value={list ? "list" : "graph"}
-        onChange={(v) => set({ view: v === "list" ? "list" : null })}
-        className="max-tablet:flex-1"
+      <Search
+        label="Search your Career Graph"
+        placeholder="Find a skill or job"
+        value={query}
+        onChange={(e) => set({ q: e.target.value || null })}
+        onClear={() => set({ q: null })}
+        onKeyDown={(e) => {
+          const first = [...found][0];
+          if (e.key === "Enter" && first) choose(first, true);
+        }}
+        className="min-w-0 flex-1 tablet:w-55 tablet:flex-none"
       />
-      <Button look="main" onClick={() => setOver("add")}>
-        <PlusIcon size={18} />
+      <Button aria-haspopup="dialog" aria-label="Where it comes from" onClick={() => setOver("sources")}>
+        <CopyIcon size={16} className="text-ink-2" />
+        <span className="max-tablet:hidden">Where it comes from</span>
+      </Button>
+      <Button look="main" aria-haspopup="dialog" onClick={() => setOver("add")}>
+        <PlusIcon size={16} />
         <span>
           Add<span className="max-tablet:sr-only"> something</span>
         </span>
       </Button>
-      <Menu align="right" button={<MoreIcon size={20} />} label="More" buttonClass="grid size-11 place-items-center rounded-input text-ink hover:bg-soft">
-        {(close) => (
-          <button
-            type="button"
-            role="menuitem"
-            className={menuItem}
-            onClick={() => {
-              close();
-              setOver("sources");
-            }}
-          >
-            Where this comes from
-          </button>
-        )}
-      </Menu>
     </>
   );
+  const legend = data && (
+    <div className="flex items-start justify-between gap-4">
+      <div role="group" aria-label="Show only" className="-ml-2 flex flex-wrap">
+        {GROUPS.filter((g) => data.nodes.some((n) => g.kinds.includes(kindOfNode(n)))).map((g) => (
+          <button key={g.id} type="button" aria-pressed={group === g} onClick={() => set({ show: group === g ? null : g.id })} className={`flex min-h-9 items-center gap-2 rounded-lg px-2 text-sm laptop:min-h-7 ${group === g ? "bg-chosen font-semibold text-ink" : "text-ink hover:bg-soft"}`}>
+            <Dot kind={g.kinds[0]!} />
+            {g.label}
+          </button>
+        ))}
+      </div>
+      <button type="button" className="link flex-none pt-1 text-sm" onClick={() => set({ view: list ? null : "list" })}>
+        {list ? "See the picture" : "See as a list"}
+      </button>
+    </div>
+  );
+  const points = review.data?.points ?? [];
 
   return (
-    <Page title="Career Graph" titleNote="What Nori knows about your work. It only ever writes about these." actions={data?.nodes.length ? actions : undefined}>
+    <Page title="Career Graph" fill actions={data?.nodes.length ? actions : undefined}>
       {!data ? (
         graph.error ? (
           <ErrorState what="your Career Graph" error={graph.error} retry={refresh} />
         ) : (
           <>
             <Loading what="your Career Graph" />
-            <Skeleton className="h-12 w-full max-w-md" />
-            <Skeleton className="h-[60dvh] w-full rounded-card" />
+            <div className={SPLIT}>
+              <Skeleton className="min-h-[56dvh] rounded-card" />
+              <Skeleton className="rounded-card max-laptop:hidden" />
+            </div>
           </>
         )
       ) : (
         <>
-          {!!review.data?.points.length && <Review points={review.data.points} onChanged={refresh} />}
+          {points.length > 0 && (
+            <div className="flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface px-4 py-3">
+              <Mark tone="gold"><QuestionIcon /></Mark>
+              <p className="min-w-0 flex-1 basis-52 text-md text-ink">
+                <strong className="font-semibold">Nori found {count(points.length, "new thing")}.</strong> It uses {points.length === 1 ? "it" : "them"} only after you say yes.
+              </p>
+              <Button look="act" aria-haspopup="dialog" onClick={() => setOver("review")}>
+                Check {points.length === 1 ? "it" : "them"}
+              </Button>
+            </div>
+          )}
           {!data.nodes.length ? (
             <Empty
               nori="read"
@@ -150,24 +178,10 @@ export function GraphPage() {
             </Empty>
           ) : (
             <>
-              <div className="flex flex-col gap-3 laptop:flex-row laptop:items-center laptop:justify-between">
-                <Kinds nodes={data.nodes} kind={kind} onChange={(k) => set({ show: k })} />
-                <Search
-                  label="Search your Career Graph"
-                  placeholder="Find a skill, job or project"
-                  value={query}
-                  onChange={(e) => set({ q: e.target.value || null })}
-                  onClear={() => set({ q: null })}
-                  onKeyDown={(e) => {
-                    const first = [...found][0];
-                    if (e.key === "Enter" && first) choose(first, true);
-                  }}
-                  className="laptop:w-60 laptop:flex-none"
-                />
-              </div>
               {q && !found.size ? (
                 <Empty
                   nori="search"
+                  className="flex-1"
                   title={`Nothing about “${query.trim()}”`}
                   action={
                     <Button look="main" onClick={() => setOver("add")}>
@@ -178,27 +192,39 @@ export function GraphPage() {
                   If you know it or did it, tell Nori, and it can use it.
                 </Empty>
               ) : (
-                <div className={`grid grid-cols-1 items-start gap-(--gap) ${open || !list ? "laptop:grid-cols-[minmax(0,1fr)_minmax(300px,360px)]" : ""}`}>
-                  {list ? (
-                    <List key={kind} nodes={q ? nodes.filter((n) => found.has(n.id)) : nodes} at={at} onOpen={choose} />
-                  ) : (
-                    <GraphCanvas
-                      ref={canvas}
-                      embedded={!wide}
-                      nodes={nodes}
-                      edges={edges}
-                      selectedId={open?.id ?? null}
-                      searchQuery={q}
-                      searchMatches={found}
-                      onSelect={choose}
-                      onClear={() => set({ at: null })}
-                      only={only && !!open}
-                      className="h-[56dvh] min-h-80 laptop:h-[calc(100dvh-13.5rem)] laptop:min-h-[420px]"
-                    />
-                  )}
-                  {wide && (open || !list) && (
-                    <aside aria-label="Details" className="sticky top-6 max-h-[calc(100dvh-3rem)] overflow-y-auto rounded-card border border-line bg-surface p-6 [scrollbar-width:thin]">
-                      {details || <p className="text-md text-ink-2">Press a dot to see what Nori knows about it, fix it or take it out.</p>}
+                <div className={SPLIT}>
+                  <section aria-label={list ? "As a list" : "As a picture"} className="relative flex min-h-[60dvh] min-w-0 flex-col overflow-hidden rounded-card border border-line bg-surface laptop:min-h-0">
+                    <div className={`px-4 pt-3 tablet:px-5 ${list ? "pb-2" : ""}`}>{legend}</div>
+                    {list ? (
+                      <div className="min-h-0 flex-1 px-4 pb-5 tablet:px-5 laptop:overflow-y-auto laptop:[scrollbar-width:thin]">
+                        <List key={group?.id} nodes={q ? nodes.filter((n) => found.has(n.id)) : nodes} at={at} onOpen={choose} />
+                      </div>
+                    ) : (
+                      <GraphCanvas
+                        ref={canvas}
+                        embedded={!wide}
+                        nodes={nodes}
+                        edges={edges}
+                        selectedId={open?.id ?? null}
+                        searchQuery={q}
+                        searchMatches={found}
+                        onSelect={choose}
+                        onClear={() => set({ at: null })}
+                        only={only && !!open}
+                        className="min-h-0 flex-1 border-0!"
+                      />
+                    )}
+                  </section>
+                  {wide && (
+                    <aside aria-label="Details" className="min-h-0 overflow-y-auto rounded-card border border-line bg-surface p-5 [scrollbar-width:thin]">
+                      {details || (
+                        <div className="flex h-full flex-col items-center justify-center gap-1.5 text-center">
+                          {/* eslint-disable-next-line @next/next/no-img-element -- a small local picture, already sized */}
+                          <img src="/app/nori-point-right.webp" alt="" width={120} height={120} className="mb-1 h-20 w-auto -scale-x-100" />
+                          <p className="text-card font-semibold text-ink">{list ? "Press one to open it" : "Press a dot to open it"}</p>
+                          <p className="max-w-[30ch] text-sm text-ink-2">You see what Nori knows about it. You can fix it or take it out.</p>
+                        </div>
+                      )}
                     </aside>
                   )}
                 </div>
@@ -221,33 +247,13 @@ export function GraphPage() {
           }}
         />
       )}
+      {over === "review" && points.length > 0 && (
+        <SidePanel label="New things Nori found" onClose={() => setOver(null)}>
+          <Review points={points} onChanged={refresh} />
+        </SidePanel>
+      )}
       {over === "sources" && <Sources sources={sources} onClose={() => setOver(null)} onChanged={refresh} />}
     </Page>
-  );
-}
-
-/** The kinds, with their colour and how many. Also the key to the colours. */
-function Kinds({ nodes, kind, onChange }: { nodes: GraphNode[]; kind: GraphKind | null; onChange: (k: GraphKind | null) => void }) {
-  const chip = (on: boolean) => `flex min-h-11 flex-none items-center gap-2 rounded-full border px-3.5 text-sm laptop:max-[90rem]:px-2.5 ${on ? "border-ink bg-soft-2 font-semibold text-ink" : "border-line text-ink hover:border-line-strong"}`;
-  return (
-    <div role="group" aria-label="Kinds" className="-mx-(--gutter) flex min-w-0 gap-2 overflow-x-auto px-(--gutter) py-1 [scrollbar-width:none] laptop:mx-0 laptop:max-[90rem]:gap-1.5 laptop:flex-wrap laptop:px-0">
-      <button type="button" aria-pressed={!kind} onClick={() => onChange(null)} className={chip(!kind)}>
-        All
-        <span className="font-normal text-ink-2 tabular-nums">{nodes.length}</span>
-      </button>
-      {GRAPH_KINDS.map((k) => {
-        const n = nodes.filter((x) => kindOfNode(x) === k.kind).length;
-        return (
-          n > 0 && (
-            <button key={k.kind} type="button" aria-pressed={kind === k.kind} onClick={() => onChange(kind === k.kind ? null : k.kind)} className={chip(kind === k.kind)}>
-              <Dot kind={k.kind} />
-              {k.label}
-              <span className="font-normal text-ink-2 tabular-nums laptop:max-[90rem]:sr-only">{n}</span>
-            </button>
-          )
-        );
-      })}
-    </div>
   );
 }
 
@@ -255,7 +261,7 @@ function List({ nodes, at, onOpen }: { nodes: GraphNode[]; at: string | null; on
   const [most, setMost] = useState(STEP);
   const groups = GRAPH_KINDS.map((k) => ({ ...k, rows: nodes.filter((n) => kindOfNode(n) === k.kind) })).filter((g) => g.rows.length);
   return (
-    <div className="flex min-w-0 flex-col gap-8">
+    <div className="flex min-w-0 flex-col gap-6">
       {groups.map((g) => (
         <section key={g.kind} aria-labelledby={`kind-${g.kind}`}>
           <h2 id={`kind-${g.kind}`} className="flex items-center gap-2.5 pb-2 font-semibold text-card text-ink">
@@ -263,10 +269,10 @@ function List({ nodes, at, onOpen }: { nodes: GraphNode[]; at: string | null; on
             {g.label}
           </h2>
           {g.kind === "skill" ? (
-            <ul className="flex flex-wrap gap-2">
+            <ul className="flex flex-wrap gap-1.5">
               {g.rows.slice(0, most).map((n) => (
                 <li key={n.id} className="max-w-full">
-                  <button type="button" aria-pressed={n.id === at} onClick={() => onOpen(n.id)} className={`flex min-h-11 max-w-full items-center rounded-full border px-4 text-sm text-ink ${n.id === at ? "border-ink bg-soft-2 font-semibold" : "border-line hover:border-line-strong"}`}>
+                  <button type="button" aria-pressed={n.id === at} onClick={() => onOpen(n.id)} className={`flex min-h-9 max-w-full items-center rounded-lg px-3 text-sm text-ink laptop:min-h-7.5 ${n.id === at ? "bg-chosen font-semibold" : "bg-soft hover:bg-soft-2"}`}>
                     <span className="truncate">{titleOfNode(n)}</span>
                   </button>
                 </li>
@@ -278,7 +284,7 @@ function List({ nodes, at, onOpen }: { nodes: GraphNode[]; at: string | null; on
                 const title = titleOfNode(n);
                 return (
                   <li key={n.id}>
-                    <button type="button" aria-pressed={n.id === at} onClick={() => onOpen(n.id)} className={`flex w-full flex-col rounded-input px-3 py-3 text-left [overflow-wrap:anywhere] ${n.id === at ? "bg-soft-2" : "hover:bg-soft"}`}>
+                    <button type="button" aria-pressed={n.id === at} onClick={() => onOpen(n.id)} className={`flex w-full flex-col rounded-input px-3 py-3 text-left [overflow-wrap:anywhere] ${n.id === at ? "bg-chosen" : "hover:bg-soft"}`}>
                       <span className="text-md font-semibold text-ink">{title}</span>
                       <span className="text-sm text-ink-2">{[n.props.org, dates(n) || used(n.props)].filter(Boolean).join(" · ")}</span>
                       {n.props.statement && n.props.statement !== title && <span className="mt-1 line-clamp-2 text-sm text-ink">{n.props.statement}</span>}

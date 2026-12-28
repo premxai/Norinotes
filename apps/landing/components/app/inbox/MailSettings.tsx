@@ -56,6 +56,15 @@ export function MailSettings({ initial, address, domains, onClose, onSaved }: { 
           void save();
         }}
       >
+        {address && (
+          <div>
+            <p className="text-md font-medium text-ink">Your Nori address</p>
+            <div className="mt-1.5 flex flex-wrap items-center gap-3">
+              <p className="min-w-0 text-md text-ink-2 [overflow-wrap:anywhere]">{address}</p>
+              <CopyButton text={address} said="Address copied." />
+            </div>
+          </div>
+        )}
         <Switch
           on={use}
           onChange={(v) => {
@@ -73,7 +82,7 @@ export function MailSettings({ initial, address, domains, onClose, onSaved }: { 
       {!use && address && (
         <section className="mt-8 flex flex-col gap-4 border-t border-line pt-6">
           <h3 className="text-md font-semibold text-ink">Show Nori the replies you get in Gmail</h3>
-          <p className="text-md text-ink-2">Employers will write to your own email. You can have Gmail pass on only their mail, so the Tracker stays right.</p>
+          <p className="text-md text-ink-2">Employers will write to your own email. You can have Gmail pass on only their mail, so Nori sees the replies.</p>
           <ol className="flex list-decimal flex-col gap-4 pl-5 text-md text-ink">
             <li>
               In Gmail, open Settings, then <strong className="font-semibold">Forwarding and POP/IMAP</strong>. Add your Nori address there. Gmail sends a code, and it shows up in this inbox.

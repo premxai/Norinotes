@@ -74,8 +74,8 @@ export function ResumeCard({ id, resume, canMake, working, sent, company, post, 
     <Card title="Resume" id="resume">
       <div className="flex flex-col gap-3">
         <p className="-mt-1.5 text-sm text-ink-2">{sent ? `The one ${company} received.` : words.length ? "Green words are also in their job post." : "Made from your own words for this job."}</p>
-        {resume.id ? (
-          <ResumePdf key={resume.id} id={resume.id} words={words}>
+        {pdf ? (
+          <ResumePdf key={pdf} url={pdf} words={words}>
             {asText}
           </ResumePdf>
         ) : (
