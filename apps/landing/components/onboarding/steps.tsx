@@ -233,6 +233,7 @@ function PreferencesForm({ profile, catalog }: { profile: Profile; catalog: Cata
         />
         <ChipsInput id="prefs-locations" label="Places" values={v.locations} onChange={(locations) => update({ locations })} suggest={suggestLocations} placeholder="Add a city or state" />
         <Switch on={v.remote !== "no"} onChange={(on) => update({ remote: on ? "ok" : "no" })} label="Remote jobs too" />
+        {v.remote !== "no" && <Switch on={v.remote === "only"} onChange={(on) => update({ remote: on ? "only" : "ok" })} label="Only remote jobs" />}
         <Field id="prefs-min" label={<Label optional>The least pay you would take</Label>} inputMode="numeric" placeholder="90,000 dollars a year" value={v.salaryMin} onChange={(e) => update({ salaryMin: e.target.value })} />
       </div>
       <More title="Your level and companies to leave out">

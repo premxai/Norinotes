@@ -200,6 +200,32 @@ const flows = {
     await page.waitForFunction(() => window.__ready.length > 0);
     ok("then says it is ready, once", JSON.stringify(await page.evaluate(() => window.__ready)) === "[true]", await page.evaluate(() => window.__ready));
   },
+  async "sending: from the check, without the extension"({ page, ok }) {
+    await go(page, app("02"));
+    await page.locator("button[data-nori-fill]").first().click();
+    await page.getByRole("dialog", { name: /extension/ }).waitFor();
+    ok("the first press says the extension is not on", true);
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Copy them" }).click();
+    ok("the answers can be copied to do it by hand", (await page.getByRole("button", { name: /^Copy: / }).count()) > 3, await page.getByRole("button", { name: /^Copy: / }).count());
+  },
+  async "application: what they typed is never lost"({ page, ok }) {
+    await go(page, app("02"));
+    const card = page.locator("#answers").locator("xpath=ancestor-or-self::section").first();
+    await card.getByRole("button", { name: "Change", exact: true }).click();
+    await card.getByRole("button", { name: "Change: When can you start?", exact: true }).click();
+    const box = card.getByRole("textbox");
+    await box.fill("");
+    await box.pressSequentially("In three weeks");
+    ok("the box stays while they type", (await box.inputValue()) === "In three weeks", await box.inputValue());
+    await card.getByRole("button", { name: "Done" }).click();
+    ok("Done keeps it", await card.getByText("In three weeks").isVisible());
+    await card.getByRole("button", { name: "Change", exact: true }).click();
+    await card.getByRole("button", { name: "Change: When can you start?", exact: true }).click();
+    await box.fill("Never");
+    await card.getByRole("button", { name: "Keep the old one" }).click();
+    ok("Keep the old one brings back the one before", (await card.getByText("In three weeks").isVisible()) && !(await card.getByText("Never", { exact: true }).count()));
+  },
   async "application: the resume's PDF, with the words of the job post"({ page, ok }) {
     const card = page.locator("section", { has: page.getByRole("heading", { name: "Resume", exact: true }) }).last();
     // The reader of PDFs does not arrive: the same resume as text.
@@ -383,6 +409,22 @@ const flows = {
     await page.getByLabel(/^Type .* to delete it/).fill("someone@example.com");
     await page.getByRole("button", { name: "Delete everything" }).click();
     ok("the wrong email deletes nothing", await page.getByText("That is not the email of this account.").isVisible());
+  },
+  async "settings: sending can wait without emptying the line"({ page, ok }) {
+    await go(page, "/settings/nori");
+    const sends = page.getByRole("switch", { name: "Nori also presses Submit" });
+    if (!(await sends.isChecked())) await sends.click();
+    await page.getByRole("button", { name: "Pause sending" }).click();
+    await page.getByText("Sending is paused").waitFor();
+    ok("paused is not off", await sends.isChecked());
+    await page.getByRole("button", { name: "Send again" }).click();
+    await page.getByRole("button", { name: "Pause sending" }).waitFor();
+    ok("and it starts again", true);
+    await page.getByRole("button", { name: "Saturday" }).click();
+    await page.getByRole("button", { name: "Sunday" }).click();
+    await page.waitForTimeout(1000);
+    const on = (name) => page.getByRole("button", { name }).getAttribute("aria-pressed");
+    ok("two days pressed quickly are both kept", (await on("Saturday")) === (await on("Sunday")), [await on("Saturday"), await on("Sunday")]);
   },
   async "settings: about you keeps mistakes out"({ page, ok }) {
     await go(page, "/settings/profile");

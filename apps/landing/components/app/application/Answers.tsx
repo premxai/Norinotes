@@ -102,7 +102,7 @@ const isLong = (q: ReviewAnswer, shown: string | null) => !!q.noriWrote || (show
  * Every question on the employer's form with the answer it will get: what Nori wrote first, then the short facts side
  * by side. "Change" opens them all for changing; what Nori wrote always has its own.
  */
-export function Answers({ questions, edits, onEdit, bad, title, foot, copies = false }: {
+export function Answers({ questions, edits, onEdit, bad, title, foot, copies }: {
   questions: ReviewAnswer[];
   edits: Edits;
   /** Null: read only. */
@@ -111,27 +111,48 @@ export function Answers({ questions, edits, onEdit, bad, title, foot, copies = f
   bad: readonly string[];
   title?: string;
   foot?: ReactNode;
-  /** The form is filled in by hand: each answer has a copy button. */
-  copies?: boolean;
+  /** For a form they fill in by hand, each answer has a copy button: from the start, or once they ask. */
+  copies?: "all" | "asked";
 }) {
   const [all, setAll] = useState(false);
   const [changing, setChanging] = useState(false);
-  const filled = questions.filter((q) => q.required || q.value || q.locked === "profile" || q.id in edits);
+  const [copying, setCopying] = useState(copies === "all");
+  // The ones open for typing, with what each said before. What they type counts at once, so nothing is lost by pressing
+  // Done or Send; and each stays where it is in the list until it is closed.
+  const [typing, setTyping] = useState<ReadonlyMap<string, string | null>>(new Map());
+  const start = (q: ReviewAnswer) => typing.has(q.id) || setTyping(new Map(typing).set(q.id, edits[q.id] ?? null));
+  const stop = (q: ReviewAnswer, back: boolean) => {
+    if (back) onEdit?.(q.id, typing.get(q.id) ?? null);
+    setTyping(new Map([...typing].filter(([id]) => id !== q.id)));
+  };
+  const filled = questions.filter((q) => q.required || q.value || q.locked === "profile" || (q.id in edits && !typing.has(q.id)));
   const blank = questions.filter((q) => !filled.includes(q));
-  const rows = copies || (changing && !!onEdit);
-  const long = filled.filter((q) => isLong(q, shownAnswer(q, edits)));
+  const rows = copying || (changing && !!onEdit);
+  const long = filled.filter((q) => isLong(q, shownAnswer(q, edits)) || typing.has(q.id));
   const facts = filled.filter((q) => !long.includes(q));
   const inRows = rows ? filled : [...long, ...facts.filter((q) => bad.includes(q.id))];
   const inGrid = rows ? [] : facts.filter((q) => !bad.includes(q.id));
   const shown = all ? inGrid : inGrid.slice(0, FIRST);
-  const row = (q: ReviewAnswer) => <Row key={q.id} q={q} edits={edits} onEdit={onEdit} bad={bad.includes(q.id)} copies={copies} />;
+  const row = (q: ReviewAnswer) => <Row key={q.id} q={q} edits={edits} onEdit={onEdit} bad={bad.includes(q.id)} copies={copying} typing={typing.has(q.id)} onStart={() => start(q)} onStop={(back) => stop(q, back)} />;
   return (
     <Card
       title={title ?? "Nori fills these in"}
       id="answers"
       action={
-        onEdit && !copies ? (
-          <button type="button" aria-pressed={changing} className="link text-sm" onClick={() => setChanging(!changing)}>
+        copies === "asked" ? (
+          <button type="button" aria-pressed={copying} className="link text-sm" onClick={() => setCopying(!copying)}>
+            {copying ? "Done" : "Copy them"}
+          </button>
+        ) : onEdit ? (
+          <button
+            type="button"
+            aria-pressed={changing}
+            className="link text-sm"
+            onClick={() => {
+              setChanging(!changing);
+              setTyping(new Map());
+            }}
+          >
             {changing ? "Done" : "Change"}
           </button>
         ) : (
@@ -157,7 +178,7 @@ export function Answers({ questions, edits, onEdit, bad, title, foot, copies = f
           })}
         </dl>
       )}
-      {onEdit && inGrid.length > FIRST && !all && (
+      {(onEdit || copies) && inGrid.length > FIRST && !all && (
         <button type="button" className="link mt-2 text-sm" onClick={() => setAll(true)}>
           See all {filled.length} answers
         </button>
@@ -173,20 +194,16 @@ export function Answers({ questions, edits, onEdit, bad, title, foot, copies = f
   );
 }
 
-function Row({ q, edits, onEdit, bad, copies }: { copies: boolean; q: ReviewAnswer; edits: Edits; onEdit: ((id: string, value: string | null) => void) | null; bad: boolean }) {
-  // What is in the box while they change it; null when they are not.
-  const [draft, setDraft] = useState<string | null>(null);
+function Row({ q, edits, onEdit, bad, copies, typing, onStart, onStop }: {
+  copies: boolean; q: ReviewAnswer; edits: Edits; onEdit: ((id: string, value: string | null) => void) | null; bad: boolean; typing: boolean; onStart: () => void; onStop: (back: boolean) => void;
+}) {
   const say = useToast();
   const shown = shownAnswer(q, edits);
   const changed = q.id in corrections([q], edits);
   const id = `answer-${q.id}`;
-  const open = draft !== null || bad;
-  const value = draft ?? answerNow(q, edits);
+  const open = !!onEdit && (typing || bad);
+  const value = answerNow(q, edits);
   const note = changed ? "You changed this" : q.locked === "email" ? "Replies come to your Nori inbox" : null;
-  function save() {
-    onEdit?.(q.id, value);
-    setDraft(null);
-  }
   return (
     <li id={`row-${q.id}`} className="flex items-start gap-4 py-3">
       <div className="min-w-0 flex-1">
@@ -194,19 +211,29 @@ function Row({ q, edits, onEdit, bad, copies }: { copies: boolean; q: ReviewAnsw
           {q.text}
           {!open && note && <span className="font-normal text-ink-2"> · {note}</span>}
         </p>
-        {open && onEdit ? (
+        {open ? (
           <div
             className="flex flex-col gap-3 pb-1"
             onKeyDown={(e) => {
-              if (e.key === "Escape") setDraft(null);
-              if (e.key === "Enter" && e.target instanceof HTMLInputElement && e.target.type === "text") save();
+              if (e.key === "Escape" && typing) onStop(true);
+              if (e.key === "Enter" && e.target instanceof HTMLInputElement && e.target.type === "text") onStop(false);
             }}
           >
-            <Answer q={q} id={id} value={value} onChange={setDraft} bad={bad && !value.trim() ? "Answer this one to send." : null} focus />
+            <Answer
+              q={q}
+              id={id}
+              value={value}
+              onChange={(v) => {
+                onStart();
+                onEdit?.(q.id, v);
+              }}
+              bad={bad && !value.trim() ? "Answer this one to send." : null}
+              focus
+            />
             <div className="flex flex-wrap items-center gap-4">
-              <Button onClick={save}>Save</Button>
-              {draft !== null && (
-                <button type="button" className="link text-sm" onClick={() => setDraft(null)}>
+              <Button onClick={() => onStop(false)}>Save</Button>
+              {typing && (
+                <button type="button" className="link text-sm" onClick={() => onStop(true)}>
                   Keep the old one
                 </button>
               )}
@@ -228,7 +255,7 @@ function Row({ q, edits, onEdit, bad, copies }: { copies: boolean; q: ReviewAnsw
         )}
       </div>
       {!open && onEdit && !q.locked && (
-        <button type="button" className="link flex-none text-sm" onClick={() => setDraft(answerNow(q, edits))} aria-label={`Change: ${q.text}`}>
+        <button type="button" className="link flex-none text-sm" onClick={onStart} aria-label={`Change: ${q.text}`}>
           Change
         </button>
       )}

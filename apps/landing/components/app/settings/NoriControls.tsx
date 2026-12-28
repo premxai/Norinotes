@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AddNori } from "@/components/AddNori";
 import { api, type NoriSchedule, type NoriSettings, type Result } from "@/lib/api";
 import { useDesk } from "@/lib/desk";
@@ -107,7 +107,7 @@ function Applying({ s, save }: { s: NoriSettings; save: Save }) {
               on={data.mode !== "off"}
               onChange={(on) => void change({ mode: on ? "on" : "off" })}
               label="Nori also presses Submit"
-              hint={data.mode === "off" ? "Now you look at each form and press Submit yourself" : "On Greenhouse, Lever and Ashby. Turn this off to press it yourself."}
+              hint={data.mode === "off" ? "Now you look at each form and press Submit yourself" : "On Greenhouse, Lever and Ashby. Turn this off to press it yourself, also for the ones in line now."}
             />
           </div>
         ) : error ? (
@@ -116,6 +116,11 @@ function Applying({ s, save }: { s: NoriSettings; save: Save }) {
           </Row>
         ) : (
           <Skeleton className="my-3 h-8 w-full" />
+        )}
+        {data?.mode === "on" && (
+          <Row label="Pause sending" hint="What is in line stays there until you start it again">
+            <Button busyText="Pausing…" aria-label="Pause sending" onClick={() => change({ mode: "paused" })}>Pause</Button>
+          </Row>
         )}
         {data?.mode === "paused" && (
           <Row label="Sending is paused" hint="What you apply to waits, and goes on when you start it again">
@@ -137,8 +142,10 @@ function Applying({ s, save }: { s: NoriSettings; save: Save }) {
 
 function ByItself({ s, plan, save }: { s: NoriSettings; plan: NoriSchedule; save: Save }) {
   const say = useToast();
-  // What they just pressed, until the saved plan says the same: several days can be pressed quickly.
-  const [days, setDays] = useState(plan.days);
+  // What they just pressed, until it is saved: several days can be pressed quickly. Null: as saved.
+  const [pressed, setPressed] = useState<typeof plan.days | null>(null);
+  const last = useRef(0);
+  const days = pressed ?? plan.days;
   const set = (patch: Parameters<typeof api.saveNoriSchedule>[0]) => save(api.saveNoriSchedule(patch));
   return (
     <Card title="Without you asking" id="by-itself">
@@ -162,8 +169,10 @@ function ByItself({ s, plan, save }: { s: NoriSettings; plan: NoriSchedule; save
                       onClick={async () => {
                         const next = on ? days.filter((d) => d !== id) : [...days, id];
                         if (!next.length) return say("Keep at least one day.", { tone: "error" });
-                        setDays(next);
-                        if (!(await set({ days: next }))) setDays(plan.days);
+                        const mine = ++last.current;
+                        setPressed(next);
+                        await set({ days: next });
+                        if (mine === last.current) setPressed(null);
                       }}
                       className={`grid size-10 place-items-center rounded-[10px] border text-sm text-ink laptop:size-8.5 ${on ? "border-accent bg-accent-tint font-semibold" : "border-edge bg-surface hover:bg-soft"}`}
                     >

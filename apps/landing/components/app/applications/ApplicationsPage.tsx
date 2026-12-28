@@ -101,8 +101,7 @@ export function ApplicationsPage() {
         <AddJob
           onClose={() => setAdding(false)}
           onAdded={(job) => {
-            void actions.save(job, true);
-            router.push(`/jobs?tab=saved&job=${job.id}`);
+            void actions.save(job, true).then(() => router.push(`/jobs?tab=saved&job=${job.id}`));
           }}
         />
       )}

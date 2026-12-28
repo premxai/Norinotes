@@ -13,7 +13,7 @@ import { usePolling } from "@/lib/use-polling";
 import { ExternalLinkIcon, MailIcon } from "../Icons";
 import { useJobActions } from "../jobs/actions";
 import { JobPanel } from "../jobs/JobPanel";
-import { ChromeButton, TabButton, usePlace } from "../send/ChromeSend";
+import { ChromeButton, NoExtension, TabButton, usePlace } from "../send/ChromeSend";
 import { FollowUp } from "../tracker/outcomes";
 import { Mark, Tile } from "../ui/Bits";
 import { Button, ButtonLink } from "../ui/Button";
@@ -112,6 +112,7 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
   const [error, setError] = useState<string | null>(null);
   const [told, setTold] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
+  const [missing, setMissing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -201,7 +202,7 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
     );
   else if (chrome && place === "chrome")
     main = (
-      <ChromeButton id={a.id} busy={unknown} before={checking ? approveByHand : undefined} onNews={() => void refresh()} onSay={setTold} disabled={checking && unverified} className="max-tablet:flex-1">
+      <ChromeButton id={a.id} busy={unknown} before={checking ? approveByHand : undefined} onNews={() => void refresh()} onSay={setTold} onMissing={() => setMissing(true)} disabled={checking && unverified} className="max-tablet:flex-1">
         Send from my Chrome
       </ChromeButton>
     );
@@ -269,7 +270,7 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
         edits={edits}
         bad={tried ? gaps : []}
         title={sent ? "What you sent" : step === "help" || step === "send" || step === "refused" ? "Your answers" : undefined}
-        copies={step === "help"}
+        copies={step === "help" ? "all" : (step === "send" || step === "refused") && !itself ? "asked" : undefined}
         foot={checking && !line ? mine : null}
         onEdit={checking ? (q, value) => {
           const { [q]: _old, ...rest } = edits;
@@ -350,6 +351,7 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
         )}
       </div>
       {reading && <JobPanel id={job.id} item={null} at={-1} total={0} onStep={() => {}} onClose={() => setReading(false)} actions={actions} foot={false} />}
+      {missing && <NoExtension onClose={() => setMissing(false)} />}
       {cancelling && (
         <Confirm
           title="Cancel this application?"

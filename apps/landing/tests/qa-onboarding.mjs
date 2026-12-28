@@ -257,6 +257,8 @@ async function flows(browser) {
     await page.keyboard.press("Backspace");
     const chips = await page.locator("main ul li").allTextContents();
     check(W, "preferences: Enter adds one, Backspace takes the last off", chips.some((c) => /product designer/i.test(c)) && !chips.some((c) => /software/i.test(c)), chips);
+    await page.getByRole("switch", { name: "Only remote jobs" }).click();
+    check(W, "preferences: only remote can be chosen", await page.getByRole("switch", { name: "Only remote jobs" }).isChecked(), null);
     await page.getByRole("switch", { name: "Remote jobs too" }).click();
     await page.fill("#prefs-min", "90,000");
     await page.locator("main summary").click();

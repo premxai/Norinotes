@@ -25,7 +25,9 @@ export function JobPanel({ id, item, at, total, onStep, onClose, actions, foot =
   const { outcomes, sending } = useDesk();
   const [asking, setAsking] = useState(false);
   const [skill, setSkill] = useState<string | null>(null);
-  const [added, setAdded] = useState<ReadonlySet<string>>(new Set());
+  /** By job: next and previous keep this panel. */
+  const [addedTo, setAddedTo] = useState<Record<string, string[]>>({});
+  const added = addedTo[id] ?? [];
   const job = detail.data?.job ?? item?.job ?? null;
   const text = detail.data?.job.descriptionText?.trim();
   // Listed without its text until somebody opens it: then Nori reads it from the employer's own page.
@@ -95,7 +97,7 @@ export function JobPanel({ id, item, at, total, onStep, onClose, actions, foot =
   const match = detail.data?.match ?? item?.match ?? null;
   const reasons = item?.pick?.reasons ?? [];
   const has = match?.explanation.matched ?? [];
-  const missing = (match?.explanation.missing ?? []).map((m) => m.requirement).filter((r) => r.length <= 60 && !added.has(r)).slice(0, 3);
+  const missing = (match?.explanation.missing ?? []).map((m) => m.requirement).filter((r) => r.length <= 60 && !added.includes(r)).slice(0, 3);
   const company = detail.data?.job.company;
   const words = text || read.data?.descriptionText?.trim();
   const summary = detail.data?.job.requirements?.summary;
@@ -166,7 +168,7 @@ export function JobPanel({ id, item, at, total, onStep, onClose, actions, foot =
                 <Ask key={m.requirement} title={m.requirement} note={m.label && m.label !== m.requirement ? `From ${m.label}` : null} />
               ))}
               {!has.length && reasons.map((x) => <Ask key={x} title={x} />)}
-              {[...added].map((x) => <Ask key={x} title={x} note="You just added it" />)}
+              {added.map((x) => <Ask key={x} title={x} note="You just added it" />)}
               {missing.map((x) => (
                 <Ask key={x} open title={x} note="Not on your resume. Have you used it?">
                   <Button look="act" onClick={() => setSkill(x)} aria-label={`Yes, add ${x}`} className="flex-none">
@@ -175,7 +177,7 @@ export function JobPanel({ id, item, at, total, onStep, onClose, actions, foot =
                 </Ask>
               ))}
             </ul>
-            {!has.length && !reasons.length && !missing.length && <p className="mt-1.5 text-sm text-ink-2">Nori has not found much in common yet.</p>}
+            {!has.length && !reasons.length && !missing.length && !added.length && <p className="mt-1.5 text-sm text-ink-2">Nori has not found much in common yet.</p>}
           </section>
         )}
 
@@ -235,7 +237,7 @@ export function JobPanel({ id, item, at, total, onStep, onClose, actions, foot =
           skill={skill}
           onClose={() => setSkill(null)}
           onAdded={() => {
-            setAdded(new Set(added).add(skill));
+            setAddedTo({ ...addedTo, [id]: [...added, skill] });
             setSkill(null);
           }}
         />
