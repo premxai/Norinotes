@@ -112,7 +112,7 @@ export function FullError({ kind, reset }: { kind: ErrorKind; reset?: () => void
     <SceneFrame scene="fork" seat="error">
       <div className="flex flex-col gap-6 laptop:gap-8">
         <div className="flex flex-col gap-2 laptop:gap-3">
-          <h1 ref={heading} tabIndex={-1} className="font-serif text-auth text-ink outline-none">
+          <h1 ref={heading} tabIndex={-1} className="font-serif text-auth text-ink shadow-none! outline-none!">
             {w.title}
           </h1>
           <p className="text-lead text-ink-2">{w.lead}</p>
