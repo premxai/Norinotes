@@ -2,19 +2,17 @@ import { api } from "@/lib/api";
 import { isAuthPath } from "@/lib/routes";
 
 /*
- * What the auth pages share (auth-design-spec.md section 9): which scene and switch link each page gets, the checks on
+ * What the auth pages share: the link each has to the other, the checks on
  * submit, where to go after signing in, and the few things carried between pages. Carried values live in this module
  * only, so they survive client-side navigation but never reach the URL or storage.
  */
 
-export type AuthScene = "gate" | "nook";
-
-export const AUTH_PAGES: Record<string, { scene: AuthScene; switch: { text: string; label: string; href: string } | null }> = {
-  "/signup": { scene: "gate", switch: { text: "Have an account?", label: "Sign in", href: "/signin" } },
-  "/signin": { scene: "nook", switch: { text: "New here?", label: "Create an account", href: "/signup" } },
-  "/forgot-password": { scene: "nook", switch: { text: "Remembered it?", label: "Sign in", href: "/signin" } },
-  "/reset-password": { scene: "nook", switch: { text: "Remembered it?", label: "Sign in", href: "/signin" } },
-  "/verify-email": { scene: "gate", switch: null },
+/** The way from one auth page to the other. */
+export const AUTH_SWITCH: Record<string, { text: string; label: string; href: string }> = {
+  "/signup": { text: "Have an account?", label: "Sign in", href: "/signin" },
+  "/signin": { text: "New here?", label: "Create an account", href: "/signup" },
+  "/forgot-password": { text: "Remembered it?", label: "Sign in", href: "/signin" },
+  "/reset-password": { text: "Remembered it?", label: "Sign in", href: "/signin" },
 };
 
 export { isAuthPath };
@@ -108,8 +106,5 @@ export function takePendingReaction(seated: boolean) {
   w.__noriPending = undefined;
   return seated && p && Date.now() - p.at < 8000 ? p.detail : null;
 }
-
-/** Tells the seat controller the form's fields changed, so Nori re-wires reading along and covering its eyes. */
-export const noriFields = () => dispatchEvent(new Event("norinote:fields"));
 
 export const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));

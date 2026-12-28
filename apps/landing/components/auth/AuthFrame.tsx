@@ -3,28 +3,26 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ReactNode } from "react";
-import { SceneFrame } from "@/components/SceneFrame";
-import { AUTH_PAGES } from "@/lib/auth-flow";
+import { SetupFrame } from "@/components/SetupFrame";
+import { AUTH_SWITCH } from "@/lib/auth-flow";
 
-export function SwitchLink({ className = "" }: { className?: string }) {
-  const page = AUTH_PAGES[usePathname()];
-  if (!page?.switch) return null;
+/** At the foot of the card: the way to the other page, such as "Have an account? Sign in". */
+export function SwitchLink() {
+  const other = AUTH_SWITCH[usePathname()];
+  if (!other) return null;
   return (
-    <p className={`text-small text-ink-2 ${className}`}>
-      {page.switch.text}{" "}
-      <Link href={page.switch.href} className="inline-block py-3 font-semibold text-ink underline decoration-1 underline-offset-[3px] hover:decoration-accent">
-        {page.switch.label}
+    <p className="text-center text-sm text-ink-2">
+      {other.text}{" "}
+      <Link href={other.href} className="link relative after:absolute after:-inset-x-2 after:-inset-y-3">
+        {other.label}
       </Link>
     </p>
   );
 }
 
-/** The auth pages' shell (auth spec sections 2 and 6): the gate or nook scene, and the switch link in the top bar. */
-export function AuthFrame({ children }: { children: ReactNode }) {
-  const scene = AUTH_PAGES[usePathname()]?.scene ?? "nook";
-  return (
-    <SceneFrame scene={scene} seat="auth" aside={<SwitchLink className="max-tablet:hidden" />}>
-      {children}
-    </SceneFrame>
-  );
-}
+/** The auth pages' shell: one column with Nori, the headline and a white card. */
+export const AuthFrame = ({ children }: { children: ReactNode }) => (
+  <SetupFrame>
+    <div className="flex w-full max-w-[400px] flex-col gap-5">{children}</div>
+  </SetupFrame>
+);

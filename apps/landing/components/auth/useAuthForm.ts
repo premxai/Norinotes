@@ -3,24 +3,13 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode, type RefObject } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
-import { noriFields, noriReact, safeNext, signedInHome } from "@/lib/auth-flow";
+import { safeNext, signedInHome } from "@/lib/auth-flow";
 
 type Failure = { text: ReactNode; link?: { href: string; label: string } };
 
-/** Nori's short line for an API answer; the full message is always in the form (auth spec section 8). */
-function noriLine(status: number) {
-  if (status === 401) return "That didn't match.";
-  if (status === 403) return "One thing first.";
-  if (status === 409) return "You already have an account!";
-  if (status === 429) return "Let's wait a little.";
-  if (status === 400) return "That link is too old.";
-  if (status === 0) return "I can't connect right now.";
-  return "Something went wrong.";
-}
-
 /**
  * The state every auth form shares: checks on submit (focus goes to the first problem), the busy and done phases,
- * the error box, and Nori's reactions to each.
+ * and the error box.
  */
 export function useAuthForm() {
   const [phase, setPhase] = useState<"idle" | "busy" | "done">("idle");
@@ -29,11 +18,6 @@ export function useAuthForm() {
 
   // `phase` changes only on the next render, so two quick presses would both send.
   const sent = useRef(false);
-
-  // Nori re-wires reading along and covering its eyes whenever the fields on screen change.
-  useEffect(() => {
-    noriFields();
-  }, [phase]);
 
   return {
     phase,
@@ -51,7 +35,6 @@ export function useAuthForm() {
       if (!bad.length) return true;
       setFailure(null);
       bad[0]?.[2].current?.focus();
-      void noriReact({ event: "auth-failed", say: "Just one thing to fix." });
       return false;
     },
     /** False when a request is already on its way. */
@@ -60,14 +43,12 @@ export function useAuthForm() {
       sent.current = true;
       setFailure(null);
       setPhase("busy");
-      void noriReact({ event: "signing-in" });
       return true;
     },
-    fail(failure: Failure, status: number) {
+    fail(failure: Failure) {
       sent.current = false;
       setFailure(failure);
       setPhase("idle");
-      void noriReact({ event: "auth-failed", say: noriLine(status) });
     },
     succeed: () => setPhase("done"),
   };

@@ -332,7 +332,7 @@ function AccountMenu({ name, email, button, className, up }: { name: string; ema
   const theme = useTheme();
   return (
     <Menu label={name ? `${name}, your account` : "Your account"} named button={button} buttonClass={className} up={up} width="w-72">
-      {(close) => (
+      {() => (
         <>
           <div className="px-3 pt-2 pb-2.5">
             <p className="truncate text-sm font-semibold text-ink">{name || "Your account"}</p>

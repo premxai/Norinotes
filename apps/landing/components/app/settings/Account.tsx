@@ -220,7 +220,7 @@ function Yours() {
         </Row>
         {email && (
           <Row label="Delete your account" hint="You cannot undo this">
-            <Button aria-haspopup="dialog" aria-label="Delete your account" className="text-danger" onClick={() => setLeaving(true)}>
+            <Button aria-haspopup="dialog" aria-label="Delete your account" className="text-danger!" onClick={() => setLeaving(true)}>
               Delete
             </Button>
           </Row>

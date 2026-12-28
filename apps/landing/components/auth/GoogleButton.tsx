@@ -1,6 +1,6 @@
 "use client";
 
-import { buttonClass } from "@/components/Button";
+import { buttonLook } from "@/components/app/ui/Button";
 import { api } from "@/lib/api";
 import { useGoogle } from "./useAuthForm";
 
@@ -8,18 +8,17 @@ import { useGoogle } from "./useAuthForm";
  * Official Google OAuth button for `/signup` and `/signin`.
  * Automatically appears when the API has `SUPABASE_GOOGLE_ENABLED`, `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`.
  */
-export function GoogleButton({ mode, next }: { mode: "signup" | "signin"; next?: string | null }) {
+export function GoogleButton({ next }: { next?: string | null }) {
   const enabled = useGoogle();
   if (!enabled) return null;
 
   const href = api.googleAuthUrl(next);
-  const label = mode === "signup" ? "Continue with Google" : "Continue with Google";
 
   return (
     <div className="flex flex-col gap-4">
       <a
         href={href}
-        className={buttonClass("outline", "min-h-12 w-full justify-center gap-2.5 bg-surface font-semibold text-ink hover:bg-tint")}
+        className={buttonLook("outline", "w-full gap-2.5 laptop:min-h-11")}
       >
         <svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true" className="flex-none">
           <path
@@ -39,11 +38,11 @@ export function GoogleButton({ mode, next }: { mode: "signup" | "signin"; next?:
             d="M9 3.58c1.321 0 2.508.454 3.44 1.345l2.582-2.58C13.463.891 11.426 0 9 0A8.997 8.997 0 0 0 .957 4.958L3.964 7.29C4.672 5.163 6.656 3.58 9 3.58z"
           />
         </svg>
-        {label}
+        Continue with Google
       </a>
       <div className="flex items-center gap-3" aria-hidden="true">
         <span className="h-px flex-1 bg-line" />
-        <span className="text-small text-ink-2">or with email</span>
+        <span className="text-sm text-ink-2">or</span>
         <span className="h-px flex-1 bg-line" />
       </div>
     </div>

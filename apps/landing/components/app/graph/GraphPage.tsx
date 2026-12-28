@@ -17,7 +17,7 @@ import { Empty, ErrorState, Loading, Skeleton } from "../ui/States";
 import { AddFact } from "./AddFact";
 import { Details } from "./Details";
 import { Dot } from "./Dot";
-import { GRAPH_KINDS, GraphCanvas, kindOfNode, titleOfNode, type GraphHandle, type GraphKind } from "./GraphCanvas";
+import { GRAPH_GROUPS, GRAPH_KINDS, GraphCanvas, kindOfNode, titleOfNode, type GraphHandle } from "./GraphCanvas";
 import { Review } from "./Review";
 import { Sources } from "./Sources";
 
@@ -26,13 +26,6 @@ import { Sources } from "./Sources";
  * where it came from and what it goes with. The address keeps the view, the kind, the search and the open one.
  */
 
-/** Four colors, as on the picture. Each is also a filter. */
-const GROUPS: { id: string; label: string; kinds: GraphKind[] }[] = [
-  { id: "work", label: "Work", kinds: ["role"] },
-  { id: "did", label: "What you did", kinds: ["project", "metric"] },
-  { id: "school", label: "School", kinds: ["education", "certification"] },
-  { id: "skills", label: "Skills", kinds: ["skill"] },
-];
 const STEP = 60;
 const wordsOf = (n: GraphNode) => `${titleOfNode(n)} ${n.props.org ?? ""} ${n.props.statement ?? ""}`.toLowerCase();
 
@@ -41,7 +34,7 @@ const SPLIT = "grid min-h-0 flex-1 grid-cols-1 gap-(--gap) laptop:grid-cols-[min
 export function GraphPage() {
   const params = useSearchParams();
   const list = params.get("view") === "list";
-  const group = GROUPS.find((g) => g.id === params.get("show")) ?? null;
+  const group = GRAPH_GROUPS.find((g) => g.id === params.get("show")) ?? null;
   const query = params.get("q") ?? "";
   const at = params.get("at");
   const set = (patch: Record<string, string | null>) => {
@@ -120,8 +113,8 @@ export function GraphPage() {
   const legend = data && (
     <div className="flex items-start justify-between gap-4">
       <div role="group" aria-label="Show only" className="-ml-2 flex flex-wrap">
-        {GROUPS.filter((g) => data.nodes.some((n) => g.kinds.includes(kindOfNode(n)))).map((g) => (
-          <button key={g.id} type="button" aria-pressed={group === g} onClick={() => set({ show: group === g ? null : g.id })} className={`flex min-h-9 items-center gap-2 rounded-lg px-2 text-sm laptop:min-h-7 ${group === g ? "bg-chosen font-semibold text-ink" : "text-ink hover:bg-soft"}`}>
+        {GRAPH_GROUPS.filter((g) => data.nodes.some((n) => g.kinds.includes(kindOfNode(n)))).map((g) => (
+          <button key={g.id} type="button" aria-pressed={group === g} onClick={() => set({ show: group === g ? null : g.id })} className={`flex min-h-9 items-center gap-2 rounded-[8px] px-2 text-sm laptop:min-h-7 ${group === g ? "bg-chosen font-semibold text-ink" : "text-ink hover:bg-soft"}`}>
             <Dot kind={g.kinds[0]!} />
             {g.label}
           </button>
@@ -272,7 +265,7 @@ function List({ nodes, at, onOpen }: { nodes: GraphNode[]; at: string | null; on
             <ul className="flex flex-wrap gap-1.5">
               {g.rows.slice(0, most).map((n) => (
                 <li key={n.id} className="max-w-full">
-                  <button type="button" aria-pressed={n.id === at} onClick={() => onOpen(n.id)} className={`flex min-h-9 max-w-full items-center rounded-lg px-3 text-sm text-ink laptop:min-h-7.5 ${n.id === at ? "bg-chosen font-semibold" : "bg-soft hover:bg-soft-2"}`}>
+                  <button type="button" aria-pressed={n.id === at} onClick={() => onOpen(n.id)} className={`flex min-h-9 max-w-full items-center rounded-[8px] px-3 text-sm text-ink laptop:min-h-7.5 ${n.id === at ? "bg-chosen font-semibold" : "bg-soft hover:bg-soft-2"}`}>
                     <span className="truncate">{titleOfNode(n)}</span>
                   </button>
                 </li>

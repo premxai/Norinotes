@@ -4,7 +4,6 @@ import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { api, type InboxKind, type InboxMessage } from "@/lib/api";
-import { noriReact } from "@/lib/auth-flow";
 import { useDesk } from "@/lib/desk";
 import { FROM_PEOPLE, isUnread, markRead, useMailRead } from "@/lib/mail-read";
 import { safeHref } from "@/lib/safe-url";
@@ -65,12 +64,9 @@ export function Inbox() {
   useScrollMemory(!!list && !id);
 
   const openId = open?.id;
-  const hasCode = !!open?.code;
   useEffect(() => {
-    if (!openId) return;
-    markRead(openId);
-    void noriReact({ event: hasCode ? "code" : "email-sent" });
-  }, [openId, hasCode]);
+    if (openId) markRead(openId);
+  }, [openId]);
 
   const at = address.data?.address;
   const off = address.data && !address.data.configured;

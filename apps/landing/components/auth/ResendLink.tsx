@@ -51,7 +51,7 @@ export function ResendLink({ email, label = "Send a new link", wait = 0 }: { ema
     const seconds = r.retryAfter ?? MAIL_WAIT_S;
     hold(seconds);
     setNote(seconds > MAIL_WAIT_S
-      ? `That's all the links we can send for now. Check your spam folder, or try again in ${waitText(seconds)}.`
+      ? `That's all the links Nori can send for now. Check your spam folder, or try again in ${waitText(seconds)}.`
       : "A link was sent a moment ago. Check your inbox and spam folder first.");
   }
 
@@ -63,12 +63,12 @@ export function ResendLink({ email, label = "Send a new link", wait = 0 }: { ema
       // Not `disabled`: that would drop the keyboard's place when the wait starts.
       aria-disabled={sending || waiting || undefined}
       onClick={email ? () => void send() : undefined}
-      className={`min-h-11 self-start text-left text-ui font-semibold text-ink ${waiting || sending ? "text-ink-2" : "underline decoration-1 underline-offset-[3px] hover:decoration-accent"}`}
+      className={`min-h-11 text-md ${email ? "" : "self-start text-left"} ${waiting || sending ? "text-ink-2" : "link"}`}
     >
       {text}
     </button>
   );
-  const status = <p role="status" className={note ? "text-small text-ink-2" : "sr-only"}>{note}</p>;
+  const status = <p role="status" className={note ? "text-sm text-ink-2" : "sr-only"}>{note}</p>;
 
   if (email)
     return (
@@ -95,7 +95,6 @@ export function ResendLink({ email, label = "Send a new link", wait = 0 }: { ema
         inputMode="email"
         autoCapitalize="none"
         spellCheck={false}
-        data-nori-watch="text"
         inputRef={input}
         value={typed}
         onChange={(e) => {

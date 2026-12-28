@@ -191,7 +191,7 @@ function EachWeek({ weeks, className }: { weeks: number; className: string }) {
                   <div key={i} className="group relative flex flex-1 flex-col items-center justify-end">
                     {last && b.sent > 0 && <span className="pb-1 text-sm font-semibold text-ink tabular-nums group-hover:opacity-0">{b.sent}</span>}
                     <span className={`w-[min(24px,62%)] rounded-t-[4px] ${last ? "bg-accent" : "bg-leaf group-hover:bg-heat-3"}`} style={{ height: `${(b.sent / top) * 100}%` }} />
-                    <span className="pointer-events-none absolute z-10 hidden rounded-lg bg-ink px-2.5 py-1.5 text-sm font-medium whitespace-nowrap text-bg group-hover:block" style={{ bottom: `calc(${(b.sent / top) * 100}% + 6px)`, ...(i > weeks * 0.7 ? { right: 0 } : i < weeks * 0.3 ? { left: 0 } : {}) }}>
+                    <span className="pointer-events-none absolute z-10 hidden rounded-[8px] bg-ink px-2.5 py-1.5 text-sm font-medium whitespace-nowrap text-bg group-hover:block" style={{ bottom: `calc(${(b.sent / top) * 100}% + 6px)`, ...(i > weeks * 0.7 ? { right: 0 } : i < weeks * 0.3 ? { left: 0 } : {}) }}>
                       {b.sent} sent, {last ? "this week" : `week of ${short(b.start)}`}
                     </span>
                   </div>
@@ -273,7 +273,7 @@ function Stories({ stories, className = "" }: { stories: InterviewStory[]; class
       )}
       {open && (
         <Dialog title={open.title} onClose={() => setOpen(null)}>
-          {open.company && <p className="-mt-3 text-md text-ink-2">{open.company}</p>}
+          {open.company && <p className="-mt-2 text-md text-ink-2">{open.company}</p>}
           <dl className="flex flex-col gap-3 text-md text-ink">
             {(
               [

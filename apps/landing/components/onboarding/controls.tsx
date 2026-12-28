@@ -1,65 +1,44 @@
 "use client";
 
-import Link from "next/link";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { buttonClass } from "@/components/Button";
-import { FormError } from "@/components/auth/fields";
+import { FormError, INPUT } from "@/components/auth/fields";
+import { Button, ButtonLink } from "@/components/app/ui/Button";
+import { Loading, Skeleton } from "@/components/app/ui/States";
 import { ATTESTATIONS, type Attestation } from "@/lib/api";
 import { STEP_COUNT } from "@/lib/extension";
-import { STEPS, loadOnboarding, takeFocusNext, useOnboarding } from "@/lib/onboarding";
+import { loadOnboarding, takeFocusNext, useOnboarding } from "@/lib/onboarding";
 
-/* Onboarding's parts (onboarding spec section 6). Text fields reuse the auth pages' Field. */
+/* Onboarding's parts, and the form controls the dashboard shares with it. Text fields are the auth pages' Field. */
 
-/** A label with "(optional)" after it, and the "From your resume" tag while the value is the resume's. */
-export function Label({ children, optional = false, fromResume = false }: { children: ReactNode; optional?: boolean; fromResume?: boolean }) {
-  return (
-    <>
-      {children}
-      {optional && <span className="font-normal text-ink-2"> (optional)</span>}
-      {/* Geist, not Mono: the mono font (70 KB) would otherwise load on every step's first screen. */}
-      {fromResume && <span className="ml-2 rounded-full bg-accent-tint px-2 py-0.5 align-[2px] text-tag font-semibold text-accent">From your resume</span>}
-    </>
-  );
-}
-
-/** `index`: which step, from 0. Without one: all steps are done. */
-type Step = { index?: number; title: string; lead: string };
+/** A label with "(optional)" after it. */
+export const Label = ({ children, optional = false }: { children: ReactNode; optional?: boolean }) => (
+  <>
+    {children}
+    {optional && <span className="font-normal text-ink-2"> (optional)</span>}
+  </>
+);
 
 /**
- * A step: the progress header, headline and lead, the step's content, the error box and the footer. The headline takes
- * focus after a save moved here. Below 768 px the footer is fixed to the bottom of the screen.
+ * A step: how far along it is, the headline and the line under it, the step's content, the error box and the buttons. The
+ * headline takes focus after a save moved here.
  */
-export function StepShell({
-  index,
-  title,
-  lead,
-  children,
-  failure,
-  footer,
-}: Step & { children: ReactNode; failure?: { text: string } | null; footer?: ReactNode }) {
+export function StepShell({ index, title, lead, wide = false, children, failure, footer }: { /** From 0. */ index: number; title: string; lead: ReactNode; /** For the picture of the Career Graph. */ wide?: boolean; children: ReactNode; failure?: { text: string } | null; footer?: ReactNode }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
     if (takeFocusNext()) heading.current?.focus();
   }, []);
   return (
-    <div className="flex flex-col gap-5">
-      {index !== undefined && (
-        <div className="flex flex-col gap-2 tablet:gap-2.5">
-          <p className="text-[0.8125rem] font-medium text-ink-2 tabular-nums">
-            Step {index + 1} of {STEP_COUNT} · {STEPS[index]?.name ?? "Chrome"}
-          </p>
-          <div role="progressbar" aria-label="Onboarding progress" aria-valuemin={0} aria-valuemax={STEP_COUNT} aria-valuenow={index + 1} className="flex gap-1.5">
-            {Array.from({ length: STEP_COUNT }, (_, i) => (
-              <span key={i} className={`h-1 flex-1 rounded-full ${i <= index ? "bg-accent" : "bg-line"}`} />
-            ))}
-          </div>
-        </div>
-      )}
-      <div className="flex flex-col gap-2 tablet:gap-2.5">
-        <h1 ref={heading} tabIndex={-1} className="text-h3 font-semibold text-ink outline-none">
+    <div className={`flex w-full flex-col gap-5 ${wide ? "max-w-[860px]" : "max-w-[520px]"}`}>
+      <div role="progressbar" aria-label="Setting up" aria-valuemin={0} aria-valuemax={STEP_COUNT} aria-valuenow={index + 1} className="flex gap-1.5">
+        {Array.from({ length: STEP_COUNT }, (_, i) => (
+          <span key={i} className={`h-1 flex-1 rounded-full ${i <= index ? "bg-leaf" : "bg-line"}`} />
+        ))}
+      </div>
+      <div className="mt-0.5">
+        <h1 ref={heading} tabIndex={-1} className="text-[1.625rem] leading-8 font-semibold tracking-[-0.01em] text-ink outline-none">
           {title}
         </h1>
-        <p className="text-small text-ink-2">{lead}</p>
+        <div className="mt-1.5 text-[0.9375rem] leading-5.5 text-ink-2">{lead}</div>
       </div>
       {children}
       {failure && <FormError>{failure.text}</FormError>}
@@ -68,36 +47,28 @@ export function StepShell({
   );
 }
 
-/** Back and Continue (`quiet`: the page has its own main button). Below 768 px they're a bar fixed to the bottom of the screen. */
-export function StepFooter({ back, onContinue, label = "Continue", busy = false, extra, onSkip, quiet = false }: { quiet?: boolean; back?: string; onContinue: () => void; label?: string; busy?: boolean; extra?: ReactNode; onSkip?: () => void }) {
+/** Back on the left, and Continue on the right. `main` takes Continue's place; `extra` is a quieter way on beside it. */
+export function StepFooter({ back, onContinue, label = "Continue", busy = false, extra, main }: { back?: string | (() => void); onContinue?: () => void; label?: string; busy?: boolean; extra?: ReactNode; main?: ReactNode }) {
   return (
-    <div
-      data-step-footer
-      className="flex items-center justify-between gap-2.5 border-line max-tablet:fixed max-tablet:inset-x-0 max-tablet:bottom-0 max-tablet:z-[40] max-tablet:h-[76px] max-tablet:border-t-[1.5px] max-tablet:bg-bg max-tablet:px-4 tablet:mt-2 tablet:border-t-[1.5px] tablet:pt-6"
-    >
-      {back ? (
-        <Link href={back} className={buttonClass("outline", "min-h-12 max-tablet:flex-1")}>
-          Back
-        </Link>
+    <div className="mt-1 flex flex-wrap items-center gap-2.5">
+      {typeof back === "string" ? (
+        <ButtonLink href={back} className="laptop:min-h-11">Back</ButtonLink>
       ) : (
-        <span className="max-tablet:hidden" />
+        back && <Button className="laptop:min-h-11" onClick={back}>Back</Button>
       )}
-      <div className="flex items-center gap-2.5 max-tablet:flex-[2]">
+      <div className="flex flex-1 items-center justify-end gap-5">
         {extra}
-        {onSkip && (
-          <button type="button" onClick={onSkip} aria-disabled={busy || undefined} className="min-h-10 px-2 text-small font-medium text-ink-2 hover:underline">
-            Skip
-          </button>
+        {main ?? (
+          <Button look="main" busy={busy} busyText="Saving…" onClick={onContinue} className="px-5 max-tablet:flex-1 laptop:min-h-11">
+            {label}
+          </Button>
         )}
-        <button type="button" onClick={onContinue} aria-disabled={busy || undefined} className={buttonClass(quiet ? "outline" : "primary", `min-h-12 max-tablet:flex-1 ${busy ? "opacity-80" : ""}`)}>
-          {busy ? "Saving…" : label}
-        </button>
       </div>
     </div>
   );
 }
 
-/** Radio pills for a single choice, checkboxes for multiple choices. */
+/** One choice, or several (`value` is a list), as buttons beside each other. Real radio buttons and checkboxes underneath. */
 export function ChoiceGroup<T extends string>({
   legend,
   name,
@@ -116,21 +87,21 @@ export function ChoiceGroup<T extends string>({
   const note = useId();
   const selected = (option: T) => Array.isArray(value) ? value.includes(option) : value === option;
   return (
-    <fieldset aria-describedby={error ? note : undefined} className="flex flex-col gap-2.5">
-      <legend className="mb-2.5 text-ui leading-[1.3] font-semibold text-ink">{legend}</legend>
+    <fieldset aria-describedby={error ? note : undefined} className="min-w-0">
+      <legend className="pb-1.5 text-md font-medium text-ink">{legend}</legend>
       <div className="flex flex-wrap gap-2">
         {options.map((o) => (
           <label
             key={o.value}
-            className={`flex min-h-10 cursor-pointer items-center gap-2 rounded-input border bg-surface px-3 text-small has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-3 has-[:focus-visible]:outline-ink ${selected(o.value) ? "border-accent" : error ? "border-danger" : "border-line-strong"}`}
+            className={`flex min-h-11 cursor-pointer items-center rounded-input border px-3.5 text-md text-ink has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-grass laptop:min-h-9 ${selected(o.value) ? "border-accent bg-accent-tint font-semibold" : `bg-surface hover:bg-soft ${error ? "border-danger" : "border-edge"}`}`}
           >
-            <input type={Array.isArray(value) ? "checkbox" : "radio"} name={name} value={o.value} checked={selected(o.value)} onChange={() => onChange(o.value)} className="size-4 accent-accent outline-none" />
+            <input type={Array.isArray(value) ? "checkbox" : "radio"} name={name} value={o.value} checked={selected(o.value)} onChange={() => onChange(o.value)} className="sr-only" />
             {o.label}
           </label>
         ))}
       </div>
       {error && (
-        <p id={note} className="text-small text-danger">
+        <p id={note} className="pt-1.5 text-sm text-danger">
           {error}
         </p>
       )}
@@ -160,45 +131,35 @@ export const attestationAnswers = (saved: Record<Attestation, boolean | null> | 
 /** For `attestations` in a profile save: yes, no, or null (forget it, so Nori asks). */
 export const attestationPatch = (v: AttestationAnswers) => Object.fromEntries(ATTESTATIONS.map((k) => [k, v[k] ? v[k] === "yes" : null]));
 
-/**
- * One Yes/No per kind of attestation. Nothing is chosen until the person picks, and "Ask me each time" takes an answer
- * back, so each kind is answered once or left to the person on every form.
- */
-export function AttestationChoices({ name, value, onChange }: { name: string; value: AttestationAnswers; onChange: (k: Attestation, v: "yes" | "no" | null) => void }) {
-  return (
-    <div className="flex flex-col gap-5">
-      {ATTESTATIONS.map((k) => (
-        <div key={k} className="flex flex-col gap-1">
-          <ChoiceGroup
-            legend={ATTESTATION_LABELS[k]}
-            name={`${name}-${k}`}
-            options={[
-              { value: "yes", label: "I agree" },
-              { value: "no", label: "I don't agree" },
-            ]}
-            value={value[k]}
-            onChange={(v) => onChange(k, v)}
-          />
-          {value[k] && (
-            <button type="button" onClick={() => onChange(k, null)} className="min-h-11 self-start text-small font-medium text-ink-2 underline underline-offset-[3px]">
-              Ask me each time
-            </button>
-          )}
-        </div>
-      ))}
-    </div>
-  );
-}
+/** Yes, no, or "Ask me each time" for each kind. Nothing is agreed to until the person picks it. */
+export const AttestationChoices = ({ name, value, onChange }: { name: string; value: AttestationAnswers; onChange: (k: Attestation, v: "yes" | "no" | null) => void }) => (
+  <div className="flex flex-col gap-5">
+    {ATTESTATIONS.map((k) => (
+      <ChoiceGroup
+        key={k}
+        legend={ATTESTATION_LABELS[k]}
+        name={`${name}-${k}`}
+        options={[
+          { value: "yes", label: "I agree" },
+          { value: "no", label: "I do not agree" },
+          { value: "ask", label: "Ask me each time" },
+        ]}
+        value={value[k] ?? "ask"}
+        onChange={(v) => onChange(k, v === "ask" ? null : (v as "yes" | "no"))}
+      />
+    ))}
+  </div>
+);
 
 /** A labelled native select, styled like the text fields. With `placeholder`, an empty value shows it and nothing is chosen. */
 export function SelectField({ id, label, value, onChange, options, placeholder, error }: { id: string; label: ReactNode; value: string; onChange: (v: string) => void; options: { value: string; label: string }[]; placeholder?: string; error?: string | null }) {
   const note = useId();
   return (
-    <div className="flex min-w-0 flex-col gap-2">
-      <label htmlFor={id} className="text-ui leading-[1.3] font-semibold text-ink">
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <label htmlFor={id} className="text-md font-medium text-ink">
         {label}
       </label>
-      <select id={id} value={value} onChange={(e) => onChange(e.target.value)} aria-invalid={error ? true : undefined} aria-describedby={error ? note : undefined} className={`h-12 w-full rounded-input border-[1.5px] bg-surface px-3 text-body text-ink ${error ? "border-danger" : "border-line-strong"}`}>
+      <select id={id} value={value} onChange={(e) => onChange(e.target.value)} aria-invalid={error ? true : undefined} aria-describedby={error ? note : undefined} className={INPUT}>
         {placeholder !== undefined && (
           <option value="" disabled>
             {placeholder}
@@ -211,7 +172,7 @@ export function SelectField({ id, label, value, onChange, options, placeholder, 
         ))}
       </select>
       {error && (
-        <p id={note} className="text-small text-danger">
+        <p id={note} className="pt-1.5 text-sm text-danger">
           {error}
         </p>
       )}
@@ -220,7 +181,7 @@ export function SelectField({ id, label, value, onChange, options, placeholder, 
 }
 
 /**
- * A list of short values (job titles, locations, companies): chips above a text input. Enter or a comma adds; Backspace
+ * A list of short values (job titles, locations, companies) inside one box, with room to type the next. Enter or a comma adds; Backspace
  * in an empty input removes the last. Additions and removals are announced.
  */
 export function ChipsInput({
@@ -274,16 +235,17 @@ export function ChipsInput({
   };
   const note = `${id}-note`;
   return (
-    <div className="flex flex-col gap-2">
-      <label htmlFor={id} className="text-ui leading-[1.3] font-semibold text-ink">
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <label htmlFor={id} className="text-md font-medium text-ink">
         {label}
       </label>
+      <div className={`flex min-h-11 flex-wrap items-center gap-1.5 rounded-input border bg-surface p-1.5 focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-grass ${message ? "border-danger" : "border-edge"}`}>
       {values.length > 0 && (
-        <ul className="flex flex-wrap gap-1.5" aria-label={typeof label === "string" ? label : undefined}>
+        <ul className="contents" aria-label={typeof label === "string" ? label : undefined}>
           {values.map((v) => (
-            <li key={v} className="flex h-[34px] items-center gap-1 rounded-full bg-tint pr-1 pl-3 text-small text-ink">
+            <li key={v} className="flex min-h-7.5 max-w-full items-center gap-0.5 rounded-[8px] bg-accent-tint pr-0.5 pl-2.5 text-sm text-ink">
               {v}
-              <button type="button" aria-label={`Remove ${v}`} onClick={() => remove(v)} className="relative grid size-6 place-items-center rounded-full text-ink-2 after:absolute after:-inset-y-2.5 after:-inset-x-1.5 hover:bg-surface">
+              <button type="button" aria-label={`Remove ${v}`} onClick={() => remove(v)} className="relative grid size-6 flex-none place-items-center rounded-[6px] text-ink-2 after:absolute after:-inset-y-2.5 after:-inset-x-1 hover:text-ink">
                 <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
                   <path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
                 </svg>
@@ -331,13 +293,14 @@ export function ChipsInput({
           if (text.trim()) add(text);
           onBlur?.();
         }}
-        className="h-12 w-full rounded-input border-[1.5px] border-line-strong bg-surface px-3.5 text-body text-ink aria-invalid:border-danger"
+        className="h-7.5 min-w-32 flex-1 bg-transparent px-2 text-md text-ink outline-none! placeholder:text-ink-2"
       />
+      </div>
       {!!options.length && (
-        <ul id={id + "-list"} role="listbox" aria-label="Suggestions" className="rounded-input border border-line-strong bg-surface py-1">
+        <ul id={id + "-list"} role="listbox" aria-label="Suggestions" className="rounded-input border border-line bg-surface p-1">
           {options.map((option, i) => (
             <li key={option} role="option" aria-selected={i === active} id={id + "-option-" + i}
-              className="cursor-pointer px-3.5 py-2 text-ui text-ink hover:bg-tint aria-selected:bg-tint"
+              className="cursor-pointer rounded-[8px] px-2.5 py-2 text-md text-ink hover:bg-soft aria-selected:bg-chosen"
               onMouseDown={(e) => e.preventDefault()} onClick={() => add(option)}>
               {option}
             </li>
@@ -345,7 +308,7 @@ export function ChipsInput({
         </ul>
       )}
       {message && (
-        <p id={note} role="alert" className="text-small text-danger">
+        <p id={note} role="alert" className="text-sm text-danger">
           {message}
         </p>
       )}
@@ -360,12 +323,17 @@ export function ChipsInput({
 /** Shown while the saved profile loads (the steps are prerendered without it). */
 export function StepLoading() {
   const s = useOnboarding();
+  if (s.status === "failed")
+    return (
+      <div role="alert" className="flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface p-4">
+        <p className="min-w-0 flex-1 text-md text-ink">{s.error ?? "Something went wrong."}</p>
+        <Button onClick={() => loadOnboarding()}>Try again</Button>
+      </div>
+    );
   return (
-    <p aria-live="polite" className="text-body text-ink-2">
-      {s.status === "failed" ? <>
-        {s.error ?? "Something went wrong."}{" "}
-        <button type="button" className="font-semibold underline" onClick={() => void loadOnboarding()}>Retry</button>
-      </> : "Loading your details…"}
-    </p>
+    <>
+      <Loading what="your details" />
+      <Skeleton className="h-60 w-full rounded-card" />
+    </>
   );
 }

@@ -2,9 +2,9 @@
 
 import { useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { checkNewPassword, noriReact } from "@/lib/auth-flow";
+import { checkNewPassword } from "@/lib/auth-flow";
 import { SwitchLink } from "./AuthFrame";
-import { AuthHeading, FormError, PasswordField, ResultPanel, StatusLine, SubmitButton, useDesktopAutofocus } from "./fields";
+import { AuthCard, AuthHeading, FormError, PasswordField, ResultPanel, StatusLine, SubmitButton, useDesktopAutofocus } from "./fields";
 import { useAuthForm, useLinkToken } from "./useAuthForm";
 
 const EXPIRED = { text: "This reset link is invalid or has expired.", link: { href: "/forgot-password", label: "Ask for a new one" } };
@@ -26,12 +26,10 @@ export function ResetForm({ token: given, title = "Choose a new password", lead 
     if (!form.check([["password", checkNewPassword(chosen), passwordRef]]) || !form.start()) return;
     const r = await api.reset(token, chosen);
     if (!r.ok) {
-      if (r.status === 400) return form.fail(EXPIRED, r.status);
-      return form.fail({ text: r.error, link: EXPIRED.link }, r.status);
+      if (r.status === 400) return form.fail(EXPIRED);
+      return form.fail({ text: r.error, link: EXPIRED.link });
     }
     form.succeed();
-    // signed-in (a nod, then a wave) ends the key loop that saving started; a bare nod would hand back to it.
-    void noriReact({ event: "signed-in", say: "Password saved." });
   }
 
   if (token === null)
@@ -47,9 +45,10 @@ export function ResetForm({ token: given, title = "Choose a new password", lead 
     return <ResultPanel title="Password changed" body="You're signed out on every device. Sign in with your new password." action={{ label: "Sign in", href: "/signin" }} />;
 
   return (
-    <div className="flex flex-col gap-6 laptop:gap-8">
+    <>
       <AuthHeading title={title} lead={lead} />
-      <form noValidate onSubmit={submit} className="flex flex-col gap-4 laptop:gap-5">
+      <AuthCard>
+      <form noValidate onSubmit={submit} className="flex flex-col gap-3.5">
         <PasswordField
           id="reset-password"
           label="New password"
@@ -70,7 +69,8 @@ export function ResetForm({ token: given, title = "Choose a new password", lead 
           <StatusLine text={form.busy ? "Saving…" : ""} />
         </div>
       </form>
-      <SwitchLink className="-mt-2 text-center tablet:hidden" />
-    </div>
+      <SwitchLink />
+      </AuthCard>
+    </>
   );
 }

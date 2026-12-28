@@ -23,6 +23,14 @@ export const GRAPH_KINDS: KindMeta[] = [
   { kind: "skill", label: "Skills", one: "Skill", cssVar: "--color-graph-skill", r: 6 },
 ];
 
+/** Four colors, as on the picture. */
+export const GRAPH_GROUPS: { id: string; label: string; kinds: GraphKind[] }[] = [
+  { id: "work", label: "Work", kinds: ["role"] },
+  { id: "did", label: "What you did", kinds: ["project", "metric"] },
+  { id: "school", label: "School", kinds: ["education", "certification"] },
+  { id: "skills", label: "Skills", kinds: ["skill"] },
+];
+
 export const GRAPH_KIND_MAP = new Map(GRAPH_KINDS.map((k) => [k.kind, k]));
 export const kindOfNode = (n: GraphNode): GraphKind =>
   GRAPH_KIND_MAP.has(n.type as GraphKind) ? (n.type as GraphKind) : "project";

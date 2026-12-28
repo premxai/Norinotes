@@ -129,7 +129,7 @@ export function NoExtension({ onClose }: { onClose: () => void }) {
   if (!STORE && !had)
     return (
       <Dialog title="Nori needs its Chrome extension" onClose={onClose}>
-        <p className="-mt-3 text-md text-ink-2">It is not in the Chrome Web Store yet. Your application is saved, and nothing was sent.</p>
+        <p className="-mt-2 text-md text-ink-2">It is not in the Chrome Web Store yet. Your application is saved, and nothing was sent.</p>
         <p className="text-md text-ink-2">Until then you can send it by hand: open the job on their site, and copy the answers and the resume from Nori.</p>
         <Button look="main" onClick={onClose} className="self-start">
           Close
@@ -154,7 +154,7 @@ export function NoExtension({ onClose }: { onClose: () => void }) {
   ];
   return (
     <Dialog title="Nori’s extension is not on" onClose={onClose}>
-      <p className="-mt-3 text-md text-ink-2">It fills in the employer&rsquo;s form in your own Chrome. Your application is saved, and nothing was sent.</p>
+      <p className="-mt-2 text-md text-ink-2">It fills in the employer&rsquo;s form in your own Chrome. Your application is saved, and nothing was sent.</p>
       <ol className="flex flex-col gap-3">
         {steps.map((s, i) => (
           <li key={i} className="flex gap-3 text-md text-ink">

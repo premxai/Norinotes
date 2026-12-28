@@ -25,7 +25,7 @@ function Consent({ answer }: { answer: NonNullable<ReturnType<typeof dialogStore
   };
   return (
     <Dialog title="Let Nori send it for you?" onClose={() => answer(null)}>
-      <p className="-mt-3 text-md text-ink-2">
+      <p className="-mt-2 text-md text-ink-2">
         From now on, one press on Apply is enough. Nori makes your resume, answers the questions, fills in the form in your own Chrome and presses Submit.
       </p>
       <ul className="flex list-disc flex-col gap-1.5 pl-5 text-md text-ink">

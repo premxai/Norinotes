@@ -3,17 +3,24 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PDFPageProxy } from "unpdf/pdfjs";
 import type { ResumeView } from "@/lib/api";
+import { isDevPreview } from "@/lib/dev-preview";
 import { Loading, Skeleton } from "../ui/States";
 import { findWords, type Mark, type Piece } from "./resume-lines";
 
 type Change = ResumeView["changes"][number];
 type Sheet = { page: PDFPageProxy; width: number; height: number; pieces: Piece[] };
 
+async function bytes(url: string, signal: AbortSignal) {
+  if (process.env.NODE_ENV === "development" && isDevPreview()) return new TextEncoder().encode((await import("@/lib/dev-sample")).PDF);
+  const res = await fetch(url, { credentials: "include", signal });
+  if (!res.ok) throw new Error(`The PDF answered ${res.status}`);
+  return new Uint8Array(await res.arrayBuffer());
+}
+
 /** Fetches a PDF and reads its pages. The reader is a big file, so it comes only when a resume is on the screen. */
 async function open(url: string, signal: AbortSignal): Promise<Sheet[]> {
-  const [{ getDocument }, res] = await Promise.all([import("unpdf/pdfjs"), fetch(url, { credentials: "include", signal })]);
-  if (!res.ok) throw new Error(`The PDF answered ${res.status}`);
-  const task = getDocument({ data: new Uint8Array(await res.arrayBuffer()) });
+  const [{ getDocument }, data] = await Promise.all([import("unpdf/pdfjs"), bytes(url, signal)]);
+  const task = getDocument({ data });
   signal.addEventListener("abort", () => void task.destroy());
   const doc = await task.promise;
   return Promise.all(

@@ -67,7 +67,7 @@ export function TelegramPairing({ botUsername, buttonStyle, onConnected }: Props
   }
 
   return (
-    <div className="mt-1 flex flex-col items-start gap-3 text-small text-ink-2">
+    <div className="flex flex-col items-start gap-3 text-sm text-ink-2">
       {link ? (
         <div className="flex w-full flex-wrap items-center gap-4">
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -80,15 +80,15 @@ export function TelegramPairing({ botUsername, buttonStyle, onConnected }: Props
               <p>Copy this command and send it in a private chat with @{botUsername}:</p>
               <code className="select-all break-all text-ink">/start {link.code}</code>
             </details>
-            <div className="flex flex-wrap gap-4 font-semibold text-ink underline underline-offset-4">
-              <button type="button" onClick={connect}>New QR code</button>
-              <button type="button" onClick={() => setLink(null)}>Hide code</button>
+            <div className="flex flex-wrap gap-4">
+              <button type="button" className="link" onClick={connect}>New QR code</button>
+              <button type="button" className="link" onClick={() => setLink(null)}>Hide code</button>
             </div>
           </div>
         </div>
       ) : botUsername ? (
         <>
-          <p>Get your daily shortlist and answer employer questions in Telegram.</p>
+          <p>Get your new jobs, questions and replies as messages on your phone.</p>
           <button type="button" onClick={connect} disabled={busy} className={buttonStyle}>
             {busy ? "Creating QR code…" : "Connect Telegram"}
           </button>

@@ -3,8 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { api, type ApplicationDetail, type ReviewAnswer } from "@/lib/api";
-import { CANCELLABLE, isCancelled, isMoving, isSent } from "@/lib/app-state";
-import { noriReact } from "@/lib/auth-flow";
+import { CANCELLABLE, isMoving, isSent } from "@/lib/app-state";
 import { useDesk } from "@/lib/desk";
 import { FROM_PEOPLE } from "@/lib/mail-read";
 import { corrections, emptied, type Edits } from "@/lib/review-answers";
@@ -136,16 +135,6 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
   useEffect(() => {
     if (at) void look.current();
   }, [at]);
-
-  // Nori plays each new state once. A cancelled one was their choice: no reaction.
-  const played = useRef<string | null>(null);
-  useEffect(() => {
-    if (played.current === a.status) return;
-    const first = played.current === null;
-    played.current = a.status;
-    if (first || isCancelled(a)) return;
-    void noriReact({ event: ({ submitted: "submitted", failed: "failed", prepared: "prepared", needs_user: "needs-user", ready_to_finish: "needs-user", awaiting_code: "awaiting-code" } as Record<string, string>)[a.status] ?? "preparing" });
-  }, [a]);
 
   // One press at a time, whichever button it was.
   const acting = useRef(false);

@@ -336,7 +336,7 @@ function Form({ data, error }: { data: JobPreview | null; error: string | null }
 function NotForMe({ company, onPick, onClose }: { company: string; onPick: (reason?: SkipReason) => Promise<void>; onClose: () => void }) {
   return (
     <Dialog title="Not for you?" onClose={onClose}>
-      <p className="-mt-3 text-md text-ink-2">Tell Nori why, so it finds better ones.</p>
+      <p className="-mt-2 text-md text-ink-2">Tell Nori why, so it finds better ones.</p>
       <div className="flex flex-col gap-2">
         {(Object.entries(SKIP_REASON_LABELS) as [SkipReason, string][])
           .filter(([key]) => key !== "other")

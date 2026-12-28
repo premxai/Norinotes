@@ -79,9 +79,9 @@ export function FilterChips({ view, prefs, onChange }: { view: JobsView; prefs: 
   return (
     <ul aria-label="Filters in use" className="flex flex-wrap gap-1.5">
       {chips.map((c) => (
-        <li key={c.key} className="flex h-6.5 max-w-full items-center rounded-lg bg-accent-tint pl-2.5 text-sm font-[550] text-accent">
+        <li key={c.key} className="flex h-6.5 max-w-full items-center rounded-[8px] bg-accent-tint pl-2.5 text-sm font-[550] text-accent">
           <span className="truncate">{c.label}</span>
-          <button type="button" aria-label={`Remove ${c.label}`} onClick={() => onChange(c.off)} className="relative grid h-6.5 w-6.5 flex-none place-items-center rounded-lg after:absolute after:-inset-y-2 after:-inset-x-1 hover:bg-chosen">
+          <button type="button" aria-label={`Remove ${c.label}`} onClick={() => onChange(c.off)} className="relative grid h-6.5 w-6.5 flex-none place-items-center rounded-[8px] after:absolute after:-inset-y-2 after:-inset-x-1 hover:bg-chosen">
             <XIcon size={12} strokeWidth={2.2} />
           </button>
         </li>

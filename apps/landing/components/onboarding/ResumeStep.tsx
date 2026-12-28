@@ -1,34 +1,27 @@
 "use client";
 
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { buttonClass } from "@/components/Button";
+import { UploadIcon } from "@/components/app/Icons";
+import { buttonLook } from "@/components/app/ui/Button";
+import { TextArea } from "@/components/app/ui/TextArea";
 import { api } from "@/lib/api";
-import { noriReact } from "@/lib/auth-flow";
 import { STEPS, saveStep, setIngest, useStepGuard } from "@/lib/onboarding";
 import { ResumeGraph } from "./ResumeGraph";
-import { StepLoading, StepShell } from "./controls";
+import { StepFooter, StepLoading, StepShell } from "./controls";
 
 const MAX_BYTES = 10 * 1024 * 1024;
-const TICKS = ["Finding roles", "Reading dates", "Collecting skills", "Matching projects"];
-
-const never = () => () => {};
-const useReducedMotion = () => useSyncExternalStore(never, () => matchMedia("(prefers-reduced-motion: reduce)").matches, () => false);
-
-/** /onboarding/resume (spec section 7): upload or paste, Nori reads it, the graph is revealed, then Continue. */
+/** /onboarding/resume: a file or the words, Nori reads it, and shows what it found. */
 export function ResumeStep() {
   const s = useStepGuard(0);
   const router = useRouter();
-  const reduced = useReducedMotion();
   const [reading, setReading] = useState<string | null>(null); // the file name while it's read
   const [replacing, setReplacing] = useState(false);
   const [paste, setPaste] = useState(false);
   const [text, setText] = useState("");
   const [drag, setDrag] = useState(false);
-  const [tick, setTick] = useState(0);
   const [failure, setFailure] = useState<{ text: string } | null>(null);
   const [busy, setBusy] = useState(false);
-  const input = useRef<HTMLInputElement>(null);
 
   function replaceResume() {
     setReplacing(true);
@@ -36,33 +29,17 @@ export function ResumeStep() {
     setText("");
   }
 
-  // While reading: the detail cycles, and Nori alternates reading and sorting papers.
-  useEffect(() => {
-    if (!reading) return;
-    void noriReact({ row: "read" });
-    const ticker = reduced ? 0 : window.setInterval(() => setTick((n) => n + 1), 700);
-    let papers = false;
-    const nori = window.setInterval(() => void noriReact({ row: (papers = !papers) ? "papers" : "read" }), 2500);
-    return () => {
-      clearInterval(ticker);
-      clearInterval(nori);
-    };
-  }, [reading, reduced]);
-
   async function read(what: { file: File } | { text: string }) {
     setFailure(null);
-    if ("file" in what && what.file.size > MAX_BYTES) return setFailure({ text: "That file is too large. Resumes up to 10 MB are accepted." });
-    if ("text" in what && what.text.trim().length < 20) return setFailure({ text: "Paste at least 20 characters of your resume." });
+    if ("file" in what && what.file.size > MAX_BYTES) return setFailure({ text: "That file is too large. Nori can read files up to 10 MB." });
+    if ("text" in what && what.text.trim().length < 20) return setFailure({ text: "Paste a little more of your resume." });
     setReading("file" in what ? what.file.name : "Your pasted resume");
     const r = "file" in what ? await api.resumeFile(what.file) : await api.resumeText(what.text);
     setReading(null);
     if (!r.ok) {
-      setFailure({ text: r.error });
-      void noriReact({ event: "auth-failed", say: "I couldn't read that one." });
-      return;
+      return setFailure({ text: r.error });
     }
     setReplacing(false);
-    void noriReact({ row: "present", say: "Here’s what I found." });
     setPaste(false);
     setIngest(r.data);
   }
@@ -77,62 +54,26 @@ export function ResumeStep() {
   }
 
   const hasResume = !replacing && (s.ingest || s.profile?.rawResumeText);
-  const phase = reading ? "reading" : hasResume ? "graph" : "empty";
+  if (s.status === "ready" && hasResume && !reading)
+    return <ResumeGraph contact={{ ...s.profile, ...s.ingest?.profilePatch }} note={s.ingest?.note} failure={failure} busy={busy} onContinue={next} onReplace={replaceResume} />;
   return (
-    <StepShell
-      index={0}
-      title={phase === "graph" ? "Your career graph" : "Start with your resume"}
-      lead={phase === "graph" ? "This is the same graph you’ll see on your dashboard. Select a point to explore it." : "Nori uses your resume to prefill your details and suggest job titles."}
-      failure={failure}
-      footer={
-        phase !== "graph" && (
-          <p data-step-footer className="text-center text-small text-ink-2 tablet:hidden max-tablet:fixed max-tablet:inset-x-0 max-tablet:bottom-0 max-tablet:grid max-tablet:h-[76px] max-tablet:place-items-center max-tablet:border-t-[1.5px] max-tablet:border-line max-tablet:bg-bg">
-            Continue appears once your resume is read.
-          </p>
-        )
-      }
-    >
+    <StepShell index={0} title="Start with your resume" lead="Nori reads it once, so you do not type it again." failure={failure}>
       {s.status !== "ready" ? (
         <StepLoading />
-      ) : phase === "reading" ? (
-        <div className="flex flex-col gap-3.5 rounded-card border-[1.5px] border-line bg-surface p-5">
-          <p className="font-semibold text-ink">{reading}</p>
-          <p aria-live="polite" className="text-ui leading-[1.5] text-ink">
-            Nori is reading your resume… {!reduced && <span className="text-ink-2">{TICKS[tick % TICKS.length]}</span>}
-          </p>
-          <p className="text-small text-ink-2">This can take up to half a minute. You can stay on this page.</p>
+      ) : reading ? (
+        <div className="flex flex-col items-center gap-1 rounded-card border border-line bg-surface px-5 py-9 text-center">
+          {/* eslint-disable-next-line @next/next/no-img-element -- a small local picture, already sized */}
+          <img src="/app/nori-read.webp" alt="" width={120} height={120} className="mb-2 h-23 w-auto" />
+          <p className="max-w-full truncate text-card font-semibold text-ink">{reading}</p>
+          <p role="status" className="text-md text-ink-2">Nori is reading it. This can take half a minute.</p>
         </div>
-      ) : phase === "graph" ? (
-        <>
-          {s.ingest?.note && <p className="text-small text-ink-2">{s.ingest.note}</p>}
-          <ResumeGraph contact={{ ...s.profile, ...s.ingest?.profilePatch }} reduced={reduced}
-            busy={busy} onContinue={next} onReplace={replaceResume} />
-        </>
       ) : paste ? (
-        <div className="flex flex-col gap-4">
-          <div className="flex flex-col gap-2">
-            <label htmlFor="resume-text" className="text-ui leading-[1.3] font-semibold text-ink">
-              Resume text
-            </label>
-            <textarea
-              id="resume-text"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              placeholder="Paste everything, from your name to the last line."
-              className="h-[220px] w-full resize-y rounded-input border-[1.5px] border-line-strong bg-surface px-3.5 py-3 text-body text-ink"
-            />
-          </div>
-          <div className="flex flex-wrap items-center gap-4">
-            <button type="button" onClick={() => void read({ text })} className={buttonClass("primary", "min-h-12")}>
-              Read this
-            </button>
-            <button type="button" onClick={() => { setFailure(null); setPaste(false); }} className="py-1.5 text-[0.9375rem] font-semibold text-ink underline underline-offset-[3px]">
-              Upload a file instead
-            </button>
-          </div>
-        </div>
+        <>
+          <TextArea id="resume-text" autoFocus label="The words of your resume" rows={9} value={text} onChange={(e) => setText(e.target.value)} placeholder="Paste everything, from your name to the last line." />
+          <StepFooter back={() => { setFailure(null); setPaste(false); }} onContinue={() => void read({ text })} label="Give it to Nori" />
+        </>
       ) : (
-        <div className="flex flex-col gap-3">
+        <>
           <label
             onDragOver={(e) => {
               e.preventDefault();
@@ -145,21 +86,18 @@ export function ResumeStep() {
               const f = e.dataTransfer.files[0];
               if (f) void read({ file: f });
             }}
-            className={`flex cursor-pointer flex-col items-center gap-3 rounded-card border-2 border-dashed px-4 py-7 text-center tablet:px-6 tablet:py-9 ${drag ? "border-accent bg-accent-tint" : "border-line-strong bg-surface"} has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-3 has-[:focus-visible]:outline-ink`}
+            className={`flex cursor-pointer flex-col items-center rounded-card border-[1.5px] border-dashed px-5 py-9 text-center ${drag ? "border-accent bg-accent-tint" : "border-edge bg-surface"} has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-offset-2 has-[:focus-visible]:outline-grass`}
           >
-            <svg width="40" height="40" viewBox="0 0 40 40" aria-hidden="true">
-              <path d="M12 6h12l8 8v20H12z" fill="none" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" />
-              <path d="M24 6v8h8M22 30V19M17.5 23.5L22 19l4.5 4.5" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-            </svg>
-            <span className="text-[1.0625rem] font-semibold text-ink">
-              <span className="max-tablet:hidden">Drop your resume here, or choose a file</span>
+            <span aria-hidden="true" className="mb-3 grid size-11 place-items-center rounded-card bg-accent-tint text-accent">
+              <UploadIcon size={20} />
+            </span>
+            <span className="text-card font-semibold text-ink">
+              <span className="max-tablet:hidden">Drop your resume here</span>
               <span className="tablet:hidden">Choose your resume</span>
             </span>
-            <span className="text-small text-ink-2">PDF, DOCX or TXT, up to 10 MB</span>
-            <span className="text-small text-ink-2">Each upload is saved privately. Download or delete it anytime from Resume.</span>
-            <span className={buttonClass("primary", "min-h-12 max-tablet:w-full")}>Choose a file</span>
+            <span className="text-sm text-ink-2">PDF or Word, up to 10 MB</span>
+            <span className={buttonLook("main", "mt-4 px-5")}>Choose a file</span>
             <input
-              ref={input}
               type="file"
               accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain"
               className="sr-only"
@@ -170,19 +108,17 @@ export function ResumeStep() {
               }}
             />
           </label>
-          <button type="button" onClick={() => { setFailure(null); setPaste(true); }} className="self-start py-1.5 text-[0.9375rem] font-semibold text-ink underline underline-offset-[3px]">
-            Paste the text instead
-          </button>
-        </div>
-      )}
-      {replacing && !reading && (
-        <button type="button" className="self-start font-semibold underline underline-offset-4" onClick={() => {
-          setReplacing(false);
-          setPaste(false);
-          setFailure(null);
-        }}>
-          Keep current resume
-        </button>
+          <div className="flex flex-wrap justify-center gap-x-6 gap-y-2">
+            <button type="button" className="link text-md" onClick={() => { setFailure(null); setPaste(true); }}>
+              Paste the words instead
+            </button>
+            {replacing && (
+              <button type="button" className="link text-md" onClick={() => { setReplacing(false); setFailure(null); }}>
+                Keep the one you gave
+              </button>
+            )}
+          </div>
+        </>
       )}
     </StepShell>
   );

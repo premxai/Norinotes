@@ -62,7 +62,7 @@ export function Details({ node, graph, only, onOnly, onOpen, onChanged, onGone }
           <ul className="flex flex-wrap gap-1.5">
             {with_.slice(0, all ? undefined : MOST).map((n) => (
               <li key={n.id} className="max-w-full">
-                <button type="button" onClick={() => onOpen(n.id)} className="flex min-h-9 max-w-full items-center gap-2 rounded-lg bg-soft px-2.5 text-sm text-ink hover:bg-soft-2 laptop:min-h-6.5">
+                <button type="button" onClick={() => onOpen(n.id)} className="flex min-h-9 max-w-full items-center gap-2 rounded-[8px] bg-soft px-2.5 text-sm text-ink hover:bg-soft-2 laptop:min-h-6.5">
                   <Dot kind={kindOfNode(n)} />
                   <span className="truncate">{titleOfNode(n)}</span>
                 </button>

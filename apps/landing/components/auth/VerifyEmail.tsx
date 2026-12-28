@@ -3,10 +3,10 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
-import { carried, noriReact, signedInHome } from "@/lib/auth-flow";
+import { carried, signedInHome } from "@/lib/auth-flow";
 import { ResendLink } from "./ResendLink";
 import { ResetForm } from "./ResetForm";
-import { ResultPanel } from "./fields";
+import { AuthCard, AuthHeading, ResultPanel } from "./fields";
 import { useLinkToken } from "./useAuthForm";
 
 type Answer =
@@ -31,12 +31,10 @@ export function VerifyEmail() {
   useEffect(() => {
     if (!token) return;
     let live = true;
-    void noriReact({ event: "loading" });
     void api.verify(token).then(async (r) => {
       if (!live) return;
       if (!r.ok && r.status !== 400) {
         setAnswer({ kind: "failed", error: r.error });
-        void noriReact({ event: "auth-failed", say: r.status === 0 ? "I can't connect right now." : "Something went wrong." });
         return;
       }
       if (r.ok && r.data.choosePassword) {
@@ -49,14 +47,11 @@ export function VerifyEmail() {
       if (!r.ok) {
         // A second click on a link that already worked lands here.
         setAnswer(next ? { kind: "already", next } : { kind: "expired" });
-        if (!next) void noriReact({ row: "deflated" }).then(() => noriReact({ row: "comfort" }));
         return;
       }
-      const celebrated = noriReact({ row: "celebrate" });
       if (r.data.signedIn && next) {
         setAnswer({ kind: "in", next });
-        await celebrated;
-        if (live) router.replace(next);
+        router.replace(next);
       } else if (session.ok && next) setAnswer({ kind: "other", next, email: session.data.user.email });
       else {
         carried.notice = "Your email is confirmed. Sign in to carry on.";
@@ -70,14 +65,16 @@ export function VerifyEmail() {
 
   if (token === null || answer?.kind === "expired")
     return (
-      <div className="flex flex-col gap-6">
+      <>
         <ResultPanel
           title="This link doesn't work any more"
           body="It may already have been used, and then your email is confirmed. Try signing in first."
           action={{ label: "Sign in", href: "/signin" }}
         />
-        <ResendLink />
-      </div>
+        <AuthCard>
+          <ResendLink />
+        </AuthCard>
+      </>
     );
   if (answer?.kind === "in") return <ResultPanel title="Email confirmed" body="You're signed in. Opening Nori…" action={{ label: "Continue", href: answer.next }} />;
   if (answer?.kind === "other")
@@ -111,13 +108,9 @@ export function VerifyEmail() {
       />
     );
 
-  // While checking: a quiet line; Nori sways.
   return (
-    <div className="flex flex-col gap-3">
-      <h1 className="font-serif text-auth text-ink">Confirming your email</h1>
-      <p aria-live="polite" className="text-lead text-ink-2">
-        One moment…
-      </p>
+    <div aria-live="polite">
+      <AuthHeading title="Confirming your email" lead="One moment…" />
     </div>
   );
 }

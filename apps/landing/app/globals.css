@@ -110,7 +110,7 @@
   --text-tag: 0.6875rem;
   --text-tag--line-height: 1.3;
 
-  /* The dashboard's type scale: Newsreader for the first four, Figtree for the rest. In rem, so a larger browser font grows it. */
+  /* The dashboard's type scale; `.desk` below has its real sizes. In rem, so a larger browser font grows it. */
   --text-page: 2.375rem;
   --text-page--line-height: 2.875rem;
   --text-page--letter-spacing: -0.02em;
@@ -272,11 +272,11 @@
  * Until the page has loaded and gone quiet, the browser skips the layout and paint of sections below the hero (spec
  * section 13): on a slow phone the first frame otherwise waits on all 10,000 px of the page (LCP 2.4 s, against
  * 0.6 s with this). Then components/Settle.tsx adds .settled and everything renders once, so focus, anchors and
- * Nori's seats never land on a section that's still a placeholder. Not in the dashboard (`.app-theme`): its pages are
+ * Nori's seats never land on a section that's still a placeholder. Not in the dashboard (`.desk`): its pages are
  * short, and there the placeholders' 900 px gave way on settling and moved what was below them (You's Account page
  * shifted by 0.11, dashboard 4c spec section 11).
  */
-html:not(.settled) main > section:not(#hero):not(.app-theme *, .desk *),
+html:not(.settled) main > section:not(#hero):not(.desk *),
 html:not(.settled) body > footer {
   content-visibility: auto;
   contain-intrinsic-size: auto 900px;
@@ -353,114 +353,6 @@ dialog.sheet[open] > * {
   75% {
     rotate: 4deg;
   }
-}
-
-/*
- * Linear Overview dashboard theme (scoped to `.app-theme` so Dawn landing/auth stay warm).
- * Chrome is near B&W; blue (info) is reserved for charts, fit chips, and status accents.
- */
-.app-theme {
-  --color-bg: #fafafa;
-  --color-surface: #ffffff;
-  --color-surface-2: #f4f4f5;
-  --color-tint: #f4f4f5;
-  --color-line: #e4e4e7;
-  --color-line-strong: #d4d4d8;
-  --color-ink: #09090b;
-  --color-ink-2: #71717a;
-  --color-accent: #09090b;
-  --color-accent-hover: #27272a;
-  --color-on-accent: #ffffff;
-  --color-accent-tint: #eff6ff;
-  --color-peach: #ea580c;
-  --color-peach-tint: #fff7ed;
-  --color-needs: #c2410c;
-  --color-warning: #ea580c;
-  --color-warning-tint: #fff7ed;
-  --color-info: #2563eb;
-  --color-info-tint: #eff6ff;
-  --color-success: #059669;
-  --color-success-tint: #ecfdf5;
-  --color-danger: #dc2626;
-  --color-danger-tint: #fef2f2;
-  --color-graph-role: #059669;
-  --color-graph-education: #ea580c;
-  --color-graph-skill: #2563eb;
-  --color-graph-project: #be185d;
-  --color-graph-result: #976600;
-  --color-graph-cert: #7c3aed;
-  font-size: 14px;
-  line-height: 1.5;
-  letter-spacing: -0.006em;
-  color-scheme: light;
-}
-
-@media (prefers-color-scheme: dark) {
-  :root:not([data-app-theme="light"]) .app-theme {
-    --color-bg: #0b0d11;
-    --color-surface: #11141b;
-    --color-surface-2: #0e1016;
-    --color-tint: #191e28;
-    --color-line: #212734;
-    --color-line-strong: #374151;
-    --color-ink: #f1f4f9;
-    --color-ink-2: #8c96a8;
-    --color-accent: #fafafa;
-    --color-accent-hover: #e4e4e7;
-    --color-on-accent: #09090b;
-    --color-accent-tint: #13223b;
-    --color-peach: #fb923c;
-    --color-peach-tint: #2b1a0e;
-    --color-needs: #fb923c;
-    --color-warning: #fbbf24;
-    --color-warning-tint: #29200c;
-    --color-info: #60a5fa;
-    --color-info-tint: #13223b;
-    --color-success: #34d399;
-    --color-success-tint: #064e3b;
-    --color-danger: #f87171;
-    --color-danger-tint: #2c1317;
-    --color-graph-role: #34d399;
-    --color-graph-education: #fb923c;
-    --color-graph-skill: #60a5fa;
-    --color-graph-project: #f472b6;
-    --color-graph-result: #fde047;
-    --color-graph-cert: #a78bfa;
-    color-scheme: dark;
-  }
-}
-
-:root[data-app-theme="dark"] .app-theme {
-  --color-bg: #0b0d11;
-  --color-surface: #11141b;
-  --color-surface-2: #0e1016;
-  --color-tint: #191e28;
-  --color-line: #212734;
-  --color-line-strong: #374151;
-  --color-ink: #f1f4f9;
-  --color-ink-2: #8c96a8;
-  --color-accent: #fafafa;
-  --color-accent-hover: #e4e4e7;
-  --color-on-accent: #09090b;
-  --color-accent-tint: #13223b;
-  --color-peach: #fb923c;
-  --color-peach-tint: #2b1a0e;
-  --color-needs: #fb923c;
-  --color-warning: #fbbf24;
-  --color-warning-tint: #29200c;
-  --color-info: #60a5fa;
-  --color-info-tint: #13223b;
-  --color-success: #34d399;
-  --color-success-tint: #064e3b;
-  --color-danger: #f87171;
-  --color-danger-tint: #2c1317;
-  --color-graph-role: #34d399;
-  --color-graph-education: #fb923c;
-  --color-graph-skill: #60a5fa;
-  --color-graph-project: #f472b6;
-  --color-graph-result: #fde047;
-  --color-graph-cert: #a78bfa;
-  color-scheme: dark;
 }
 
 /*
@@ -712,6 +604,10 @@ html[data-app-theme="dark"]:has(.desk) {
   outline-offset: 2px;
   box-shadow: none;
 }
+/* A headline takes the focus after a page change so it is read out; it is not something to press. */
+.desk :is(h1, h2, h1 > span, main):focus-visible {
+  outline: none;
+}
 .desk :is(input, textarea, select):focus-visible {
   outline: none;
   border-color: var(--color-grass);
@@ -868,74 +764,6 @@ html[data-app-theme="dark"]:has(.desk dialog.over[open]) {
 .desk details > summary::-webkit-details-marker {
   display: none;
 }
-/* Keep shared auth inputs and actions compact inside the setup card. */
-.onboarding-card {
-  --radius-input: 8px;
-  --radius-card: 10px;
-  --text-ui: 0.875rem;
-  --text-body: 0.9375rem;
-}
-
-.onboarding-card input.rounded-input {
-  height: 2.5rem;
-  border-width: 1px;
-}
-
-.onboarding-card .inline-flex.rounded-full {
-  min-height: 2.5rem;
-  border-radius: 8px;
-  padding-inline: 1rem;
-}
-
-/* Subtle custom scrollbars inside dashboard split panes */
-.app-theme ::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-.app-theme ::-webkit-scrollbar-track {
-  background: transparent;
-}
-.app-theme ::-webkit-scrollbar-thumb {
-  background: var(--color-line-strong);
-  border-radius: 9999px;
-}
-.app-theme ::-webkit-scrollbar-thumb:hover {
-  background: var(--color-ink-2);
-}
-
-/* Crisp Linear focus ring inside dashboard */
-.app-theme :focus-visible {
-  outline: 2px solid var(--color-accent);
-  outline-offset: 2px;
-  box-shadow: none;
-}
-
-/* A scene for each theme: only the one for the current theme shows. */
-.app-theme .theme-dark-only {
-  display: none;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-app-theme="light"]) .app-theme .theme-dark-only {
-    display: block;
-  }
-  :root:not([data-app-theme="light"]) .app-theme .theme-light-only {
-    display: none;
-  }
-}
-:root[data-app-theme="dark"] .app-theme .theme-dark-only {
-  display: block;
-}
-:root[data-app-theme="dark"] .app-theme .theme-light-only {
-  display: none;
-}
-
-/* Onboarding on phones: the Back / Continue bar is fixed to the bottom, so a focused field scrolls clear of it. */
-@media (width < 48rem) {
-  html:has([data-step-footer]) {
-    scroll-padding-bottom: 92px;
-  }
-}
-
 /* Visible only when focused: the skip link. */
 @utility skip-link {
   position: absolute;
