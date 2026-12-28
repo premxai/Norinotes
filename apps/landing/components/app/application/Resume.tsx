@@ -1,15 +1,16 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useMemo, useState, type ReactNode } from "react";
 import { API_URL, api, type ResumeContent, type ResumeView } from "@/lib/api";
 import { sortChanges } from "@/lib/resume-changes";
 import { count, listed } from "@/lib/words";
-import { ChevronDownIcon } from "../Icons";
+import { ChevronDownIcon, FileTextIcon } from "../Icons";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Page";
 import { Note } from "../ui/States";
 import { BeforeNowWhy, ResumePdf } from "./ResumePdf";
+import { sharedWords } from "./resume-lines";
 
 /** Asks for the resume (again) and looks for it until it is there. */
 function MakeResume({ id, made, refresh, label, look }: { id: string; made?: string; refresh: () => Promise<unknown>; label: string; look?: "main" | "outline" }) {
@@ -51,10 +52,12 @@ function MakeResume({ id, made, refresh, label, look }: { id: string; made?: str
   );
 }
 
-export function ResumeCard({ id, resume, canMake, working, sent, refresh }: { id: string; resume: ResumeView | null; /** Not while Nori is making one, and not after it was sent. */ canMake: boolean; working: boolean; sent: boolean; refresh: () => Promise<unknown> }) {
+export function ResumeCard({ id, resume, canMake, working, sent, company, post, refresh }: { id: string; resume: ResumeView | null; company: string; /** The words of the job post. */ post: string; /** Not while Nori is making one, and not after it was sent. */ canMake: boolean; working: boolean; sent: boolean; refresh: () => Promise<unknown> }) {
+  const skills = resume?.content?.skills;
+  const words = useMemo(() => sharedWords((skills ?? []).flatMap((g) => g.items), post), [skills, post]);
   if (!resume)
     return (
-      <Card title="Your resume for this job" id="resume">
+      <Card title="Resume" id="resume">
         <div className="flex flex-col items-start gap-4">
           <p className="text-md text-ink-2">
             {working ? "Nori is making it now. It shows up here when it is ready." : sent ? "No resume was saved for this one." : "There is none yet. Nori can make one from your own words, for you to use on their site."}
@@ -68,35 +71,32 @@ export function ResumeCard({ id, resume, canMake, working, sent, refresh }: { id
   const gaps = resume.gaps ?? [];
   const asText = resume.content ? <Paper resume={resume.content} /> : <p className="text-md text-ink-2">Download it to read it.</p>;
   return (
-    <Card
-      title={sent ? "The resume you sent" : "Your resume for this job"}
-      id="resume"
-      action={
-        pdf && (
-          <span className="flex gap-4">
+    <Card title="Resume" id="resume">
+      <div className="flex flex-col gap-3">
+        <p className="-mt-1.5 text-sm text-ink-2">{sent ? `The one ${company} received.` : words.length ? "Green words are also in their job post." : "Made from your own words for this job."}</p>
+        {resume.id ? (
+          <ResumePdf key={resume.id} id={resume.id} words={words}>
+            {asText}
+          </ResumePdf>
+        ) : (
+          asText
+        )}
+        {pdf && (
+          <p className="flex items-center gap-2.5 text-md">
+            <FileTextIcon size={16} className="flex-none text-ink-2" />
+            <span className="min-w-0 flex-1 truncate font-[550] text-ink">{[resume.content?.name, "Resume.pdf"].filter(Boolean).join(" ")}</span>
             <a href={pdf} target="_blank" rel="noopener noreferrer" className="link text-sm">
               Open
             </a>
             <a href={`${pdf}?download=1`} download className="link text-sm">
               Download
             </a>
-          </span>
-        )
-      }
-    >
-      <div className="flex flex-col gap-4">
-        {resume.id ? (
-          <ResumePdf key={resume.id} id={resume.id} changes={reworded}>
-            {asText}
-          </ResumePdf>
-        ) : (
-          asText
+          </p>
         )}
         {resume.aiUnavailable && <p className="rounded-row bg-soft px-4 py-3 text-sm text-ink-2">Nori could not reword it this time. These are your own words; it only picked the lines that fit this job.</p>}
-        {/* The same as the highlights, for a small screen or a screen reader. */}
-        <div className="flex flex-col divide-y divide-line border-y border-line empty:hidden">
+        <div className="flex flex-col divide-y divide-line border-t border-line empty:hidden">
           {reworded.length > 0 && (
-            <Fold title={`${count(reworded.length, "changed line")}, as a list`}>
+            <Fold title={`${count(reworded.length, "line")} Nori reworded`}>
               <ul className="divide-y divide-line">
                 {reworded.map((c, i) => (
                   <li key={i} className="py-4 first:pt-1">

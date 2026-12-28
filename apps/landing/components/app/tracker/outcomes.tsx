@@ -4,7 +4,8 @@ import { useState } from "react";
 import { api, type FollowUpItem, type OutcomeKind } from "@/lib/api";
 import { setOutcomes } from "@/lib/use-outcomes";
 import { CopyButton } from "../send/ChromeSend";
-import { Dialog } from "../ui/Over";
+import { buttonLook } from "../ui/Button";
+import { Card } from "../ui/Page";
 import { useToast } from "../ui/Toast";
 
 export const HAPPENED: { kind: OutcomeKind; label: string; said: string }[] = [
@@ -39,20 +40,18 @@ export function useMark() {
 }
 
 /** A short note to send to an employer that has gone quiet. The person sends it from their own email. */
-export function FollowUp({ item, onClose }: { item: FollowUpItem; onClose: () => void }) {
+export function FollowUp({ item }: { item: FollowUpItem }) {
   const [text, setText] = useState(item.draft);
   return (
-    <Dialog title="Write a follow-up" onClose={onClose}>
-      <p className="-mt-2 text-md text-ink-2">
-        {item.companyName} has not replied in {item.daysSinceSubmit} days. Change this as you like, then send it from your own email.
-      </p>
-      <textarea aria-label="Your follow-up" value={text} onChange={(e) => setText(e.target.value)} rows={9} className="w-full rounded-row border border-edge bg-surface px-3.5 py-2.5 text-md text-ink" />
-      <div className="flex flex-wrap gap-3">
-        <CopyButton look="main" text={text} label="Copy it" said="Copied. Paste it into an email." className="max-tablet:flex-1" />
-        <a href={`mailto:?subject=${encodeURIComponent(`My application: ${item.title}`)}&body=${encodeURIComponent(text)}`} className="link self-center text-sm">
+    <Card title="A follow-up is ready" id="follow-up">
+      <textarea aria-label="Your follow-up" value={text} onChange={(e) => setText(e.target.value)} className="field-sizing-content max-h-96 min-h-40 w-full rounded-input border border-edge bg-surface px-3.5 py-2.5 text-md text-ink" />
+      <div className="mt-3.5 flex flex-wrap items-center gap-x-3.5 gap-y-2.5 border-t border-line pt-3.5">
+        <a href={`mailto:?subject=${encodeURIComponent(`My application: ${item.title}`)}&body=${encodeURIComponent(text)}`} className={buttonLook("main", "max-tablet:flex-1")}>
           Open in my email
         </a>
+        <CopyButton text={text} said="Copied. Paste it into an email." className="max-tablet:flex-1" />
+        <p className="min-w-0 text-sm text-ink-2">You read it once more and send it yourself.</p>
       </div>
-    </Dialog>
+    </Card>
   );
 }

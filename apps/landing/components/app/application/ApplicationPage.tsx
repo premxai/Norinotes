@@ -1,24 +1,29 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { api, type ApplicationDetail, type ReviewAnswer } from "@/lib/api";
 import { CANCELLABLE, isCancelled, isMoving, isSent } from "@/lib/app-state";
 import { noriReact } from "@/lib/auth-flow";
 import { useDesk } from "@/lib/desk";
+import { FROM_PEOPLE } from "@/lib/mail-read";
 import { corrections, emptied, type Edits } from "@/lib/review-answers";
 import { lineOf, sendsItself } from "@/lib/sending";
 import { stageNow } from "@/lib/stage";
 import { usePolling } from "@/lib/use-polling";
+import { ExternalLinkIcon, MailIcon } from "../Icons";
 import { useJobActions } from "../jobs/actions";
 import { JobPanel } from "../jobs/JobPanel";
 import { ChromeButton, TabButton, usePlace } from "../send/ChromeSend";
+import { FollowUp } from "../tracker/outcomes";
+import { Mark, Tile } from "../ui/Bits";
 import { Button, ButtonLink } from "../ui/Button";
 import { Confirm } from "../ui/Over";
 import { Card, Page } from "../ui/Page";
 import { Empty, ErrorState, Loading, Skeleton } from "../ui/States";
 import { useToast } from "../ui/Toast";
 import { Answers, Questions } from "./Answers";
-import { Moment, type Act } from "./Moment";
+import { Box, Moment, type Act } from "./Moment";
 import { ResumeCard } from "./Resume";
 import { Story } from "./Story";
 
@@ -47,7 +52,9 @@ function useEdits(id: string) {
   return [edits, change] as const;
 }
 
-const BACK = { href: "/tracker", label: "Tracker" };
+const BACK = { href: "/applications", label: "Applications" };
+/** Two parts of the width for what to do and read, one for the resume. */
+const COLUMNS = "grid grid-cols-1 items-start gap-(--gap) laptop:grid-cols-[minmax(0,21fr)_minmax(0,10fr)]";
 
 export function ApplicationPage({ id }: { id: string }) {
   const desk = useDesk();
@@ -58,17 +65,17 @@ export function ApplicationPage({ id }: { id: string }) {
     if (poll.status === 404 || poll.status === 400)
       return (
         <Page title="Application" back={BACK}>
-          <Empty nori="search" title="This application is not here" action={<ButtonLink look="main" href="/tracker">Open the Tracker</ButtonLink>}>
+          <Empty nori="search" title="This application is not here" action={<ButtonLink look="main" href="/applications">See your applications</ButtonLink>}>
             The link may be old, or it belongs to another account.
           </Empty>
         </Page>
       );
     return (
-      <Page title={row?.job.title ?? (poll.error ? "Application" : <Skeleton className="h-10 w-72" />)} titleNote={row && [row.job.companyName, row.job.location].filter(Boolean).join(" · ")} back={BACK}>
+      <Page title={row?.job.title ?? (poll.error ? "Application" : <Skeleton className="h-6 w-64" />)} titleNote={row && [row.job.companyName, row.job.location].filter(Boolean).join(", ")} back={BACK} tile={row && <Tile name={row.job.companyName} url={row.job.companyLogoUrl} />}>
         {poll.error ? (
           <ErrorState what="this application" error={poll.error} retry={poll.refresh} />
         ) : (
-          <div className="grid gap-(--gap) laptop:grid-cols-2">
+          <div className={COLUMNS}>
             <Loading what="the application" />
             {[8, 6].map((n) => (
               <Card key={n}>
@@ -94,7 +101,8 @@ function answersOf({ application: a }: ApplicationDetail): ReviewAnswer[] {
 
 function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => Promise<void> }) {
   const { application: a, job, resume } = detail;
-  const { outcomes: all, me, unverified, sending } = useDesk();
+  const desk = useDesk();
+  const { outcomes: all, me, unverified, sending } = desk;
   const outcomes = all.get(a.id);
   const place = usePlace();
   const say = useToast();
@@ -180,6 +188,8 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
   // Until it is known whether Nori sends this one, no button that says otherwise.
   const unknown = !sending.data && !sending.error;
   const formId = `questions-${a.id}`;
+  /** With the last answers in, Nori sends it without asking again. */
+  const goes = itself && !!a.approvedAt;
   let main = null;
   if (line?.resume)
     main = (
@@ -191,7 +201,7 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
   else if (step === "questions")
     main = (
       <Button look="main" type="submit" form={formId} busy={saving} busyText="Saving…" className="max-tablet:flex-1">
-        Save my answers
+        {goes ? "Send it" : "Save my answers"}
       </Button>
     );
   else if (itself && (checking || step === "send"))
@@ -215,7 +225,6 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
   // Refused after a press: it leaves the board, and stays marked as pressed.
   const clears = step === "refused" && !!item?.canClear;
   const canCancel = line ? !!item?.canCancel : clears || (CANCELLABLE.includes(a.status) && step !== "unsure" && !(step === "refused" && a.receipt?.submitClicked === true));
-  const lead = line?.title ?? (checking ? "Ready to send" : stage.line);
   const under = line
     ? line.resume ? "It waits in line until then." : line.needs ? "Its form is open in a tab of your Chrome." : "You can leave this page."
     : checking
@@ -229,36 +238,36 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
     : itself && step === "send"
       ? "Nori fills in the form in your Chrome and sends it."
     : step === "questions"
-      ? itself && a.approvedAt ? "Then Nori sends it." : "Then you check it before it is sent."
+      ? goes ? "Nori saves your answers, fills in their form and sends it." : "Then you check it before it is sent."
       : step === "working"
         ? "Nothing is sent without you."
         : step === "unsure"
           ? "Nori does not send it again before you say so."
         : "Nothing is sent until you press Submit on their site.";
+  // One row at the end of whichever box is on top; on a long one it stays in sight.
   const foot = !sent && (main || canCancel) && (
-    <div className="mx-auto flex max-w-[calc(1536px+2*var(--gutter))] flex-wrap items-center justify-between gap-x-6 gap-y-2.5 px-(--gutter) py-3">
-      <div className="min-w-0 flex-1 basis-60 max-tablet:basis-full">
-        <p className="text-md font-semibold text-ink max-tablet:sr-only">{lead}</p>
-        <p role={error ? "alert" : "status"} className={`text-sm [overflow-wrap:anywhere] ${error ? "font-medium text-danger" : "text-ink-2"}`}>
+    <div className="sticky bottom-(--tabs) z-10 -mx-4 mt-4 -mb-4 rounded-b-card bg-surface px-4 pb-4 tablet:-mx-5 tablet:-mb-4.5 tablet:px-5 tablet:pb-4.5">
+      <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2.5 border-t border-line pt-3.5">
+        {main}
+        <p role={error ? "alert" : "status"} className={`min-w-0 flex-1 basis-60 text-sm [overflow-wrap:anywhere] max-tablet:order-first max-tablet:basis-full ${error ? "font-medium text-danger" : "text-ink-2"}`}>
           {error ?? told ?? under}
         </p>
-      </div>
-      <div className="flex items-center gap-5 max-tablet:w-full max-tablet:flex-row-reverse">
         {canCancel && (
-          <button type="button" className="link text-sm" onClick={() => setCancelling(true)}>
-            Cancel<span className="max-tablet:sr-only"> application</span>
-          </button>
+          <Button look="plain" onClick={() => setCancelling(true)} className="text-ink-2">
+            Cancel<span className="sr-only"> this application</span>
+          </Button>
         )}
-        {main}
       </div>
     </div>
   );
 
-  const note = [job.companyName, job.remote && !job.location ? "Remote" : job.location].filter(Boolean).join(" · ");
+  const note = [job.companyName, job.remote && !job.location ? "Remote" : job.location].filter(Boolean).join(", ");
+  const mine = sent ? null : foot;
   const left =
     step === "questions" ? (
       <Questions
         id={formId}
+        foot={mine}
         questions={a.pendingQuestions}
         onSave={(answers) => {
           setSaving(true);
@@ -270,7 +279,9 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
         questions={questions}
         edits={edits}
         bad={tried ? gaps : []}
-        title={sent ? "The answers you sent" : undefined}
+        title={sent ? "What you sent" : step === "help" || step === "send" || step === "refused" ? "Your answers" : undefined}
+        copies={step === "help"}
+        foot={checking && !line ? mine : null}
         onEdit={checking ? (q, value) => {
           const { [q]: _old, ...rest } = edits;
           void _old;
@@ -281,49 +292,74 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
     ) : checking ? (
       <Card title="Their questions" id="answers">
         <p className="text-md text-ink-2">Nori could not read this form ahead of time. When it opens in your Chrome, Nori fills in what it knows and puts an orange outline around the rest.</p>
+        {!line && mine}
       </Card>
     ) : null;
+  // Under the questions they still have to answer: what Nori already has.
+  const has = questions.filter((q) => !a.pendingQuestions.some((p) => p.id === q.id));
+  const known = step === "questions" && has.length > 0 ? <Answers questions={has} edits={edits} bad={[]} onEdit={null} /> : null;
   const right = step === "working" && !resume ? null : (
-    <ResumeCard id={a.id} resume={resume} working={step === "working"} sent={sent} refresh={refresh} canMake={!sent && !item?.tab && !["working", "code", "unsure", "cancelled"].includes(step)} />
+    <ResumeCard id={a.id} resume={resume} company={job.companyName} post={job.descriptionText ?? ""} working={step === "working"} sent={sent} refresh={refresh} canMake={!sent && !item?.tab && !["working", "code", "unsure", "cancelled"].includes(step)} />
   );
+  const draft = quiet.data?.followUps.find((f) => f.applicationId === a.id);
+  const letter = stage.column === "talks" ? (desk.inbox.data ?? []).filter((m) => m.applicationId === a.id && FROM_PEOPLE.includes(m.kind)).sort((x, y) => y.receivedAt.localeCompare(x.receivedAt))[0] : undefined;
   return (
     <Page
       title={job.title}
       titleNote={note}
       back={BACK}
-      foot={foot || undefined}
+      tile={<Tile name={job.companyName} url={job.companyLogoUrl} />}
       actions={
-        <button type="button" aria-haspopup="dialog" className="link self-start text-sm" onClick={() => setReading(true)}>
+        <Button aria-haspopup="dialog" onClick={() => setReading(true)}>
+          <ExternalLinkIcon size={16} className="text-ink-2" />
           See the job
-        </button>
+        </Button>
       }
     >
-      {job.closedAt && !sent && !["cancelled", "failed"].includes(step) && <p className="rounded-row bg-soft px-5 py-3 text-md text-ink">This job has closed. Their site may not take it any more.</p>}
-      {line ? (
-        <Card title={line.title} id="moment" className="pb-6">
-          <p role="status" className="text-md text-ink [overflow-wrap:anywhere]">{line.text}</p>
-        </Card>
-      ) : (
-        !sent && <Moment detail={detail} stage={stage} act={act} place={place} />
-      )}
-      {error && !foot && (
-        <p role="alert" className="text-sm font-medium text-danger">
-          {error}
-        </p>
-      )}
-      {(sent || left || right) && (
-        <div className={`grid grid-cols-1 items-start gap-(--gap) ${(sent || left) && right ? "laptop:grid-cols-2 desktop:grid-cols-[minmax(0,12fr)_minmax(0,11fr)]" : ""}`}>
-          {sent ? (
-            <div className="flex min-w-0 flex-col gap-(--gap)">
-              <Story detail={detail} stage={stage} outcomes={outcomes} draft={quiet.data?.followUps.find((f) => f.applicationId === a.id)} />
-              {left}
-            </div>
+      <div className={right || sent ? COLUMNS : "contents"}>
+        <div className="flex min-w-0 flex-col gap-(--gap)">
+          {job.closedAt && !sent && !["cancelled", "failed"].includes(step) && <p className="rounded-row bg-gold-tint px-4 py-2.5 text-md text-ink">This job has closed. Their site may not take it any more.</p>}
+          {line ? (
+            <Box title={line.title} foot={mine}>
+              <p role="status" className="[overflow-wrap:anywhere]">{line.text}</p>
+            </Box>
           ) : (
-            left
+            !sent && <Moment detail={detail} stage={stage} act={act} place={place} foot={mine} />
           )}
-          {right}
+          {error && !foot && (
+            <p role="alert" className="text-sm font-medium text-danger">
+              {error}
+            </p>
+          )}
+          {stage.column === "talks" && (
+            <Card className="flex flex-wrap items-center gap-x-4 gap-y-3">
+              <Mark tone="rose"><MailIcon /></Mark>
+              <div className="min-w-0 flex-1 basis-52">
+                <h2 className="text-card font-semibold text-ink">{stage.line}</h2>
+                {step === "interview" && (
+                  <Link href="/insights#stories" className="link text-sm">
+                    See stories you can tell them
+                  </Link>
+                )}
+              </div>
+              {letter && (
+                <ButtonLink look="main" href={`/inbox/${letter.id}`}>
+                  Read their message
+                </ButtonLink>
+              )}
+            </Card>
+          )}
+          {step === "quiet" && draft && <FollowUp key={draft.applicationId} item={draft} />}
+          {left}
+          {known}
         </div>
-      )}
+        {(sent || right) && (
+          <div className="flex min-w-0 flex-col gap-(--gap)">
+            {sent && <Story detail={detail} outcomes={outcomes} draft={step === "quiet" ? draft : undefined} />}
+            {right}
+          </div>
+        )}
+      </div>
       {reading && <JobPanel id={job.id} item={null} at={-1} total={0} onStep={() => {}} onClose={() => setReading(false)} actions={actions} foot={false} />}
       {cancelling && (
         <Confirm
