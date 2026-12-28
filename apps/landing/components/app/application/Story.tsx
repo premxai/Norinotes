@@ -76,7 +76,7 @@ export function Story({ detail, stage, outcomes, draft }: { detail: ApplicationD
   ];
   return (
     <>
-      <Card soft title="What happened so far" id="story" action={["interview", "offer", "reply"].includes(stage.step) && <Chip tone="good">{stage.step === "offer" ? "Offer" : stage.step === "interview" ? "Interview" : "Reply"}</Chip>}>
+      <Card title="What happened so far" id="story" action={["interview", "offer", "reply"].includes(stage.step) && <Chip tone="green">{stage.step === "offer" ? "Offer" : stage.step === "interview" ? "Interview" : "Reply"}</Chip>}>
         <ol className="flex flex-col">
           {steps.map((s, i) => (
             <li key={s.key} className="relative flex gap-4 pb-5 last:pb-1">
@@ -96,7 +96,7 @@ export function Story({ detail, stage, outcomes, draft }: { detail: ApplicationD
         {stage.step === "interview" && (
           <p className="mt-3 border-t border-line pt-4 text-md text-ink">
             Getting ready to talk?{" "}
-            <Link href="/tracker/results#stories" className="link">
+            <Link href="/insights#stories" className="link">
               See stories you can tell
             </Link>
           </p>

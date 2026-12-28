@@ -141,7 +141,6 @@ export function ShellError({ kind, reset }: { kind: ErrorKind; reset?: () => voi
   const w = WORDS[kind];
   return (
     <Page
-      grass
       title={
         <span ref={heading} tabIndex={-1} className="outline-none">
           {w.title}
@@ -150,7 +149,7 @@ export function ShellError({ kind, reset }: { kind: ErrorKind; reset?: () => voi
     >
       <div className="flex max-w-[34rem] flex-col items-start gap-5">
         <p className="text-md text-ink-2">{w.lead}</p>
-        <Buttons kind={kind} retry={retry} trying={trying} home={{ href: "/dashboard", label: "Go to the Dashboard" }} />
+        <Buttons kind={kind} retry={retry} trying={trying} home={{ href: "/dashboard", label: "Go to your Overview" }} />
       </div>
     </Page>
   );

@@ -10,14 +10,14 @@ type Pose = "idle" | "search" | "comfort" | "papers" | "celebrate" | "check-mail
 /** Nothing here yet, or nothing found: what it means, and the one thing to do about it. */
 export function Empty({ title, children, action, nori, className = "" }: { title: string; children?: ReactNode; action?: ReactNode; nori?: Pose; className?: string }) {
   return (
-    <div className={`flex flex-col items-center gap-3 rounded-card px-6 py-12 text-center ${className}`}>
+    <div className={`flex flex-col items-center justify-center gap-1.5 rounded-card border border-line bg-surface px-6 py-14 text-center ${className}`}>
       {nori && (
         // eslint-disable-next-line @next/next/no-img-element -- a small local picture, already sized
-        <img src={`/app/nori-${nori}.webp`} alt="" width={120} height={120} className="mb-1 h-[104px] w-auto" />
+        <img src={`/app/nori-${nori}.webp`} alt="" width={120} height={120} className="mb-1 h-23 w-auto" />
       )}
-      <p className="font-serif text-card text-ink">{title}</p>
-      {children && <div className="max-w-[46ch] text-md text-ink-2">{children}</div>}
-      {action && <div className="mt-2 flex flex-wrap items-center justify-center gap-3">{action}</div>}
+      <p className="font-semibold text-[1.125rem] leading-6 text-ink">{title}</p>
+      {children && <div className="max-w-[44ch] text-md text-balance text-ink-2">{children}</div>}
+      {action && <div className="mt-3 flex flex-wrap items-center justify-center gap-3">{action}</div>}
     </div>
   );
 }
@@ -36,10 +36,10 @@ export const useOnline = () => useSyncExternalStore(subscribe, () => navigator.o
 export function ErrorState({ what, error, retry, className = "" }: { what: string; error?: string | null; retry: () => unknown; className?: string }) {
   const online = useOnline();
   return (
-    <div role="alert" className={`flex flex-col items-center gap-3 rounded-card border border-line px-6 py-10 text-center ${className}`}>
-      <p className="font-serif text-card text-ink">{online ? `Nori could not load ${what}` : "You are offline"}</p>
+    <div role="alert" className={`flex flex-col items-center gap-1.5 rounded-card border border-line bg-surface px-6 py-12 text-center ${className}`}>
+      <p className="font-semibold text-[1.125rem] leading-6 text-ink">{online ? `Nori could not load ${what}` : "You are offline"}</p>
       <p className="max-w-[46ch] text-md text-ink-2">{online ? error : "Nothing is lost. This page loads again when your connection is back."}</p>
-      <Button look="main" className="mt-2" onClick={async () => void (await retry())} busyText="Trying…">
+      <Button look="main" className="mt-3" onClick={async () => void (await retry())} busyText="Trying…">
         Try again
       </Button>
     </div>

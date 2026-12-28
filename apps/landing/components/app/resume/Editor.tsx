@@ -331,7 +331,7 @@ function Part({ title, n, open, children }: { title: string; n?: number; open?: 
   return (
     <details open={open} className="group/part">
       <summary className="flex min-h-15 cursor-pointer items-center gap-3 rounded-input px-5 tablet:px-6">
-        <h2 className="font-serif text-card text-ink">{title}</h2>
+        <h2 className="font-semibold text-card text-ink">{title}</h2>
         {!!n && <span className="text-sm text-ink-2 tabular-nums">{n}</span>}
         <ChevronDownIcon size={20} className="ml-auto text-ink-2 transition-transform group-open/part:rotate-180" />
       </summary>

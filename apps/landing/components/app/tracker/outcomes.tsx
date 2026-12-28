@@ -43,10 +43,10 @@ export function FollowUp({ item, onClose }: { item: FollowUpItem; onClose: () =>
   const [text, setText] = useState(item.draft);
   return (
     <Dialog title="Write a follow-up" onClose={onClose}>
-      <p className="-mt-3 text-md text-ink-2">
+      <p className="-mt-2 text-md text-ink-2">
         {item.companyName} has not replied in {item.daysSinceSubmit} days. Change this as you like, then send it from your own email.
       </p>
-      <textarea aria-label="Your follow-up" value={text} onChange={(e) => setText(e.target.value)} rows={9} className="w-full rounded-row border border-line-strong bg-surface px-4 py-3 text-md text-ink" />
+      <textarea aria-label="Your follow-up" value={text} onChange={(e) => setText(e.target.value)} rows={9} className="w-full rounded-row border border-edge bg-surface px-3.5 py-2.5 text-md text-ink" />
       <div className="flex flex-wrap gap-3">
         <CopyButton look="main" text={text} label="Copy it" said="Copied. Paste it into an email." className="max-tablet:flex-1" />
         <a href={`mailto:?subject=${encodeURIComponent(`My application: ${item.title}`)}&body=${encodeURIComponent(text)}`} className="link self-center text-sm">

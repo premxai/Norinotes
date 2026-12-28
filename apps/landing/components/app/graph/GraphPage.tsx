@@ -258,7 +258,7 @@ function List({ nodes, at, onOpen }: { nodes: GraphNode[]; at: string | null; on
     <div className="flex min-w-0 flex-col gap-8">
       {groups.map((g) => (
         <section key={g.kind} aria-labelledby={`kind-${g.kind}`}>
-          <h2 id={`kind-${g.kind}`} className="flex items-center gap-2.5 pb-2 font-serif text-card text-ink">
+          <h2 id={`kind-${g.kind}`} className="flex items-center gap-2.5 pb-2 font-semibold text-card text-ink">
             <Dot kind={g.kind} />
             {g.label}
           </h2>

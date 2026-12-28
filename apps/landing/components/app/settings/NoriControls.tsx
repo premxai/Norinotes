@@ -11,7 +11,6 @@ import { ago } from "@/lib/words";
 import { AMOUNT_CHOICES, FIT_CHOICES, fitChoiceOf, minFitOf, type FitChoice } from "../../../../../packages/shared/src/nori-choices";
 import { AddNori } from "@/components/AddNori";
 import { ReadyProgress, useRunningBatch } from "../jobs/GetReady";
-import { NoriChat } from "../nori/NoriChat";
 import { usePlace } from "../send/ChromeSend";
 import { Switch } from "../ui/Bits";
 import { Button, ButtonLink, buttonLook } from "../ui/Button";
@@ -28,8 +27,6 @@ export const zoneOptions = (now: string) => [...new Set([now, ...zones()])].map(
 export function NoriControls() {
   const settings = usePolling("nori-settings", api.noriSettings, 300_000);
   const schedule = usePolling("nori-schedule", api.noriSchedule, 300_000);
-  const [chatting, setChatting] = useState(false);
-  const [version, setVersion] = useState(0);
   const say = useToast();
   const all = [settings, schedule];
   const refresh = () => Promise.all(all.map((x) => x.refresh()));
@@ -50,17 +47,16 @@ export function NoriControls() {
           >
             {s.paused ? "Turn Nori on" : "Pause Nori"}
           </Button>
-          <Button look="plain" onClick={() => setChatting(true)}>
-            Ask Nori to change something
-          </Button>
+          <ButtonLink look="plain" href="/talk">
+            Talk to Nori
+          </ButtonLink>
         </div>
       </Card>
       <InChrome />
       <Sending />
       <Ready />
-      <When key={`when-${version}`} plan={schedule.data.schedule} saved={schedule.refresh} />
-      <Much key={`much-${version}`} s={s} saved={refresh} />
-      {chatting && <NoriChat onClose={() => setChatting(false)} onChanged={() => void refresh().then(() => setVersion((n) => n + 1))} />}
+      <When plan={schedule.data.schedule} saved={schedule.refresh} />
+      <Much s={s} saved={refresh} />
     </>
   );
 }
@@ -178,7 +174,7 @@ function When({ plan, saved }: { plan: NoriSchedule; saved: () => unknown }) {
           void s.save(() => api.saveNoriSchedule(v.enabled ? v : { enabled: false }), saved);
         }}
       >
-        <Switch on={v.enabled} onChange={(enabled) => set({ enabled })} label="Get new jobs ready by itself" hint="On the days and from the time you choose. You find them on your Tracker." />
+        <Switch on={v.enabled} onChange={(enabled) => set({ enabled })} label="Get new jobs ready by itself" hint="On the days and from the time you choose. You find them on Applications." />
         {v.enabled && (
           <>
             <fieldset>

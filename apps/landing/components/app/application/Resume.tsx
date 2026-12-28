@@ -173,7 +173,7 @@ function Paper({ resume: r }: { resume: ResumeContent }) {
   return (
     <div className="flex flex-col gap-4">
       <div>
-        <p className="font-serif text-card text-ink">{r.name}</p>
+        <p className="font-semibold text-card text-ink">{r.name}</p>
         {contact.length > 0 && <p className="text-sm text-ink-2 [overflow-wrap:anywhere]">{contact.join(" · ")}</p>}
       </div>
       {r.summary && <p className="text-sm text-ink">{r.summary}</p>}

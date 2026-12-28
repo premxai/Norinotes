@@ -52,16 +52,16 @@ export function SidePanel({ label, onClose, bar, foot, children, scrollKey }: { 
   return (
     <Over kind="side" label={label} onClose={onClose}>
       <div className="flex h-full flex-col">
-        <div className="flex min-h-16 flex-none items-center gap-3 border-b border-line py-2.5 pr-3 pl-5 tablet:pl-7">
-          <div className="flex min-w-0 flex-1 items-center gap-2.5">{bar}</div>
+        <div className="flex min-h-14 flex-none items-center gap-2 pt-2 pr-4.5 pl-2.5 tablet:pr-7 tablet:pl-5">
           <IconButton label="Close" onClick={onClose}>
-            <XIcon size={20} />
+            <XIcon size={18} />
           </IconButton>
+          <div className="flex min-w-0 flex-1 items-center gap-2.5">{bar}</div>
         </div>
-        <div ref={body} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-6 tablet:px-7">
+        <div ref={body} className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-4.5 pt-3 pb-6 tablet:px-7">
           {children}
         </div>
-        {foot && <div className="flex-none border-t border-line px-5 py-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] tablet:px-7">{foot}</div>}
+        {foot && <div className="flex-none border-t border-line px-4.5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] tablet:px-7">{foot}</div>}
       </div>
     </Over>
   );
@@ -70,9 +70,9 @@ export function SidePanel({ label, onClose, bar, foot, children, scrollKey }: { 
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   return (
     <Over kind="box" label={title} onClose={onClose}>
-      <div className="flex flex-col gap-5 p-6">
+      <div className="flex flex-col gap-4.5 p-5 tablet:p-6">
         <div className="flex items-start justify-between gap-3">
-          <h2 className="pt-1.5 font-serif text-card text-ink">{title}</h2>
+          <h2 className="pt-1 text-[1.125rem] leading-6 font-semibold text-ink">{title}</h2>
           <IconButton label="Close" onClick={onClose} className="-mt-1 -mr-2">
             <XIcon size={20} />
           </IconButton>

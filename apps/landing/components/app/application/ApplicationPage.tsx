@@ -300,7 +300,7 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
     >
       {job.closedAt && !sent && !["cancelled", "failed"].includes(step) && <p className="rounded-row bg-soft px-5 py-3 text-md text-ink">This job has closed. Their site may not take it any more.</p>}
       {line ? (
-        <Card soft title={line.title} id="moment" className="pb-6">
+        <Card title={line.title} id="moment" className="pb-6">
           <p role="status" className="text-md text-ink [overflow-wrap:anywhere]">{line.text}</p>
         </Card>
       ) : (

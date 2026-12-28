@@ -25,10 +25,10 @@ import { MailSettings } from "./MailSettings";
  * 1024 px, one page each below that.
  */
 
-const KIND: Partial<Record<InboxKind, { label: string; tone: "good" | "plain" }>> = {
-  interview: { label: "Interview", tone: "good" },
-  offer: { label: "Offer", tone: "good" },
-  recruiter_reply: { label: "Reply", tone: "good" },
+const KIND: Partial<Record<InboxKind, { label: string; tone: "rose" | "plain" }>> = {
+  interview: { label: "Interview", tone: "rose" },
+  offer: { label: "Offer", tone: "rose" },
+  recruiter_reply: { label: "Reply", tone: "rose" },
   rejection: { label: "Not this time", tone: "plain" },
   verification_code: { label: "Code", tone: "plain" },
   confirmation: { label: "They got it", tone: "plain" },
@@ -247,7 +247,7 @@ function Message({ m }: { m: InboxMessage }) {
   return (
     <article aria-labelledby="message-title" className="flex flex-col gap-5">
       <header className="flex flex-col gap-1">
-        <h2 id="message-title" className="font-serif text-panel text-ink [overflow-wrap:anywhere]">
+        <h2 id="message-title" className="font-semibold text-panel text-ink [overflow-wrap:anywhere]">
           {m.subject || "No subject"}
         </h2>
         <p className="text-sm text-ink-2 [overflow-wrap:anywhere]">

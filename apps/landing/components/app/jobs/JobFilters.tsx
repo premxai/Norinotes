@@ -40,7 +40,7 @@ export function JobFilters({ view, prefs, onUse, onClose }: { view: JobsView; pr
     <SidePanel
       label="Filters"
       onClose={onClose}
-      bar={<h2 className="font-serif text-card text-ink">Filters</h2>}
+      bar={<h2 className="font-semibold text-card text-ink">Filters</h2>}
       foot={
         <div className="flex gap-3">
           <Button look="main" onClick={() => onUse(f)} className="flex-1">
@@ -73,16 +73,16 @@ export function FilterChips({ view, prefs, onChange }: { view: JobsView; prefs: 
     ...places.map((p) => ({ key: `p${p}`, label: p, off: { places: places.length === 1 && !all ? null : places.filter((x) => x !== p) } })),
     ...(view.mode !== "all" ? [{ key: "mode", label: MODES.find((m) => m.value === view.mode)!.label, off: { mode: "all" as const } }] : []),
     ...(view.age && view.tab !== "saved" ? [{ key: "age", label: AGES.find((a) => a.value === String(view.age))!.label, off: { age: 0 as const } }] : []),
-    ...(view.sort !== "fit" && view.tab !== "saved" ? [{ key: "sort", label: "Newest first", off: { sort: "fit" as const } }] : []),
+    ...(view.sort !== "fit" && view.tab === "picks" ? [{ key: "sort", label: "Newest first", off: { sort: "fit" as const } }] : []),
   ];
   if (!chips.length) return null;
   return (
-    <ul aria-label="Filters in use" className="flex flex-wrap gap-2">
+    <ul aria-label="Filters in use" className="flex flex-wrap gap-1.5">
       {chips.map((c) => (
-        <li key={c.key} className="flex max-w-full items-center rounded-full bg-soft-2 pl-3.5 text-sm font-medium text-ink">
+        <li key={c.key} className="flex h-6.5 max-w-full items-center rounded-lg bg-accent-tint pl-2.5 text-sm font-[550] text-accent">
           <span className="truncate">{c.label}</span>
-          <button type="button" aria-label={`Remove ${c.label}`} onClick={() => onChange(c.off)} className="relative grid h-9 w-9 flex-none place-items-center rounded-full text-ink-2 after:absolute after:-inset-1 hover:text-ink">
-            <XIcon size={16} />
+          <button type="button" aria-label={`Remove ${c.label}`} onClick={() => onChange(c.off)} className="relative grid h-6.5 w-6.5 flex-none place-items-center rounded-lg after:absolute after:-inset-y-2 after:-inset-x-1 hover:bg-chosen">
+            <XIcon size={12} strokeWidth={2.2} />
           </button>
         </li>
       ))}

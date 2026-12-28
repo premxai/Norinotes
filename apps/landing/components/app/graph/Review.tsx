@@ -15,7 +15,7 @@ const MOST = 1;
 export function Review({ points, onChanged }: { points: ReviewPoint[]; onChanged: () => Promise<unknown> }) {
   const [all, setAll] = useState(false);
   return (
-    <Card soft title={`Check ${count(points.length, "new thing")} Nori found`} id="review">
+    <Card title={`Check ${count(points.length, "new thing")} Nori found`} id="review">
       <p className="pb-2 text-md text-ink-2">Nori uses these only after you say yes. You can fix the words first.</p>
       <ul className="divide-y divide-line">
         {points.slice(0, all ? undefined : MOST).map((p, i) => (

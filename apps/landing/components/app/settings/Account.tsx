@@ -42,7 +42,7 @@ function Email() {
       ) : (
         <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
           <p className="text-md font-semibold text-ink [overflow-wrap:anywhere]">{user.email}</p>
-          <Chip tone={confirmed ? "good" : "plain"}>{confirmed ? "Confirmed" : "Not confirmed yet"}</Chip>
+          <Chip tone={confirmed ? "green" : "plain"}>{confirmed ? "Confirmed" : "Not confirmed yet"}</Chip>
         </div>
       )}
       {user && !confirmed && (

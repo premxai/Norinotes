@@ -40,7 +40,7 @@ export function MailSettings({ initial, address, domains, onClose, onSaved }: { 
     <SidePanel
       label="Mail settings"
       onClose={onClose}
-      bar={<h2 className="font-serif text-card text-ink">Mail settings</h2>}
+      bar={<h2 className="font-semibold text-card text-ink">Mail settings</h2>}
       foot={
         <Button type="submit" form="mail-settings" look="main" busy={busy} busyText="Saving…" className="w-full tablet:w-auto">
           Save

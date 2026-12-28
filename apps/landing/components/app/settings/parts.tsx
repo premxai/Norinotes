@@ -41,7 +41,7 @@ export function Fold({ title, summary, open = false, children }: { title: string
     <details open={open} className="group rounded-card border border-line bg-surface">
       <summary className="flex min-h-16 cursor-pointer items-center gap-4 rounded-card px-5 py-3 tablet:px-6">
         <span className="flex min-w-0 flex-1 flex-col tablet:flex-row tablet:items-center tablet:justify-between tablet:gap-4">
-          <h2 className="flex-none font-serif text-card text-ink">{title}</h2>
+          <h2 className="flex-none font-semibold text-card text-ink">{title}</h2>
           <span className="min-w-0 text-sm text-ink-2 group-open:hidden tablet:truncate">{summary}</span>
         </span>
         <ChevronDownIcon size={20} className="flex-none text-ink-2 transition-transform group-open:rotate-180" />

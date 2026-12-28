@@ -55,6 +55,22 @@
   --color-grass-soft: var(--color-accent-tint);
   --color-cheer: var(--color-accent-tint);
   --color-bar: var(--color-line-strong);
+  /* The dashboard's marks: what is chosen, a leaf for bars, rose for good news from people, gold for a question. */
+  --color-chosen: var(--color-tint);
+  --color-leaf: var(--color-accent);
+  --color-rose: var(--color-danger);
+  --color-rose-tint: var(--color-danger-tint);
+  --color-rose-ink: var(--color-danger);
+  --color-gold: var(--color-warning);
+  --color-gold-tint: var(--color-warning-tint);
+  --color-badge: var(--color-danger-tint);
+  --color-on-badge: var(--color-danger);
+  --color-edge: var(--color-line-strong);
+  /* The squares of the activity calendar, from few to many. */
+  --color-heat-1: #c5dbb2;
+  --color-heat-2: #8db66f;
+  --color-heat-3: #55853b;
+  --color-heat-4: #2f4a22;
   --color-sky: #fcd8b3; /* the Dawn hero sky's average: the fill shown before the scene loads */
 
   --font-*: initial;
@@ -448,38 +464,48 @@ dialog.sheet[open] > * {
 }
 
 /*
- * The dashboard ("grass green"): a white page, near-black for the main button, grey for structure, and green only for
- * ticks, the current page, what is chosen or saved, progress and good news. `.desk` is on the shell (AppShell). The older
- * names (info, success, warning, peach) keep pointing at the nearest of these, for the parts shared with sign-up.
+ * The dashboard: a warm near-white page, white cards with a thin edge, and dark seaweed green for the main button. Soft
+ * greens mark what is chosen, rose is for good news from people, gold for a question. `.desk` is on the shell (AppShell).
+ * The older names (info, success, warning, peach) point at the nearest of these, for the parts shared with sign-up.
  */
 .desk {
-  --color-bg: #ffffff;
+  --color-bg: #fafaf7;
   --color-surface: #ffffff;
-  --color-surface-2: #f6f6f5;
-  --color-soft: #f6f6f5;
-  --color-soft-2: #efefed;
-  --color-tint: #efefed;
-  --color-line: #e5e5e3;
-  --color-line-strong: #8a8a88;
-  --color-ink: #171717;
-  --color-ink-2: #5e5e5c;
-  --color-accent: #171717;
-  --color-accent-hover: #000000;
+  --color-surface-2: #f3f5ef;
+  --color-soft: #f3f5ef;
+  --color-soft-2: #edefea;
+  --color-tint: #edefea;
+  --color-chosen: #e6edde;
+  --color-line: #e5e7df;
+  --color-edge: #d5d9cd;
+  --color-line-strong: #8a9080;
+  --color-ink: #1d211a;
+  --color-ink-2: #5c6256;
+  --color-accent: #35472a;
+  --color-accent-hover: #283720;
   --color-on-accent: #ffffff;
-  --color-accent-tint: #edf6e6;
-  --color-grass: #3b7a1e;
-  --color-grass-soft: #edf6e6;
-  --color-cheer: #dff1d3;
-  --color-bar: #8f8f8d;
-  --color-info: #171717;
-  --color-info-tint: #f6f6f5;
-  --color-success: #3b7a1e;
-  --color-success-tint: #edf6e6;
-  --color-warning: #171717;
-  --color-warning-tint: #f6f6f5;
-  --color-needs: #171717;
-  --color-peach: #171717;
-  --color-peach-tint: #f6f6f5;
+  --color-accent-tint: #eaf0e3;
+  --color-grass: #4b7733;
+  --color-grass-soft: #eaf0e3;
+  --color-leaf: #8db66f;
+  --color-cheer: #eaf0e3;
+  --color-rose: #b9504a;
+  --color-rose-tint: #fbe6e3;
+  --color-rose-ink: #8e3630;
+  --color-gold: #8a5600;
+  --color-gold-tint: #fbf0d9;
+  --color-badge: #f3b9b2;
+  --color-on-badge: #5a1f1b;
+  --color-bar: #8db66f;
+  --color-info: #35472a;
+  --color-info-tint: #eaf0e3;
+  --color-success: #4b7733;
+  --color-success-tint: #eaf0e3;
+  --color-warning: #8a5600;
+  --color-warning-tint: #fbf0d9;
+  --color-needs: #8a5600;
+  --color-peach: #8a5600;
+  --color-peach-tint: #fbf0d9;
   --color-danger: #a8362b;
   --color-danger-tint: #fbedea;
   /* The Career Graph's kinds: checked to stay apart in colour-blind sight, light and dark (each dot also has its name). */
@@ -492,66 +518,110 @@ dialog.sheet[open] > * {
   --scrim: rgb(23 23 23 / 0.32);
   color-scheme: light;
   --font-sans: var(--font-figtree-ext), var(--font-figtree), system-ui, sans-serif;
-  --font-serif: var(--font-newsreader-ext), var(--font-newsreader), Georgia, serif;
+  --font-serif: var(--font-sans);
   --font-mono: ui-monospace, "SFMono-Regular", Consolas, monospace;
-  --radius-input: 12px;
-  --radius-row: 14px;
-  --radius-card: 18px;
-  --radius-sheet: 24px;
+  --text-page: 1.5rem;
+  --text-page--line-height: 2rem;
+  --text-page--letter-spacing: -0.01em;
+  --text-page-sm: 1.5rem;
+  --text-page-sm--line-height: 2rem;
+  --text-page-sm--letter-spacing: -0.01em;
+  --text-panel: 1.375rem;
+  --text-panel--line-height: 1.75rem;
+  --text-panel--letter-spacing: -0.01em;
+  --text-card: 1rem;
+  --text-card--line-height: 1.25rem;
+  --text-card--letter-spacing: 0;
+  --text-job: 1rem;
+  --text-job--line-height: 1.375rem;
+  --text-md: 0.875rem;
+  --text-md--line-height: 1.25rem;
+  --text-sm: 0.8125rem;
+  --text-sm--line-height: 1.125rem;
+  --text-xs: 0.75rem;
+  --text-xs--line-height: 1rem;
+  --text-ui: 0.875rem;
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.5;
+  --text-small: 0.8125rem;
+  --radius-input: 10px;
+  --radius-row: 12px;
+  --radius-card: 14px;
+  --radius-sheet: 18px;
   /* The page grid: one side margin and one gap, everywhere. */
-  --gutter: 1.25rem;
+  --gutter: 1rem;
   --gap: 1rem;
   --rail: 0px;
   /* The phone's bottom tabs, with the space iPhones keep under them. */
-  --tabs: calc(4rem + env(safe-area-inset-bottom, 0px));
+  --tabs: calc(4.25rem + env(safe-area-inset-bottom, 0px));
   background: var(--color-bg);
   color: var(--color-ink);
   font-family: var(--font-sans);
-  font-size: 1rem;
-  line-height: 1.5rem;
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+  font-weight: 450;
+}
+/* Under 16 px, iPhones zoom in on a field that is pressed. */
+@media (width < 48rem) {
+  .desk :is(input:not([type="checkbox"], [type="radio"]), textarea, select) {
+    font-size: 1rem;
+  }
 }
 @media (width >= 48rem) {
   .desk {
-    --gutter: 2rem;
-    --gap: 1.25rem;
-    --rail: 76px;
+    --gutter: 1.75rem;
+    --rail: 72px;
     --tabs: 0px;
   }
 }
 @media (width >= 64rem) {
   :root:not([data-rail="icons"]) .desk {
-    --rail: 232px;
+    --rail: 216px;
   }
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-app-theme="light"]) .desk {
-    --color-bg: #161615;
-    --color-surface: #1b1b1a;
-    --color-surface-2: #20201e;
-    --color-soft: #20201e;
-    --color-soft-2: #2a2a28;
-    --color-tint: #2a2a28;
-    --color-line: #343431;
-    --color-line-strong: #83837d;
-    --color-ink: #f3f3f0;
-    --color-ink-2: #ababa5;
-    --color-accent: #f3f3f0;
-    --color-accent-hover: #ffffff;
-    --color-on-accent: #171717;
-    --color-accent-tint: #22301b;
-    --color-grass: #93cc74;
-    --color-grass-soft: #22301b;
-    --color-cheer: #2d4422;
-    --color-bar: #7b7b76;
-    --color-info: #f3f3f0;
-    --color-info-tint: #20201e;
-    --color-success: #93cc74;
-    --color-success-tint: #22301b;
-    --color-warning: #f3f3f0;
-    --color-warning-tint: #20201e;
-    --color-needs: #f3f3f0;
-    --color-peach: #f3f3f0;
-    --color-peach-tint: #20201e;
+    --color-bg: #141711;
+    --color-surface: #1b1f18;
+    --color-surface-2: #21261d;
+    --color-soft: #21261d;
+    --color-soft-2: #2a3025;
+    --color-tint: #2a3025;
+    --color-chosen: #2c3825;
+    --color-line: #30362b;
+    --color-edge: #434b3c;
+    --color-line-strong: #858d7b;
+    --color-ink: #eff2eb;
+    --color-ink-2: #a9b0a1;
+    --color-accent: #b9d3a4;
+    --color-accent-hover: #cbe0ba;
+    --color-on-accent: #172010;
+    --color-accent-tint: #293521;
+    --color-grass: #9cc97f;
+    --color-grass-soft: #293521;
+    --color-leaf: #6f9a53;
+    --color-cheer: #293521;
+    --color-rose: #f0a29b;
+    --color-rose-tint: #40231f;
+    --color-rose-ink: #f4b6b0;
+    --color-gold: #e8b85f;
+    --color-gold-tint: #3a2d12;
+    --color-badge: #f0a29b;
+    --color-on-badge: #3d1411;
+    --color-bar: #6f9a53;
+    --color-heat-1: #33472a;
+    --color-heat-2: #4f7139;
+    --color-heat-3: #79a75c;
+    --color-heat-4: #b5d99c;
+    --color-info: #b9d3a4;
+    --color-info-tint: #293521;
+    --color-success: #9cc97f;
+    --color-success-tint: #293521;
+    --color-warning: #e8b85f;
+    --color-warning-tint: #3a2d12;
+    --color-needs: #e8b85f;
+    --color-peach: #e8b85f;
+    --color-peach-tint: #3a2d12;
     --color-danger: #f2a093;
     --color-danger-tint: #3a211d;
     --color-graph-role: #30721a;
@@ -567,33 +637,47 @@ dialog.sheet[open] > * {
   }
 }
 :root[data-app-theme="dark"] .desk {
-  --color-bg: #161615;
-  --color-surface: #1b1b1a;
-  --color-surface-2: #20201e;
-  --color-soft: #20201e;
-  --color-soft-2: #2a2a28;
-  --color-tint: #2a2a28;
-  --color-line: #343431;
-  --color-line-strong: #83837d;
-  --color-ink: #f3f3f0;
-  --color-ink-2: #ababa5;
-  --color-accent: #f3f3f0;
-  --color-accent-hover: #ffffff;
-  --color-on-accent: #171717;
-  --color-accent-tint: #22301b;
-  --color-grass: #93cc74;
-  --color-grass-soft: #22301b;
-  --color-cheer: #2d4422;
-  --color-bar: #7b7b76;
-  --color-info: #f3f3f0;
-  --color-info-tint: #20201e;
-  --color-success: #93cc74;
-  --color-success-tint: #22301b;
-  --color-warning: #f3f3f0;
-  --color-warning-tint: #20201e;
-  --color-needs: #f3f3f0;
-  --color-peach: #f3f3f0;
-  --color-peach-tint: #20201e;
+  --color-bg: #141711;
+  --color-surface: #1b1f18;
+  --color-surface-2: #21261d;
+  --color-soft: #21261d;
+  --color-soft-2: #2a3025;
+  --color-tint: #2a3025;
+  --color-chosen: #2c3825;
+  --color-line: #30362b;
+  --color-edge: #434b3c;
+  --color-line-strong: #858d7b;
+  --color-ink: #eff2eb;
+  --color-ink-2: #a9b0a1;
+  --color-accent: #b9d3a4;
+  --color-accent-hover: #cbe0ba;
+  --color-on-accent: #172010;
+  --color-accent-tint: #293521;
+  --color-grass: #9cc97f;
+  --color-grass-soft: #293521;
+  --color-leaf: #6f9a53;
+  --color-cheer: #293521;
+  --color-rose: #f0a29b;
+  --color-rose-tint: #40231f;
+  --color-rose-ink: #f4b6b0;
+  --color-gold: #e8b85f;
+  --color-gold-tint: #3a2d12;
+  --color-badge: #f0a29b;
+  --color-on-badge: #3d1411;
+  --color-bar: #6f9a53;
+  --color-heat-1: #33472a;
+  --color-heat-2: #4f7139;
+  --color-heat-3: #79a75c;
+  --color-heat-4: #b5d99c;
+  --color-info: #b9d3a4;
+  --color-info-tint: #293521;
+  --color-success: #9cc97f;
+  --color-success-tint: #293521;
+  --color-warning: #e8b85f;
+  --color-warning-tint: #3a2d12;
+  --color-needs: #e8b85f;
+  --color-peach: #e8b85f;
+  --color-peach-tint: #3a2d12;
   --color-danger: #f2a093;
   --color-danger-tint: #3a211d;
   --color-graph-role: #30721a;
@@ -609,7 +693,7 @@ dialog.sheet[open] > * {
 }
 /* The page behind the dashboard (over-scroll, and before it draws). */
 html:has(.desk) {
-  background: #ffffff;
+  background: #fafaf7;
   /* Always room for the scrollbar, so nothing moves sideways between a short page, a long one and an open panel. */
   scrollbar-gutter: stable;
   scroll-padding-top: 5rem;
@@ -617,27 +701,27 @@ html:has(.desk) {
 }
 @media (prefers-color-scheme: dark) {
   html:not([data-app-theme="light"]):has(.desk) {
-    background: #161615;
+    background: #141711;
   }
 }
 html[data-app-theme="dark"]:has(.desk) {
-  background: #161615;
+  background: #141711;
 }
 .desk :focus-visible {
-  outline: 3px solid var(--color-ink);
+  outline: 2px solid var(--color-grass);
   outline-offset: 2px;
   box-shadow: none;
 }
 .desk :is(input, textarea, select):focus-visible {
   outline: none;
-  border-color: var(--color-ink);
-  box-shadow: 0 0 0 4px color-mix(in srgb, var(--color-ink) 15%, transparent);
+  border-color: var(--color-grass);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-grass) 22%, transparent);
 }
 .desk :is(input[type="checkbox"], input[type="radio"]) {
   accent-color: var(--color-grass);
 }
 .desk :is(input[type="checkbox"], input[type="radio"]):focus-visible {
-  outline: 3px solid var(--color-ink);
+  outline: 2px solid var(--color-grass);
   outline-offset: 2px;
 }
 .desk ::placeholder {
@@ -648,13 +732,12 @@ html[data-app-theme="dark"]:has(.desk) {
   background: var(--color-cheer);
   color: var(--color-ink);
 }
-/* An underlined action or link: the dashboard's quiet button. Its touch area is 44 px tall without moving the text. */
+/* A green action or link: the dashboard's quiet button. Its touch area is 44 px tall without moving the text. */
 .desk .link {
   position: relative;
   font-weight: 600;
-  color: var(--color-ink);
-  text-decoration: underline;
-  text-decoration-thickness: 1px;
+  color: var(--color-accent);
+  text-decoration: none;
   text-underline-offset: 3px;
   cursor: pointer;
 }
@@ -672,8 +755,10 @@ html[data-app-theme="dark"]:has(.desk) {
 .desk .logo-tile img {
   filter: drop-shadow(0 0 1px rgb(0 0 0 / 0.6));
 }
+/* In the middle of a sentence it is underlined, so color is not the only sign. */
+.desk p .link,
 .desk .link:hover {
-  text-decoration-thickness: 2px;
+  text-decoration: underline;
 }
 .desk .link:disabled {
   opacity: 0.5;
@@ -689,21 +774,29 @@ html[data-app-theme="dark"]:has(.desk) {
   max-width: none;
   max-height: none;
   color: var(--color-ink);
-  background: var(--color-bg);
+  background: var(--color-surface);
   overscroll-behavior: contain;
 }
 .desk dialog.over::backdrop {
-  background: rgb(23 23 23 / 0.32);
+  background: rgb(29 33 26 / 0.24);
   animation: scene-in 160ms ease-out;
 }
 .desk dialog.side {
   inset: 0 0 0 auto;
-  width: min(540px, 100vw);
+  width: min(560px, 100vw);
   height: 100dvh;
+  border-radius: 18px 0 0 18px;
   box-shadow: var(--shadow-side);
 }
 .desk dialog.side[open] {
   animation: side-in 200ms var(--ease-out);
+}
+/* The phone's menu: the whole screen. */
+.desk dialog.full {
+  inset: 0;
+  width: 100vw;
+  height: 100dvh;
+  background: var(--color-bg);
 }
 .desk dialog.box {
   inset: 0;
@@ -717,6 +810,7 @@ html[data-app-theme="dark"]:has(.desk) {
 }
 @media (width < 48rem) {
   .desk dialog.side {
+    border-radius: 0;
     width: 100vw;
   }
   .desk dialog.box {
@@ -736,7 +830,7 @@ html:has(.desk dialog.over[open]) {
 }
 /* The room kept for the scrollbar is as dark as the page behind the panel (the backdrop does not reach it). */
 html:has(.desk dialog.over[open]) {
-  background: #b5b5b5;
+  background: #c6c7c3;
 }
 @media (prefers-color-scheme: dark) {
   html:not([data-app-theme="light"]):has(.desk dialog.over[open]) {
@@ -774,33 +868,6 @@ html[data-app-theme="dark"]:has(.desk dialog.over[open]) {
 .desk details > summary::-webkit-details-marker {
   display: none;
 }
-/*
- * Nori lives on the grass at the foot of a page: it moves with the page, clicks pass through it, and it stays under the
- * bars, so it can never cover a button. A page without grass has no Nori.
- */
-html:has(.desk) .nori,
-html:has(.desk) .nori * {
-  pointer-events: none;
-}
-html:has(.desk) .nori {
-  z-index: 20;
-}
-html:has(.desk):not(:has(.desk [data-nori-seat="strip"])) .nori {
-  visibility: hidden;
-}
-/* The grass, dimmed at night. */
-.desk .grass {
-  background: url("/app/grass.webp") center top / max(100%, 760px) auto no-repeat;
-}
-@media (prefers-color-scheme: dark) {
-  :root:not([data-app-theme="light"]) .desk .grass {
-    filter: brightness(0.62) saturate(0.9);
-  }
-}
-:root[data-app-theme="dark"] .desk .grass {
-  filter: brightness(0.62) saturate(0.9);
-}
-
 /* Keep shared auth inputs and actions compact inside the setup card. */
 .onboarding-card {
   --radius-input: 8px;

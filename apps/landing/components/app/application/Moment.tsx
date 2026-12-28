@@ -14,7 +14,7 @@ import { Card } from "../ui/Page";
 export type Act = (fn: () => Promise<{ ok: boolean; error?: string; detail?: string }>, said?: string) => Promise<boolean>;
 
 const Box = ({ title, children }: { title: string; children: ReactNode }) => (
-  <Card soft title={title} id="moment" className="pb-6">
+  <Card title={title} id="moment" className="pb-6">
     <div className="flex flex-col gap-4 text-md text-ink">{children}</div>
   </Card>
 );
@@ -47,11 +47,11 @@ export function Moment({ detail, stage, act, place }: { detail: ApplicationDetai
     case "working": {
       const line = events.filter((e) => e.level !== "debug" && e.message).at(-1)?.message;
       return (
-        <Card soft className="flex items-center gap-5">
+        <Card className="flex items-center gap-5">
           {/* eslint-disable-next-line @next/next/no-img-element -- a small local picture, already sized */}
           <img src="/app/nori-papers.webp" alt="" width={96} height={96} className="h-20 w-auto flex-none max-[23rem]:hidden" />
           <div role="status" className="min-w-0">
-            <h2 className="font-serif text-card text-ink">{stage.line}</h2>
+            <h2 className="font-semibold text-card text-ink">{stage.line}</h2>
             <p className="text-md text-ink-2">Nori is choosing your best lines and filling in the answers. You can leave this page: it waits for you in the Tracker.</p>
             {line && <p className="mt-1 text-sm text-ink-2 [overflow-wrap:anywhere]">{line}</p>}
           </div>

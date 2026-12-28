@@ -92,7 +92,7 @@ function Telegram() {
   const say = useToast();
   const d = telegram.data;
   return (
-    <Card title="Telegram" id="telegram" action={d?.linked ? <Chip tone="good">Connected{d.linkedAt ? ` ${day(d.linkedAt)}` : ""}</Chip> : undefined}>
+    <Card title="Telegram" id="telegram" action={d?.linked ? <Chip tone="green">Connected{d.linkedAt ? ` ${day(d.linkedAt)}` : ""}</Chip> : undefined}>
       {!d ? (
         telegram.error ? (
           <ErrorState what="Telegram" error={telegram.error} retry={telegram.refresh} />

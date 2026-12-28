@@ -47,7 +47,7 @@ export function Details({ node, graph, only, onOnly, onOpen, onChanged, onGone }
           <Dot kind={kind} />
           {GRAPH_KIND_MAP.get(kind)!.one}
         </p>
-        <h2 className="font-serif text-card text-ink [overflow-wrap:anywhere]">{title}</h2>
+        <h2 className="font-semibold text-card text-ink [overflow-wrap:anywhere]">{title}</h2>
         {when && <p className="text-sm text-ink-2 [overflow-wrap:anywhere]">{when}</p>}
       </div>
       {node.props.statement && node.props.statement !== title && <p className="text-md whitespace-pre-line text-ink [overflow-wrap:anywhere]">{node.props.statement}</p>}

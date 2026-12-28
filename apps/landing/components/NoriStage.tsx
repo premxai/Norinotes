@@ -14,8 +14,8 @@ import { isAppPath, isAuthPath, isLegalPath, isOnboardingPath, isOpsPath } from 
  */
 export function NoriStage() {
   const path = usePathname();
-  // The homepage film animates its own Nori sprites; skip the global pet there.
-  if (path === "/" || path === "/cinematic" || isOpsPath(path)) return null;
+  // The homepage film animates its own Nori sprites, and the dashboard shows Nori as a still picture: no global pet there.
+  if (path === "/" || path === "/cinematic" || isOpsPath(path) || isAppPath(path)) return null;
   return <MountedNoriStage path={path} />;
 }
 
@@ -45,13 +45,13 @@ function MountedNoriStage({ path }: { path: string }) {
     // An error page can be at any address (a 404 is wherever the visitor typed), so it's known by its seat, not its path
     // (error pages spec section 7). In the dashboard the shell's own seats are used instead.
     const errorPage = !!document.querySelector('[data-nori-seat="error"]');
-    const kind = errorPage ? "error" : isAuthPath(path) ? "auth" : isOnboardingPath(path) ? "onboarding" : isAppPath(path) ? "app" : isLegalPath(path) ? "legal" : null;
+    const kind = errorPage ? "error" : isAuthPath(path) ? "auth" : isOnboardingPath(path) ? "onboarding" : isLegalPath(path) ? "legal" : null;
     if (kind) {
       let seat: { destroy: () => void } | null = null;
       let gone = false;
       void import("@/lib/seat-nori").then((m) => {
         if (gone) return;
-        seat = (kind === "error" ? m.startErrorNori : kind === "auth" ? m.startAuthNori : kind === "onboarding" ? m.startOnboardingNori : kind === "legal" ? m.startLegalNori : m.startAppNori)(pet, { arrived });
+        seat = (kind === "error" ? m.startErrorNori : kind === "auth" ? m.startAuthNori : kind === "onboarding" ? m.startOnboardingNori : m.startLegalNori)(pet, { arrived });
       });
       return () => {
         gone = true;
