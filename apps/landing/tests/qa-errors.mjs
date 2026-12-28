@@ -41,8 +41,8 @@ const check = (where, what, ok, detail) => (ok ? pass : fail)(where, what, detai
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /**
- * A signed-in, onboarded account. `o.badLanes`: the lanes come back without their titles, so onboarding's done page
- * throws (until `fixed()` is called). `o.badInbox`: the inbox comes back as an object, not a list, so the Inbox throws.
+ * A signed-in, onboarded account. `o.badTitles`: the job titles come back as words, not a list, so onboarding's last
+ * questions throw (until `fixed()` is called). `o.badInbox`: the inbox comes back as an object, not a list, so the Inbox throws.
  */
 async function mockApi(context, o = {}) {
   const cors = { "access-control-allow-origin": BASE, "access-control-allow-credentials": "true", "access-control-allow-headers": "Content-Type", "access-control-allow-methods": "GET, POST, PUT, PATCH, DELETE, OPTIONS" };
@@ -54,10 +54,13 @@ async function mockApi(context, o = {}) {
     const key = `${req.method()} ${new URL(req.url()).pathname.replace(/^\/api/, "")}`;
     const reply = (status, json) => route.fulfill({ status, headers: { ...cors, "content-type": "application/json" }, body: JSON.stringify(json) }).catch(() => {});
     if (key === "GET /auth/session") return reply(200, { user });
-    if (key === "GET /onboarding") return reply(200, { step: "done", skipped: [], profile: { fullName: "Alex Rivera", preferences: {}, workAuth: {}, eeo: {} } });
-    if (key === "GET /me") return reply(200, { user, profile: { fullName: "Alex Rivera" } });
+    if (key === "GET /onboarding") return reply(200, { step: "badTitles" in o ? "preferences" : "done", skipped: [], profile: { fullName: "Alex Rivera", preferences: "badTitles" in o ? { titles: o.badTitles && broken ? "not a list" : ["Product designer"] } : {}, workAuth: {}, eeo: {} } });
+    if (key === "GET /me") return reply(200, { user, profile: { fullName: "Alex Rivera", preferences: {}, workAuth: {}, eeo: {} } });
+    if (key === "GET /profile/answers" || key === "GET /outcomes/followups") return reply(200, []);
+    if (key === "GET /applications/activity") return reply(200, { days: [], total: 0, timezone: "UTC" });
+    if (key === "GET /outcomes/summary") return reply(200, { overall: { applications: 0 } });
     if (key === "GET /agent/status") return reply(200, { dailyCap: 5, usedToday: 2, liveSubmit: false });
-    if (key === "GET /lanes") return reply(200, o.badLanes && broken ? [{ id: "l1", name: "Product design" }] : [{ id: "l1", name: "Product design", titles: ["Product designer"], locations: ["New York, NY"], remote: true, minFit: 0.7, enabled: true }]);
+    if (key === "GET /lanes") return reply(200, [{ id: "l1", name: "Product design", titles: ["Product designer"], locations: ["New York, NY"], remote: true, minFit: 0.7, enabled: true }]);
     if (key === "GET /inbox") return reply(200, o.badInbox && broken ? { messages: "not a list" } : []);
     if (key === "GET /inbox/address") return reply(200, { address: "alex@inbox.norinote.test", configured: true, settings: { forwardTo: null, forwardEnabled: false, retentionDays: null } });
     if (key === "GET /graph") return reply(200, { nodes: [], edges: [] });
@@ -67,6 +70,7 @@ async function mockApi(context, o = {}) {
       calibration: { used: 0, target: 5, unlocked: false }, dailyCap: { used: 0, limit: 5 },
       autopilot: { enabled: false, paused: true }, laneA: [], laneB: [],
     });
+    if (key === "GET /sending") return reply(200, { mode: "off", items: [], noriPaused: false, limits: { used: 0, waiting: 25 }, asked: true, connected: false, lastSeenAt: null, pausedSystems: [] });
     if (key === "GET /jobs/preferences") return reply(200, { from: "none", roles: [], places: [] });
     if (key === "GET /jobs/picks-status") return reply(200, { total: 0, strong: 0, related: 0, checked: 0, lookedAt: null, rolesFrom: "none", roles: [] });
     if (key === "GET /nori/batches") return reply(200, { batches: [] });
@@ -104,9 +108,9 @@ const BROKE = "Something went wrong on this page";
 const PAGES = [
   { name: "not found", path: "/nowhere-at-all", h1: LOST, shell: false },
   { name: "not found, dashboard", path: "/dashboard/old", h1: LOST, shell: true },
-  { name: "something broke", path: "/onboarding/done", o: { badLanes: true }, h1: BROKE, shell: false },
+  { name: "something broke", path: "/onboarding/preferences", o: { badTitles: true }, h1: BROKE, shell: false },
   { name: "something broke, dashboard", path: "/inbox", o: { badInbox: true }, h1: BROKE, shell: true },
-];
+].filter((p) => arg("page", p.name) === p.name); // --page "not found": one of them
 // The thrown error is expected on the broken pages; anything else is not.
 const realErrors = (errors, p) => errors.filter((e) => !/favicon/i.test(e) && !(p.o && /lane|titles|join|filter|map|not a function|undefined|Cannot read|error boundary|The above error|JSHandle@object/i.test(e)));
 
@@ -116,7 +120,7 @@ async function statuses() {
   const where = "http";
   const codes = {};
   const missing = ["/nowhere-at-all", "/dashboard/old", "/you/settings", "/applications/a1/extra", "/inbox/m1/extra", "/tracker/old", "/settings/old", "/graph/old", "/resume/old/extra"];
-  const pages = ["/dashboard", "/settings/search", "/settings/nori", "/applications/a1", "/tracker", "/tracker/results", "/graph", "/nori/nori.json", "/nori/rows/idle.webp", "/resume"];
+  const pages = ["/dashboard", "/settings/search", "/settings/nori", "/applications/a1", "/tracker", "/insights", "/graph", "/nori/nori.json", "/nori/rows/idle.webp", "/resume"];
   for (const path of [...missing, ...pages]) {
     const r = await fetch(BASE + path, { redirect: "manual" });
     codes[path] = r.status;
@@ -167,7 +171,7 @@ async function matrix(name, browser) {
       check(where, `one h1: ${p.h1}`, L.h1s === 1 && L.text.includes(p.h1), { h1s: L.h1s, text: L.text.slice(0, 120) });
       if (L.h1) check(where, "the heading in the first screen", L.h1.y + L.h1.h <= L.vh, L.h1);
       check(where, "no error text on the page", !LEAKS.test(L.text), L.text.slice(0, 300));
-      if (p.shell) check(where, `the ${scheme} theme`, scheme === "dark" ? L.bg === "rgb(22, 22, 21)" : L.bg === "rgb(255, 255, 255)", L.bg);
+      if (p.shell) check(where, `the ${scheme} theme`, scheme === "dark" ? L.bg === "rgb(20, 23, 17)" : L.bg === "rgb(250, 250, 247)", L.bg);
       if (!L.tucked && L.nori) {
         const covered = L.fixed.filter((c) => c.x < L.nori.x + L.nori.w - 6 && L.nori.x < c.x + c.w - 6 && c.y < L.nori.y + L.nori.h - 6 && L.nori.y < c.y + c.h - 6).map((c) => c.name);
         check(where, "Nori clear of the heading, buttons and navigation", covered.length === 0, covered);
@@ -177,7 +181,7 @@ async function matrix(name, browser) {
           const dy = Math.abs(L.nori.y + L.nori.h - (L.seat.y + L.size * 0.04));
           check(where, `Nori sits on its seat (${want})`, dx < 8 && dy < 8 && L.seat.name === want, { dx: Math.round(dx), dy: Math.round(dy), seat: L.seat.name });
         }
-      } else if (!p.shell) check(where, "Nori is on the page", !!L.nori, null);
+      } else if (p.name === "not found") check(where, "Nori is on the page", !!L.nori, null);
       const real = realErrors(errors, p);
       check(where, "no unexpected console errors", real.length === 0, real);
       if (name === "chromium") await page.screenshot({ path: join(OUT, `${p.name.replace(/[ ,]+/g, "-")}-${w}x${h}-${scheme}.png`) });
@@ -191,10 +195,10 @@ async function matrix(name, browser) {
 async function mobile(browser) {
   const where = "mobile dashboard";
   const { context, page } = await open(browser, "/tracker/old", {}, { viewport: { width: 360, height: 640 } });
-  const tabs = page.locator('nav[aria-label="Pages"]:visible');
+  const tabs = page.locator('nav[aria-label="Main pages"]:visible');
   page.setDefaultTimeout(6000);
   check(where, "a missing page stays in the workspace", (await page.locator('main a[href="/dashboard"]').isVisible()) && (await tabs.isVisible()), page.url());
-  for (const path of ["/tracker", "/inbox", "/jobs", "/dashboard"]) {
+  for (const path of ["/applications", "/jobs", "/dashboard"]) {
     await tabs.locator(`a[href="${path}"]`).click();
     await page.waitForURL(BASE + path);
     await wait(700);
@@ -202,7 +206,7 @@ async function mobile(browser) {
     check(where, path + " fits the phone", layout.width <= 360 && layout.heading !== BROKE, layout);
   }
   await page.setViewportSize({ width: 1024, height: 768 });
-  check(where, "desktop navigation after rotation", await page.locator("#desk-nav").isVisible());
+  check(where, "desktop navigation after rotation", await page.locator('nav[aria-label="Pages"]').isVisible());
   await context.close();
 }
 
@@ -220,13 +224,10 @@ async function flows(browser) {
     await context.close();
   }
   {
-    const { context, page, fixed } = await open(browser, "/onboarding/done", { badLanes: true });
+    const { context, page, fixed } = await open(browser, "/onboarding/preferences", { badTitles: true });
     check(W, "something broke: the full page", (await h1(page)) === BROKE && (await page.locator("main").innerText()).includes("It’s not you."), await h1(page));
     check(W, "focus moves to the heading", (await page.evaluate(() => document.activeElement?.tagName)) === "H1", await page.evaluate(() => document.activeElement?.tagName));
     check(W, "the title", (await page.title()) === "Something went wrong · Nori", await page.title());
-    await page.waitForFunction(() => window.__rows.includes("comfort"), null, { timeout: 6000 }).catch(() => {});
-    const rows = await played(page);
-    check(W, "Nori: dizzy, then comfort", rows.includes("dizzy") && rows.indexOf("comfort") > rows.indexOf("dizzy"), rows);
     // Still broken: Try again shows the page again, unchanged.
     await page.getByRole("button", { name: "Try again" }).click();
     await wait(1500);
@@ -234,16 +235,15 @@ async function flows(browser) {
     // The API answers properly now: Try again recovers.
     fixed();
     await page.getByRole("button", { name: "Try again" }).click();
-    const back = await page.locator("main", { hasText: "Product designer" }).waitFor({ timeout: 8000 }).then(() => true, () => false);
+    const back = await page.locator("main", { has: page.getByRole("heading", { name: "What are you looking for?" }) }).waitFor({ timeout: 8000 }).then(() => true, () => false);
     check(W, "Try again once the API answers: the page is back", back && (await h1(page)) !== BROKE, await page.locator("main").innerText().catch(() => ""));
-    check(W, "after Try again, the page that came back plays its own reaction", (await played(page)).includes("celebrate"), await played(page));
     await context.close();
   }
   {
     const { context, page, fixed } = await open(browser, "/inbox", { badInbox: true });
-    check(W, "something broke in the shell: the menu stays", (await h1(page)) === BROKE && (await page.locator("#desk-nav a", { hasText: "Tracker" }).first().isVisible()), await h1(page));
+    check(W, "something broke in the shell: the menu stays", (await h1(page)) === BROKE && (await page.locator("nav a", { hasText: "Tracker" }).first().isVisible()), await h1(page));
     const links = await page.locator("main a").evaluateAll((as) => as.map((a) => `${a.textContent?.trim()} → ${a.getAttribute("href")}`));
-    check(W, "in the shell: Go to the Dashboard", links.includes("Go to the Dashboard → /dashboard"), links);
+    check(W, "in the shell: Go to your Overview", links.includes("Go to your Overview → /dashboard"), links);
     fixed();
     await page.getByRole("button", { name: "Try again" }).click();
     const back = await page.locator("main", { hasText: "No mail yet" }).waitFor({ timeout: 8000 }).then(() => true, () => false);
@@ -252,9 +252,9 @@ async function flows(browser) {
   }
   {
     const { context, page } = await open(browser, "/settings/old");
-    check(W, "an unknown Settings address: the in-shell 404", (await h1(page)) === LOST && (await page.locator("main a", { hasText: "Go to the Dashboard" }).count()) === 1, await h1(page));
-    await page.locator("main a", { hasText: "Go to the Dashboard" }).click();
-    check(W, "Go to the Dashboard works", await page.waitForURL((u) => u.pathname === "/dashboard", { timeout: 6000 }).then(() => true, () => false), page.url());
+    check(W, "an unknown Settings address: the in-shell 404", (await h1(page)) === LOST && (await page.locator("main a", { hasText: "Go to your Overview" }).count()) === 1, await h1(page));
+    await page.locator("main a", { hasText: "Go to your Overview" }).click();
+    check(W, "Go to your Overview works", await page.waitForURL((u) => u.pathname === "/dashboard", { timeout: 6000 }).then(() => true, () => false), page.url());
     await context.close();
   }
 }
@@ -278,7 +278,7 @@ async function axe(browser) {
 }
 
 async function keyboard(browser) {
-  for (const [path, o, order] of [["/nowhere-at-all", {}, ["Skip to content", "Nori, home", "Go to the home page", "Open your dashboard"]], ["/onboarding/done", { badLanes: true }, ["Try again", "Go to the home page"]]]) {
+  for (const [path, o, order] of [["/nowhere-at-all", {}, ["Skip to content", "Nori, home", "Go to the home page", "Open your dashboard"]], ["/onboarding/preferences", { badTitles: true }, ["Try again", "Go to the home page"]]]) {
     const where = `chromium ${path} keyboard`;
     const { context, page } = await open(browser, path, o);
     const stops = [];
@@ -324,7 +324,7 @@ async function weighed(browser, path, o, [w, h, mobile]) {
 }
 
 async function performance(browser) {
-  for (const [path, o] of [["/nowhere-at-all", {}], ["/onboarding/done", { badLanes: true }], ["/dashboard/old", {}]]) {
+  for (const [path, o] of [["/nowhere-at-all", {}], ["/onboarding/preferences", { badTitles: true }], ["/dashboard/old", {}]]) {
     for (const [w, h, mobile] of [[390, 844, true], [1440, 900, false]]) {
       const where = `chromium ${path} ${w}x${h} 4G, 4x CPU`;
       const context = await browser.newContext({ viewport: { width: w, height: h }, deviceScaleFactor: mobile ? 3 : 1, isMobile: mobile, hasTouch: mobile });
@@ -357,11 +357,11 @@ async function performance(browser) {
       const r = await page.evaluate(() => ({ lcp: Math.round(window.__lcp), cls: Number(window.__cls.toFixed(3)), shifts: window.__shifts }));
       check(where, "LCP under 2.0 s", r.lcp <= 2000, `${r.lcp} ms`);
       check(where, "CLS under 0.05", r.cls <= 0.05, r.cls <= 0.05 ? r.cls : { cls: r.cls, shifts: r.shifts });
-      if (o.badLanes) {
+      if (o.badTitles) {
         // What the error page adds: the broken visit against the same page that didn't break, both 1.6 s after load and
         // without Nori's strips. The difference is the error page's code and the fork scene.
         const broken = await weighed(browser, path, o, [w, h, mobile]);
-        const fine = await weighed(browser, path, {}, [w, h, mobile]);
+        const fine = await weighed(browser, path, { badTitles: false }, [w, h, mobile]);
         const added = broken.kb - fine.kb;
         const extra = [...broken.names].filter(([n]) => !fine.names.has(n)).map(([n, k]) => `${k} KB ${n.slice(0, 40)}`);
         check(where, "the error page adds under 120 KB to the page that broke (not counting Nori's strips)", added <= 120, { added: `${added} KB`, broken: broken.kb, fine: fine.kb, extra });

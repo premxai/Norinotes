@@ -1,20 +1,26 @@
 "use client";
 
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { PDFPageProxy } from "unpdf/pdfjs";
-import { API_URL, type ResumeView } from "@/lib/api";
-import { count } from "@/lib/words";
+import type { ResumeView } from "@/lib/api";
+import { isDevPreview } from "@/lib/dev-preview";
 import { Loading, Skeleton } from "../ui/States";
-import { around, findLines, type Mark, type Piece } from "./resume-lines";
+import { findWords, type Mark, type Piece } from "./resume-lines";
 
 type Change = ResumeView["changes"][number];
 type Sheet = { page: PDFPageProxy; width: number; height: number; pieces: Piece[] };
 
-/** Fetches the PDF and reads its pages. The reader is a big file, so it comes only when a resume is on the screen. */
-async function open(id: string, signal: AbortSignal): Promise<Sheet[]> {
-  const [{ getDocument }, res] = await Promise.all([import("unpdf/pdfjs"), fetch(`${API_URL}/api/resumes/${encodeURIComponent(id)}.pdf`, { credentials: "include", signal })]);
+async function bytes(url: string, signal: AbortSignal) {
+  if (process.env.NODE_ENV === "development" && isDevPreview()) return new TextEncoder().encode((await import("@/lib/dev-sample")).PDF);
+  const res = await fetch(url, { credentials: "include", signal });
   if (!res.ok) throw new Error(`The PDF answered ${res.status}`);
-  const task = getDocument({ data: new Uint8Array(await res.arrayBuffer()) });
+  return new Uint8Array(await res.arrayBuffer());
+}
+
+/** Fetches a PDF and reads its pages. The reader is a big file, so it comes only when a resume is on the screen. */
+async function open(url: string, signal: AbortSignal): Promise<Sheet[]> {
+  const [{ getDocument }, data] = await Promise.all([import("unpdf/pdfjs"), bytes(url, signal)]);
+  const task = getDocument({ data });
   signal.addEventListener("abort", () => void task.destroy());
   const doc = await task.promise;
   return Promise.all(
@@ -32,64 +38,55 @@ async function open(id: string, signal: AbortSignal): Promise<Sheet[]> {
   );
 }
 
+const NONE: string[] = [];
+
+/** How wide words are next to each other, in a letter much like the resume's. */
+function measurer() {
+  const pen = document.createElement("canvas").getContext("2d")!;
+  pen.font = "100px Helvetica, Arial, sans-serif";
+  return (text: string) => pen.measureText(text).width;
+}
+
 /**
- * The PDF that is sent, page by page, with every line Nori changed marked. `children` is the same resume as text: what a
- * screen reader reads, and what everyone sees when the PDF does not load.
+ * A resume's PDF, page by page, with `words` (those that are also in the job post) marked green. `children` is the same
+ * resume as text: what a screen reader reads, and what everyone sees when the PDF does not load.
  */
-export function ResumePdf({ id, changes, children }: { id: string; changes: Change[]; children: ReactNode }) {
+export function ResumePdf({ url, words = NONE, failed = "The PDF did not load, so this is its text.", children }: { url: string; words?: string[]; failed?: string; children: ReactNode }) {
   const [sheets, setSheets] = useState<Sheet[] | "failed" | null>(null);
-  const [on, setOn] = useState(true);
   useEffect(() => {
     const stop = new AbortController();
-    open(id, stop.signal).then(
+    open(url, stop.signal).then(
       (s) => !stop.signal.aborted && setSheets(s),
       () => !stop.signal.aborted && setSheets("failed"),
     );
     return () => stop.abort();
-  }, [id]);
-  const marks = useMemo(() => (Array.isArray(sheets) ? findLines(sheets.map((s) => s.pieces), changes.map((c) => c.after)) : []), [sheets, changes]);
+  }, [url]);
+  const marks = useMemo(() => (Array.isArray(sheets) && words.length ? findWords(sheets.map((s) => s.pieces), words, measurer()) : []), [sheets, words]);
   if (sheets === "failed")
     return (
       <>
-        <p role="status" className="text-sm text-ink-2">The PDF did not load, so this is its text.</p>
+        <p role="status" className="text-sm text-ink-2">{failed}</p>
         {children}
+      </>
+    );
+  if (!sheets)
+    return (
+      <>
+        <Loading what="your resume" />
+        <Skeleton className="aspect-[8.5/11] w-full" />
       </>
     );
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-4 gap-y-1 text-sm text-ink-2">
-        {changes.length ? (
-          <p className="flex items-center gap-2">
-            <span aria-hidden="true" className="h-3 w-5 rounded-[3px] bg-grass/25" />
-            {count(changes.length, "line")} changed
-          </p>
-        ) : (
-          <p>Every line is in your own words. Nori only chose which ones to show, and in what order.</p>
-        )}
-        {marks.length > 0 && (
-          <button type="button" className="link text-sm" onClick={() => setOn(!on)}>
-            {on ? "Hide highlights" : "Show highlights"}
-          </button>
-        )}
-      </div>
-      {sheets ? (
-        <>
-          <div className="sr-only">{children}</div>
-          {sheets.map((s, i) => (
-            <Page key={i} sheet={s} marks={on ? marks.filter((m) => m.page === i) : []} changes={changes} />
-          ))}
-        </>
-      ) : (
-        <>
-          <Loading what="your resume" />
-          <Skeleton className="aspect-[8.5/11] w-full" />
-        </>
-      )}
+      <div className="sr-only">{children}</div>
+      {sheets.map((s, i) => (
+        <Page key={i} sheet={s} marks={marks.filter((m) => m.page === i)} />
+      ))}
     </div>
   );
 }
 
-function Page({ sheet: { page, width, height }, marks, changes }: { sheet: Sheet; marks: Mark[]; changes: Change[] }) {
+function Page({ sheet: { page, width, height }, marks }: { sheet: Sheet; marks: Mark[] }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const [shown, setShown] = useState(0);
   useEffect(() => {
@@ -117,69 +114,15 @@ function Page({ sheet: { page, width, height }, marks, changes }: { sheet: Sheet
   }, [page, width, shown]);
   return (
     <div className="relative">
-      <canvas ref={canvas} aria-hidden="true" className="block w-full rounded-[4px] bg-white shadow-[0_0_0_1px_var(--color-line)]" style={{ aspectRatio: `${width} / ${height}` }} />
-      {marks.map((m) => (
-        <Highlight key={m.change} rows={m.rows} change={changes[m.change]!} width={width} height={height} />
+      <canvas ref={canvas} aria-hidden="true" className="block w-full rounded-[10px] border border-line bg-[#fff]" style={{ aspectRatio: `${width} / ${height}` }} />
+      {marks.map((m, i) => (
+        <span key={i} aria-hidden="true" className="pointer-events-none absolute rounded-[3px] bg-[#dcebcd] mix-blend-multiply" style={{ left: pct(m.x - 1.5, width), top: pct(m.y - 1, height), width: pct(m.w + 3, width), height: pct(m.h + 2, height) }} />
       ))}
     </div>
   );
 }
 
-/** One changed line on the page. Pressing it says what it was before and why it changed. */
-function Highlight({ rows, change, width, height }: { rows: Mark["rows"]; change: Change; width: number; height: number }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  const note = useRef<HTMLDivElement>(null);
-  const id = useId();
-  useEffect(() => {
-    if (!open) return;
-    note.current?.scrollIntoView({ block: "nearest" });
-    const outside = (e: PointerEvent) => !box.current?.contains(e.target as Node) && setOpen(false);
-    const escape = (e: KeyboardEvent) => e.key === "Escape" && setOpen(false);
-    document.addEventListener("pointerdown", outside);
-    document.addEventListener("keydown", escape);
-    return () => {
-      document.removeEventListener("pointerdown", outside);
-      document.removeEventListener("keydown", escape);
-    };
-  }, [open]);
-  const b = around(rows);
-  const pct = (n: number, of: number) => `${(100 * n) / of}%`;
-  const low = b.y + b.h > height * 0.6;
-  return (
-    <div ref={box} onBlur={(e) => e.relatedTarget && !e.currentTarget.contains(e.relatedTarget) && setOpen(false)}>
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-controls={open ? id : undefined}
-        aria-label={`Changed line: ${change.after}`}
-        onClick={() => setOpen(!open)}
-        className="group absolute cursor-pointer rounded-[3px] mix-blend-multiply"
-        style={{ left: pct(b.x - 2, width), top: pct(b.y - 1, height), width: pct(b.w + 4, width), height: pct(b.h + 2, height) }}
-      >
-        {rows.map((r, i) => (
-          <span
-            key={i}
-            className={`absolute rounded-[2px] transition-colors ${open ? "bg-grass/45" : "bg-grass/25 group-hover:bg-grass/40"}`}
-            style={{ left: pct(r.x - b.x, b.w + 4), top: pct(r.y - b.y, b.h + 2), width: pct(r.w + 4, b.w + 4), height: pct(r.h + 2, b.h + 2) }}
-          />
-        ))}
-      </button>
-      {open && (
-        <div
-          ref={note}
-          id={id}
-          role="note"
-          tabIndex={-1}
-          className="absolute z-10 w-[24rem] max-w-[calc(100%-1rem)] scroll-my-24 rounded-row border border-line bg-surface p-4 shadow-menu outline-none"
-          style={{ left: `max(0.5rem, min(${pct(b.x, width)}, calc(100% - 24.5rem)))`, ...(low ? { bottom: `calc(${pct(height - b.y, height)} + 0.5rem)` } : { top: `calc(${pct(b.y + b.h, height)} + 0.5rem)` }) }}
-        >
-          <BeforeNowWhy change={change} />
-        </div>
-      )}
-    </div>
-  );
-}
+const pct = (n: number, of: number) => `${(100 * n) / of}%`;
 
 export function BeforeNowWhy({ change: c }: { change: Change }) {
   return (

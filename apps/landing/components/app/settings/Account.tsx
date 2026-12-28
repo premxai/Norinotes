@@ -1,8 +1,8 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Field, PasswordField } from "@/components/auth/fields";
-import { API_URL, api } from "@/lib/api";
+import { API_URL, api, type Session } from "@/lib/api";
 import { checkNewPassword, checkPassword } from "@/lib/auth-flow";
 import { useDesk } from "@/lib/desk";
 import { setTheme, useTheme, type Theme } from "@/lib/theme";
@@ -13,67 +13,93 @@ import { Chip, Segmented } from "../ui/Bits";
 import { Button, buttonLook } from "../ui/Button";
 import { Dialog } from "../ui/Over";
 import { Card } from "../ui/Page";
-import { ErrorState, Loading, Note, Skeleton } from "../ui/States";
-import { SaveRow, useSave } from "./parts";
+import { Note, Skeleton } from "../ui/States";
+import { useToast } from "../ui/Toast";
+import { Row, Rows, SaveRow, useSave } from "./parts";
 
 /* /settings: email, password, devices, light or dark, a copy of everything, deleting the account. */
+
+type Said = { tone: "ok" | "error"; text: string } | null;
 
 export function Account() {
   return (
     <>
-      <Email />
-      <Password />
-      <Devices />
+      <SignIn />
       <Look />
       <Yours />
     </>
   );
 }
 
-function Email() {
+function SignIn() {
   const { me } = useDesk();
+  const list = usePolling("sessions", api.sessions, 600_000);
+  const [open, setOpen] = useState<"password" | "devices" | null>(null);
+  const [note, setNote] = useState<Said>(null);
   const user = me.data?.user;
-  const [note, setNote] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
-  const confirmed = !!user?.emailVerifiedAt;
+  const devices = list.data;
+  const others = devices?.filter((d) => !d.current) ?? [];
   return (
-    <Card title="Email" id="email">
-      {!user ? (
-        me.error ? <ErrorState what="your email" error={me.error} retry={me.refresh} /> : <Skeleton className="h-7 w-64 max-w-full" />
-      ) : (
-        <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
-          <p className="text-md font-semibold text-ink [overflow-wrap:anywhere]">{user.email}</p>
-          <Chip tone={confirmed ? "good" : "plain"}>{confirmed ? "Confirmed" : "Not confirmed yet"}</Chip>
-        </div>
-      )}
-      {user && !confirmed && (
-        <div className="flex flex-wrap items-center gap-4 pt-4">
-          <Button
-            busyText="Sending…"
-            onClick={async () => {
-              const r = await api.resendVerification(user.email ?? undefined);
-              setNote(r.ok ? { tone: "ok", text: "Sent. Look in your email." } : { tone: "error", text: r.error });
-            }}
-          >
-            Send the link again
+    <Card title="Sign in" id="sign-in">
+      <Rows>
+        {user ? (
+          <Row label="Email" hint={`${user.email}${user.emailVerifiedAt ? "" : ". Not confirmed yet"}`}>
+            {!user.emailVerifiedAt && (
+              <Button
+                busyText="Sending…"
+                onClick={async () => {
+                  const r = await api.resendVerification(user.email ?? undefined);
+                  setNote(r.ok ? { tone: "ok", text: "Sent. Look in your email." } : { tone: "error", text: r.error });
+                }}
+              >
+                Send the link again
+              </Button>
+            )}
+          </Row>
+        ) : me.error ? (
+          <Row label="Nori could not load your email" hint={me.error}>
+            <Button onClick={me.refresh}>Try again</Button>
+          </Row>
+        ) : (
+          <Skeleton className="my-3 h-8 w-64 max-w-full" />
+        )}
+        <Row label="Password" hint="Changing it signs you out everywhere else">
+          <Button aria-haspopup="dialog" aria-label="Change your password" onClick={() => setOpen("password")}>
+            Change
           </Button>
-          {note && <Note tone={note.tone}>{note.text}</Note>}
-        </div>
-      )}
-      <p className="pt-3 text-sm text-ink-2">You sign in with this. It cannot be changed yet.</p>
+        </Row>
+        {devices ? (
+          <Row label={`Signed in on ${count(devices.length, "device")}`} hint={others.length ? `This one, and ${others.length === 1 ? others[0]!.device : `${others.length} more`}` : "Only this one"}>
+            <Button aria-haspopup="dialog" aria-label="See your devices" onClick={() => setOpen("devices")}>
+              See {devices.length === 1 ? "it" : "them"}
+            </Button>
+          </Row>
+        ) : list.error ? (
+          <Row label="Nori could not load your devices" hint={list.error}>
+            <Button onClick={list.refresh}>Try again</Button>
+          </Row>
+        ) : (
+          <Skeleton className="my-3 h-8 w-full" />
+        )}
+      </Rows>
+      {note && <div className="pt-2"><Note tone={note.tone}>{note.text}</Note></div>}
+      {open === "password" && <Password onClose={() => setOpen(null)} onChanged={() => void list.refresh()} />}
+      {open === "devices" && devices && <Devices list={devices} refresh={list.refresh} onClose={() => setOpen(null)} />}
     </Card>
   );
 }
 
-function Password() {
+function Password({ onClose, onChanged }: { onClose: () => void; onChanged: () => void }) {
   const [now, setNow] = useState("");
   const [next, setNext] = useState("");
   const [errors, setErrors] = useState<{ now?: string | null; next?: string | null }>({});
   const s = useSave();
+  const say = useToast();
   return (
-    <Card title="Password" id="password">
+    <Dialog title="Change your password" onClose={onClose}>
       <form
         noValidate
-        className="flex flex-col gap-5"
+        className="flex flex-col gap-4.5"
         onSubmit={(e) => {
           e.preventDefault();
           if (s.busy) return;
@@ -87,98 +113,74 @@ function Password() {
               return r;
             },
             () => {
-              setNow("");
-              setNext("");
-              dispatchEvent(new Event("norinote:sessions"));
+              onChanged();
+              onClose();
+              say("Changed. You are signed out everywhere else.");
             },
-            "Changed. You are signed out everywhere else.",
           );
         }}
       >
-        <div className="grid grid-cols-1 gap-5 tablet:grid-cols-2">
-          <PasswordField
-            id="pw-now"
-            label="Password you have now"
-            autoComplete="current-password"
-            value={now}
-            error={errors.now}
-            onChange={(e) => {
-              setNow(e.target.value);
-              setErrors((x) => ({ ...x, now: null }));
-              s.clear();
-            }}
-          />
-          <PasswordField
-            id="pw-next"
-            label="New password"
-            autoComplete="new-password"
-            hint="At least 8 characters"
-            value={next}
-            error={errors.next}
-            onChange={(e) => {
-              setNext(e.target.value);
-              setErrors((x) => ({ ...x, next: null }));
-              s.clear();
-            }}
-          />
-        </div>
+        <PasswordField
+          id="pw-now"
+          label="Password you have now"
+          autoComplete="current-password"
+          value={now}
+          error={errors.now}
+          onChange={(e) => {
+            setNow(e.target.value);
+            setErrors((x) => ({ ...x, now: null }));
+            s.clear();
+          }}
+        />
+        <PasswordField
+          id="pw-next"
+          label="New password"
+          autoComplete="new-password"
+          hint="At least 8 characters"
+          value={next}
+          error={errors.next}
+          onChange={(e) => {
+            setNext(e.target.value);
+            setErrors((x) => ({ ...x, next: null }));
+            s.clear();
+          }}
+        />
         <SaveRow s={s.note?.tone === "error" && errors.now ? { ...s, note: null } : s} label="Change password" />
       </form>
-    </Card>
+    </Dialog>
   );
 }
 
-function Devices() {
-  const list = usePolling("sessions", api.sessions, 600_000);
-  const [note, setNote] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
-  const { refresh } = list;
-  useEffect(() => {
-    const load = () => void refresh();
-    addEventListener("norinote:sessions", load);
-    return () => removeEventListener("norinote:sessions", load);
-  }, [refresh]);
+function Devices({ list, refresh, onClose }: { list: Session[]; refresh: () => Promise<unknown>; onClose: () => void }) {
+  const [note, setNote] = useState<Said>(null);
   return (
-    <Card title="Where you are signed in" id="devices">
-      {!list.data ? (
-        list.error ? (
-          <ErrorState what="this list" error={list.error} retry={refresh} />
-        ) : (
-          <>
-            <Loading what="your devices" />
-            <Skeleton className="h-14 w-full" />
-          </>
-        )
-      ) : (
-        <ul className="-mt-2 divide-y divide-line">
-          {list.data.map((d) => (
-            <li key={d.id} className="flex items-center justify-between gap-4 py-3">
-              <div className="min-w-0 [overflow-wrap:anywhere]">
-                <p className="text-md text-ink">{d.device}</p>
-                <p className="text-sm text-ink-2">Signed in {day(d.createdAt)}</p>
-              </div>
-              {d.current && <Chip>This one</Chip>}
-            </li>
-          ))}
-        </ul>
+    <Dialog title="Where you are signed in" onClose={onClose}>
+      <ul className="-my-2 divide-y divide-line">
+        {list.map((d) => (
+          <li key={d.id} className="flex items-center justify-between gap-4 py-2.5">
+            <div className="min-w-0 [overflow-wrap:anywhere]">
+              <p className="text-md font-medium text-ink">{d.device}</p>
+              <p className="text-sm text-ink-2">Signed in {day(d.createdAt)}</p>
+            </div>
+            {d.current && <Chip>This one</Chip>}
+          </li>
+        ))}
+      </ul>
+      {note && <Note tone={note.tone}>{note.text}</Note>}
+      {list.length > 1 && (
+        <Button
+          className="self-start"
+          busyText="Signing out…"
+          onClick={async () => {
+            const r = await api.endOtherSessions();
+            if (r.ok) await refresh();
+            setNote(r.ok ? { tone: "ok", text: `Signed out of ${count(r.data.revoked, "other device")}.` } : { tone: "error", text: r.error });
+          }}
+        >
+          Sign out everywhere else
+        </Button>
       )}
-      {((list.data?.length ?? 0) > 1 || note) && (
-        <div className="flex flex-wrap items-center gap-4 pt-3">
-          {(list.data?.length ?? 0) > 1 && (
-            <Button
-              busyText="Signing out…"
-              onClick={async () => {
-                const r = await api.endOtherSessions();
-                if (r.ok) await refresh();
-                setNote(r.ok ? { tone: "ok", text: `Signed out of ${count(r.data.revoked, "other device")}.` } : { tone: "error", text: r.error });
-              }}
-            >
-              Sign out everywhere else
-            </Button>
-          )}
-          {note && <Note tone={note.tone}>{note.text}</Note>}
-        </div>
-      )}
-    </Card>
+    </Dialog>
   );
 }
 
@@ -189,9 +191,9 @@ function Look() {
       <Segmented<Theme>
         label="Light or dark"
         options={[
-          { id: "system", label: "As my device" },
           { id: "light", label: "Light" },
           { id: "dark", label: "Dark" },
+          { id: "system", label: "Same as my device" },
         ]}
         value={theme}
         onChange={setTheme}
@@ -207,17 +209,23 @@ function Yours() {
   const email = me.data?.user.email;
   return (
     <Card title="Your account" id="account">
-      <div className="flex flex-wrap gap-3">
-        <SignOutButton className={buttonLook("outline")} />
-        <a href={`${API_URL}/api/auth/export`} className={buttonLook("outline")}>
-          Download my data
-        </a>
+      <Rows>
+        <Row label="Sign out of Nori" hint="On this device">
+          <SignOutButton className={buttonLook("outline")} />
+        </Row>
+        <Row label="Get a copy of your data">
+          <a href={`${API_URL}/api/auth/export`} className={buttonLook("outline")}>
+            Download
+          </a>
+        </Row>
         {email && (
-          <Button look="plain" onClick={() => setLeaving(true)}>
-            Delete my account
-          </Button>
+          <Row label="Delete your account" hint="You cannot undo this">
+            <Button aria-haspopup="dialog" aria-label="Delete your account" className="text-danger!" onClick={() => setLeaving(true)}>
+              Delete
+            </Button>
+          </Row>
         )}
-      </div>
+      </Rows>
       {leaving && email && <Leave email={email} onClose={() => setLeaving(false)} />}
     </Card>
   );

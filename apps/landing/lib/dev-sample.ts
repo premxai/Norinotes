@@ -13,6 +13,7 @@ const daysAgo = (d: number) => new Date(now - d * 86_400_000).toISOString();
 /** Ids shaped like the real ones, so the extension accepts them. */
 const id = (kind: number, n: number) => `0000000${kind}-0000-4000-8000-${String(n).padStart(12, "0")}`;
 
+const HAS = [["Figma", "Bright Lane Clinics"], ["User research", "Northfield Travel"], ["Prototyping", "Bright Lane Clinics"], ["Design systems", "Northfield Travel"]].map(([requirement, label]) => ({ requirement: requirement!, label: label!, required: true }));
 export const USER: User = { id: id(1, 1), email: "alex@example.com", name: "Alex Rivera", emailVerifiedAt: daysAgo(30), createdAt: daysAgo(31) };
 export const NORI_ADDRESS = "nori-sample@in.norinote.xyz";
 
@@ -84,7 +85,7 @@ const toItem = (s: Seed, n: number): JobListItem => {
     job, applicationStatus: null, saved: !!s.saved, locations: s.names?.length ?? 1, locationNames: s.names ?? [s.place],
     match: {
       jobId: job.id, score: 0.8, widenedBy: null, computedAt: hoursAgo(1),
-      explanation: { matched: [{ requirement: "Figma", label: "Bright Lane Clinics", required: true }, { requirement: "User research", label: "Northfield Travel", required: true }], missing: (s.missing ?? []).map((requirement) => ({ requirement, required: false })), reasons: s.reasons },
+      explanation: { matched: HAS.filter((_, i) => (n + i * 2) % 5 > 1 - Number(i === 0)), missing: (s.missing ?? []).map((requirement) => ({ requirement, required: false })), reasons: s.reasons },
     },
     ...(s.reasons.length ? { pick: { kind: s.kind ?? "role", label: s.label ?? "good", reasons: s.reasons } } : {}),
   };

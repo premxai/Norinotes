@@ -161,40 +161,6 @@ export function startSeatNori(pet: NoriPet, { seat, arrived, greet, fieldRows, l
   };
 }
 
-/** The auth pages: Nori says hello on a fresh visit only. */
-export const startAuthNori = (pet: NoriPet, { arrived }: { arrived: boolean }) =>
-  startSeatNori(pet, {
-    seat: "auth",
-    arrived,
-    greet: { event: "hello", key: "norinote-auth-hello", onlyFresh: true },
-    fieldRows: ["type-along", "cover", "covered", "peek", "uncover"],
-    laterRows: ["key", "shake-no", "nod", "wave", "bow", "check-mail", "sway", "celebrate", "deflated", "comfort"],
-  });
-
-/** Onboarding: Nori bows once per visit, whether it walked in from sign-up or the page was opened directly. */
-export const startOnboardingNori = (pet: NoriPet, { arrived }: { arrived: boolean }) =>
-  startSeatNori(pet, {
-    seat: "onboarding",
-    arrived,
-    greet: { event: "welcome", key: "norinote-onboarding-welcome", onlyFresh: false },
-    fieldRows: ["read", "papers", "point-right", "present"],
-    laterRows: ["bow", "nod", "search", "celebrate", "cover", "covered", "uncover", "shake-no"],
-  });
-
-/**
- * The dashboard (4a spec section 10, 4b section 7, 4c section 9): Nori sits at the rail's foot from 1024 px and on Today's
- * strip below that (beside the title on the other pages); the panel and every page ask for their events. No
- * greeting of its own: Today waves when new jobs are in.
- */
-export const startAppNori = (pet: NoriPet, { arrived }: { arrived: boolean }) =>
-  startSeatNori(pet, {
-    seat: "strip",
-    arrived,
-    greet: { event: "idle", key: "norinote-app-greet", onlyFresh: true },
-    fieldRows: [],
-    laterRows: ["wave", "papers", "present", "scribble", "dash", "wait", "catch", "hold", "point", "deflated", "comfort", "celebrate", "sleep", "check-mail", "think", "hop", "search", "nod", "look", "dizzy"],
-  });
-
 /**
  * The full error pages (error pages spec section 7): Nori sits on the fork scene's stone; the page asks for its
  * reaction (looking around for a missing page, dizzy then comforting for a broken one). No greeting of its own.

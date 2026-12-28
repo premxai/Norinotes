@@ -3,18 +3,21 @@ import type { ReactNode } from "react";
 import { ChevronLeftIcon } from "../Icons";
 
 /**
- * A page of the dashboard: the title row, the content and, where it suits, the grass Nori stands on. One title size, one
- * side margin and one gap everywhere. Very wide screens keep the content readable: it stops growing at 1536 px.
+ * A page of the dashboard: the title row and the content. One title size, one side margin and one gap everywhere. Very
+ * wide screens keep the content readable: it stops growing at 1440 px.
  */
-export function Page({ title, titleNote, back, actions, narrow = false, grass = false, onPhone, foot, children }: {
+export function Page({ title, titleNote, back, tile, actions, narrow = false, fill = false, onPhone, foot, children }: {
   title: ReactNode;
   /** Beside the title on wide screens, under it on phones: "Harbor and Pine · Chicago". */
   titleNote?: ReactNode;
   back?: { href: string; label: string };
+  /** The employer's tile, before the title of one application. */
+  tile?: ReactNode;
   actions?: ReactNode;
   /** Forms and reading: one column, at most 880 px. */
   narrow?: boolean;
-  grass?: boolean;
+  /** From 1024 px the page is as tall as the screen and its parts scroll by themselves (Inbox, Career Graph, Talk to Nori). */
+  fill?: boolean;
   /** "hidden": below 1024 px the title row is only read out (an open message is its own page there). */
   onPhone?: "hidden";
   /** A bar that stays at the bottom of the screen. */
@@ -22,50 +25,38 @@ export function Page({ title, titleNote, back, actions, narrow = false, grass = 
   children: ReactNode;
 }) {
   return (
-    <main id="main" tabIndex={-1} className="flex min-w-0 flex-1 flex-col outline-none">
-      <div className={`mx-auto flex w-full flex-1 flex-col gap-(--gap) px-(--gutter) pt-4 ${grass ? "pb-4" : "pb-10"} tablet:pt-7 ${narrow ? "max-w-[calc(880px+2*var(--gutter))]" : "max-w-[calc(1536px+2*var(--gutter))]"}`}>
-        <header className={`flex flex-col gap-1 ${onPhone ? "max-laptop:sr-only" : ""}`}>
+    <main id="main" tabIndex={-1} className={`flex min-w-0 flex-1 flex-col outline-none ${fill ? "laptop:h-dvh laptop:flex-none laptop:overflow-hidden" : ""}`}>
+      <div className={`mx-auto flex w-full flex-1 flex-col gap-(--gap) px-(--gutter) pt-4 pb-6 tablet:pt-5.5 ${fill ? "min-h-0" : ""} ${narrow ? "max-w-[calc(880px+2*var(--gutter))]" : "max-w-[calc(1440px+2*var(--gutter))]"}`}>
+        <header className={`flex items-center gap-3 ${onPhone ? "max-laptop:sr-only" : ""}`}>
           {back && (
-            <Link href={back.href} className="-ml-1.5 relative inline-flex min-h-8 items-center gap-1 self-start after:absolute after:-inset-x-1 after:-inset-y-1.5 rounded-input pr-2 text-sm font-medium text-ink-2 no-underline hover:text-ink">
+            <Link href={back.href} aria-label={`Back to ${back.label}`} title={`Back to ${back.label}`} className="relative grid size-8 flex-none place-items-center rounded-[9px] border border-line bg-surface text-ink-2 no-underline after:absolute after:-inset-1.5 hover:text-ink max-tablet:self-start">
               <ChevronLeftIcon size={18} />
-              {back.label}
             </Link>
           )}
-          <div className="flex flex-col gap-3 tablet:min-h-12 tablet:flex-row tablet:items-center tablet:justify-between tablet:gap-6">
-            <div className="flex min-w-0 flex-wrap items-baseline gap-x-4 gap-y-0.5">
-              <h1 className="font-serif text-page-sm text-ink [overflow-wrap:anywhere] tablet:text-page">{title}</h1>
-              {titleNote && <p className="min-w-0 text-md text-ink-2 [overflow-wrap:anywhere]">{titleNote}</p>}
+          {tile && <span className="max-tablet:self-start">{tile}</span>}
+          <div className={`flex min-w-0 flex-1 gap-3 tablet:min-h-9 tablet:flex-row tablet:items-center tablet:justify-between tablet:gap-6 ${tile ? "justify-between" : "flex-col"}`}>
+            <div className="min-w-0">
+              <h1 className={`font-semibold text-ink [overflow-wrap:anywhere] ${back ? "text-[1.25rem] leading-[1.625rem]" : "text-page"}`}>{title}</h1>
+              {titleNote && <p className="min-w-0 text-sm text-ink-2 [overflow-wrap:anywhere]">{titleNote}</p>}
             </div>
-            {actions && <div className="flex flex-none flex-wrap items-center gap-3 max-tablet:w-full">{actions}</div>}
+            {actions && <div className={`flex flex-none flex-wrap items-center gap-2.5 ${tile ? "" : "max-tablet:w-full"}`}>{actions}</div>}
           </div>
         </header>
         {children}
       </div>
-      {grass && <Grass />}
-      {foot && <div className="sticky bottom-(--tabs) z-30 border-t border-line bg-bg">{foot}</div>}
+      {foot && <div className="sticky bottom-(--tabs) z-30 border-t border-line bg-surface">{foot}</div>}
     </main>
   );
 }
 
-/** The strip of grass at the foot of a page, with room above it for Nori to stand. */
-function Grass() {
+/** A box of content: white, with a thin edge. */
+export function Card({ title, id, action, className = "", children }: { title?: ReactNode; id?: string; action?: ReactNode; className?: string; children: ReactNode }) {
   return (
-    <div aria-hidden="true" className="mt-auto flex-none overflow-hidden pt-20">
-      <div className="grass relative h-14">
-        <span data-nori-seat="strip" className="absolute top-3 right-[88px] h-px w-px tablet:right-[150px]" />
-      </div>
-    </div>
-  );
-}
-
-/** A box of content. `soft` is the grey one, for what needs the person; the white one has a thin edge. */
-export function Card({ title, id, action, soft = false, className = "", children }: { title?: ReactNode; id?: string; action?: ReactNode; soft?: boolean; className?: string; children: ReactNode }) {
-  return (
-    <section aria-labelledby={title && id ? id : undefined} className={`min-w-0 rounded-card p-5 tablet:px-6 ${soft ? "bg-soft" : "border border-line bg-surface"} ${className}`}>
+    <section aria-labelledby={title && id ? id : undefined} className={`min-w-0 rounded-card border border-line bg-surface p-4 tablet:px-5 tablet:py-4.5 ${className}`}>
       {(title || action) && (
-        <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 pb-3">
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 pb-2">
           {title && (
-            <h2 id={id} className="font-serif text-card text-ink">
+            <h2 id={id} className="font-semibold text-card text-ink">
               {title}
             </h2>
           )}

@@ -137,7 +137,12 @@ export async function handleDevPreview<T>(path: string, method = "GET", body?: u
     if (second === "login" || second === "signup") return ok({ user: store.user });
     return ok({ ok: true });
   }
-  if (area === "onboarding") return ok({ step: "done", profile: store.profile, skipped: [] });
+  if (area === "onboarding") {
+    // On a step's own page the sample person is at that step; `?demo=new` has no resume yet.
+    const at = /^\/onboarding\/(resume|contact|preferences)/.exec(location.pathname)?.[1] ?? "done";
+    const step = method === "PUT" ? ({ resume: "contact", contact: "preferences" }[b.step as string] ?? "done") : at;
+    return ok({ step, profile: bare ? { ...store.profile, rawResumeText: null } : store.profile, skipped: [] });
+  }
   if (kind === "error" && area !== "me") return no(500, "Something went wrong on our side. Try again in a minute.");
   if (area === "me") return ok({ user: store.user, profile: store.profile });
   if (area === "agent") return ok({ dailyCap: store.settings.dailyLimit, usedToday: store.apps.filter((a) => a.application.approvedAt && new Date(a.application.approvedAt).toDateString() === new Date().toDateString()).length, liveSubmit: false });

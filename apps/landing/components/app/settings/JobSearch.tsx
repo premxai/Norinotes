@@ -12,7 +12,7 @@ import { Switch } from "../ui/Bits";
 import { Button, ButtonLink } from "../ui/Button";
 import { Card } from "../ui/Page";
 import { Note } from "../ui/States";
-import { SaveRow, Waiting, useSave } from "./parts";
+import { Row, SaveRow, Waiting, useSave } from "./parts";
 
 /* /settings/search: the roles, places, pay and companies Nori goes by when it picks jobs. */
 
@@ -90,7 +90,7 @@ function Search({ lanes, prefs, skipped, saved }: { lanes: Lane[]; prefs: Profil
       }}
     >
       <Card title="What you are looking for" id="looking">
-        <div className="flex flex-col gap-6">
+        <div className="flex flex-col gap-4.5">
           <ChipsInput
             id="search-roles"
             label="Roles"
@@ -105,20 +105,21 @@ function Search({ lanes, prefs, skipped, saved }: { lanes: Lane[]; prefs: Profil
         </div>
       </Card>
       <Card title="The least pay you would take" id="pay">
-        <div className="max-w-80">
-          <Field id="search-salary" label="Dollars a year" inputMode="numeric" placeholder="95,000" value={v.salary} onChange={(e) => set("salary", e.target.value)} />
-        </div>
-        <p className="pt-3 text-sm text-ink-2">Best Picks leaves out jobs that show less. Jobs that do not show the pay can still be there.</p>
+        <Row label="Dollars a year" hint="Jobs that do not show their pay can still be there" htmlFor="search-salary">
+          <input id="search-salary" inputMode="numeric" placeholder="95,000" value={v.salary} onChange={(e) => set("salary", e.target.value)} className="h-11 w-30 rounded-input border border-edge bg-surface px-3 text-md text-ink laptop:h-9" />
+        </Row>
       </Card>
       <Card title="Companies to leave out" id="skip">
-        <ChipsInput id="search-skip" label="You never see jobs from these" values={v.skip} onChange={(x) => set("skip", x)} placeholder="Add a company" />
+        <ChipsInput id="search-skip" label="You see no jobs from these" values={v.skip} onChange={(x) => set("skip", x)} placeholder="Add a company" />
       </Card>
-      <div className={`z-20 -mx-2 rounded-row bg-bg px-2 py-3 ${dirty ? "sticky bottom-(--tabs)" : ""}`}>
-        <SaveRow s={s} disabled={!dirty}>
-          {dirty && !s.note && <span className="text-sm text-ink-2">Not saved yet</span>}
-          {!dirty && s.note?.tone === "ok" && <ButtonLink href="/jobs">See your jobs</ButtonLink>}
-        </SaveRow>
-      </div>
+      {(dirty || s.note) && (
+        <div className={`z-20 rounded-card border border-line bg-surface px-4 py-3 tablet:px-5 ${dirty ? "sticky bottom-[calc(var(--tabs)+0.75rem)] shadow-menu" : ""}`}>
+          <SaveRow s={s} disabled={!dirty}>
+            {dirty && !s.note && <span className="text-sm text-ink-2">Not saved yet</span>}
+            {!dirty && s.note?.tone === "ok" && <ButtonLink href="/jobs">See your jobs</ButtonLink>}
+          </SaveRow>
+        </div>
+      )}
     </form>
   );
 }
@@ -130,7 +131,7 @@ function AddCompany() {
   const [note, setNote] = useState<{ tone: "ok" | "error"; text: string } | null>(null);
   return (
     <Card title="Missing a company?" id="add-company">
-      <p className="pb-4 text-md text-ink-2">Tell Nori, and it looks for that company&rsquo;s own job page.</p>
+      <p className="pb-3 text-sm text-ink-2">Tell Nori, and it looks for that company&rsquo;s own job page.</p>
       <form
         noValidate
         className="flex flex-col gap-3 tablet:flex-row tablet:items-end"
@@ -161,7 +162,7 @@ function AddCompany() {
             }}
           />
         </div>
-        <Button type="submit" busy={busy} busyText="Looking…" className="tablet:min-h-12">
+        <Button type="submit" busy={busy} busyText="Looking…">
           Add it
         </Button>
       </form>

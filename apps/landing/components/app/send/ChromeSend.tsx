@@ -21,10 +21,11 @@ const STORE = process.env.NEXT_PUBLIC_EXTENSION_URL;
  * - `data-nori-connected`: set by the extension on the click, before this page hears it. Without it nothing is listening.
  * - `nori-status`: what the extension says; `nori-news`: something changed, look again.
  *
- * The button must stay on the page while they are on the employer's, or it hears none of it.
+ * Saving what they see can move the button to another box. The old one still hears the extension, so its words are not
+ * lost, and `onMissing` lets the page itself say that the extension is not on.
  */
-export function ChromeButton({ id, children, before, onNews, onSay, look = "main", busy, disabled, className = "", label }: {
-  id: string; label?: string; children: ReactNode; before?: () => Promise<boolean>; onNews?: () => void; onSay?: (message: string) => void; look?: Look; busy?: boolean; disabled?: boolean; className?: string;
+export function ChromeButton({ id, children, before, onNews, onSay, onMissing, look = "main", busy, disabled, className = "", label }: {
+  id: string; label?: string; children: ReactNode; before?: () => Promise<boolean>; onNews?: () => void; onSay?: (message: string) => void; onMissing?: () => void; look?: Look; busy?: boolean; disabled?: boolean; className?: string;
 }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [missing, setMissing] = useState(false);
@@ -32,17 +33,15 @@ export function ChromeButton({ id, children, before, onNews, onSay, look = "main
   useEffect(() => {
     heard.current = { onNews, onSay };
   });
+  const [listen] = useState(() => ({
+    status: (e: Event) => heard.current.onSay?.((e as CustomEvent<string>).detail),
+    news: () => heard.current.onNews?.(),
+  }));
   useEffect(() => {
-    const button = ref.current;
-    const status = (e: Event) => heard.current.onSay?.((e as CustomEvent<string>).detail);
-    const news = () => heard.current.onNews?.();
-    button?.addEventListener("nori-status", status);
-    button?.addEventListener("nori-news", news);
-    return () => {
-      button?.removeEventListener("nori-status", status);
-      button?.removeEventListener("nori-news", news);
-    };
-  }, []);
+    // Never taken off: the extension answers the button that was pressed, also when it has moved. They go with it.
+    ref.current?.addEventListener("nori-status", listen.status);
+    ref.current?.addEventListener("nori-news", listen.news);
+  }, [listen]);
   async function press(button: HTMLButtonElement) {
     const connected = button.hasAttribute("data-nori-connected");
     if (before) {
@@ -50,7 +49,7 @@ export function ChromeButton({ id, children, before, onNews, onSay, look = "main
       button.dispatchEvent(new CustomEvent("nori-ready", { detail: ok }));
       if (!ok) return;
     }
-    if (!connected) setMissing(true);
+    if (!connected) (onMissing ?? (() => setMissing(true)))();
   }
   return (
     <>
@@ -129,7 +128,7 @@ export function NoExtension({ onClose }: { onClose: () => void }) {
   if (!STORE && !had)
     return (
       <Dialog title="Nori needs its Chrome extension" onClose={onClose}>
-        <p className="-mt-3 text-md text-ink-2">It is not in the Chrome Web Store yet. Your application is saved, and nothing was sent.</p>
+        <p className="-mt-2 text-md text-ink-2">It is not in the Chrome Web Store yet. Your application is saved, and nothing was sent.</p>
         <p className="text-md text-ink-2">Until then you can send it by hand: open the job on their site, and copy the answers and the resume from Nori.</p>
         <Button look="main" onClick={onClose} className="self-start">
           Close
@@ -154,7 +153,7 @@ export function NoExtension({ onClose }: { onClose: () => void }) {
   ];
   return (
     <Dialog title="Nori’s extension is not on" onClose={onClose}>
-      <p className="-mt-3 text-md text-ink-2">It fills in the employer&rsquo;s form in your own Chrome. Your application is saved, and nothing was sent.</p>
+      <p className="-mt-2 text-md text-ink-2">It fills in the employer&rsquo;s form in your own Chrome. Your application is saved, and nothing was sent.</p>
       <ol className="flex flex-col gap-3">
         {steps.map((s, i) => (
           <li key={i} className="flex gap-3 text-md text-ink">

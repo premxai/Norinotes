@@ -5,6 +5,7 @@ import { useState } from "react";
 import { SelectField } from "@/components/onboarding/controls";
 import { api, type Batch, type JobListItem } from "@/lib/api";
 import { useDesk } from "@/lib/desk";
+import { sendsItself } from "@/lib/sending";
 import { usePolling } from "@/lib/use-polling";
 import { count } from "@/lib/words";
 import { Button } from "../ui/Button";
@@ -50,8 +51,8 @@ export function ReadyProgress({ batch, refresh }: { batch: Batch; refresh: () =>
       <p role="status" className="text-md text-ink tabular-nums">
         {done} of {total} done.{batch.waitingFor && <span className="text-ink-2"> {WAITING[batch.waitingFor]}</span>}
       </p>
-      <div aria-hidden="true" className="mt-3 h-2 overflow-hidden rounded-full bg-soft-2">
-        <div className="h-full rounded-full bg-grass" style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
+      <div aria-hidden="true" className="mt-3 h-1.5 overflow-hidden rounded-full bg-soft-2">
+        <div className="h-full rounded-full bg-leaf" style={{ width: `${total ? (done / total) * 100 : 0}%` }} />
       </div>
       <div className="flex flex-wrap items-center gap-5 pt-5">
         <Button
@@ -60,40 +61,44 @@ export function ReadyProgress({ batch, refresh }: { batch: Batch; refresh: () =>
             const r = await api.stopBatch(batch.id);
             if (!r.ok) return say(r.error, { tone: "error" });
             await refresh();
-            say("Stopped. What is ready stays on your Tracker.");
+            say("Stopped. What is ready stays on Applications.");
           }}
         >
           Stop
         </Button>
-        <Link href="/tracker" className="link text-sm">
-          See them on your Tracker
+        <Link href="/applications" className="link text-sm">
+          See them on Applications
         </Link>
       </div>
     </div>
   );
 }
 
-/** The quiet button over the Best Picks. `items` are the ones on the page, best first, that they have not applied to. */
+/** The main button over the Best Picks. `items` are the ones on the page, best first, that they have not applied to. */
 export function GetReady({ items }: { items: JobListItem[] }) {
   const { running, refresh } = useRunningBatch();
   const [open, setOpen] = useState(false);
   // One per company, as Nori does: several at one employer at once looks careless.
-  const jobs = items.filter((x, i) => items.findIndex((y) => y.job.companyName === x.job.companyName) === i).slice(0, MOST);
+  const { sending } = useDesk();
+  // Nori also sends: then it is several presses of Apply, for the sites where it can press Submit.
+  const sends = !!sending.data && sending.data.mode === "on" && !sending.data.noriPaused;
+  const jobs = items.filter((x) => !sends || sendsItself(sending.data, x.job)).filter((x, i, all) => all.findIndex((y) => y.job.companyName === x.job.companyName) === i).slice(0, MOST);
   // Stays while it is open: starting takes the jobs off the list.
   if (!open && !running && jobs.length < 2) return null;
   return (
     <>
-      <button type="button" aria-haspopup="dialog" onClick={() => setOpen(true)} className="link text-sm tabular-nums">
-        {running ? `Getting ready: ${doneOf(running)} of ${running.counts.total}` : "Get several ready"}
-      </button>
-      {open && <Several jobs={jobs} running={running} refresh={refresh} onClose={() => setOpen(false)} />}
+      <Button look="main" aria-haspopup="dialog" onClick={() => setOpen(true)} className="tabular-nums max-tablet:w-full">
+        {running ? `Getting ready: ${doneOf(running)} of ${running.counts.total}` : sends ? "Apply to several" : "Get several ready"}
+      </Button>
+      {open && <Several sends={sends} jobs={jobs} running={running} refresh={refresh} onClose={() => setOpen(false)} />}
     </>
   );
 }
 
-function Several({ jobs, running, refresh, onClose }: { jobs: JobListItem[]; running: Batch | null; refresh: () => Promise<unknown>; onClose: () => void }) {
+function Several({ sends, jobs, running, refresh, onClose }: { sends: boolean; jobs: JobListItem[]; running: Batch | null; refresh: () => Promise<unknown>; onClose: () => void }) {
   const status = usePolling("agent-status", api.agentStatus, 60_000);
-  const { applications } = useDesk();
+  const { applications, sending } = useDesk();
+  const say = useToast();
   const [many, setMany] = useState("5");
   const [error, setError] = useState<string | null>(null);
   const [left, setLeft] = useState<{ name: string; why: string }[]>([]);
@@ -120,7 +125,7 @@ function Several({ jobs, running, refresh, onClose }: { jobs: JobListItem[]; run
       </Dialog>
     );
   return (
-    <Dialog title="Get several ready" onClose={onClose}>
+    <Dialog title={sends ? "Apply to several" : "Get several ready"} onClose={onClose}>
       {today === 0 ? (
         <p className="text-md text-ink-2">
           Nori has got ready all it can today. You can raise the limit in{" "}
@@ -130,10 +135,10 @@ function Several({ jobs, running, refresh, onClose }: { jobs: JobListItem[]; run
           .
         </p>
       ) : !jobs.length ? (
-        <p className="text-md text-ink-2">Nori has every job in this list already. They are on your Tracker.</p>
+        <p className="text-md text-ink-2">Nori has every job in this list already. They are on Applications.</p>
       ) : (
         <>
-          <p className="-mt-3 text-md text-ink-2">Nori writes the resume and the answers for the first ones in this list, one per company. You look at each one before it is sent.</p>
+          <p className="-mt-2 text-md text-ink-2">{sends ? "Nori takes the first ones in this list, one per company. It fills in each form and sends it, and asks you only what it does not know." : "Nori writes the resume and the answers for the first ones in this list, one per company. You look at each one before it is sent."}</p>
           <SelectField id="ready-many" label="How many" value={String(chosen)} onChange={setMany} options={options.map((n) => ({ value: String(n), label: count(n, "job") }))} />
           {error && <Note tone="error">{error}</Note>}
           <Button
@@ -142,13 +147,25 @@ function Several({ jobs, running, refresh, onClose }: { jobs: JobListItem[]; run
             disabled={today === null && !status.error}
             onClick={async () => {
               setError(null);
+              if (sends) {
+                let begun = 0, problem: string | null = null;
+                for (const { job } of jobs.slice(0, chosen)) {
+                  const r = await api.applyAndSend(job.id);
+                  if (r.ok) begun++;
+                  else problem = [r.error, r.detail].filter(Boolean).join(". ").replace("..", ".");
+                }
+                await Promise.all([applications.refresh(), sending.refresh(), status.refresh()]);
+                if (problem) return setError(begun ? `Nori started ${begun}. Then: ${problem}` : problem);
+                say(`Nori is on it: ${count(begun, "job")}.`);
+                return onClose();
+              }
               const r = await api.startBatch(jobs.slice(0, chosen).map((x) => x.job.id));
               if (!r.ok) return setError([r.error, r.detail].filter(Boolean).join(". ").replace("..", "."));
               setLeft(r.data.skipped.map((s) => ({ name: jobs.find((x) => x.job.id === s.jobId)?.job.companyName ?? "One job", why: WHY[s.reason] ?? "Nori could not add it." })));
               await Promise.all([refresh(), applications.refresh(), status.refresh()]);
             }}
           >
-            Get {chosen === 1 ? "it" : "them"} ready
+            {sends ? `Apply to ${count(chosen, "job")}` : `Get ${chosen === 1 ? "it" : "them"} ready`}
           </Button>
         </>
       )}

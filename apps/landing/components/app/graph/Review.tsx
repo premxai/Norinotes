@@ -5,29 +5,21 @@ import { api, type ReviewPoint } from "@/lib/api";
 import { month } from "@/lib/graph-words";
 import { count } from "@/lib/words";
 import { Button } from "../ui/Button";
-import { Card } from "../ui/Page";
 import { Note } from "../ui/States";
 import { TextArea, tooLong } from "../ui/TextArea";
 
-const MOST = 1;
-
 /** Things Nori read somewhere new. It uses none of them until the person says yes. */
 export function Review({ points, onChanged }: { points: ReviewPoint[]; onChanged: () => Promise<unknown> }) {
-  const [all, setAll] = useState(false);
   return (
-    <Card soft title={`Check ${count(points.length, "new thing")} Nori found`} id="review">
-      <p className="pb-2 text-md text-ink-2">Nori uses these only after you say yes. You can fix the words first.</p>
-      <ul className="divide-y divide-line">
-        {points.slice(0, all ? undefined : MOST).map((p, i) => (
+    <>
+      <h2 className="text-[1.125rem] leading-6 font-semibold text-ink">Check {count(points.length, "new thing")}</h2>
+      <p className="mt-1 text-md text-ink-2">Nori uses these only after you say yes. You can fix the words first.</p>
+      <ul className="mt-2 divide-y divide-line">
+        {points.map((p, i) => (
           <Point key={p.id} point={p} first={i === 0} onChanged={onChanged} />
         ))}
       </ul>
-      {points.length > MOST && !all && (
-        <button type="button" className="link mt-2 text-sm" onClick={() => setAll(true)}>
-          Show all {points.length}
-        </button>
-      )}
-    </Card>
+    </>
   );
 }
 

@@ -38,9 +38,9 @@ const nextConfig: NextConfig = {
     return [
       // Pages from before the new dashboard. Links in old emails, Telegram messages and bookmarks still lead somewhere.
       ...["/overview", "/queue"].map((source) => ({ source, destination: "/dashboard", permanent: false })),
-      { source: "/applications", destination: "/tracker", permanent: false },
-      // Telegram's "Batch finished" opens /nori: what Nori got ready is on the Tracker.
-      { source: "/nori", destination: "/tracker", permanent: false },
+      // Telegram's "Batch finished" opens /nori: what Nori got ready is on Applications.
+      { source: "/nori", destination: "/applications", permanent: false },
+      { source: "/tracker/results", destination: "/insights", permanent: false },
       { source: "/profile", destination: "/graph", permanent: false },
       // A Telegram link to one job (/today?job=…) still opens that job.
       { source: "/today", has: [{ type: "query", key: "job" }], destination: "/jobs", permanent: false },

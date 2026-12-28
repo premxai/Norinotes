@@ -53,13 +53,13 @@ export function Answers({ answers }: { answers: ReturnType<typeof usePolling<Ban
   const q = query.trim().toLowerCase();
   const found = q ? list.filter((a) => `${a.questionText} ${a.answer}`.toLowerCase().includes(q)) : list;
   return (
-    <div className="flex max-w-[880px] flex-col gap-4">
+    <div className="flex flex-col gap-3.5">
       <p className="text-md text-ink-2">When a form asks one of these again, Nori fills in your answer.</p>
       {list.length > 6 && <Search label="Search your answers" placeholder="Search your answers" value={query} onChange={(e) => setQuery(e.target.value)} onClear={() => setQuery("")} />}
       {found.length ? (
-        <ul className="divide-y divide-line border-y border-line">
+        <ul className="divide-y divide-line rounded-card border border-line bg-surface px-4 tablet:px-5">
           {found.slice(0, most).map((a) => (
-            <li key={a.id} className="flex flex-col gap-1 py-4 tablet:flex-row tablet:items-start tablet:gap-6">
+            <li key={a.id} className="flex flex-col gap-1 py-3 tablet:flex-row tablet:items-start tablet:gap-6">
               <div className="min-w-0 flex-1 [overflow-wrap:anywhere]">
                 <h2 className="text-md font-semibold text-ink">{a.questionText}</h2>
                 <p className="text-md whitespace-pre-line text-ink">{a.answer}</p>

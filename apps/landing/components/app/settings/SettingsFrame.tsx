@@ -23,9 +23,9 @@ export function SettingsFrame({ children }: { children: ReactNode }) {
   }, [path]);
   return (
     <Page title="Settings">
-      <div className="grid min-w-0 grid-cols-1 items-start gap-(--gap) laptop:grid-cols-[200px_minmax(0,760px)] laptop:gap-12">
-        <nav aria-label="Settings" className="min-w-0 border-b border-line laptop:sticky laptop:top-6 laptop:border-b-0">
-          <ul ref={row} className="-mb-px flex gap-6 overflow-x-auto [scrollbar-width:none] laptop:mb-0 laptop:-ml-3 laptop:flex-col laptop:gap-1">
+      <div className="grid min-w-0 grid-cols-1 items-start gap-(--gap) laptop:grid-cols-[176px_minmax(0,720px)] laptop:gap-8">
+        <nav aria-label="Settings" className="min-w-0 laptop:sticky laptop:top-6">
+          <ul ref={row} className="-mx-(--gutter) flex gap-1 overflow-x-auto px-(--gutter) [scrollbar-width:none] laptop:mx-0 laptop:flex-col laptop:gap-0 laptop:px-0">
             {SECTIONS.map((s) => {
               const on = s.href === path;
               return (
@@ -33,7 +33,7 @@ export function SettingsFrame({ children }: { children: ReactNode }) {
                   <Link
                     href={s.href}
                     aria-current={on ? "page" : undefined}
-                    className={`flex min-h-11 min-w-11 items-center justify-center border-b-[3px] laptop:justify-start text-sm no-underline focus-visible:-outline-offset-3 laptop:rounded-input laptop:border-b-0 laptop:px-3 laptop:text-md ${on ? "border-grass font-semibold text-ink laptop:bg-soft-2" : "border-transparent font-medium text-ink-2 hover:text-ink laptop:hover:bg-soft"}`}
+                    className={`flex min-h-10 items-center rounded-[9px] px-3 text-md no-underline focus-visible:-outline-offset-2 laptop:min-h-8.5 ${on ? "bg-chosen font-semibold text-ink" : "text-ink-2 hover:bg-soft hover:text-ink"}`}
                   >
                     {s.label}
                   </Link>

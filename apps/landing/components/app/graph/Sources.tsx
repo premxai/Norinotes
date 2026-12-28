@@ -34,7 +34,7 @@ export function Sources({ sources, onClose, onChanged }: { sources: ReturnType<t
   }
   const list = sources.data?.sources;
   return (
-    <SidePanel label="Where this comes from" onClose={onClose} bar={<h2 className="font-serif text-card text-ink">Where this comes from</h2>}>
+    <SidePanel label="Where this comes from" onClose={onClose} bar={<h2 className="font-semibold text-card text-ink">Where this comes from</h2>}>
       <div className="flex flex-col gap-8">
         <section className="flex flex-col gap-1.5">
           <h3 className="text-md font-semibold text-ink">Your resume</h3>

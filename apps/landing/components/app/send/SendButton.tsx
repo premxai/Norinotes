@@ -15,7 +15,7 @@ import { ChromeButton, TabButton, usePlace } from "./ChromeSend";
  * browser, or for a site that asks them to sign in first, it opens that page instead, which says how. With Nori sending for
  * them it is "Send", which puts it in line, and "Open the form" once its tab needs them.
  */
-export function SendButton({ row: { application, job }, look = "outline", className }: { row: Pick<ApplicationRow, "application" | "job">; look?: Look; className?: string }) {
+export function SendButton({ row: { application, job }, look = "outline", className, short = false }: { row: Pick<ApplicationRow, "application" | "job">; look?: Look; className?: string; /** One word, where rows are narrow; it is read out in full. */ short?: boolean }) {
   const place = usePlace();
   const say = useToast();
   const { applications: { refresh }, sending } = useDesk();
@@ -35,7 +35,7 @@ export function SendButton({ row: { application, job }, look = "outline", classN
           await Promise.all([refresh(), sending.refresh()]);
         }}
       >
-        Send there again
+        {short ? "Send" : "Send there again"}
       </Button>
     );
   if (line?.needs)
@@ -68,12 +68,12 @@ export function SendButton({ row: { application, job }, look = "outline", classN
   if (place !== "chrome" || !extensionFills(job))
     return (
       <ButtonLink look={look} href={`/applications/${application.id}`} aria-label={`How to send it: ${about}`} className={className}>
-        How to send it
+        {short ? "How" : "How to send it"}
       </ButtonLink>
     );
   return (
     <ChromeButton id={application.id} look={look} label={`Send from my Chrome: ${about}`} onNews={() => void refresh()} onSay={say} className={className}>
-      Send from my Chrome
+      {short ? "Send" : "Send from my Chrome"}
     </ChromeButton>
   );
 }

@@ -26,7 +26,7 @@ const E2E_LOG = arg("e2e", null);
 const ENGINES = { chromium, firefox, webkit };
 const BROWSERS = arg("browsers", "chromium,firefox,webkit").split(",");
 // --only flows,axe,… runs just those sections (for working on one); the default is everything.
-const ONLY = arg("only", "matrix,flows,axe,keyboard,motion,spacing,performance,e2e").split(",");
+const ONLY = arg("only", "matrix,flows,axe,keyboard,spacing,performance,e2e").split(",");
 const AXE = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
 const ALL_SIZES = [
@@ -81,30 +81,15 @@ function layout(page) {
       const r = el.getBoundingClientRect();
       return { x: r.x, y: r.y, w: r.width, h: r.height };
     };
-    const nori = document.querySelector(".nori");
-    const seat = [...document.querySelectorAll('[data-nori-seat="auth"]')].find((el) => el.getClientRects().length);
-    const imgs = [...document.querySelectorAll("img")].filter((i) => i.currentSrc.includes("/scenes/"));
-    const shown = imgs.find((i) => i.getClientRects().length && i.closest("div")?.getClientRects().length && i.offsetParent !== null);
     return {
       vw: innerWidth,
       vh: innerHeight,
       docW: document.documentElement.scrollWidth,
-      tucked: !!nori?.classList.contains("is-tucked"),
-      nori: box(nori),
-      size: nori ? nori.getBoundingClientRect().width : 0,
-      seat: seat ? (({ x, y }) => ({ x, y }))(seat.getBoundingClientRect()) : null,
-      controls: [...document.querySelectorAll("main input, main button, main a[href], main h1, header a[href], [role=alert]")]
-        .filter((el) => el.getClientRects().length && !el.closest(".nori"))
-        .map((el) => ({ name: (el.getAttribute("aria-label") || el.textContent || el.id || el.tagName).trim().slice(0, 30), ...box(el) })),
       firstField: box(document.querySelector("main input")),
       h1: box(document.querySelector("main h1")),
-      scene: shown ? { complete: shown.complete, natural: shown.naturalWidth, src: shown.currentSrc.split("/").pop() } : null,
-      scenesFetched: performance.getEntriesByType("resource").filter((e) => e.name.includes("/scenes/")).map((e) => e.name.split("/").pop()),
     };
   });
 }
-
-const overlap = (a, b, pad = 0) => !!a && !!b && a.x < b.x + b.w - pad && b.x < a.x + a.w - pad && a.y < b.y + b.h - pad && b.y < a.y + a.h - pad;
 
 async function matrix(browserName, browser) {
   for (const p of PAGES) {
@@ -117,26 +102,12 @@ async function matrix(browserName, browser) {
       page.on("pageerror", (e) => errors.push(String(e.message)));
       page.on("console", (m) => m.type() === "error" && errors.push(m.text()));
       await page.goto(BASE + p.path, { waitUntil: "load" });
-      await wait(2500); // Nori loads and sits on the seat
+      await wait(600);
       const L = await layout(page);
       check(where, "no sideways scroll", L.docW <= L.vw + 1, `${L.docW} > ${L.vw}`);
       check(where, "headline in the first screen", !!L.h1 && L.h1.y + L.h1.h <= L.vh, L.h1);
       // Not at 720 × 450 (a 1440 × 900 screen at 200% zoom), where scrolling to the form is expected.
       if (L.firstField && h >= 600) check(where, "first field in the first screen", L.firstField.y + L.firstField.h <= L.vh, L.firstField);
-      check(where, "scene loaded", !!L.scene?.complete && L.scene.natural > 0, L.scene);
-      // The hidden scene (the column on narrow screens, the band on wide ones) is never fetched.
-      const wantBand = w < 1024;
-      const wrong = L.scenesFetched.filter((f) => (wantBand ? !/-band-/.test(f) : /-band-/.test(f)));
-      check(where, "only the visible scene is fetched", wrong.length === 0, { fetched: L.scenesFetched });
-      if (!L.tucked && L.nori) {
-        const covered = L.controls.filter((c) => overlap(L.nori, c, 6)).map((c) => c.name);
-        check(where, "Nori clear of every field, button, link and heading", covered.length === 0, covered);
-        if (L.seat) {
-          const dx = Math.abs(L.nori.x + L.nori.w / 2 - L.seat.x);
-          const dy = Math.abs(L.nori.y + L.nori.h - (L.seat.y + L.size * 0.04));
-          check(where, "Nori sits on the seat", dx < 8 && dy < 8, { dx: Math.round(dx), dy: Math.round(dy) });
-        }
-      }
       const real = errors.filter((e) => !/favicon|status of 401/i.test(e));
       check(where, "no console errors", real.length === 0, real);
       if (browserName === "chromium") await page.screenshot({ path: join(OUT, `${p.path.split("?")[0].slice(1)}-${w}x${h}.png`) });
@@ -155,12 +126,6 @@ async function open(browser, path, answers = {}, opts = {}) {
   return { context, page, calls };
 }
 
-/** The row Nori is playing, read from its sprite (production builds have no debug handle). */
-const noriRow = (page) =>
-  page.evaluate(() => {
-    const sprite = [...document.querySelectorAll(".nori *")].find((el) => el.style?.backgroundImage.includes("rows/"));
-    return sprite?.style.backgroundImage.match(/rows\/([\w-]+)\.webp/)?.[1] ?? null;
-  });
 // Inside main: Playwright's selectors also reach Next's route announcer (an empty role="alert" in a shadow root).
 const quietly = (what) => (e) => (console.error(`  (${what}: ${String(e.message).split("\n")[0]})`), null);
 const alertText = (page) => page.locator("main [role=alert]").first().textContent({ timeout: 4000 }).catch(quietly("alert"));
@@ -181,13 +146,13 @@ async function flows(browser) {
   // Sign-up: checks on submit, focus on the first problem.
   {
     const { context, page, calls } = await open(browser, "/signup");
-    await page.click("text=Create account");
+    await page.click("text=Create your account");
     await wait(300);
     const r = await page.evaluate(() => ({ focus: document.activeElement?.id, email: document.getElementById("signup-email-note")?.textContent, invalid: document.getElementById("signup-email").getAttribute("aria-invalid") }));
     check(W, "sign-up: empty submit shows the email error and focuses it", r.focus === "signup-email" && /Enter an email address/.test(r.email ?? "") && r.invalid === "true", r);
     await page.fill("#signup-email", "qa@example.test");
     await page.fill("#signup-password", "short");
-    await page.click("text=Create account");
+    await page.click("text=Create your account");
     await wait(300);
     const p = await page.evaluate(() => ({ focus: document.activeElement?.id, note: document.getElementById("signup-password-note")?.textContent }));
     check(W, "sign-up: a short password is caught before the API", p.focus === "signup-password" && p.note === "Use at least 8 characters" && !calls.some((c) => c.key === "POST /auth/signup"), p);
@@ -200,7 +165,7 @@ async function flows(browser) {
     const { context, page } = await open(browser, "/signup", { "POST /auth/signup": answer });
     await page.fill("#signup-email", "qa@example.test");
     await page.fill("#signup-password", "test-pass-123");
-    await page.click("text=Create account");
+    await page.click("text=Create your account");
     const text = await alertText(page);
     const href = await page.locator("main [role=alert] a").first().getAttribute("href", { timeout: 1000 }).catch(() => null);
     check(W, `sign-up: ${label}`, text?.trim().startsWith(expect) && href === link && !/Sign in instead\. Sign in instead/.test(text ?? ""), { text, href });
@@ -211,7 +176,7 @@ async function flows(browser) {
     check(W, "sign-up: ?plan=pro shows the plan chip", await page.locator("text=Pro selected").isVisible(), null);
     await page.fill("#signup-email", "qa@example.test");
     await page.fill("#signup-password", "test-pass-123");
-    await page.click("text=Create account");
+    await page.click("text=Create your account");
     check(W, "sign-up: success asks to check your email", await heading(page, "Check your email"), null);
     await page.getByRole("link", { name: "Sign in", exact: true }).first().click();
     check(W, "sign-up: then sign in", await landsOn(page, "/signin"), page.url());
@@ -398,27 +363,23 @@ async function flows(browser) {
       await o.context.close();
     }
   }
-  // Show / Hide keeps the caret where it was, and Nori reads along, covers its eyes and peeks.
+  // Show / Hide keeps the caret where it was.
   {
     const { context, page } = await open(browser, "/signin");
     await page.click("#signin-email");
     await page.keyboard.type("nori@example.test", { delay: 20 });
     await wait(300);
-    const reading = await noriRow(page);
     await page.click("#signin-password");
     await page.keyboard.type("abc");
     await wait(700);
-    const covering = await noriRow(page);
     await page.click("button[aria-controls=signin-password]");
     await wait(400);
     await page.keyboard.type("def");
     await wait(700);
-    const peeking = await noriRow(page);
     await page.click("button[aria-controls=signin-password]");
     await wait(400);
     await page.keyboard.type("ghi");
     check(W, "Show and Hide keep the caret in place", (await page.inputValue("#signin-password")) === "abcdefghi", await page.inputValue("#signin-password"));
-    check(W, "Nori reads along, covers its eyes and peeks", reading === "type-along" && /^(cover|covered)$/.test(covering ?? "") && peeking === "peek", { reading, covering, peeking });
     await context.close();
   }
 }
@@ -435,10 +396,10 @@ async function axe(browser) {
       if (state === "error") {
         await page.fill("#signup-email", "qa@example.test");
         await page.fill("#signup-password", "short");
-        await page.click("text=Create account");
+        await page.click("text=Create your account");
         await wait(300);
         await page.fill("#signup-password", "test-pass-123");
-        await page.click("text=Create account");
+        await page.click("text=Create your account");
         await wait(800);
       }
       await page.addScriptTag({ path: AXE });
@@ -458,6 +419,8 @@ async function keyboard(browser) {
     const r = el.getBoundingClientRect();
     return {
       name: (el.getAttribute("aria-label") || el.id || el.textContent || el.tagName).trim().replace(/\s+/g, " ").slice(0, 32),
+      /** Pressed in a wider area than its words. */
+      wide: getComputedStyle(el, "::after").position === "absolute",
       ring: (cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) >= 2) || /\b[3-9]px\b/.test(cs.boxShadow),
       size: [Math.round(r.width), Math.round(r.height)],
     };
@@ -468,42 +431,30 @@ async function keyboard(browser) {
     const { context, page } = await open(browser, path);
     // From 1024 px the email field has focus on arrival (auth spec section 11).
     check(where, "the email field has focus on arrival", (await page.evaluate(() => document.activeElement?.id)) === `${prefix}-email`, await page.evaluate(() => document.activeElement?.id));
-    // Back to the start: the switch link, the logo, then the skip link.
+    // Back to the start: the logo, then the skip link.
     const back = [];
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 2; i++) {
       await page.keyboard.press("Shift+Tab");
       back.push(await page.evaluate(stopInfo));
     }
-    check(where, "before the form: the switch link, the logo, the skip link", back.map((b) => b?.name).join(" < ") === `${path === "/signup" ? "Sign in" : "Create an account"} < Nori, home < Skip to content`, back.map((b) => b?.name));
+    check(where, "before the form: the logo, the skip link", back.map((b) => b?.name).join(" < ") === "Nori, home < Skip to content", back.map((b) => b?.name));
     const forward = [];
     for (let i = 0; i < 9; i++) {
       await page.keyboard.press("Tab");
       forward.push(await page.evaluate(stopInfo));
     }
     const order = forward.filter(Boolean).map((s) => s.name);
-    const want = path === "/signup" ? ["signup-email", "Show password", "Create account"] : ["signin-email", "Forgot password?", "signin-password", "Show password", "Sign in"];
+    const want = path === "/signup" ? ["signup-email", "Show password", "Create your account"] : ["signin-email", "Forgot password?", "signin-password", "Show password", "Sign in"];
     const idx = want.map((n) => order.indexOf(n));
     check(where, "fields, Show and the button in order", idx.every((v, i) => v >= 0 && (i === 0 || v > idx[i - 1])), order);
     const seen = [...back, ...forward].filter(Boolean);
     const noRing = seen.filter((s) => !s.ring);
     check(where, "every stop shows the focus ring", noRing.length === 0, [...new Set(noRing.map((s) => s.name))]);
     // Links inside a sentence (Terms, Privacy) are exempt from 2.5.8; everything else is at least 24 px.
-    const small = seen.filter((s) => (s.size[0] < 24 || s.size[1] < 24) && !/^(Terms|Privacy)$/.test(s.name));
+    const small = seen.filter((s) => !s.wide && (s.size[0] < 24 || s.size[1] < 24) && !/^(Terms|Privacy)$/.test(s.name));
     check(where, "targets at least 24 px (WCAG 2.5.8)", small.length === 0, small);
     await context.close();
   }
-}
-
-async function reducedMotion(browser) {
-  const where = "chromium /signin 1440x900 reduced motion";
-  const { context, page } = await open(browser, "/signin", {}, { reducedMotion: "reduce" });
-  const r = await page.evaluate(() => ({
-    nori: getComputedStyle(document.querySelector(".nori")).transitionDuration,
-    scene: [...document.querySelectorAll(".scene-in")].map((el) => getComputedStyle(el).animationDuration),
-  }));
-  check(where, "Nori moves without gliding", /^(0s|1e-05s|0\.00001s)/.test(r.nori), r.nori);
-  check(where, "the scene appears without fading", r.scene.every((d) => /^(0s|1e-05s|0\.00001s)/.test(d)), r.scene);
-  await context.close();
 }
 
 async function textSpacing(browser) {
@@ -575,7 +526,7 @@ async function endToEnd(browser) {
   await page.goto(`${BASE}/signup`, { waitUntil: "load" });
   await page.fill("#signup-email", email);
   await page.fill("#signup-password", "first-pass-123");
-  await page.click("text=Create account");
+  await page.click("text=Create your account");
   await wait(800);
   const verify = [...readFileSync(E2E_LOG, "utf8").matchAll(/https?:\/\/\S+\/verify-email#token=[\w%-]+/g)].at(-1)?.[0];
   if (!verify || !verify.startsWith(BASE + "/")) return fail(W, "missing local confirmation link");
@@ -617,7 +568,6 @@ for (const name of BROWSERS) {
     if (ONLY.includes("flows")) await flows(browser);
     if (ONLY.includes("axe")) await axe(browser);
     if (ONLY.includes("keyboard")) await keyboard(browser);
-    if (ONLY.includes("motion")) await reducedMotion(browser);
     if (ONLY.includes("spacing")) await textSpacing(browser);
     if (ONLY.includes("performance")) await performance(browser);
     if (E2E_LOG && ONLY.includes("e2e")) await endToEnd(browser);

@@ -8,8 +8,7 @@ import { JOBS_MAX, JOBS_STEP, readJobsView, writeJobsView, type JobsView } from 
 import { useScrollMemory } from "@/lib/scroll-memory";
 import { useJobFeed } from "@/lib/use-job-feed";
 import { usePolling } from "@/lib/use-polling";
-import { count } from "@/lib/words";
-import { SlidersIcon } from "../Icons";
+import { ChevronDownIcon, LinkIcon, SlidersIcon } from "../Icons";
 import { Search, Tabs } from "../ui/Bits";
 import { Button, ButtonLink } from "../ui/Button";
 import { Page } from "../ui/Page";
@@ -63,7 +62,7 @@ export function JobsPage() {
   const say = useToast();
 
   const all = view.tab === "all";
-  const prefsRes = usePolling(all ? "job-preferences" : null, api.jobPreferences, 600_000);
+  const prefsRes = usePolling(view.tab === "saved" ? null : "job-preferences", api.jobPreferences, 600_000);
   const status = usePolling("picks-status", api.picksStatus, 300_000);
   const savedFeed = useJobFeed("saved", CHUNK);
   const prefs = prefsRes.data ?? NO_PREFS;
@@ -108,65 +107,83 @@ export function JobsPage() {
     if (next) go({ job: next.job.id, ...(at + by >= view.show ? { show: view.show + JOBS_STEP } : {}) });
   };
 
-  const search = (
-    <div className="flex w-full gap-2.5 tablet:w-[min(27rem,48vw)]">
-      <Search
-        label="Search jobs"
-        placeholder="Job title, skill or company"
-        maxLength={100}
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter") go({ search: text.trim(), show: JOBS_STEP });
-        }}
-        onClear={() => {
-          setText("");
-          go({ search: "", show: JOBS_STEP });
-        }}
-        className="min-w-0 flex-1"
-      />
-      <button type="button" aria-haspopup="dialog" onClick={() => setFiltering(true)} aria-label={filters ? `Filters, ${filters} in use` : "Filters"} className="relative flex h-12 min-w-12 flex-none items-center justify-center gap-2 rounded-row border border-line-strong bg-surface px-3.5 text-sm font-semibold text-ink hover:bg-soft-2">
-        <SlidersIcon size={20} />
-        <span className="max-tablet:hidden">Filters</span>
-        {filters > 0 && <span className="grid size-5.5 place-items-center rounded-full bg-accent text-xs font-semibold text-on-accent max-tablet:absolute max-tablet:-top-1.5 max-tablet:-right-1.5">{filters}</span>}
-      </button>
-    </div>
-  );
+  const tabs = { picks: "Best Picks", all: "All Jobs", saved: "Saved" } as const;
+  const home = view.tab === "picks" ? prefsRes.data?.places.find((p) => !/^remote/i.test(p)) : undefined;
+  const quick = [
+    { id: "every", label: `All${status.data?.total ? ` ${picks.data?.length ?? status.data.total}` : ""}`, use: NO_FILTERS, on: filters === 0 },
+    { id: "today", label: "New today", use: { ...NO_FILTERS, age: 24 as const }, on: filters === 1 && view.age === 24 },
+    { id: "remote", label: "Remote", use: { ...NO_FILTERS, mode: "remote" as const }, on: filters === 1 && view.mode === "remote" },
+    ...(home ? [{ id: "home", label: home.split(",")[0]!, use: { ...NO_FILTERS, places: [home] }, on: filters === 1 && view.places?.length === 1 && view.places[0] === home }] : []),
+  ];
+  const line = <Line view={view} found={rows.length} capped={all && rows.length >= limit} loading={loading} prefs={prefs} status={status.data} close={!!rows[0]?.closeMatch} />;
+  const empty = !shown.length && !loading && !narrowed;
 
   return (
-    <Page title="Jobs" actions={search}>
-      <Tabs
-        label="Job lists"
-        current={view.tab}
-        onChange={(tab) => go({ ...NO_FILTERS, tab, within: false, show: JOBS_STEP }, true)}
-        tabs={[
-          { id: "picks", label: "Best Picks", count: status.data?.total },
-          { id: "all", label: "All Jobs" },
-          { id: "saved", label: "Saved", count: savedFeed.data ? savedFeed.data.filter(actions.isSaved).length : null },
-        ]}
-      >
-        <button type="button" aria-haspopup="dialog" onClick={() => setAdding(true)} className="link text-sm max-tablet:hidden">
-          Add a job by link
-        </button>
-      </Tabs>
-
-      <div className="flex flex-col gap-3">
-        <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-          <p role="status" className="max-w-[80ch] text-sm text-ink-2">
-            <Line view={view} found={rows.length} capped={all && rows.length >= limit} loading={loading} prefs={prefs} status={status.data} close={!!rows[0]?.closeMatch} />
-          </p>
-          {all && view.search && (prefs.roles.length > 0 || prefs.places.length > 0) && (
-            <button type="button" className="link text-sm" onClick={() => go({ within: !view.within, show: JOBS_STEP })}>
-              {view.within ? "Search every job" : "Only my roles and places"}
-            </button>
+    <Page
+      title={tabs[view.tab]}
+      actions={
+        view.tab === "saved" && empty ? undefined : (
+          <>
+            <Search
+              label={view.tab === "saved" ? "Search saved jobs" : view.tab === "all" ? "Search jobs" : "Search these jobs"}
+              placeholder={view.tab === "saved" ? "Search saved jobs" : view.tab === "all" ? "Job, skill or company" : "Search these jobs"}
+              maxLength={100}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") go({ search: text.trim(), show: JOBS_STEP });
+              }}
+              onClear={() => {
+                setText("");
+                go({ search: "", show: JOBS_STEP });
+              }}
+              className={`min-w-0 flex-1 tablet:flex-none ${all ? "tablet:w-75" : "tablet:w-55"}`}
+            />
+            {view.tab !== "saved" && (
+              <Button aria-haspopup="dialog" onClick={() => setFiltering(true)} aria-label={filters ? `Filters, ${filters} in use` : "Filters"}>
+                <SlidersIcon size={16} className="text-ink-2" />
+                <span className="max-tablet:sr-only">Filters</span>
+                {filters > 0 && <span className="grid size-4.5 place-items-center rounded-full bg-accent text-[0.6875rem] text-on-accent">{filters}</span>}
+              </Button>
+            )}
+            {all && (
+              <Button aria-haspopup="dialog" onClick={() => setAdding(true)} className="max-tablet:w-full">
+                <LinkIcon size={16} className="text-ink-2" />
+                Add a job link
+              </Button>
+            )}
+            {view.tab === "picks" && <GetReady items={rows.filter((x) => !x.applicationStatus && !actions.applicationFor(x.job.id))} />}
+          </>
+        )
+      }
+    >
+      {!empty && (
+        <div className="flex flex-col gap-2.5">
+          {view.tab === "picks" && (
+            <Tabs label="Show" current={quick.find((q) => q.on)?.id ?? ""} onChange={(id) => go({ ...quick.find((q) => q.id === id)!.use, show: JOBS_STEP })} tabs={quick} />
           )}
-          {view.tab === "picks" && <GetReady items={rows.filter((x) => !x.applicationStatus && !actions.applicationFor(x.job.id))} />}
-          <button type="button" aria-haspopup="dialog" onClick={() => setAdding(true)} className="link text-sm tablet:hidden">
-            Add a job by link
-          </button>
+          {all && (
+            <div className="flex items-start justify-between gap-4">
+              <FilterChips view={scoped ? view : { ...view, roles: [], places: view.places ?? [] }} prefs={prefs} onChange={(f) => go({ ...f, show: JOBS_STEP })} />
+              <button type="button" onClick={() => go({ sort: view.sort === "fit" ? "newest" : "fit", show: JOBS_STEP })} aria-label={`${view.sort === "fit" ? "Best fit first" : "Newest first"}. Change the order`} className="relative ml-auto flex min-h-6.5 flex-none items-center gap-1 text-sm text-ink-2 after:absolute after:-inset-2 hover:text-ink">
+                {view.sort === "fit" ? "Best fit first" : "Newest first"}
+                <ChevronDownIcon size={14} />
+              </button>
+            </div>
+          )}
+          {view.tab === "picks" && !quick.some((q) => q.on) && <FilterChips view={view} prefs={prefs} onChange={(f) => go({ ...f, show: JOBS_STEP })} />}
+          <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1 empty:hidden">
+            <p role="status" className="max-w-[80ch] text-sm text-ink-2 empty:hidden">
+              {line}
+            </p>
+            {all && view.search && (prefs.roles.length > 0 || prefs.places.length > 0) && (
+              <button type="button" className="link text-sm" onClick={() => go({ within: !view.within, show: JOBS_STEP })}>
+                {view.within ? "Search every job" : "Only my roles and places"}
+              </button>
+            )}
+          </div>
         </div>
-        <FilterChips view={scoped || !all ? view : { ...view, roles: [], places: view.places ?? [] }} prefs={prefs} onChange={(f) => go({ ...f, show: JOBS_STEP })} />
-      </div>
+      )}
 
       {feed.error && !feed.data ? (
         <ErrorState what="the jobs" error={feed.error} retry={feed.refresh} />
@@ -196,6 +213,14 @@ export function JobsPage() {
                 {all && rows.length >= limit ? "+" : ""}
               </p>
             </div>
+          )}
+          {!more && !all && view.tab === "picks" && (picks.data?.length ?? 0) >= PICKS_MOST && (
+            <p className="pt-3 text-center text-sm text-ink-2">
+              These are the best {PICKS_MOST} right now.{" "}
+              <Link href="/jobs?tab=all" className="link">
+                See every job
+              </Link>
+            </p>
           )}
         </>
       )}
@@ -246,7 +271,7 @@ function within({ job, locationNames }: JobListItem, view: JobsView): boolean {
 function Line({ view, found, capped, loading, prefs, status, close }: { view: JobsView; found: number; capped: boolean; loading: boolean; prefs: SearchPreferences; status: PicksStatus | null; close: boolean }) {
   if (loading && !found) return <>Looking for jobs…</>;
   const n = `${found.toLocaleString("en-US")}${capped ? "+" : ""} ${found === 1 ? "job" : "jobs"}`;
-  if (view.tab === "saved") return found ? <>Saved jobs stay here, even after they close.</> : null;
+  if (view.tab === "saved") return null;
   if (view.tab === "all") {
     if (!found) return null;
     if (close) return <>Nothing matches “{view.search}” exactly. These are the closest.</>;
@@ -267,18 +292,11 @@ function Line({ view, found, capped, loading, prefs, status, close }: { view: Jo
       </>
     );
   }
-  if (!found) return null;
-  if (view.search || filterCount(view)) return <>{found} of your Best Picks.</>;
+  // Best Picks says how many there are on its first choice; only what is not plain from that is said here.
+  if (!found || status?.rolesFrom !== "resume" || view.search) return null;
   return (
     <>
-      {found >= PICKS_MOST ? `The ${PICKS_MOST} best jobs from the last 7 days. More are under All Jobs.` : `${count(found, "new job")} from the last 7 days that ${found === 1 ? "fits" : "fit"} your roles, skills and places.`}
-      {found < 10 && " It is short because Nori leaves out jobs that do not fit."}
-      {status?.rolesFrom === "resume" && (
-        <>
-          {" "}
-          Nori took the role from your resume. <Link href="/settings/search" className="link">Choose your roles</Link>
-        </>
-      )}
+      Nori took the role from your resume. <Link href="/settings/search" className="link">Choose your roles</Link>
     </>
   );
 }
@@ -324,8 +342,8 @@ function NoJobs({ view, prefs, narrowed, noRole, go }: { view: JobsView; prefs: 
     );
   if (view.tab === "saved")
     return (
-      <Empty nori="papers" title="No saved jobs yet" action={<Button look="main" onClick={() => go({ tab: "picks" }, true)}>See your Best Picks</Button>}>
-        Press the bookmark on a job to keep it here.
+      <Empty nori="idle" title="Keep the ones you like" action={<Button look="main" onClick={() => go({ tab: "picks" }, true)}>See your Best Picks</Button>}>
+        Press the bookmark on a job and it waits for you here.
       </Empty>
     );
   if (noRole)
@@ -337,7 +355,7 @@ function NoJobs({ view, prefs, narrowed, noRole, go }: { view: JobsView; prefs: 
   return (
     <Empty nori="search" title="No picks right now" action={
       <>
-        <Button look="main" onClick={() => go({ tab: "all" }, true)}>See all jobs</Button>
+        <Button look="main" onClick={() => go({ tab: "all" }, true)}>See All Jobs</Button>
         <ButtonLink href="/settings/search">Change your search</ButtonLink>
       </>
     }>

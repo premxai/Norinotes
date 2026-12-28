@@ -1,8 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState, type ReactNode } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "@/lib/api";
 import { inputRequest, isMoving } from "@/lib/app-state";
 import { DeskContext, type Desk } from "@/lib/desk";
@@ -15,7 +15,7 @@ import { setTheme, useTheme, type Theme } from "@/lib/theme";
 import { useOutcomes } from "@/lib/use-outcomes";
 import { usePolling } from "@/lib/use-polling";
 import {
-  BoardIcon, BriefcaseFilledIcon, BriefcaseIcon, FileTextIcon, HomeFilledIcon, HomeIcon, InboxFilledIcon, InboxIcon, MenuIcon, MonitorIcon, MoonIcon, NetworkFilledIcon, NetworkIcon, PanelLeftIcon, SettingsIcon, SlidersIcon, SunIcon,
+  BarsIcon, BookmarkIcon, ColumnsIcon, FileTextIcon, FileUserIcon, HomeIcon, MailIcon, MenuIcon, MonitorIcon, MoonIcon, PanelLeftIcon, SearchIcon, SettingsIcon, SparkleIcon, SunIcon, WaypointsIcon, XIcon,
 } from "./Icons";
 import { SendingDialogs } from "./send/Consent";
 import { SignOutButton } from "./SignOutButton";
@@ -23,21 +23,30 @@ import { Menu, menuItem } from "./ui/Menu";
 import { Loading, Skeleton, useOnline } from "./ui/States";
 import { ToastProvider } from "./ui/Toast";
 
-type Item = { href: string; label: string; Icon: typeof HomeIcon; On: typeof HomeIcon; under?: string[] };
-const FilledBoard: typeof HomeIcon = (p) => <BoardIcon filled {...p} />;
-const MAIN: Item[] = [
-  { href: "/dashboard", label: "Dashboard", Icon: HomeIcon, On: HomeFilledIcon },
-  { href: "/jobs", label: "Jobs", Icon: BriefcaseIcon, On: BriefcaseFilledIcon },
-  { href: "/tracker", label: "Tracker", Icon: BoardIcon, On: FilledBoard, under: ["/applications"] },
-  { href: "/inbox", label: "Inbox", Icon: InboxIcon, On: InboxFilledIcon },
+type Item = { href: string; label: string; Icon: typeof HomeIcon; /** Shorter, under the phone's bottom tabs. */ short?: string };
+const OVERVIEW: Item = { href: "/dashboard", label: "Overview", Icon: HomeIcon };
+const PICKS: Item = { href: "/jobs", label: "Best Picks", short: "Picks", Icon: SparkleIcon };
+const APPLICATIONS: Item = { href: "/applications", label: "Applications", Icon: FileTextIcon };
+const TRACKER: Item = { href: "/tracker", label: "Tracker", Icon: ColumnsIcon };
+const INBOX: Item = { href: "/inbox", label: "Inbox", Icon: MailIcon };
+const SETTINGS: Item = { href: "/settings", label: "Settings", Icon: SettingsIcon };
+const TALK = "/talk";
+const GROUPS: { title: string | null; items: Item[] }[] = [
+  { title: null, items: [OVERVIEW] },
+  { title: "Find jobs", items: [PICKS, { href: "/jobs?tab=all", label: "All Jobs", Icon: SearchIcon }, { href: "/jobs?tab=saved", label: "Saved", Icon: BookmarkIcon }] },
+  { title: "Apply", items: [APPLICATIONS, TRACKER, INBOX, { href: "/insights", label: "Insights", Icon: BarsIcon }] },
+  { title: "About you", items: [{ href: "/graph", label: "Career Graph", Icon: WaypointsIcon }, { href: "/resume", label: "Resume", Icon: FileUserIcon }] },
 ];
-const GRAPH: Item = { href: "/graph", label: "Career Graph", Icon: NetworkIcon, On: NetworkFilledIcon };
-const RESUME: Item = { href: "/resume", label: "Resume", Icon: FileTextIcon, On: FileTextIcon };
-const SETTINGS: Item = { href: "/settings", label: "Settings", Icon: SlidersIcon, On: SlidersIcon };
-const isAt = (path: string, { href, under = [] }: Item) => [href, ...under].some((h) => path === h || path.startsWith(`${h}/`));
+const TABS = [OVERVIEW, PICKS, APPLICATIONS, TRACKER, INBOX];
+/** Whether the page at `path` is this one. The three job lists share an address and differ in `tab`. */
+const isAt = (path: string, tab: string, { href }: Item) => {
+  const [page, query] = href.split("?tab=");
+  if (page === "/jobs") return path === page && (query ?? "picks") === (tab === "all" || tab === "saved" ? tab : "picks");
+  return path === page || path.startsWith(`${page}/`);
+};
 
 /** Pages that show applications; the others only need to know how many wait. */
-const LISTS = ["/dashboard", "/jobs", "/tracker", "/applications", "/inbox"];
+const LISTS = ["/dashboard", "/jobs", "/tracker", "/applications", "/inbox", "/insights", "/resume"];
 
 export function AppShell({ children, fonts }: { children: ReactNode; fonts: string }) {
   const path = usePathname();
@@ -63,11 +72,6 @@ export function AppShell({ children, fonts }: { children: ReactNode; fonts: stri
       live = false;
     };
   }, [router]);
-
-  // The page (and the grass Nori stands on) appears only now, so Nori looks for its place again.
-  useEffect(() => {
-    if (open) dispatchEvent(new Event("norinote:seats"));
-  }, [open]);
 
   const listing = LISTS.some((p) => path === p || path.startsWith(`${p}/`));
   const me = usePolling(open ? "me" : null, api.me, 300_000);
@@ -102,7 +106,7 @@ export function AppShell({ children, fonts }: { children: ReactNode; fonts: stri
   const startsHere = path === "/dashboard" && !applications.data?.length;
   const name = me.data?.profile.fullName || me.data?.user.name || "";
   const email = me.data?.user.email ?? "";
-  const badge = (href: string) => (href === "/tracker" ? { n: waiting, says: "waiting for you" } : href === "/inbox" ? { n: unreadMail.length, says: unreadMail.length === 1 ? "reply to read" : "replies to read" } : { n: 0, says: "" });
+  const badge = (href: string) => (href === "/applications" ? { n: waiting, says: "waiting for you" } : href === "/inbox" ? { n: unreadMail.length, says: unreadMail.length === 1 ? "reply to read" : "replies to read" } : { n: 0, says: "" });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -124,13 +128,13 @@ export function AppShell({ children, fonts }: { children: ReactNode; fonts: stri
     <DeskContext.Provider value={desk}>
       <div className={`desk ${fonts} min-h-dvh`}>
         <ToastProvider>
-          <Sidebar path={path} badge={badge} name={name} email={email} />
-          <PhoneTop name={name} email={email} path={path} />
-          <div className="flex min-h-[calc(100dvh-3.75rem)] flex-col pb-(--tabs) transition-[padding] duration-200 tablet:min-h-dvh tablet:pl-(--rail)">
+          <Suspense>
+            <Nav path={path} badge={badge} name={name} email={email} />
+          </Suspense>
+          <div className="flex min-h-[calc(100dvh-3.5rem)] flex-col pb-(--tabs) transition-[padding] duration-200 tablet:min-h-dvh tablet:pl-(--rail)">
             <Messages signedOut={signedOut} unverified={unverified && open && !startsHere} email={email} path={path} />
             {open ? children : <Opening />}
           </div>
-          <PhoneTabs path={path} badge={badge} />
           <SendingDialogs />
         </ToastProvider>
       </div>
@@ -140,110 +144,173 @@ export function AppShell({ children, fonts }: { children: ReactNode; fonts: stri
 
 type Badge = (href: string) => { n: number; says: string };
 
-const Mark = ({ size = 28 }: { size?: number }) => (
+const Face = ({ size = 24 }: { size?: number }) => (
   // eslint-disable-next-line @next/next/no-img-element -- a small local picture, already sized
   <img src="/app/nori-idle.webp" alt="" width={size} height={size} style={{ height: size }} className="w-auto flex-none object-contain" />
 );
+const Count = ({ n, gold = false, className = "" }: { n: number; gold?: boolean; className?: string }) => (
+  <span aria-hidden="true" className={`grid h-4.5 min-w-4.5 place-items-center rounded-full px-1 text-[0.6875rem] leading-none font-semibold tabular-nums ${gold ? "bg-gold-tint text-gold" : "bg-badge text-on-badge"} ${className}`}>{n > 99 ? "99+" : n}</span>
+);
 
-function Sidebar({ path, badge, name, email }: { path: string; badge: Badge; name: string; email: string }) {
-  const folded = useRailFolded();
+type NavProps = { path: string; badge: Badge; name: string; email: string };
+
+function Nav(props: NavProps) {
+  const tab = useSearchParams().get("tab") ?? "";
+  return (
+    <>
+      <Sidebar {...props} tab={tab} />
+      <PhoneTop {...props} tab={tab} />
+      <PhoneTabs path={props.path} tab={tab} badge={props.badge} />
+    </>
+  );
+}
+
+/** Every page, in groups, then Nori, Settings and the account. `big` is the phone's menu, where fingers press. */
+function Pages({ path, tab, badge, name, email, big = false }: NavProps & { tab: string; big?: boolean }) {
+  // On phones and in the open sidebar the words show; in the folded one they stay for screen readers.
+  const words = big ? "min-w-0 flex-1 truncate" : "sr-only rail-open:not-sr-only rail-open:min-w-0 rail-open:flex-1 rail-open:truncate";
+  const row = big ? "h-11 text-[1rem]" : "h-10 rail-open:h-7.5 max-laptop:justify-center";
   const item = (it: Item) => {
-    const on = isAt(path, it);
+    const on = isAt(path, tab, it);
     const { n, says } = badge(it.href);
-    const Icon = on ? it.On : it.Icon;
     return (
       <li key={it.href}>
-        <Link
-          href={it.href}
-          aria-current={on ? "page" : undefined}
-          title={it.label}
-          className={`relative flex h-11 items-center gap-3 rounded-input px-[13px] text-md no-underline transition-colors ${on ? "bg-surface font-semibold text-ink shadow-[0_0_0_1px_var(--color-line)]" : "text-ink-2 hover:bg-soft-2 hover:text-ink"}`}
-        >
-          <Icon size={20} className={on ? "text-grass" : ""} />
-          {/* The words stay for screen readers while the sidebar is folded. */}
-          <span className="sr-only rail-open:not-sr-only rail-open:min-w-0 rail-open:flex-1 rail-open:truncate">{it.label}</span>{" "}
-          {n > 0 && <span className="absolute top-0.5 right-0.5 grid h-5 min-w-5 place-items-center rounded-full bg-accent px-1.5 text-xs font-semibold text-on-accent tabular-nums rail-open:static rail-open:bg-transparent rail-open:px-0 rail-open:text-sm rail-open:text-ink">{n > 99 ? "99+" : n}</span>}
-          {n > 0 && <span className="sr-only"> {says}</span>}
+        <Link href={it.href} aria-current={on ? "page" : undefined} title={big ? undefined : it.label} className={`relative flex items-center gap-[11px] rounded-[9px] px-2 text-md text-ink no-underline transition-colors ${row} ${on ? "bg-chosen font-semibold" : "hover:bg-soft-2"}`}>
+          <it.Icon size={big ? 18 : 16} className={on ? "text-accent" : "text-ink-2"} />
+          <span className={words}>{it.label}</span>
+          {n > 0 && <Count n={n} gold={it.href === "/applications"} className={big ? "" : "absolute top-0.5 right-0.5 rail-open:static"} />}
+          {n > 0 && <span className="sr-only"> {`${n} ${says}`}</span>}
         </Link>
       </li>
     );
   };
+  const talking = path === TALK;
   return (
-    <aside className="fixed inset-y-0 left-0 z-30 hidden w-(--rail) flex-col overflow-visible bg-soft px-3.5 pt-5 pb-4 transition-[width] duration-200 tablet:flex">
-      <div className="flex min-h-10 items-center justify-between gap-2 pb-5">
-        <Link href="/dashboard" aria-label="Nori, dashboard" className="flex items-center gap-2.5 rounded-input px-2.5 text-ink no-underline">
-          <Mark />
-          <span className="hidden text-[1.25rem] font-semibold rail-open:block">Nori</span>
-        </Link>
-        <button type="button" onClick={toggleRail} aria-expanded={!folded} aria-controls="desk-nav" title="Fold the sidebar  [" aria-label="Fold the sidebar" className="hidden size-10 place-items-center rounded-input text-ink-2 hover:bg-soft-2 hover:text-ink rail-open:grid">
-          <PanelLeftIcon size={20} />
-        </button>
-      </div>
-      <nav id="desk-nav" aria-label="Pages" className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:none]">
-        <ul className="flex flex-col gap-1">{[...MAIN, GRAPH, RESUME].map(item)}</ul>
-        <ul className="mt-auto flex flex-col gap-1 pt-4">
-          <li className="hidden laptop:block rail-open:hidden">
-            <button type="button" onClick={toggleRail} title="Open the sidebar  [" aria-label="Open the sidebar" className="grid h-11 w-full place-items-center rounded-input text-ink-2 hover:bg-soft-2 hover:text-ink">
-              <PanelLeftIcon size={20} />
-            </button>
+    <>
+      <nav aria-label="Pages" className="flex min-h-0 flex-1 flex-col overflow-y-auto [scrollbar-width:none]">
+        {GROUPS.map((g) => (
+          <div key={g.title ?? "top"}>
+            {g.title && <p className={`px-2 pt-3.5 pb-1 text-xs font-medium text-ink-2 ${big ? "text-sm" : "hidden rail-open:block"}`}>{g.title}</p>}
+            <ul className={`flex flex-col ${big || !g.title ? "" : "max-laptop:mt-2"}`}>{g.items.map(item)}</ul>
+          </div>
+        ))}
+        <ul className="mt-auto flex flex-col pt-4">
+          <li className="mb-2">
+            <Link href={TALK} aria-current={talking ? "page" : undefined} title={big ? undefined : "Talk to Nori"} className={`flex items-center gap-[11px] rounded-[9px] bg-chosen px-2 font-semibold text-ink no-underline transition-shadow hover:shadow-[inset_0_0_0_1.5px_var(--color-leaf)] ${talking ? "shadow-[inset_0_0_0_1.5px_var(--color-leaf)]" : ""} ${big ? "h-15 text-[1rem]" : "h-13 text-md"}`}>
+              <Face size={34} />
+              <span className={words}>Talk to Nori</span>
+            </Link>
           </li>
           {item(SETTINGS)}
         </ul>
       </nav>
-      <div className="pt-1">
-        <AccountMenu
-          name={name}
-          email={email}
-          up
-          className="flex h-12 w-full items-center gap-3 rounded-input px-1.5 text-left hover:bg-soft-2"
-          button={
-            <>
-              <Initial name={name || email} />
-              <span className="sr-only rail-open:not-sr-only rail-open:min-w-0 rail-open:flex-1 rail-open:truncate text-md font-semibold text-ink">{name || "Your account"}</span>
-              {name && <span className="sr-only">, your account</span>}
-            </>
-          }
-        />
+      <AccountMenu
+        name={name}
+        email={email}
+        up
+        className={`flex w-full items-center gap-[11px] rounded-[9px] px-2 text-left text-md text-ink hover:bg-soft-2 ${row}`}
+        button={
+          <>
+            <Initial name={name || email} />
+            <span className={words}>{name || "Your account"}</span>
+            {name && <span className="sr-only">, your account</span>}
+          </>
+        }
+      />
+    </>
+  );
+}
+
+function Sidebar(props: NavProps & { tab: string }) {
+  const folded = useRailFolded();
+  return (
+    <aside className="fixed inset-y-0 left-0 z-30 hidden w-(--rail) flex-col overflow-visible border-r border-line px-4 pt-6 pb-4 transition-[width] duration-200 tablet:flex">
+      <div className="flex min-h-7 items-center justify-between pb-4 max-laptop:justify-center">
+        <Link href="/dashboard" aria-label="Nori, overview" className="flex items-center gap-2.5 rounded-input px-2 text-[1rem] font-semibold text-ink no-underline max-laptop:px-0">
+          <Face />
+          <span className="hidden rail-open:block">Nori</span>
+        </Link>
+        <button type="button" onClick={toggleRail} aria-expanded={!folded} title="Fold the sidebar  [" aria-label="Fold the sidebar" className="hidden size-8 place-items-center rounded-input text-ink-2 hover:bg-soft-2 hover:text-ink rail-open:grid">
+          <PanelLeftIcon size={16} />
+        </button>
       </div>
+      <button type="button" onClick={toggleRail} title="Open the sidebar  [" aria-label="Open the sidebar" className="mb-2 hidden h-9 w-full place-items-center rounded-input text-ink-2 hover:bg-soft-2 hover:text-ink laptop:grid rail-open:hidden">
+        <PanelLeftIcon size={16} />
+      </button>
+      <Pages {...props} />
     </aside>
   );
 }
 
 const Initial = ({ name }: { name: string }) => (
-  <span aria-hidden="true" className={`grid flex-none place-items-center rounded-full text-sm font-semibold size-9 bg-accent text-on-accent`}>
+  <span aria-hidden="true" className="-mx-0.5 grid size-5 flex-none place-items-center rounded-full bg-ink text-[0.6875rem] font-medium text-bg">
     {(name.trim().match(/[\p{L}\p{N}]/u)?.[0] ?? "N").toUpperCase()}
   </span>
 );
 
-function PhoneTop({ name, email, path }: { name: string; email: string; path: string }) {
+/** The phone's top bar. Its menu holds every page; it closes when a page is chosen. */
+function PhoneTop(props: NavProps & { tab: string }) {
+  const [open, setOpen] = useState(false);
+  const here = `${props.path}?${props.tab}`;
+  const [at, setAt] = useState(here);
+  if (at !== here) {
+    setAt(here);
+    setOpen(false);
+  }
   return (
-    <header className="flex h-15 items-center justify-between px-(--gutter) tablet:hidden">
-      <Link href="/dashboard" aria-label="Nori, dashboard" className="flex min-h-11 items-center gap-2.5 text-[1.25rem] font-semibold text-ink no-underline">
-        <Mark />
-        Nori
+    <header className="sticky top-0 z-30 flex h-14 items-center gap-1 border-b border-line bg-bg px-2 text-[1rem] font-semibold text-ink tablet:hidden">
+      <button type="button" aria-haspopup="dialog" aria-label="Menu" onClick={() => setOpen(true)} className="grid size-11 place-items-center rounded-input">
+        <MenuIcon size={20} />
+      </button>
+      Nori
+      <Link href={TALK} aria-label="Talk to Nori" className="ml-auto grid size-11 place-items-center rounded-input">
+        <Face size={30} />
       </Link>
-      <AccountMenu name={name} email={email} pages={[GRAPH, RESUME, SETTINGS]} path={path} align="right" className="flex h-11 items-center gap-2 rounded-full bg-soft-2 pr-1 pl-3.5 text-sm font-semibold text-ink" button={<><MenuIcon size={20} /><span>Menu<span className="sr-only"> and your account</span></span><Initial name={name || email} /></>} />
+      {open && <PhoneMenu {...props} onClose={() => setOpen(false)} />}
     </header>
   );
 }
 
-function PhoneTabs({ path, badge }: { path: string; badge: Badge }) {
+function PhoneMenu({ onClose, ...props }: NavProps & { tab: string; onClose: () => void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const dialog = ref.current;
+    if (dialog && !dialog.open) dialog.showModal();
+    return () => dialog?.close();
+  }, []);
   return (
-    <nav aria-label="Pages" className="fixed inset-x-0 bottom-0 z-40 h-(--tabs) border-t border-line bg-bg pb-[env(safe-area-inset-bottom,0px)] tablet:hidden">
-      <ul className="grid h-16 grid-cols-4">
-        {MAIN.map((it) => {
-          const on = isAt(path, it);
+    <dialog ref={ref} aria-label="Menu" onCancel={onClose} className="over full font-normal">
+      {/* A press on the page they are already on leaves the address as it is, so it closes here too. */}
+      <div className="flex h-full flex-col px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]" onClick={(e) => (e.target as HTMLElement).closest("a") && onClose()}>
+        <div className="flex items-center gap-2.5 pb-2 pl-2 text-[1rem] font-semibold text-ink">
+          <Face />
+          Nori
+          <button type="button" aria-label="Close the menu" onClick={onClose} className="ml-auto grid size-11 place-items-center rounded-input text-ink-2">
+            <XIcon size={20} />
+          </button>
+        </div>
+        <Pages {...props} big />
+      </div>
+    </dialog>
+  );
+}
+
+function PhoneTabs({ path, tab, badge }: { path: string; tab: string; badge: Badge }) {
+  return (
+    <nav aria-label="Main pages" className="fixed inset-x-0 bottom-0 z-40 h-(--tabs) border-t border-line bg-surface pb-[env(safe-area-inset-bottom,0px)] tablet:hidden">
+      <ul className="grid h-17 grid-cols-5 px-1">
+        {TABS.map((it) => {
+          const on = isAt(path, tab, it);
           const { n, says } = badge(it.href);
-          const Icon = on ? it.On : it.Icon;
           return (
             <li key={it.href}>
-              <Link href={it.href} aria-current={on ? "page" : undefined} className={`flex h-full flex-col items-center justify-center gap-1 text-xs no-underline focus-visible:-outline-offset-3 ${on ? "font-semibold text-ink" : "font-medium text-ink-2"}`}>
+              <Link href={it.href} aria-current={on ? "page" : undefined} className={`flex h-full flex-col items-center justify-center gap-1 text-[0.6875rem] leading-3.5 no-underline focus-visible:-outline-offset-3 ${on ? "font-semibold text-accent" : "font-medium text-ink-2"}`}>
                 <span className="relative">
-                  <Icon size={22} className={on ? "text-grass" : ""} />
-                  {n > 0 && <span aria-hidden="true" className="absolute -top-1.5 left-3.5 grid h-4.5 min-w-4.5 place-items-center rounded-full bg-accent px-1 text-[0.6875rem] leading-none font-semibold text-on-accent tabular-nums">{n > 99 ? "99+" : n}</span>}
+                  <it.Icon size={20} />
+                  {n > 0 && <Count n={n} gold={it.href === "/applications"} className="absolute -top-1.5 left-3" />}
                 </span>
                 <span>
-                  {it.label}
+                  {it.short ?? it.label}
                   {n > 0 && <span className="sr-only">{` ${n} ${says}`}</span>}
                 </span>
               </Link>
@@ -261,25 +328,19 @@ const THEMES: { id: Theme; label: string; Icon: typeof SunIcon }[] = [
   { id: "dark", label: "Dark", Icon: MoonIcon },
 ];
 
-function AccountMenu({ name, email, button, className, pages, path = "", align, up }: { name: string; email: string; button: ReactNode; className: string; pages?: Item[]; path?: string; align?: "right"; up?: boolean }) {
+function AccountMenu({ name, email, button, className, up }: { name: string; email: string; button: ReactNode; className: string; up?: boolean }) {
   const theme = useTheme();
   return (
-    <Menu label={pages ? "Menu and your account" : name ? `${name}, your account` : "Your account"} named button={button} buttonClass={className} align={align} up={up} width="w-72">
-      {(close) => (
+    <Menu label={name ? `${name}, your account` : "Your account"} named button={button} buttonClass={className} up={up} width="w-72">
+      {() => (
         <>
           <div className="px-3 pt-2 pb-2.5">
             <p className="truncate text-sm font-semibold text-ink">{name || "Your account"}</p>
             {email && <p className="truncate text-sm text-ink-2">{email}</p>}
           </div>
-          {(pages ?? [{ ...SETTINGS, label: "Account and settings", Icon: SettingsIcon }]).map(({ href, label, Icon }) => (
-            <Link key={href} href={href} role="menuitem" aria-current={path.startsWith(href) ? "page" : undefined} onClick={close} className={menuItem}>
-              <Icon size={20} className="text-ink-2" />
-              {label}
-            </Link>
-          ))}
           <div role="group" aria-label="Theme" className="my-1.5 grid grid-cols-3 rounded-input bg-soft p-1">
             {THEMES.map(({ id, label, Icon }) => (
-              <button key={id} type="button" role="menuitemradio" aria-checked={theme === id} onClick={() => setTheme(id)} className={`flex min-h-10 items-center justify-center gap-1.5 rounded-[10px] text-[0.875rem] font-medium ${theme === id ? "bg-surface text-ink shadow-[0_0_0_1px_var(--color-line)]" : "text-ink-2 hover:text-ink"}`}>
+              <button key={id} type="button" role="menuitemradio" aria-checked={theme === id} onClick={() => setTheme(id)} className={`flex min-h-10 items-center justify-center gap-1.5 rounded-[10px] text-sm font-medium ${theme === id ? "bg-surface text-ink shadow-[0_0_0_1px_var(--color-line)]" : "text-ink-2 hover:text-ink"}`}>
                 <Icon size={16} />
                 {label}
               </button>
@@ -310,7 +371,7 @@ function Messages({ signedOut, unverified, email, path }: { signedOut: boolean; 
   const online = useOnline();
   const [sent, setSent] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const row = "mx-(--gutter) mt-4 flex flex-wrap items-center justify-between gap-x-5 gap-y-1 rounded-row bg-soft px-4 py-2.5 text-sm text-ink";
+  const row = "mx-(--gutter) mt-4 flex flex-wrap items-center justify-between gap-x-5 gap-y-1 rounded-row border border-line bg-gold-tint px-4 py-2.5 text-sm text-ink";
   if (signedOut)
     // A line, not a jump to the sign-in page: that would lose what was being typed.
     return (
@@ -360,10 +421,10 @@ function Messages({ signedOut, unverified, email, path }: { signedOut: boolean; 
 
 function Opening() {
   return (
-    <main id="main" className="mx-auto flex w-full max-w-[calc(1536px+2*var(--gutter))] flex-col gap-(--gap) px-(--gutter) pt-4 tablet:pt-7">
+    <main id="main" className="mx-auto flex w-full max-w-[calc(1440px+2*var(--gutter))] flex-col gap-(--gap) px-(--gutter) pt-4 tablet:pt-5.5">
       <Loading what="your dashboard" />
-      <Skeleton className="h-10 w-64 tablet:h-12" />
-      <Skeleton className="mt-4 h-64 w-full rounded-card" />
+      <Skeleton className="h-9 w-64" />
+      <Skeleton className="h-64 w-full rounded-card" />
       <Skeleton className="h-64 w-full rounded-card" />
     </main>
   );

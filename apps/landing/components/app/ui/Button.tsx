@@ -4,20 +4,20 @@ import Link from "next/link";
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
 
 /*
- * The dashboard's buttons. One main (black) button per screen; the rest are outlined. Every one is 44 px tall, which is
- * also the smallest comfortable touch target. An underlined action is the `link` class (globals.css).
+ * The dashboard's buttons. One main (dark green) button per page; beside it outlined ones, and soft green ones in lists.
+ * 44 px tall where fingers press them (`act` in lists 40), 36 px (30) from 1024 px. A plain action is the `link` class (globals.css).
  */
-export type Look = "main" | "outline" | "soft" | "danger" | "plain";
+export type Look = "main" | "outline" | "act" | "danger" | "plain";
 
 const LOOKS: Record<Look, string> = {
   main: "bg-accent text-on-accent hover:bg-accent-hover",
-  outline: "border border-line-strong bg-surface text-ink hover:bg-soft-2",
-  soft: "bg-soft-2 text-ink hover:bg-line",
-  danger: "bg-danger text-bg hover:opacity-90",
+  outline: "border border-edge bg-surface text-ink hover:bg-soft-2",
+  act: "bg-accent-tint text-accent hover:bg-chosen",
+  danger: "bg-danger text-surface hover:opacity-90",
   plain: "text-ink hover:bg-soft-2",
 };
 export const buttonLook = (look: Look = "outline", className = "") =>
-  `inline-flex min-h-11 select-none items-center justify-center gap-2 rounded-input px-5 py-2 text-center text-sm font-semibold no-underline transition-colors disabled:cursor-default disabled:opacity-50 aria-disabled:cursor-default aria-disabled:opacity-60 ${LOOKS[look]} ${className}`;
+  `inline-flex select-none items-center justify-center gap-1.5 text-center font-semibold ${look === "act" ? "min-h-10 rounded-[9px] px-3.5 text-sm laptop:min-h-7.5" : "min-h-11 rounded-input px-4 py-1.5 text-md laptop:min-h-9"} no-underline transition-colors disabled:cursor-default disabled:opacity-50 aria-disabled:cursor-default aria-disabled:opacity-60 ${LOOKS[look]} ${className}`;
 
 type ButtonProps = Omit<ComponentProps<"button">, "onClick"> & {
   look?: Look;
@@ -68,10 +68,10 @@ export function ButtonLink({ look, className, href, external, ...rest }: Omit<Co
   return <Link href={href} className={buttonLook(look, className)} {...rest} />;
 }
 
-/** A 44 px square button with only an icon; its label is read out and shown on hover. */
+/** A square button (44 px for fingers, 36 px from 1024 px) with only an icon; its label is read out and shown on hover. */
 export function IconButton({ label, className = "", children, ...rest }: ComponentProps<"button"> & { label: string; children: ReactNode }) {
   return (
-    <button type="button" aria-label={label} title={label} className={`grid size-11 flex-none place-items-center rounded-input text-ink transition-colors hover:bg-soft-2 disabled:opacity-40 ${className}`} {...rest}>
+    <button type="button" aria-label={label} title={label} className={`grid size-11 flex-none place-items-center rounded-input text-ink-2 hover:text-ink laptop:size-9 transition-colors hover:bg-soft-2 disabled:opacity-40 ${className}`} {...rest}>
       {children}
     </button>
   );

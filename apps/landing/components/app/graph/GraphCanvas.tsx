@@ -23,6 +23,14 @@ export const GRAPH_KINDS: KindMeta[] = [
   { kind: "skill", label: "Skills", one: "Skill", cssVar: "--color-graph-skill", r: 6 },
 ];
 
+/** Four colors, as on the picture. */
+export const GRAPH_GROUPS: { id: string; label: string; kinds: GraphKind[] }[] = [
+  { id: "work", label: "Work", kinds: ["role"] },
+  { id: "did", label: "What you did", kinds: ["project", "metric"] },
+  { id: "school", label: "School", kinds: ["education", "certification"] },
+  { id: "skills", label: "Skills", kinds: ["skill"] },
+];
+
 export const GRAPH_KIND_MAP = new Map(GRAPH_KINDS.map((k) => [k.kind, k]));
 export const kindOfNode = (n: GraphNode): GraphKind =>
   GRAPH_KIND_MAP.has(n.type as GraphKind) ? (n.type as GraphKind) : "project";
@@ -82,7 +90,7 @@ function readPalette(el: HTMLElement): Palette {
     lineStrong: v("--color-line-strong", "#d4d4d8"),
     ink: v("--color-ink", "#09090b"),
     ink2: v("--color-ink-2", "#71717a"),
-    info: v("--color-info", "#2563eb"),
+    info: v("--color-grass", "#4b7a33"),
     byKind: {
       role: v("--color-graph-role", "#059669"),
       project: v("--color-graph-project", "#6366f1"),
@@ -570,29 +578,6 @@ export const GraphCanvas = forwardRef<GraphHandle, Props>(function GraphCanvas(
       ctx.fillStyle = pal.surface;
       ctx.fillRect(0, 0, w, h);
 
-      // Subtle infinite dot grid in world space
-      const gridSpacing = 28;
-      const screenSpacing = gridSpacing * cam.k;
-      if (screenSpacing >= 10) {
-        const halfW = w / 2;
-        const halfH = h / 2;
-        const startWorldX = Math.floor((cam.x - halfW / cam.k) / gridSpacing) * gridSpacing;
-        const endWorldX = cam.x + halfW / cam.k;
-        const startWorldY = Math.floor((cam.y - halfH / cam.k) / gridSpacing) * gridSpacing;
-        const endWorldY = cam.y + halfH / cam.k;
-
-        ctx.fillStyle = pal.line;
-        ctx.globalAlpha = Math.min(0.65, (screenSpacing - 10) / 18);
-        for (let gx = startWorldX; gx <= endWorldX; gx += gridSpacing) {
-          const sx = (gx - cam.x) * cam.k + halfW;
-          for (let gy = startWorldY; gy <= endWorldY; gy += gridSpacing) {
-            const sy = (gy - cam.y) * cam.k + halfH;
-            ctx.fillRect(sx - 0.75, sy - 0.75, 1.5, 1.5);
-          }
-        }
-        ctx.globalAlpha = 1;
-      }
-
       // World transform
       ctx.translate(w / 2, h / 2);
       ctx.scale(cam.k, cam.k);
@@ -905,7 +890,7 @@ export const GraphCanvas = forwardRef<GraphHandle, Props>(function GraphCanvas(
       ref={wrapRef}
       className={`relative overflow-hidden rounded-card border border-line bg-surface ${className}`}
     >
-      <div className="absolute right-2 bottom-2 z-10 flex rounded-row border border-line bg-surface">
+      <div className="absolute right-3 bottom-3 z-10 flex rounded-[10px] border border-line bg-surface">
         {(
           [
             ["Zoom in", ZoomInIcon, () => zoomBy(1.25)],
@@ -913,8 +898,8 @@ export const GraphCanvas = forwardRef<GraphHandle, Props>(function GraphCanvas(
             ["Show all of it", MaximizeIcon, fitView],
           ] as const
         ).map(([label, Icon, run]) => (
-          <button key={label} type="button" onClick={run} aria-label={label} title={label} className="grid size-11 place-items-center rounded-row text-ink-2 hover:bg-tint hover:text-ink">
-            <Icon size={18} />
+          <button key={label} type="button" onClick={run} aria-label={label} title={label} className="grid size-11 place-items-center rounded-[10px] text-ink-2 hover:text-ink laptop:size-9">
+            <Icon size={16} />
           </button>
         ))}
       </div>

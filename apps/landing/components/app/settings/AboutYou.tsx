@@ -4,13 +4,15 @@ import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { Field } from "@/components/auth/fields";
 import { AttestationChoices, ChoiceGroup, Label, SelectField, attestationAnswers, attestationPatch } from "@/components/onboarding/controls";
-import { api, type Profile } from "@/lib/api";
+import { api, type Attestation, type Profile } from "@/lib/api";
 import { checkEmail } from "@/lib/auth-flow";
 import { usePolling } from "@/lib/use-polling";
 import { on } from "@/lib/words";
-import { Fold, SaveRow, Waiting, useSave } from "./parts";
+import { Card } from "../ui/Page";
+import { useToast } from "../ui/Toast";
+import { Change, Facts, FormPanel, SaveRow, Waiting, useSave } from "./parts";
 
-/* /settings/profile: what Nori puts on forms. Each group saves by itself. */
+/* /settings/profile: what Nori puts on forms. Read here, changed in a panel. */
 
 const clean = (v: string) => v.trim() || null;
 const yesNo = (v: boolean | null | undefined) => (v === true ? "yes" : v === false ? "no" : null);
@@ -20,24 +22,68 @@ const YES_NO = [
   { value: "no" as const, label: "No" },
 ];
 
+const said = (v: boolean | null | undefined) => (v === true ? "Yes" : v === false ? "No" : null);
+/** The same things `ATTESTATION_LABELS` says in full, short enough for a row. */
+const AGREE: Record<Attestation, string> = {
+  accuracy: "Saying it is all true",
+  privacy: "Using your data",
+  terms: "Their terms",
+  contact: "Being contacted",
+  retention: "Keeping your details",
+  background_check: "A background check",
+  ai_policy: "Their AI rules",
+  recording: "Recorded interviews",
+  demographic_data: "Keeping what you say about yourself",
+  arbitration: "Arbitration, not court",
+};
+const PANELS = { contact: "How to reach you", work: "Work permit", pay: "Pay, start date and more", agree: "What you agree to" } as const;
+
 export function AboutYou() {
   const me = usePolling("me", api.me, 300_000);
+  const [open, setOpen] = useState<keyof typeof PANELS | null>(null);
+  const say = useToast();
   if (!me.data) return <Waiting what="what Nori knows about you" error={me.error} retry={me.refresh} />;
   const p = me.data.profile;
-  const saved = me.refresh;
+  const saved = async () => {
+    await me.refresh();
+    setOpen(null);
+    say("Saved.");
+  };
+  const pay = p.salaryExpectation;
   return (
     <>
-      <p className="text-md text-ink-2">
-        Nori fills forms with these. Your answers to other questions are under{" "}
+      <Card title={PANELS.contact} id="contact" action={<Change of={PANELS.contact} onClick={() => setOpen("contact")} />}>
+        <Facts facts={[["Name", p.fullName], ["Phone", p.phone], ["Email", p.email], ["Lives in", [p.city, p.state].filter(Boolean).join(", ")]]} />
+      </Card>
+      <Card title={PANELS.work} id="work" action={<Change of={PANELS.work} onClick={() => setOpen("work")} />}>
+        <Facts facts={[["Can work in the US", said(p.workAuth.authorizedUS)], ["Needs a visa sponsor", said(p.workAuth.needsSponsorship)], ["Would move", said(p.willingToRelocate)], ["Can work in an office", said(p.worksOnSite)]]} />
+      </Card>
+      <Card title={PANELS.pay} id="pay" action={<Change of={PANELS.pay} onClick={() => setOpen("pay")} />}>
+        <Facts
+          facts={[
+            ["Pay you ask for", pay && `$${pay.amount.toLocaleString("en-US")} a ${pay.period ?? "year"}`],
+            ["Can start", p.earliestStartDate && on(`${p.earliestStartDate}T12:00:00`)],
+            ["Years you have worked", p.yearsExperience],
+            ["18 or older", said(p.over18)],
+          ]}
+        />
+      </Card>
+      <Card title={PANELS.agree} id="agree" action={<Change of={PANELS.agree} onClick={() => setOpen("agree")} />}>
+        <p className="pb-1 text-sm text-ink-2">Forms ask you to agree to these. Nori ticks one only if you said yes here.</p>
+        <Facts facts={(Object.keys(AGREE) as Attestation[]).map((k) => [AGREE[k], said(p.attestations?.[k]) ?? <span className="text-ink-2">Nori asks you</span>])} />
+      </Card>
+      <p className="text-sm text-ink-2">
+        Your answers to other questions are in{" "}
         <Link href="/resume?tab=answers" className="link">
-          Resume, Saved answers
+          Saved answers
         </Link>
         .
       </p>
-      <Contact p={p} saved={saved} />
-      <Work p={p} saved={saved} />
-      <Usual p={p} saved={saved} />
-      <Agree p={p} saved={saved} />
+      {open && (
+        <FormPanel title={PANELS[open]} onClose={() => setOpen(null)}>
+          {open === "contact" ? <Contact p={p} saved={saved} /> : open === "work" ? <Work p={p} saved={saved} /> : open === "pay" ? <Usual p={p} saved={saved} /> : <Agree p={p} saved={saved} />}
+        </FormPanel>
+      )}
     </>
   );
 }
@@ -67,7 +113,6 @@ function Contact({ p, saved }: Group) {
     />
   );
   return (
-    <Fold title="How to reach you" summary={[p.fullName, p.phone].filter(Boolean).join(" · ")} open>
       <form
         noValidate
         className="flex flex-col gap-5"
@@ -81,10 +126,7 @@ function Contact({ p, saved }: Group) {
           const names = { ...(firstName.trim() !== (p.firstName ?? "") && { firstName }), ...(lastName.trim() !== (p.lastName ?? "") && { lastName }) };
           void s.save(
             () => api.saveProfile(Object.fromEntries(Object.entries({ ...rest, ...names }).map(([k, v]) => [k, clean(v)]))),
-            (next) => {
-              setC((x) => ({ ...x, firstName: next.firstName ?? "", lastName: next.lastName ?? "" }));
-              return saved();
-            },
+            saved,
           );
         }}
       >
@@ -107,7 +149,6 @@ function Contact({ p, saved }: Group) {
         </Two>
         <SaveRow s={s} />
       </form>
-    </Fold>
   );
 }
 
@@ -119,9 +160,7 @@ function Work({ p, saved }: Group) {
     setW({ ...w, ...patch });
     s.clear();
   };
-  const summary = [auth.authorizedUS === true ? "Can work in the US" : auth.authorizedUS === false ? "Cannot work in the US yet" : null, auth.needsSponsorship === true ? "needs a visa sponsor" : auth.needsSponsorship === false ? "no visa sponsor needed" : null].filter(Boolean).join(", ");
   return (
-    <Fold title="Work permit" summary={summary || "Not answered yet"} open={auth.authorizedUS == null}>
       <form
         noValidate
         className="flex flex-col gap-6"
@@ -163,7 +202,6 @@ function Work({ p, saved }: Group) {
         </div>
         <SaveRow s={s} />
       </form>
-    </Fold>
   );
 }
 
@@ -187,9 +225,7 @@ function Usual({ p, saved }: Group) {
   const payWrong = pay && (!/^\$?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(pay) || !Number.isFinite(amount) || amount <= 0) ? "Enter an amount like 120,000 or 35.50." : null;
   const now = new Date();
   const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
-  const summary = [p.salaryExpectation ? `$${p.salaryExpectation.amount.toLocaleString("en-US")} a ${p.salaryExpectation.period ?? "year"}` : null, p.earliestStartDate ? `can start ${on(`${p.earliestStartDate}T12:00:00`)}` : null].filter(Boolean).join(", ");
   return (
-    <Fold title="Pay, start date and more" summary={summary}>
       <form
         noValidate
         className="flex flex-col gap-6"
@@ -240,16 +276,13 @@ function Usual({ p, saved }: Group) {
         </div>
         <SaveRow s={s} />
       </form>
-    </Fold>
   );
 }
 
 function Agree({ p, saved }: Group) {
   const [a, setA] = useState(() => attestationAnswers(p.attestations));
   const s = useSave();
-  const answered = Object.values(a).filter(Boolean).length;
   return (
-    <Fold title="What you agree to" summary={answered ? `${answered} of ${Object.keys(a).length} answered` : "Nori asks you each time"}>
       <form
         noValidate
         className="flex flex-col gap-6"
@@ -269,6 +302,5 @@ function Agree({ p, saved }: Group) {
         />
         <SaveRow s={s} />
       </form>
-    </Fold>
   );
 }

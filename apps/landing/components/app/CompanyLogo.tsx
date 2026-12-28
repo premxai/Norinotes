@@ -15,6 +15,10 @@ function sources(url: string | null | undefined): { src: string; favicon?: true 
   ];
 }
 
+/** Five quiet colors for the letter tiles, all dark enough for white. The same company always has the same one. */
+const TINTS = ["#35472a", "#a84740", "#86540a", "#4f6b5a", "#6b5b7b"];
+const tint = (name: string) => TINTS[[...name].reduce((n, c) => (n * 31 + c.charCodeAt(0)) >>> 0, 7) % TINTS.length];
+
 /**
  * A company's logo, or its first letter. The letter is there from the start and the logo covers it once it has loaded,
  * so nothing moves and a missing or broken logo is never an empty box. `box` sets the size.
@@ -27,7 +31,7 @@ export function CompanyLogo({ name, url, box }: { name: string; url: string | nu
   const current = list[at.i];
   const letter = (name.trim().match(/[\p{L}\p{N}]/u)?.[0] ?? "?").toUpperCase();
   return (
-    <span aria-hidden="true" className={`${box} relative grid flex-none place-items-center overflow-hidden font-semibold select-none ${at.ready && current ? "logo-tile" : "bg-soft-2 text-ink"}`}>
+    <span aria-hidden="true" className={`${box} relative grid flex-none place-items-center overflow-hidden font-semibold select-none ${at.ready && current ? "logo-tile" : "text-[#fff]"}`} style={at.ready && current ? undefined : { background: tint(name) }}>
       {letter}
       {current && (
         // eslint-disable-next-line @next/next/no-img-element -- Brandfetch's terms allow only a plain <img> of their CDN

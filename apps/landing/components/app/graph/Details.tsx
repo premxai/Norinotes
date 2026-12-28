@@ -5,7 +5,7 @@ import { Field, FormError } from "@/components/auth/fields";
 import { api, type GraphEdge, type GraphNode } from "@/lib/api";
 import { dates, used } from "@/lib/graph-words";
 import { count, day } from "@/lib/words";
-import { ChevronDownIcon } from "../Icons";
+import { ChevronDownIcon, EditIcon } from "../Icons";
 import { Switch } from "../ui/Bits";
 import { Button } from "../ui/Button";
 import { Confirm, Dialog } from "../ui/Over";
@@ -38,42 +38,31 @@ export function Details({ node, graph, only, onOnly, onOpen, onChanged, onGone }
   const with_ = graph.nodes.filter((n) => near.has(n.id));
   const quotes = (node.supports ?? []).filter((s) => s.sourceQuote);
   const quote = !quotes.length && node.sourceQuote ? node.sourceQuote : null;
-  const when = kind === "skill" ? used(node.props) : [node.props.org, dates(node)].filter(Boolean).join(" · ");
+  const when = kind === "skill" ? used(node.props) : [node.props.org, dates(node)].filter(Boolean).join(", ");
   const from = node.origin ? (FROM[node.origin.kind] ?? node.origin.label) : null;
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex flex-col gap-1.5">
+    <div className="flex min-h-full flex-col gap-5">
+      <div className="flex flex-col gap-1">
         <p className="flex items-center gap-2 text-sm text-ink-2">
           <Dot kind={kind} />
           {GRAPH_KIND_MAP.get(kind)!.one}
         </p>
-        <h2 className="font-serif text-card text-ink [overflow-wrap:anywhere]">{title}</h2>
+        <h2 className="mt-1.5 text-[1.125rem] leading-6 font-semibold text-ink [overflow-wrap:anywhere]">{title}</h2>
         {when && <p className="text-sm text-ink-2 [overflow-wrap:anywhere]">{when}</p>}
       </div>
-      {node.props.statement && node.props.statement !== title && <p className="text-md whitespace-pre-line text-ink [overflow-wrap:anywhere]">{node.props.statement}</p>}
-      {kind === "skill" ? (
-        <p className="text-sm text-ink-2">Skills come from your jobs and projects. To change one, change the work it goes with.</p>
-      ) : (
-        <div className="flex flex-wrap gap-3">
-          <Button onClick={() => setAsking("edit")}>Edit</Button>
-          <Button
-            look="plain"
-            onClick={() => {
-              setError(null);
-              setAsking("remove");
-            }}
-          >
-            Take it out
-          </Button>
-        </div>
+      {node.props.statement && node.props.statement !== title && (
+        <section>
+          <h3 className="pb-1.5 text-sm font-semibold text-ink">What you did</h3>
+          <p className="text-md whitespace-pre-line text-ink [overflow-wrap:anywhere]">{node.props.statement}</p>
+        </section>
       )}
       {with_.length > 0 && (
-        <section aria-label="Goes with" className="border-t border-line pt-4">
-          <h3 className="pb-2.5 text-sm font-semibold text-ink">Goes with</h3>
-          <ul className="flex flex-wrap gap-2">
+        <section aria-label="Goes with">
+          <h3 className="pb-2 text-sm font-semibold text-ink">Goes with</h3>
+          <ul className="flex flex-wrap gap-1.5">
             {with_.slice(0, all ? undefined : MOST).map((n) => (
               <li key={n.id} className="max-w-full">
-                <button type="button" onClick={() => onOpen(n.id)} className="flex min-h-11 max-w-full items-center gap-2 rounded-full border border-line px-3.5 text-sm text-ink hover:border-line-strong">
+                <button type="button" onClick={() => onOpen(n.id)} className="flex min-h-9 max-w-full items-center gap-2 rounded-[8px] bg-soft px-2.5 text-sm text-ink hover:bg-soft-2 laptop:min-h-6.5">
                   <Dot kind={kindOfNode(n)} />
                   <span className="truncate">{titleOfNode(n)}</span>
                 </button>
@@ -93,7 +82,7 @@ export function Details({ node, graph, only, onOnly, onOpen, onChanged, onGone }
         </section>
       )}
       {(from || quotes.length > 0 || quote) && (
-        <details className="group border-t border-line pt-2">
+        <details className="group">
           <summary className={fold}>
             Where it comes from
             <ChevronDownIcon size={18} className="text-ink-2 transition-transform group-open:rotate-180" />
@@ -109,6 +98,24 @@ export function Details({ node, graph, only, onOnly, onOpen, onChanged, onGone }
             {kind !== "skill" && <History ids={node.supports?.length ? node.supports.map((s) => s.id) : [node.id]} />}
           </div>
         </details>
+      )}
+      {kind === "skill" ? (
+        <p className="mt-auto text-sm text-ink-2">Skills come from your jobs and projects. To change one, change the work it goes with.</p>
+      ) : (
+        <div className="mt-auto flex flex-wrap gap-2.5 pt-2">
+          <Button onClick={() => setAsking("edit")}>
+            <EditIcon size={16} className="text-ink-2" />
+            Fix it
+          </Button>
+          <Button
+            onClick={() => {
+              setError(null);
+              setAsking("remove");
+            }}
+          >
+            Take it out
+          </Button>
+        </div>
       )}
       {asking === "edit" && (
         <Edit
@@ -222,7 +229,7 @@ function Edit({ node, onClose, onSaved }: { node: GraphNode; onClose: () => void
   const setPeriod = (skill: string, patch: Partial<Period>) =>
     setPeriods((all) => [...all.filter((p) => p.skill !== skill), { skill, startDate: "", endDate: null, ...all.find((p) => p.skill === skill), ...patch }]);
   return (
-    <Dialog title={`Edit this ${GRAPH_KIND_MAP.get(kindOfNode(node))!.one.toLowerCase()}`} onClose={onClose}>
+    <Dialog title={`Fix this ${GRAPH_KIND_MAP.get(kindOfNode(node))!.one.toLowerCase()}`} onClose={onClose}>
       <form
         noValidate
         className="flex flex-col gap-5"

@@ -3,14 +3,14 @@
 import Link from "next/link";
 import { useRef, useState } from "react";
 import { api } from "@/lib/api";
-import { carried, checkEmail, checkNewPassword, failureText, noriReact, oauthErrorMessage } from "@/lib/auth-flow";
+import { carried, checkEmail, checkNewPassword, failureText, oauthErrorMessage } from "@/lib/auth-flow";
 import { SwitchLink } from "./AuthFrame";
 import { GoogleButton } from "./GoogleButton";
 import { MAIL_WAIT_S, ResendLink } from "./ResendLink";
-import { AuthHeading, Field, FormError, PasswordField, PlanChip, ResultPanel, StatusLine, SubmitButton, useDesktopAutofocus } from "./fields";
+import { AuthCard, AuthHeading, Field, FormError, PasswordField, PlanChip, ResultPanel, StatusLine, SubmitButton, useDesktopAutofocus } from "./fields";
 import { useAuthForm, useQueryParam, useSignedInRedirect } from "./useAuthForm";
 
-/** /signup (auth spec sections 9 and 14): email and password, then "Check your email", which moves on once the link was opened. */
+/** /signup: email and password, then "Check your email", which moves on once the link was opened. */
 export function SignUpForm() {
   const form = useAuthForm();
   const [email, setEmail] = useState(carried.email);
@@ -37,35 +37,35 @@ export function SignUpForm() {
       const soon = r.status === 429 && (r.retryAfter ?? 999) <= MAIL_WAIT_S;
       return form.fail(soon
         ? { text: `${failureText(r)} Check your inbox. Already confirmed?`, link: { href: "/signin", label: "Sign in" } }
-        : { text: failureText(r) }, r.status);
+        : { text: failureText(r) });
     }
     if (pro) carried.plan = "pro";
     form.succeed();
-    void noriReact({ event: "email-sent", say: "Check your inbox." });
   }
 
   if (form.phase === "done")
     return (
-      <div className="flex flex-col gap-4">
+      <>
         <ResultPanel
           title="Check your email"
-          body={`We've sent a message to ${email.trim()}. If the address is new, open the link in it to confirm. If you already have an account, sign in.`}
+          body={`Nori sent a message to ${email.trim()}. If the address is new, open the link in it to confirm. If you already have an account, sign in.`}
           action={{ label: "Sign in", href: "/signin" }}
         />
-        <div className="flex flex-col">
-          <p className="text-small text-ink-2">No email after a minute? Look in your spam folder too.</p>
+        <div className="flex flex-col items-center text-center">
+          <p className="text-sm text-ink-2">No email after a minute? Look in your spam folder too.</p>
           <ResendLink email={email.trim()} label="Send it again" wait={MAIL_WAIT_S} />
         </div>
-      </div>
+      </>
     );
 
   return (
-    <div className="flex flex-col gap-6 laptop:gap-8">
-      <AuthHeading title="Create your account" lead="Then add your resume, and Nori builds your first shortlist." />
+    <>
+      <AuthHeading title="Nori applies to jobs for you" lead="You choose the jobs. Nori does the typing." />
       {pro && <PlanChip />}
+      <AuthCard>
       {oauthError && !form.failure && <FormError>{oauthError}</FormError>}
-      <GoogleButton mode="signup" />
-      <form noValidate onSubmit={submit} className="flex flex-col gap-4 laptop:gap-5">
+      <GoogleButton />
+      <form noValidate onSubmit={submit} className="flex flex-col gap-3.5">
         <Field
           id="signup-email"
           label="Email"
@@ -75,7 +75,6 @@ export function SignUpForm() {
           inputMode="email"
           autoCapitalize="none"
           spellCheck={false}
-          data-nori-watch="text"
           inputRef={emailRef}
           value={email}
           onChange={(e) => {
@@ -101,24 +100,23 @@ export function SignUpForm() {
         />
         <div className="mt-1 flex flex-col gap-3">
           {form.failure && <FormError link={form.failure.link}>{form.failure.text}</FormError>}
-          <SubmitButton busy={form.busy} label="Create account" busyLabel="Creating your account…" />
+          <SubmitButton busy={form.busy} label="Create your account" busyLabel="Creating your account…" />
           <StatusLine text={form.busy ? "Creating your account…" : ""} />
         </div>
       </form>
-      <div className="-mt-2 flex flex-col gap-1">
-        <p className="text-small text-ink-2">
-          By creating an account you agree to the{" "}
-          <Link href="/terms" className="text-ink underline decoration-1 underline-offset-[3px]">
-            Terms
-          </Link>{" "}
-          and{" "}
-          <Link href="/privacy" className="text-ink underline decoration-1 underline-offset-[3px]">
-            Privacy
-          </Link>
-          .
-        </p>
-        <SwitchLink className="text-center tablet:hidden" />
-      </div>
-    </div>
+        <SwitchLink />
+      </AuthCard>
+      <p className="text-center text-sm text-balance text-ink-2">
+        By creating an account you agree to the{" "}
+        <Link href="/terms" className="text-ink underline underline-offset-[3px]">
+          Terms
+        </Link>{" "}
+        and{" "}
+        <Link href="/privacy" className="text-ink underline underline-offset-[3px]">
+          Privacy
+        </Link>
+        .
+      </p>
+    </>
   );
 }

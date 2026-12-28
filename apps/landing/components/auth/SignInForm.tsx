@@ -4,14 +4,14 @@ import Link from "next/link";
 import { useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api } from "@/lib/api";
-import { carried, checkEmail, checkPassword, failureText, noriReact, oauthErrorMessage, safeNext, signedInHome } from "@/lib/auth-flow";
+import { carried, checkEmail, checkPassword, failureText, oauthErrorMessage, safeNext, signedInHome } from "@/lib/auth-flow";
 import { SwitchLink } from "./AuthFrame";
 import { GoogleButton } from "./GoogleButton";
 import { ResendLink } from "./ResendLink";
-import { AuthHeading, Field, FormError, PasswordField, StatusLine, SubmitButton, useDesktopAutofocus } from "./fields";
+import { AuthCard, AuthHeading, Field, FormError, PasswordField, StatusLine, SubmitButton, useDesktopAutofocus } from "./fields";
 import { useAuthForm, useGoogle, useQueryParam, useSignedInRedirect } from "./useAuthForm";
 
-const LINK = "font-semibold text-ink underline decoration-1 underline-offset-[3px]";
+const LINK = "font-semibold text-ink underline underline-offset-[3px]";
 
 /** One answer for "no account" and "wrong password": saying which would tell a stranger who uses Nori. */
 function NoMatch({ google }: { google: boolean }) {
@@ -24,7 +24,7 @@ function NoMatch({ google }: { google: boolean }) {
   );
 }
 
-/** /signin (auth spec sections 9 and 14): then the dashboard, or onboarding if it isn't finished. */
+/** /signin: then the dashboard, or onboarding if it isn't finished. */
 export function SignInForm() {
   const router = useRouter();
   const form = useAuthForm();
@@ -55,32 +55,31 @@ export function SignInForm() {
     carried.email = to;
     if (!r.ok) {
       if (r.code === "email_not_confirmed") setUnconfirmed(to);
-      return form.fail({ text: r.status === 401 ? <NoMatch google={google} /> : failureText(r) }, r.status);
+      return form.fail({ text: r.status === 401 ? <NoMatch google={google} /> : failureText(r) });
     }
     // The password was right, so a missing session means the browser refused the cookie.
     if ((await api.session()).status === 401)
-      return form.fail({ text: "Your browser blocked the cookie that keeps you signed in. Allow cookies for Nori, then sign in again." }, 403);
+      return form.fail({ text: "Your browser blocked the cookie that keeps you signed in. Allow cookies for Nori, then sign in again." });
     carried.notice = "";
-    const reacted = noriReact({ event: "signed-in", say: "Welcome back!" });
     const next = await signedInHome(safeNext(new URLSearchParams(location.search).get("next")));
     setHome(next);
     form.succeed();
-    await reacted;
     // Not push: Back should not return to a sign-in form.
     router.replace(next);
   }
 
   return (
-    <div className="flex flex-col gap-6 laptop:gap-8">
-      <AuthHeading title="Welcome back" lead="Sign in to see today's shortlist." />
+    <>
+      <AuthHeading title="Welcome back" lead="Sign in to see your jobs." />
+      <AuthCard>
       {notice && !form.failure && (
-        <p role="status" className="rounded-row bg-tint px-3.5 py-3 text-[0.9375rem] leading-[1.45] text-ink">
+        <p role="status" className="rounded-input bg-accent-tint px-3.5 py-3 text-md text-ink">
           {notice}
         </p>
       )}
       {oauthError && !form.failure && <FormError>{oauthError}</FormError>}
-      <GoogleButton mode="signin" next={nextParam} />
-      <form noValidate onSubmit={submit} className="flex flex-col gap-4 laptop:gap-5">
+      <GoogleButton next={nextParam} />
+      <form noValidate onSubmit={submit} className="flex flex-col gap-3.5">
         <Field
           id="signin-email"
           label="Email"
@@ -90,7 +89,6 @@ export function SignInForm() {
           inputMode="email"
           autoCapitalize="none"
           spellCheck={false}
-          data-nori-watch="text"
           inputRef={emailRef}
           value={email}
           onChange={(e) => {
@@ -113,7 +111,7 @@ export function SignInForm() {
           }}
           error={form.errors.password}
           aside={
-            <Link href="/forgot-password" className="py-1 text-small font-medium text-ink underline decoration-1 underline-offset-[3px] hover:decoration-accent">
+            <Link href="/forgot-password" className="link relative text-sm after:absolute after:-inset-x-2 after:-inset-y-3">
               Forgot password?
             </Link>
           }
@@ -122,10 +120,11 @@ export function SignInForm() {
           {form.failure && <FormError link={form.failure.link}>{form.failure.text}</FormError>}
           {form.failure && unconfirmed && <ResendLink key={unconfirmed} email={unconfirmed} />}
           <SubmitButton busy={form.busy} label="Sign in" busyLabel="Signing in…" />
-          <StatusLine done={form.phase === "done"} text={form.busy ? "Signing in…" : form.phase === "done" ? `Signed in. Opening ${home === "/onboarding" ? "onboarding" : home === "/dashboard" ? "your dashboard" : "your page"}…` : ""} />
+          <StatusLine text={form.busy ? "Signing in…" : form.phase === "done" ? `Signed in. Opening ${home === "/onboarding" ? "onboarding" : home === "/dashboard" ? "your dashboard" : "your page"}…` : ""} />
         </div>
       </form>
-      <SwitchLink className="-mt-2 text-center tablet:hidden" />
-    </div>
+      <SwitchLink />
+      </AuthCard>
+    </>
   );
 }
