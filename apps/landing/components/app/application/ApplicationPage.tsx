@@ -299,9 +299,9 @@ function Open({ detail, refresh }: { detail: ApplicationDetail; refresh: () => P
       back={BACK}
       tile={<Tile name={job.companyName} url={job.companyLogoUrl} />}
       actions={
-        <Button aria-haspopup="dialog" onClick={() => setReading(true)}>
+        <Button aria-haspopup="dialog" aria-label="See the job" onClick={() => setReading(true)} className="max-tablet:w-11 max-tablet:px-0">
           <ExternalLinkIcon size={16} className="text-ink-2" />
-          See the job
+          <span className="max-tablet:hidden">See the job</span>
         </Button>
       }
     >

@@ -43,11 +43,11 @@ export function Dashboard() {
   const rows = applications.data;
   const firstDay = rows?.length === 0;
   const picks = feed.data?.filter((x) => !actions.isHidden(x.job.id) && !actions.applicationFor(x.job.id) && !x.applicationStatus) ?? null;
-  const skills = picks ? wanted(picks) : null;
+  const skills = picks ? wanted(picks) : feed.error ? [] : null;
   useScrollMemory(!applications.loading);
   return (
     <Page title={firstDay ? (name ? `Welcome, ${name}` : "Welcome") : hello(name)} actions={<ButtonLink look="main" href="/jobs" className="max-tablet:w-full">See your Best Picks</ButtonLink>}>
-      <Numbers picks={picks} firstDay={firstDay} />
+      <Numbers picks={picks} failed={!!feed.error} firstDay={firstDay} />
       <div className="grid grid-cols-1 gap-(--gap) laptop:grid-cols-3">
         <Activity className="laptop:col-span-2" />
         {firstDay ? <Start /> : <NextUp />}
@@ -60,7 +60,8 @@ export function Dashboard() {
 
 // ---- the numbers -------------------------------------------------------------------------------------------------------
 
-function Num({ icon, label, value, note, tone = "text-accent" }: { icon: ReactNode; label: string; value: number | string | null; note?: string | null; tone?: string }) {
+function Num({ icon, label, value, failed, note, tone = "text-accent" }: { icon: ReactNode; label: string; /** Null while it loads. */ value: number | string | null; failed?: boolean; note?: string | null; tone?: string }) {
+  const shown = value ?? (failed ? "Not loaded" : null);
   return (
     <div className="flex min-w-0 flex-col rounded-card border border-line bg-surface px-3.5 py-3 tablet:px-4.5 tablet:py-3.5">
       <dt className="flex gap-[7px] text-sm font-medium text-ink-2 max-tablet:min-h-9">
@@ -68,8 +69,8 @@ function Num({ icon, label, value, note, tone = "text-accent" }: { icon: ReactNo
         {label}
       </dt>
       <dd className="mt-0.5">
-        <span className={`block font-semibold text-ink tabular-nums ${typeof value === "string" ? "py-1 text-[1rem] leading-7 tablet:text-[1.125rem]" : "text-[1.75rem] leading-9 tracking-[-0.02em]"}`}>{value === null ? <Skeleton className="my-1.5 h-6 w-16" /> : typeof value === "string" ? value : value.toLocaleString("en-US")}</span>
-        <span className="block min-h-4.5 text-sm text-ink-2">{note}</span>
+        <span className={`block font-semibold text-ink tabular-nums ${typeof shown === "string" ? "py-1 text-[1rem] leading-7 tablet:text-[1.125rem]" : "text-[1.75rem] leading-9 tracking-[-0.02em]"}`}>{shown === null ? <Skeleton className="my-1.5 h-6 w-16" /> : typeof shown === "string" ? shown : shown.toLocaleString("en-US")}</span>
+        <span className="block min-h-4.5 text-sm text-ink-2">{value === null ? "" : note}</span>
       </dd>
     </div>
   );
@@ -79,7 +80,7 @@ function Num({ icon, label, value, note, tone = "text-accent" }: { icon: ReactNo
 const known = (p: Profile) => [p.firstName ?? p.fullName, p.lastName ?? p.fullName, p.email, p.phone, p.city, p.state, p.country, p.linkedin, p.github, p.website, p.workAuth.authorizedUS, p.workAuth.needsSponsorship, p.salaryExpectation, p.earliestStartDate ?? p.noticePeriodWeeks, p.willingToRelocate].filter((x) => x !== null && x !== undefined && x !== "").length;
 
 /** Things Nori did, never a score and never a zero: what has not begun says what starts it. */
-function Numbers({ picks, firstDay }: { picks: JobListItem[] | null; firstDay: boolean }) {
+function Numbers({ picks, failed, firstDay }: { picks: JobListItem[] | null; failed: boolean; firstDay: boolean }) {
   const { me } = useDesk();
   const status = usePolling("picks-status", api.picksStatus, 300_000);
   const summary = usePolling("outcome-summary", api.summary, 120_000);
@@ -93,10 +94,10 @@ function Numbers({ picks, firstDay }: { picks: JobListItem[] | null; firstDay: b
   const total = picks?.length ?? null;
   return (
     <dl className="grid grid-cols-2 gap-3 tablet:gap-(--gap) laptop:grid-cols-4">
-      <Num icon={<LookedIcon />} label="Jobs Nori checked for you" value={status.data ? status.data.checked || "Looking now" : null} note={status.data?.checked ? "posted in the last 7 days" : ""} />
-      <Num icon={<SparkleIcon />} tone="text-gold" label="Jobs that fit you" value={total === null ? null : total || "On their way"} note={!total ? "" : firstDay ? "all new for you" : fresh ? `${fresh} new today` : "from the last 7 days"} />
-      <Num icon={<SendIcon />} label="Applications sent" value={sent === null ? null : sent || "Ready for your first"} note={!sent ? "Nori fills it in with you" : today ? `${today} today` : "since you started"} />
-      <Num icon={<AnswersIcon />} tone="text-rose" label="Answers saved" value={saved ? saved : saved === null ? null : (facts ?? null)} note={saved ? "you never type these again" : saved === null ? "" : "filled in from your resume"} />
+      <Num icon={<LookedIcon />} label="Jobs Nori checked for you" failed={!!status.error} value={status.data ? status.data.checked || "Looking now" : null} note={status.data?.checked ? "posted in the last 7 days" : ""} />
+      <Num icon={<SparkleIcon />} tone="text-gold" label="Jobs that fit you" failed={failed} value={total === null ? null : total || "On their way"} note={!total ? "" : firstDay ? "all new for you" : fresh ? `${fresh} new today` : "from the last 7 days"} />
+      <Num icon={<SendIcon />} label="Applications sent" failed={!!summary.error} value={sent === null ? null : sent || "Ready for your first"} note={!sent ? "Nori fills it in with you" : today ? `${today} today` : "since you started"} />
+      <Num icon={<AnswersIcon />} tone="text-rose" label="Answers saved" failed={!!answers.error} value={saved ? saved : saved === null ? null : (facts ?? null)} note={saved ? "you never type these again" : saved === null ? "" : "filled in from your resume"} />
     </dl>
   );
 }

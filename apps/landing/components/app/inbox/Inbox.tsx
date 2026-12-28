@@ -231,7 +231,7 @@ function Message({ m }: { m: InboxMessage }) {
     <article aria-labelledby="message-title" className="flex flex-col gap-4.5">
       <header className="flex flex-wrap items-center gap-3 border-b border-line pb-4">
         <Tile name={whoOf(m)} />
-        <div className="min-w-0 flex-1">
+        <div className="min-w-0 flex-1 max-tablet:basis-[calc(100%-4rem)]">
           <p className="text-md font-[550] text-ink [overflow-wrap:anywhere]">{whoOf(m)}</p>
           <p className="text-sm text-ink-2 [overflow-wrap:anywhere]">{[whoOf(m) === m.fromName ? null : m.fromName, whoOf(m) === m.fromAddress ? null : m.fromAddress, moment(m.receivedAt)].filter(Boolean).join(" · ")}</p>
         </div>

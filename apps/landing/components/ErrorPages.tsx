@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { startTransition, useEffect, useRef, useState } from "react";
 import { buttonClass } from "@/components/Button";
+import { buttonLook } from "@/components/app/ui/Button";
 import { SceneFrame } from "@/components/SceneFrame";
 import { Page } from "@/components/app/ui/Page";
 import { noriReact } from "@/lib/auth-flow";
@@ -77,20 +78,20 @@ function useFocusOnError(kind: ErrorKind) {
   return heading;
 }
 
-function Buttons({ kind, retry, trying, home }: { kind: ErrorKind; retry: () => void; trying: boolean; home: { href: string; label: string } }) {
+function Buttons({ kind, retry, trying, home, look }: { /** The dashboard has its own buttons. */ look: (main: boolean) => string; kind: ErrorKind; retry: () => void; trying: boolean; home: { href: string; label: string } }) {
   return (
     <div className="flex flex-wrap items-center gap-2.5">
       {kind === "broke" ? (
         <>
-          <button type="button" onClick={retry} aria-disabled={trying || undefined} className={buttonClass("primary", "min-h-12")}>
+          <button type="button" onClick={retry} aria-disabled={trying || undefined} className={look(true)}>
             {trying ? "Trying again…" : "Try again"}
           </button>
-          <Link href={home.href} prefetch={false} className={buttonClass("outline", "min-h-12")}>
+          <Link href={home.href} prefetch={false} className={look(false)}>
             {home.label}
           </Link>
         </>
       ) : (
-        <Link href={home.href} prefetch={false} className={buttonClass("primary", "min-h-12")}>
+        <Link href={home.href} prefetch={false} className={look(true)}>
           {home.label}
         </Link>
       )}
@@ -126,7 +127,7 @@ export function FullError({ kind, reset }: { kind: ErrorKind; reset?: () => void
             </Link>
           </div>
         ) : (
-          <Buttons kind={kind} retry={retry} trying={trying} home={{ href: "/", label: "Go to the home page" }} />
+          <Buttons look={(main) => buttonClass(main ? "primary" : "outline", "min-h-12")} kind={kind} retry={retry} trying={trying} home={{ href: "/", label: "Go to the home page" }} />
         )}
       </div>
     </SceneFrame>
@@ -149,7 +150,7 @@ export function ShellError({ kind, reset }: { kind: ErrorKind; reset?: () => voi
     >
       <div className="flex max-w-[34rem] flex-col items-start gap-5">
         <p className="text-md text-ink-2">{w.lead}</p>
-        <Buttons kind={kind} retry={retry} trying={trying} home={{ href: "/dashboard", label: "Go to your Overview" }} />
+        <Buttons look={(main) => buttonLook(main ? "main" : "outline")} kind={kind} retry={retry} trying={trying} home={{ href: "/dashboard", label: "Go to your Overview" }} />
       </div>
     </Page>
   );

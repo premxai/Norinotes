@@ -34,12 +34,12 @@ export function Page({ title, titleNote, back, tile, actions, narrow = false, fi
             </Link>
           )}
           {tile && <span className="max-tablet:self-start">{tile}</span>}
-          <div className="flex min-w-0 flex-1 flex-col gap-3 tablet:min-h-9 tablet:flex-row tablet:items-center tablet:justify-between tablet:gap-6">
+          <div className={`flex min-w-0 flex-1 gap-3 tablet:min-h-9 tablet:flex-row tablet:items-center tablet:justify-between tablet:gap-6 ${tile ? "justify-between" : "flex-col"}`}>
             <div className="min-w-0">
               <h1 className={`font-semibold text-ink [overflow-wrap:anywhere] ${back ? "text-[1.25rem] leading-[1.625rem]" : "text-page"}`}>{title}</h1>
               {titleNote && <p className="min-w-0 text-sm text-ink-2 [overflow-wrap:anywhere]">{titleNote}</p>}
             </div>
-            {actions && <div className="flex flex-none flex-wrap items-center gap-2.5 max-tablet:w-full">{actions}</div>}
+            {actions && <div className={`flex flex-none flex-wrap items-center gap-2.5 ${tile ? "" : "max-tablet:w-full"}`}>{actions}</div>}
           </div>
         </header>
         {children}

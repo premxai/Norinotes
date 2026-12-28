@@ -173,7 +173,7 @@ function ByItself({ s, plan, save }: { s: NoriSettings; plan: NoriSchedule; save
                 })}
               </div>
             </Row>
-            <RowField id="from" type="time" label="From" value={plan.time} wrong={(v) => (v ? null : "Choose a time.")} onSave={(time) => set({ time })} style={{ width: "8rem" }} />
+            <RowField id="from" type="time" label="From" value={plan.time} wrong={(v) => (v ? null : "Choose a time.")} onSave={(time) => set({ time })} style={{ width: "9.5rem" }} />
             <RowSelect id="zone" label="Time zone" value={plan.timezone} options={zoneOptions(plan.timezone)} onChange={(timezone) => set({ timezone })} />
           </>
         )}

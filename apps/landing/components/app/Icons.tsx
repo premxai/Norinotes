@@ -38,33 +38,11 @@ export const BriefcaseIcon = (p: IconProps) => (
   </Base>
 );
 
-export const SparklesIcon = (p: IconProps) => (
-  <Base {...p}>
-    <path d="M12 3l1.7 5.3L19 10l-5.3 1.7L12 17l-1.7-5.3L5 10l5.3-1.7L12 3z" />
-    <path d="M19 3v3M20.5 4.5h-3M5 18v2M6 19H4" />
-  </Base>
-);
-
-export const LayersIcon = (p: IconProps) => (
-  <Base {...p}>
-    <path d="M12 2.5 2 7.5l10 5 10-5-10-5z" />
-    <path d="M2 12.5l10 5 10-5" />
-    <path d="M2 17.5l10 5 10-5" />
-  </Base>
-);
-
 export const ChartIcon = (p: IconProps) => (
   <Base {...p}>
     <path d="M3 3v18h18" />
     <path d="M7 15.5l4-4.5 3.5 3 5-6" />
     <circle cx="19.5" cy="8" r="1.2" fill="currentColor" stroke="none" />
-  </Base>
-);
-
-export const InboxIcon = (p: IconProps) => (
-  <Base {...p}>
-    <rect x="3" y="5" width="18" height="14" rx="2" />
-    <path d="m3 7 9 6 9-6" />
   </Base>
 );
 
@@ -132,12 +110,6 @@ export const PlusIcon = (p: IconProps) => (
   </Base>
 );
 
-export const ArrowRightIcon = (p: IconProps) => (
-  <Base {...p}>
-    <path d="M5 12h14M13 6l6 6-6 6" />
-  </Base>
-);
-
 export const ExternalLinkIcon = (p: IconProps) => (
   <Base {...p}>
     <path d="M14 4h6v6M10 14 20 4" />
@@ -178,23 +150,9 @@ export const MenuIcon = (p: IconProps) => (
   </Base>
 );
 
-export const MapPinIcon = (p: IconProps) => (
-  <Base {...p}>
-    <path d="M12 21s7-5.7 7-11a7 7 0 1 0-14 0c0 5.3 7 11 7 11z" />
-    <circle cx="12" cy="10" r="2.5" />
-  </Base>
-);
-
 export const BookmarkIcon = ({ filled = false, ...p }: IconProps & { filled?: boolean }) => (
   <Base {...p}>
     <path d="M6 3h12v18l-6-4-6 4V3z" fill={filled ? "currentColor" : "none"} />
-  </Base>
-);
-
-export const ShieldIcon = (p: IconProps) => (
-  <Base {...p}>
-    <path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3z" />
-    <path d="m9 12 2 2 4-4" />
   </Base>
 );
 
@@ -287,53 +245,6 @@ export const ChevronLeftIcon = (p: IconProps) => (
 export const ChevronDownIcon = (p: IconProps) => (
   <Base {...p}>
     <path d="m6 9 6 6 6-6" />
-  </Base>
-);
-
-export const AlertIcon = (p: IconProps) => (
-  <Base {...p}>
-    <circle cx="12" cy="12" r="9" />
-    <path d="M12 7.5v5.5M12 16.4v.1" />
-  </Base>
-);
-
-export const BoardIcon = ({ filled = false, ...p }: IconProps & { filled?: boolean }) => (
-  <Base {...p}>
-    <rect x="3" y="4" width="4.6" height="16" rx="1.4" fill={filled ? "currentColor" : "none"} />
-    <rect x="9.7" y="4" width="4.6" height="10" rx="1.4" fill={filled ? "currentColor" : "none"} />
-    <rect x="16.4" y="4" width="4.6" height="6.5" rx="1.4" fill={filled ? "currentColor" : "none"} />
-  </Base>
-);
-
-export const HomeFilledIcon = (p: IconProps) => (
-  <Base {...p}>
-    <path d="M12 3 3 10.5V20a1 1 0 0 0 1 1h5.2v-6h5.6v6H20a1 1 0 0 0 1-1v-9.5z" fill="currentColor" />
-  </Base>
-);
-
-export const BriefcaseFilledIcon = (p: IconProps) => (
-  <Base {...p}>
-    <path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-    <path d="M3 11.4V9a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v2.4z" fill="currentColor" />
-    <path d="M3 14.4h18V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="currentColor" />
-  </Base>
-);
-
-export const InboxFilledIcon = (p: IconProps) => (
-  <Base {...p}>
-    <path d="M3.4 6A2 2 0 0 1 5 5h14a2 2 0 0 1 1.6 1L12 11.8z" fill="currentColor" />
-    <path d="M3 9.2 12 15l9-5.8V17a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" fill="currentColor" />
-  </Base>
-);
-
-export const NetworkFilledIcon = (p: IconProps) => (
-  <Base {...p}>
-    <g fill="currentColor">
-      <circle cx="6" cy="12" r="2.75" />
-      <circle cx="18" cy="5.5" r="2.75" />
-      <circle cx="18" cy="18.5" r="2.75" />
-    </g>
-    <path d="M8.4 10.7 15.5 6.8M8.4 13.3l7.1 3.9" />
   </Base>
 );
 

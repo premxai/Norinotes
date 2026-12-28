@@ -44,7 +44,7 @@ export function Activity({ className = "" }: { className?: string }) {
         <Skeleton className="mt-1 h-[182px] w-full" />
       ) : (
         <>
-          <div tabIndex={-1} className={`overflow-x-auto [scrollbar-width:none] ${newest ? "[direction:rtl]" : ""}`}>
+          <div tabIndex={0} role="group" aria-label="Your activity, day by day" className={`overflow-x-auto rounded-[8px] [scrollbar-width:none] ${newest ? "[direction:rtl]" : ""}`}>
             <svg viewBox={`0 0 ${LEFT + STEP * WEEKS - 3} 152`} role="img" aria-label={total ? `${count(total, "application")} sent, one square for each day. ${week.sent} this week.` : "A square for each day. None sent yet."} className="block w-full [direction:ltr] max-tablet:w-[680px]">
               {months.map((s) => (
                 <text key={s.week} x={LEFT + s.week * STEP} y={11} className="fill-ink-2 text-xs">

@@ -120,7 +120,7 @@ const Fold = ({ all, shown, onMore }: { all: number; shown: number; onMore: () =
 const Who = ({ row, note }: { row: Row; note?: ReactNode }) => (
   <>
     <Tile name={row.job.companyName} url={row.job.companyLogoUrl} />
-    <div className="min-w-0 flex-1">
+    <div className="min-w-0 flex-1 max-tablet:basis-[calc(100%-3.5rem)]">
       <h3 className="text-md font-[550]">
         <Link href={`/applications/${row.application.id}`} className="line-clamp-2 text-ink no-underline [overflow-wrap:anywhere] after:absolute after:inset-0 hover:text-accent">
           {row.job.title}
@@ -144,9 +144,9 @@ function Attention({ rows, className }: { rows: Row[]; className: string }) {
       )}
       <ul className={`divide-y divide-line ${rows.length > most ? "" : "-mb-2.5"}`}>
         {rows.slice(0, most).map((r) => (
-          <li key={r.application.id} className="relative flex min-h-15.5 items-center gap-3 py-2.5 max-tablet:flex-wrap">
+          <li key={r.application.id} className="relative flex min-h-15.5 items-center gap-3 py-2.5 max-tablet:flex-wrap max-tablet:gap-y-2">
             <Who row={r} />
-            <span className="max-tablet:mr-auto max-tablet:ml-12">
+            <span className="max-tablet:mr-auto max-tablet:ml-11.5">
               <StageChip stage={r.stage} />
             </span>
             <RowAction row={r} />
