@@ -45,7 +45,7 @@ export function ChromeStep() {
             onContinue={go}
             extra={
               !connected && place === "chrome" && (
-                <button type="button" className="link text-md" onClick={go}>
+                <button type="button" className="link min-h-9 text-md" onClick={go}>
                   Do this later
                 </button>
               )

@@ -109,11 +109,11 @@ export function ResumeStep() {
             />
           </label>
           <div className="flex flex-wrap justify-center gap-x-6 gap-y-2">
-            <button type="button" className="link text-md" onClick={() => { setFailure(null); setPaste(true); }}>
+            <button type="button" className="link min-h-9 text-md" onClick={() => { setFailure(null); setPaste(true); }}>
               Paste the words instead
             </button>
             {replacing && (
-              <button type="button" className="link text-md" onClick={() => { setReplacing(false); setFailure(null); }}>
+              <button type="button" className="link min-h-9 text-md" onClick={() => { setReplacing(false); setFailure(null); }}>
                 Keep the one you gave
               </button>
             )}

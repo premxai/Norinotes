@@ -214,6 +214,14 @@ export function JobsPage() {
               </p>
             </div>
           )}
+          {!more && !all && view.tab === "picks" && (picks.data?.length ?? 0) >= PICKS_MOST && (
+            <p className="pt-3 text-center text-sm text-ink-2">
+              These are the best {PICKS_MOST} right now.{" "}
+              <Link href="/jobs?tab=all" className="link">
+                See every job
+              </Link>
+            </p>
+          )}
         </>
       )}
 

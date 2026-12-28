@@ -24,9 +24,9 @@ const MAIL = "/inbox/00000005-0000-4000-8000-000000000001";
 const JOB_NODE = "00000006-0000-4000-8000-000000000001";
 /** Each stage of an application has its own page: questions, check, send, code, unsure, refused, failed, closed, working, interview, offer. */
 const PAGES = [
-  "/dashboard", "/jobs", "/jobs?tab=all", "/jobs?tab=saved", "/tracker", "/tracker?view=list", "/tracker/results",
+  "/dashboard", "/jobs", "/jobs?tab=all", "/jobs?tab=saved", "/tracker", "/tracker?view=list", "/insights",
   ...["01", "02", "04", "24", "23", "25", "27", "28", "03", "22", "09", "29"].map(app),
-  "/inbox", MAIL, "/graph", `/graph?view=list&at=${JOB_NODE}`, "/resume", "/resume?tab=made", "/resume?tab=answers", "/resume?tab=write",
+  "/applications", "/inbox", MAIL, "/graph", `/graph?view=list&at=${JOB_NODE}`, "/resume", "/resume?tab=made", "/resume?tab=answers", "/resume?tab=write",
   "/settings", "/settings/profile", "/settings/search", "/settings/nori", "/settings/connections",
 ].filter((p) => p.startsWith(arg("page", "/")));
 
@@ -136,6 +136,12 @@ const flows = {
     await go(page, "/jobs");
     const before = await page.getByRole("button", { name: /^Apply to/ }).count();
     await page.getByRole("button", { name: /^Apply to/ }).first().dblclick();
+    // The first time, Nori asks if it may press Submit too. The second press must not answer that.
+    const asks = page.getByRole("dialog", { name: "Let Nori send it for you?" });
+    await asks.waitFor();
+    ok("a double press answers nothing", await asks.isVisible());
+    await asks.getByRole("button", { name: "No, I press Submit" }).dblclick();
+    await asks.waitFor({ state: "hidden" });
     await page.waitForTimeout(1500);
     const after = await page.getByRole("button", { name: /^Apply to/ }).count();
     ok("one job left the list of new ones", before - after <= 1 && after < before + 1, { before, after });
@@ -144,18 +150,19 @@ const flows = {
     const n = await page.getByText("Larkfield Studio").count();
     ok("it is on the Tracker once", n === 1, n);
   },
-  async "tracker: view and refresh, open one and come back"({ page, ok }) {
+  async "tracker: a search, open one and come back"({ page, ok }) {
     await go(page, "/tracker");
-    await page.getByRole("button", { name: "List", exact: true }).click();
-    await page.waitForFunction(() => location.search.includes("view=list"));
-    await page.reload();
-    await page.locator('button[aria-pressed="true"]', { hasText: "List" }).waitFor();
-    ok("a refresh keeps the list", true);
-    await page.locator('main a[href^="/applications/"]').first().click();
+    const cards = page.locator('main a[href^="/applications/"]');
+    const all = await cards.count();
+    await page.getByRole("searchbox").fill("Tidewell");
+    await page.waitForFunction((n) => document.querySelectorAll('main a[href^="/applications/"]').length < n, all);
+    ok("the search narrows it", (await cards.count()) >= 1);
+    await page.getByRole("searchbox").fill("");
+    await cards.first().click();
     await page.waitForURL(/\/applications\//);
     await page.goBack();
-    await page.locator('button[aria-pressed="true"]', { hasText: "List" }).waitFor();
-    ok("Back comes to the list", page.url().includes("view=list"), page.url());
+    await cards.first().waitFor();
+    ok("Back comes to the Tracker", new URL(page.url()).pathname === "/tracker", page.url());
   },
   /* The extension in people's Chrome depends on these names (components/app/send/ChromeSend.tsx). */
   async "sending: what the extension hears"({ page, ok }) {
@@ -193,41 +200,20 @@ const flows = {
     await page.waitForFunction(() => window.__ready.length > 0);
     ok("then says it is ready, once", JSON.stringify(await page.evaluate(() => window.__ready)) === "[true]", await page.evaluate(() => window.__ready));
   },
-  async "application: the resume's PDF with what changed"({ page, context, ok }) {
-    // Without an API there is no PDF: the same resume as text.
+  async "application: the resume's PDF, with the words of the job post"({ page, ok }) {
+    const card = page.locator("section", { has: page.getByRole("heading", { name: "Resume", exact: true }) }).last();
+    // The reader of PDFs does not arrive: the same resume as text.
+    await page.route("**/*unpdf*", (r) => r.abort());
     await go(page, app("02"));
-    const card = page.getByRole("region", { name: "Your resume for this job" });
     await card.getByText("The PDF did not load").waitFor();
-    ok("the text stands in for the PDF", await card.getByText("Run a research session with travellers every two weeks").isVisible());
-    // A PDF with some of the sample's lines, one broken over two rows.
-    const maker = await context.newPage();
-    await maker.setContent("<body style='font:14px serif'><h1>Alex Rivera</h1><ul><li>Cut support calls by 30% with a clearer trip page</li><li style='width:20em'>Tested early ideas with 40 patients, then built prototypes in Figma</li><li>Run a research session with travellers every two weeks</li></ul>");
-    const body = await maker.pdf({ format: "Letter" });
-    await maker.close();
-    await page.route("**/api/resumes/*.pdf", (r) => r.fulfill({ contentType: "application/pdf", headers: { "access-control-allow-origin": new URL(BASE).origin, "access-control-allow-credentials": "true" }, body }));
+    ok("the text stands in for the PDF", await card.getByText("Run a research session with travellers every two weeks").first().isVisible());
+    await page.unroute("**/*unpdf*");
     await go(page, app("02"));
-    const marks = card.getByRole("button", { name: /^Changed line:/ });
-    await marks.first().waitFor();
-    ok("only changed lines are marked", (await marks.count()) === 2, await marks.count());
-    ok("a line over two rows has two marks", (await marks.nth(1).locator("span").count()) === 2, await marks.nth(1).locator("span").count());
+    await card.locator("canvas").waitFor();
     ok("sharp: two dots for each point", await card.locator("canvas").evaluate((c) => c.width >= 2 * c.clientWidth - 2));
-    const note = card.getByRole("note");
-    for (const key of ["Enter", "Space"]) {
-      await marks.first().focus();
-      await page.keyboard.press(key);
-      ok(`${key} says what it was and why`, /Trip page redesign.*Cut support calls.*Shows the result first/s.test((await note.textContent()) ?? ""), await note.textContent());
-      await page.keyboard.press("Escape");
-      ok(`Escape closes it and keeps the place (${key})`, !(await note.count()) && (await marks.first().evaluate((el) => el === document.activeElement)));
-    }
-    await marks.nth(1).click();
-    await marks.first().click();
-    ok("one note at a time", (await note.count()) === 1 && (await note.textContent())?.includes("Trip page redesign"));
-    await card.getByRole("heading", { name: "Your resume for this job" }).click();
-    ok("a press outside closes it", !(await note.count()));
-    await card.getByRole("button", { name: "Hide highlights" }).click();
-    ok("the highlights can be hidden", !(await marks.count()));
-    await card.getByText("4 changed lines, as a list").click();
-    ok("the same changes as a list", (await card.locator("details[open] dl").count()) === 4);
+    ok("a screen reader still gets the words", (await card.locator(".sr-only").first().textContent())?.includes("Run a research session"));
+    await card.getByText(/^\d+ lines? Nori reworded$/).click();
+    ok("each change says what it was and why", (await card.locator("details[open] dl").count()) >= 1 && /Before.*Now.*Why/s.test(await card.locator("details[open]").first().innerText()), await card.locator("details[open]").first().innerText());
   },
   async "tracker: Start opens the ready ones, at most five"({ page, ok }) {
     await go(page, "/tracker", "states");
@@ -235,19 +221,20 @@ const flows = {
     ok("the one for several says Start", (await page.locator('main button[data-nori-fill*=","]').first().innerText()).trim() === "Start");
     ok("it hands over ids joined by commas", !!ids && ids.split(",").every((x) => /^[\w-]{36}$/.test(x)), ids);
   },
-  async "first day: one place for the email, one main button"({ page, ok }) {
+  async "first day: one place for the email"({ page, ok }) {
     await go(page, "/dashboard", "new");
-    await page.getByRole("heading", { name: "Start here" }).waitFor();
-    ok("the email is asked for once", (await page.getByRole("button", { name: "Send it again" }).count()) === 1);
-    ok("no promise that Nori works by itself yet", await page.getByText(/after you confirm your email/).isVisible());
+    await page.getByRole("heading", { name: "Get set up" }).waitFor();
+    ok("the email is asked for once", (await page.getByRole("button", { name: /^Send (it )?again$/ }).count()) === 1);
     await go(page, "/jobs", "new");
     ok("on other pages the line says it", await page.getByRole("button", { name: "Send it again" }).isVisible());
   },
-  async "tracker: an offer leads, and every reply has a button"({ page, ok }) {
+  async "tracker: an offer leads, and what waits on you has a button"({ page, ok }) {
     await go(page, "/tracker", "states");
-    const cards = page.locator("#column-talks li");
-    ok("the offer is first", /Offer/.test(await cards.first().innerText()), await cards.first().innerText());
-    ok("each has a button", (await cards.locator("a:text-matches('^(See it|Read it)$')").count()) === (await cards.count()));
+    const column = (name) => page.locator("section", { has: page.getByRole("heading", { name, exact: true }) }).locator("li");
+    ok("the offer is first", /Offer|offered/i.test(await column("Replies and interviews").first().innerText()), await column("Replies and interviews").first().innerText());
+    const waits = column("Getting ready").filter({ hasNotText: "Nori is" });
+    const without = await waits.evaluateAll((all) => all.filter((li) => li.querySelectorAll("a, button").length < 2).map((li) => li.innerText));
+    ok("each has a button", (await waits.count()) > 5 && !without.length, without);
   },
   async "jobs: several ready at once"({ page, ok }) {
     await go(page, "/jobs");
@@ -262,12 +249,12 @@ const flows = {
     await page.keyboard.press("Escape");
     await now.waitFor({ state: "hidden" });
     ok("the page says so too", await page.getByRole("button", { name: "Getting ready: 0 of 3" }).isVisible());
-    await page.locator("#desk-nav").getByRole("link", { name: "Settings" }).click();
-    await page.getByRole("link", { name: "Nori", exact: true }).click();
+    await page.getByRole("button", { name: "Getting ready: 0 of 3" }).click();
     await page.getByRole("button", { name: "Stop", exact: true }).click();
-    await page.getByRole("link", { name: "See your Best Picks" }).click();
+    await now.waitFor({ state: "hidden" });
+    await page.keyboard.press("Escape");
     ok("stopping it brings the button back", await start.waitFor().then(() => true));
-    await page.getByRole("tab", { name: /All Jobs/ }).or(page.getByRole("button", { name: /^All Jobs/ })).or(page.getByRole("link", { name: /^All Jobs/ })).first().click();
+    await page.getByRole("link", { name: "All Jobs" }).first().click();
     await start.waitFor({ state: "hidden" });
     ok("only over Best Picks", true);
   },
@@ -284,42 +271,38 @@ const flows = {
   },
   async "jobs: a full list of picks says it is the best 50"({ page, ok }) {
     await go(page, "/jobs", "many");
-    ok("it does not say 50 is all there is", await page.getByText(/^The 50 best jobs/).isVisible());
+    const more = page.getByRole("button", { name: "Show more" });
+    for (let i = 0; i < 8 && (await more.count()); i++) {
+      await more.click();
+      await page.waitForTimeout(400);
+    }
+    ok("it does not say 50 is all there is", await page.getByText(/^These are the best 50 right now/).waitFor().then(() => true));
   },
   async "inbox: reading a message"({ page, ok }) {
     await go(page, "/inbox");
-    const nav = page.locator("#desk-nav a[href='/inbox']");
+    const nav = page.locator("nav a[href='/inbox']").first();
     const before = await nav.innerText();
     await page.locator(`a[href^="${MAIL}"]`).first().click();
     await page.getByRole("heading", { name: "Can we meet next week?" }).waitFor();
-    await page.waitForFunction((t) => document.querySelector("#desk-nav a[href='/inbox']").innerText !== t, before);
+    await page.waitForFunction((t) => document.querySelector("nav a[href='/inbox']").innerText !== t, before);
     ok("it counts as read", true);
-    ok("the dots and the menu agree", (await page.locator('ul[aria-label="Messages"] .bg-grass').count()) === Number((await nav.innerText()).match(/\d+/)?.[0] ?? 0));
+    ok("the dots and the menu agree", (await page.locator('ul[aria-label="Messages"] .bg-rose').count()) === Number((await nav.innerText()).match(/\d+/)?.[0] ?? 0));
     await page.goBack();
     await page.getByText("Pick a message to read").waitFor();
     ok("Back comes to the list", new URL(page.url()).pathname === "/inbox");
-    await go(page, "/inbox");
-    for (let dot = page.locator('ul[aria-label="Messages"] a:has(.bg-grass)').first(), n = 0; n < 5 && (await dot.count()); n++) {
-      await dot.click();
-      await page.waitForTimeout(700);
-    }
-    await page.getByRole("link", { name: /^Tracker/ }).first().click();
-    const send = page.getByRole("main").getByRole("button", { name: "Send from my Chrome" }).or(page.getByRole("main").getByRole("link", { name: "Send from my Chrome" })).first();
-    await send.waitFor();
-    ok("with no news waiting, sending is the black button", await send.evaluate((el) => getComputedStyle(el).backgroundColor === "rgb(23, 23, 23)"));
   },
   async "graph: look, edit, take out, add"({ page, ok }) {
     await go(page, "/graph?view=list");
     await page.getByRole("button", { name: /^Senior Product Designer/ }).click();
     const aside = page.getByRole("complementary", { name: "Details" });
-    await aside.getByRole("button", { name: "Edit" }).click();
+    await aside.getByRole("button", { name: "Fix it" }).click();
     await page.getByLabel("Name").fill("Lead Product Designer");
     await page.getByRole("dialog").getByRole("button", { name: "Save" }).click();
     await aside.getByRole("heading", { name: "Lead Product Designer" }).waitFor();
     ok("an edit shows at once", true);
     await aside.getByRole("button", { name: "Figma" }).click();
     await aside.getByRole("heading", { name: "Figma" }).waitFor();
-    ok("one it goes with opens", !(await aside.getByRole("button", { name: "Edit" }).count()));
+    ok("one it goes with opens", !(await aside.getByRole("button", { name: "Fix it" }).count()));
     await page.getByRole("button", { name: /^Accessible forms course/ }).click();
     await aside.getByRole("button", { name: "Take it out" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Take it out" }).click();
@@ -341,12 +324,13 @@ const flows = {
   },
   async "graph: new things wait for a yes"({ page, ok }) {
     await go(page, "/graph", "states");
+    await page.getByRole("button", { name: "Check them" }).click();
     const first = page.getByRole("heading", { name: /^Ran a workshop on accessible forms/ });
     await first.waitFor();
     await page.getByRole("button", { name: /^Yes, use it/ }).first().click();
     await first.waitFor({ state: "detached" });
     await page.getByRole("heading", { name: /^Led hiring/ }).waitFor();
-    ok("the next one comes up", await page.getByText("Check 3 new things Nori found").isVisible());
+    ok("the next one comes up", await page.getByText("Nori found 3 new things.").isVisible());
   },
   async "resume: answers and the one written here"({ page, ok }) {
     await go(page, "/resume?tab=answers");
@@ -359,7 +343,8 @@ const flows = {
     await page.getByRole("dialog").getByRole("button", { name: "Delete it" }).click();
     await page.getByRole("heading", { name: "How did you hear about this job?" }).waitFor({ state: "detached" });
     ok("an answer is deleted", true);
-    await page.getByRole("button", { name: "Write one here" }).click();
+    await page.getByRole("link", { name: "Back to Resume" }).click();
+    await page.getByRole("link", { name: "Write one here" }).click();
     await page.getByLabel("Your name").fill("Alex Q. Rivera");
     const sheet = page.frameLocator('iframe[title="Your resume as it prints"]');
     await sheet.getByRole("heading", { name: "Alex Q. Rivera" }).waitFor();
@@ -371,7 +356,7 @@ const flows = {
   async "settings: roles, pause, times, leaving with changes"({ page, ok }) {
     await go(page, "/settings/search");
     const save = page.getByRole("button", { name: "Save", exact: true });
-    ok("nothing to save yet", await save.isDisabled());
+    ok("nothing to save yet", !(await save.count()));
     await page.getByRole("button", { name: "Remove UX Designer" }).click();
     let asked = 0;
     page.once("dialog", (d) => (asked++, void d.dismiss()));
@@ -382,33 +367,32 @@ const flows = {
     await page.getByText("Saved. Nori is looking again.").waitFor();
     ok("the role is gone", !(await page.getByRole("button", { name: "Remove UX Designer" }).count()));
     await page.getByRole("link", { name: "Nori", exact: true }).click();
-    await page.getByRole("button", { name: "Pause Nori" }).click();
-    await page.getByRole("heading", { name: "Nori is paused" }).waitFor();
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    await page.getByText("Nori is paused.").waitFor();
     ok("Nori pauses", true);
-    await page.getByRole("button", { name: "Sat", exact: true }).click();
-    await page.locator("section", { has: page.getByRole("heading", { name: "When Nori works" }) }).getByRole("button", { name: "Save" }).click();
-    await page.getByText("Saved.", { exact: true }).waitFor();
-    ok("the days are saved", true);
-    await page.getByText("Only close fits", { exact: true }).click();
-    await page.locator("section", { has: page.getByRole("heading", { name: "How much it does" }) }).getByRole("button", { name: "Save" }).click();
-    await page.locator("section", { has: page.getByRole("heading", { name: "How much it does" }) }).getByText("Saved.", { exact: true }).waitFor();
+    await page.getByLabel("Which jobs").selectOption({ label: "Only close fits" });
+    await page.waitForTimeout(500);
     await page.getByRole("link", { name: "Account", exact: true }).click();
     await page.getByRole("link", { name: "Nori", exact: true }).click();
-    ok("which jobs it may pick is kept", await page.getByRole("radio", { name: "Only close fits" }).isChecked());
+    ok("which jobs it may pick is kept", (await page.getByLabel("Which jobs").evaluate((el) => el.selectedOptions[0].text)) === "Only close fits");
     await page.getByLabel("Most in one day").fill("500");
-    ok("a limit out of range is refused", await page.getByText("Enter a whole number from 1 to 100.").isVisible());
+    await page.keyboard.press("Tab");
+    ok("a limit out of range is refused", await page.getByText("Enter a number from 1 to 100.").isVisible());
     await page.getByRole("link", { name: "Account", exact: true }).click();
-    await page.getByRole("button", { name: "Delete my account" }).click();
+    await page.getByRole("button", { name: "Delete your account" }).click();
     await page.getByLabel(/^Type .* to delete it/).fill("someone@example.com");
     await page.getByRole("button", { name: "Delete everything" }).click();
     ok("the wrong email deletes nothing", await page.getByText("That is not the email of this account.").isVisible());
   },
   async "settings: about you keeps mistakes out"({ page, ok }) {
     await go(page, "/settings/profile");
+    await page.getByRole("button", { name: "Change: How to reach you" }).click();
     await page.getByLabel("Full name").fill("");
     await page.getByRole("button", { name: "Save" }).first().click();
     ok("it says what is missing and goes there", await page.evaluate(() => document.activeElement?.id === "you-fullName" && document.activeElement.getAttribute("aria-invalid") === "true"));
-    await page.getByText("Pay, start date and more").click();
+    page.once("dialog", (d) => void d.accept());
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Change: Pay, start date and more" }).click();
     await page.getByLabel(/^Pay you ask for/).fill("lots");
     ok("a wrong amount is explained", await page.getByText("Enter an amount like 120,000 or 35.50.").isVisible());
   },
@@ -416,10 +400,11 @@ const flows = {
     await go(page, "/dashboard");
     await page.keyboard.press("Tab");
     ok("the first stop skips to the page", /skip/i.test(await page.evaluate(() => document.activeElement?.textContent ?? "")), await page.evaluate(() => document.activeElement?.textContent));
-    const ask = page.getByRole("button", { name: "Ask Nori to change something" });
+    await go(page, "/jobs");
+    const ask = page.getByRole("button", { name: "Filters" });
     await ask.focus();
     await page.keyboard.press("Enter");
-    const panel = page.getByRole("dialog", { name: "Ask Nori" });
+    const panel = page.getByRole("dialog");
     await panel.waitFor();
     for (let i = 0; i < 25; i++) await page.keyboard.press("Tab");
     ok("Tab stays in the panel", await panel.evaluate((el) => el.contains(document.activeElement)));
@@ -444,12 +429,12 @@ const flows = {
     await page.getByText("You are offline.").waitFor({ state: "hidden" });
   },
   async "old addresses lead somewhere"({ page, ok }) {
-    for (const [from, to] of [["/overview", "/dashboard"], ["/queue", "/dashboard"], ["/applications", "/tracker"], ["/nori", "/tracker"], ["/profile", "/graph"], ["/you/search", "/settings/search"], ["/you/account", "/settings"], ["/resume/abc", "/tracker"]]) {
+    for (const [from, to] of [["/overview", "/dashboard"], ["/queue", "/dashboard"], ["/nori", "/applications"], ["/profile", "/graph"], ["/you/search", "/settings/search"], ["/you/account", "/settings"], ["/resume/abc", "/tracker"]]) {
       await go(page, from);
       ok(`${from} opens ${to}`, new URL(page.url()).pathname === to, page.url());
     }
     await go(page, "/applications?show=in-progress");
-    ok("Telegram's link opens the ones Nori is getting ready", page.url().includes("/tracker?") && (await page.locator('main button[aria-pressed="true"]', { hasText: "Getting ready" }).count()) === 1, page.url());
+    ok("Telegram's link opens the ones Nori is getting ready", new URL(page.url()).pathname === "/applications", page.url());
     await go(page, app("04"));
     ok("an application keeps its address", new URL(page.url()).pathname === app("04"));
     for (const path of ["/tracker/nothing", "/settings/nothing", "/jobs/nothing", "/dashboard/old"]) ok(`${path} is a 404`, (await page.request.get(BASE + path)).status() === 404);

@@ -202,7 +202,7 @@ function PreferencesForm({ profile, catalog }: { profile: Profile; catalog: Cata
           label={STORE ? "Continue" : "Finish"}
           busy={busy}
           extra={
-            <button type="button" className="link text-md" onClick={() => void save("preferences", {}, AFTER_STEPS, true)}>
+            <button type="button" className="link min-h-9 text-md" onClick={() => void save("preferences", {}, AFTER_STEPS, true)}>
               Skip
             </button>
           }

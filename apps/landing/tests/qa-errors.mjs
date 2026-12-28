@@ -116,7 +116,7 @@ async function statuses() {
   const where = "http";
   const codes = {};
   const missing = ["/nowhere-at-all", "/dashboard/old", "/you/settings", "/applications/a1/extra", "/inbox/m1/extra", "/tracker/old", "/settings/old", "/graph/old", "/resume/old/extra"];
-  const pages = ["/dashboard", "/settings/search", "/settings/nori", "/applications/a1", "/tracker", "/tracker/results", "/graph", "/nori/nori.json", "/nori/rows/idle.webp", "/resume"];
+  const pages = ["/dashboard", "/settings/search", "/settings/nori", "/applications/a1", "/tracker", "/insights", "/graph", "/nori/nori.json", "/nori/rows/idle.webp", "/resume"];
   for (const path of [...missing, ...pages]) {
     const r = await fetch(BASE + path, { redirect: "manual" });
     codes[path] = r.status;
@@ -241,9 +241,9 @@ async function flows(browser) {
   }
   {
     const { context, page, fixed } = await open(browser, "/inbox", { badInbox: true });
-    check(W, "something broke in the shell: the menu stays", (await h1(page)) === BROKE && (await page.locator("#desk-nav a", { hasText: "Tracker" }).first().isVisible()), await h1(page));
+    check(W, "something broke in the shell: the menu stays", (await h1(page)) === BROKE && (await page.locator("nav a", { hasText: "Tracker" }).first().isVisible()), await h1(page));
     const links = await page.locator("main a").evaluateAll((as) => as.map((a) => `${a.textContent?.trim()} → ${a.getAttribute("href")}`));
-    check(W, "in the shell: Go to the Dashboard", links.includes("Go to the Dashboard → /dashboard"), links);
+    check(W, "in the shell: Go to your Overview", links.includes("Go to your Overview → /dashboard"), links);
     fixed();
     await page.getByRole("button", { name: "Try again" }).click();
     const back = await page.locator("main", { hasText: "No mail yet" }).waitFor({ timeout: 8000 }).then(() => true, () => false);
@@ -252,9 +252,9 @@ async function flows(browser) {
   }
   {
     const { context, page } = await open(browser, "/settings/old");
-    check(W, "an unknown Settings address: the in-shell 404", (await h1(page)) === LOST && (await page.locator("main a", { hasText: "Go to the Dashboard" }).count()) === 1, await h1(page));
-    await page.locator("main a", { hasText: "Go to the Dashboard" }).click();
-    check(W, "Go to the Dashboard works", await page.waitForURL((u) => u.pathname === "/dashboard", { timeout: 6000 }).then(() => true, () => false), page.url());
+    check(W, "an unknown Settings address: the in-shell 404", (await h1(page)) === LOST && (await page.locator("main a", { hasText: "Go to your Overview" }).count()) === 1, await h1(page));
+    await page.locator("main a", { hasText: "Go to your Overview" }).click();
+    check(W, "Go to your Overview works", await page.waitForURL((u) => u.pathname === "/dashboard", { timeout: 6000 }).then(() => true, () => false), page.url());
     await context.close();
   }
 }

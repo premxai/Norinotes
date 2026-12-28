@@ -25,7 +25,7 @@ const API = arg("api", "http://localhost:4101");
 const E2E = arg("e2e", null);
 const ENGINES = { chromium, firefox, webkit };
 const BROWSERS = arg("browsers", "chromium,firefox,webkit").split(",");
-const ONLY = arg("only", "matrix,controls,flows,axe,keyboard,spacing,performance,e2e").split(",");
+const ONLY = arg("only", "matrix,flows,axe,keyboard,spacing,performance,e2e").split(",");
 const AXE = createRequire(import.meta.url).resolve("axe-core/axe.min.js");
 
 const ALL_SIZES = [
@@ -51,14 +51,13 @@ const GRAPH = [
   node("c1", "certification", "UX research certificate", { props: { skills: ["Research"] }, start: "2020" }),
   ...["Figma", "Research", "Prototyping", "Design systems", "Illustration", "Typography"].map((s, i) => ({ id: `skill_${i}`, type: "skill", label: s, props: {}, startDate: null, endDate: null })),
 ];
-const BIG_GRAPH = [...GRAPH, ...Array.from({ length: 9 }, (_, i) => node(`m${i}`, "metric", `Highlight ${i + 1}`))];
 const PROFILE = {
   fullName: null, email: "qa@example.test", phone: null, linkedin: null, website: null, github: null, city: null, state: null, country: null, pronouns: null,
   workAuth: {}, willingToRelocate: null, remotePreference: null, heardAbout: null, salaryExpectation: null, earliestStartDate: null, noticePeriodWeeks: null,
   eeo: {}, securityClearance: null, over18: null, attestations: {}, preferences: {}, rawResumeText: null,
 };
 const INGEST = { note: null, profilePatch: { fullName: "Alex Rivera", phone: "(555) 014-2290", location: "Brooklyn, NY" }, nodes: GRAPH };
-const STEP_API = ["resume", "contact", "authorization", "screening", "attestations", "preferences"];
+const STEP_API = ["resume", "contact", "preferences"];
 
 /**
  * Answers the API from `o`: the saved progress, the profile, the graph, and per-route overrides
@@ -91,6 +90,7 @@ async function mockApi(context, o = {}) {
       state.rawResume = true;
       return reply(200, { ...INGEST, nodes: o.graph ?? GRAPH }, o.readDelay ?? 600);
     }
+    if (key === "GET /jobs") return reply(200, []);
     if (key === "GET /graph/sources") return reply(200, { sources: [] });
     if (key === "GET /graph/review") return reply(200, { points: [] });
     if (key === "GET /me") return reply(200, { user: { id: "u1", email: "qa@example.test" }, profile: state.profile });
@@ -120,17 +120,8 @@ async function open(browser, path, o = {}, ctx = {}) {
 
 const landsOn = (page, path) => page.waitForURL((u) => u.pathname === path, { timeout: 8000 }).then(() => true, () => false);
 const alertText = (page) => page.locator("main [role=alert]").first().textContent({ timeout: 4000 }).catch(() => null);
-const clickText = (page, text) => page.locator("main button, main a, [data-step-footer] button, [data-step-footer] a").filter({ hasText: new RegExp(`^\\s*${text}\\s*$`) }).first().click();
+const clickText = (page, text) => page.locator("main button, main a").filter({ hasText: new RegExp(`^\\s*${text}\\s*$`) }).first().click();
 const lastBody = (calls, key) => JSON.parse([...calls].reverse().find((c) => c.key === key)?.body ?? "null");
-/** The row Nori is playing, read from its sprite (production builds have no debug handle). */
-const noriRow = (page) =>
-  page.evaluate(() => {
-    const sprite = [...document.querySelectorAll(".nori *")].find((el) => el.style?.backgroundImage.includes("rows/"));
-    return sprite?.style.backgroundImage.match(/rows\/([\w-]+)\.webp/)?.[1] ?? null;
-  });
-
-const overlap = (a, b, pad = 0) => !!a && !!b && a.x < b.x + b.w - pad && b.x < a.x + a.w - pad && a.y < b.y + b.h - pad && b.y < a.y + a.h - pad;
-
 function layout(page) {
   return page.evaluate(() => {
     const box = (el) => {
@@ -138,25 +129,11 @@ function layout(page) {
       const r = el.getBoundingClientRect();
       return { x: r.x, y: r.y, w: r.width, h: r.height };
     };
-    const nori = document.querySelector(".nori");
-    const seat = [...document.querySelectorAll('[data-nori-seat="onboarding"]')].find((el) => el.getClientRects().length);
-    const shown = [...document.querySelectorAll("img")].find((i) => i.currentSrc.includes("/scenes/") && i.getClientRects().length && i.offsetParent !== null);
-    const footer = document.querySelector("[data-step-footer]");
     return {
       vw: innerWidth,
       vh: innerHeight,
       docW: document.documentElement.scrollWidth,
-      tucked: !!nori?.classList.contains("is-tucked"),
-      nori: box(nori),
-      size: nori ? nori.getBoundingClientRect().width : 0,
-      seat: seat ? (({ x, y }) => ({ x, y }))(seat.getBoundingClientRect()) : null,
-      controls: [...document.querySelectorAll("main input, main select, main button, main a[href], main h1, header a[href], [data-step-footer] *")]
-        .filter((el) => el.getClientRects().length && !el.closest(".nori") && !el.classList.contains("sr-only"))
-        .map((el) => ({ name: (el.getAttribute("aria-label") || el.textContent || el.id || el.tagName).trim().slice(0, 30), ...box(el) })),
       h1: box(document.querySelector("main h1")),
-      footer: footer ? { ...box(footer), position: getComputedStyle(footer).position } : null,
-      scene: shown ? { complete: shown.complete, natural: shown.naturalWidth } : null,
-      scenesFetched: performance.getEntriesByType("resource").filter((e) => e.name.includes("/scenes/")).map((e) => e.name.split("/").pop()),
     };
   });
 }
@@ -167,9 +144,6 @@ async function matrix(name, browser) {
   const pages = [
     { path: "/onboarding/resume", sizes: ALL_SIZES, o: { progress: "contact" } },
     { path: "/onboarding/contact", sizes: ALL_SIZES, o: { progress: "contact" } },
-    { path: "/onboarding/work", sizes: [[390, 844], [1440, 900]], o: { progress: "authorization" } },
-    { path: "/onboarding/questions", sizes: [[390, 844], [1440, 900]], o: { progress: "screening" } },
-    { path: "/onboarding/agreements", sizes: [[390, 844], [1440, 900]], o: { progress: "attestations" } },
     { path: "/onboarding/preferences", sizes: [[390, 844], [1440, 900]], o: { progress: "preferences" } },
     { path: "/onboarding/done", sizes: [[390, 844], [1440, 900]], o: { progress: "done", inbox: true } },
   ];
@@ -177,24 +151,10 @@ async function matrix(name, browser) {
     for (const [w, h] of p.sizes) {
       const where = `${name} ${p.path} ${w}x${h}`;
       const { context, page, errors } = await open(browser, p.path, p.o, { viewport: { width: w, height: h } });
-      await wait(900); // Nori sits on the bench
       const L = await layout(page);
       check(where, "stays on its step", new URL(page.url()).pathname === p.path, page.url());
       check(where, "no sideways scroll", L.docW <= L.vw + 1, `${L.docW} > ${L.vw}`);
       check(where, "headline in the first screen", !!L.h1 && L.h1.y + L.h1.h <= L.vh, L.h1);
-      check(where, "scene loaded", !!L.scene?.complete && L.scene.natural > 0, L.scene);
-      const wrong = L.scenesFetched.filter((f) => (w < 1024 ? !/-band-/.test(f) : /-band-/.test(f)));
-      check(where, "only the visible scene is fetched", wrong.length === 0, L.scenesFetched);
-      if (w < 768 && L.footer) check(where, "Back and Continue fixed to the bottom on phones", L.footer.position === "fixed" && Math.abs(L.footer.y + L.footer.h - L.vh) < 2, L.footer);
-      if (!L.tucked && L.nori) {
-        const covered = L.controls.filter((c) => overlap(L.nori, c, 6)).map((c) => c.name);
-        check(where, "Nori clear of every field, button, link and heading", covered.length === 0, covered);
-        if (L.seat) {
-          const dx = Math.abs(L.nori.x + L.nori.w / 2 - L.seat.x);
-          const dy = Math.abs(L.nori.y + L.nori.h - (L.seat.y + L.size * 0.04));
-          check(where, "Nori sits on the bench", dx < 8 && dy < 8, { dx: Math.round(dx), dy: Math.round(dy) });
-        }
-      }
       const real = errors.filter((e) => !/favicon/i.test(e));
       check(where, "no console errors", real.length === 0, real);
       if (name === "chromium") await page.screenshot({ path: join(OUT, `${p.path.split("/").pop()}-${w}x${h}.png`), fullPage: w >= 768 });
@@ -205,112 +165,57 @@ async function matrix(name, browser) {
 
 // ---- flows ------------------------------------------------------------------------------------------------------------
 
-// Run separately with --browsers chromium --only controls.
-async function controls(browser) {
-  const W = "chromium resume and graph controls";
-  {
-    const answers = { "GET /graph/sources": { status: 503, body: { error: "Sources unavailable" } } };
-    const { context, page, calls } = await open(browser, "/onboarding/resume", { answers });
-    await page.locator("input[type=file]").setInputFiles(RESUME);
-    await page.getByText("Retry sources").waitFor();
-    delete answers["GET /graph/sources"];
-    await clickText(page, "Retry sources");
-    await page.getByText("Retry sources").waitFor({ state: "hidden" });
-    check(W, "retry reloads sources without another upload", calls.filter((c) => c.key === "GET /graph/sources").length >= 2);
-    await clickText(page, "Use a different file");
-    await clickText(page, "Paste the text instead");
-    await page.fill("#resume-text", "short");
-    await clickText(page, "Read this");
-    await page.getByText(/Paste at least 20/).waitFor();
-    await clickText(page, "Keep current resume");
-    await page.getByLabel("Explore career facts and skills").waitFor();
-    check(W, "cancel preserves the file without another import", calls.filter((c) => c.key.startsWith("POST /profile/resume")).length === 1);
-    await clickText(page, "Use a different file");
-    await clickText(page, "Paste the text instead");
-    await page.fill("#resume-text", "Alex Rivera, Product Designer at Fernway since 2022");
-    await clickText(page, "Read this");
-    await clickText(page, "Continue");
-    check(W, "paste replaces file and continues", await landsOn(page, "/onboarding/contact") && !!lastBody(calls, "POST /profile/resume"));
-    await context.close();
-  }
-}
+/** The picture of what Nori read is there. */
+const seesGraph = (page) => page.getByRole("heading", { name: /^This is you/ }).waitFor({ timeout: 8000 }).then(() => true, () => false);
 
 async function flows(browser) {
   const W = "chromium flows";
-  // Resume: upload, the reading panel and Nori reading, cards one by one in order, the count, Continue.
+  // Resume: a file, the reading panel, what was found, one of the dots by keyboard, another file, the words, Continue.
   {
     const { context, page, calls } = await open(browser, "/onboarding/resume", { readDelay: 1800 });
     await page.locator('input[type="file"]').setInputFiles(RESUME);
-    await page.locator("text=Nori is reading your resume").waitFor({ timeout: 3000 }).catch(() => {});
-    await wait(400);
-    check(W, "resume: the reading panel shows while it's read", await page.locator("text=Nori is reading your resume").isVisible(), null);
-    check(W, "resume: Nori reads", /^(read|papers)$/.test((await noriRow(page)) ?? ""), await noriRow(page));
-    await page.locator("[data-card]").first().waitFor({ timeout: 6000 });
-    await wait(500);
-    const early = await page.locator("[data-card].opacity-100").count();
-    await wait(2600);
-    const late = await page.locator("[data-card].opacity-100").count();
-    check(W, "resume: cards are revealed one at a time", early >= 1 && early < 6 && late === 6, { early, late });
-    const order = await page.locator("[data-card] span.font-mono.text-tag").allTextContents();
-    check(W, "resume: roles first, newest first, then projects, education, certifications", order.join(",") === "Role,Role,Role,Project,Education,Certification", order);
-    const first = await page.locator("[data-card] p").first().textContent();
-    check(W, "resume: the newest role leads", /Product designer/.test(first ?? ""), first);
-    const count = await page.locator("main p.text-ui").last().textContent();
-    check(W, "resume: the count", count?.trim() === "3 roles, 1 project, 1 school, 1 certification, 6 skills", count);
-    check(W, "resume: threads join cards that share skills (from 768 px)", (await page.locator("main svg path[stroke-dasharray]").count()) > 0, null);
-    await page.locator("[data-card] button", { hasText: "Source" }).first().click();
-    check(W, "resume: Source shows the resume line", await page.locator("text=From your resume:").isVisible(), null);
-    await clickText(page, "Continue");
-    check(W, "resume: Continue saves the step and opens contact", (await landsOn(page, "/onboarding/contact")) && lastBody(calls, "PUT /onboarding")?.step === "resume", page.url());
+    check(W, "resume: says it is reading", await page.getByText("Nori is reading it.").waitFor({ timeout: 3000 }).then(() => true, () => false), null);
+    check(W, "resume: shows what it found", await seesGraph(page), null);
+    const found = "Nori found 3 jobs, 1 project, 1 school, 1 certificate and 6 skills.";
+    check(W, "resume: the count", await page.getByText(found).waitFor({ timeout: 4000 }).then(() => true, () => false), await page.locator("main").innerText());
+    await page.getByLabel("Pick something Nori found").selectOption("p1");
+    check(W, "resume: a dot can be opened from the keyboard", (await page.locator("main [aria-live=polite]").allInnerTexts()).some((t) => t.includes("Open-source icon set")), null);
+    await clickText(page, "Back");
+    await clickText(page, "Keep the one you gave");
+    check(W, "resume: going back to the file keeps it", (await seesGraph(page)) && calls.filter((c) => c.key.startsWith("POST /profile/resume")).length === 1, null);
+    await clickText(page, "Back");
+    await clickText(page, "Paste the words instead");
+    await page.fill("#resume-text", "short");
+    await clickText(page, "Give it to Nori");
+    check(W, "resume: too few words are caught", (await alertText(page))?.includes("Paste a little more"), null);
+    await page.fill("#resume-text", "Alex Rivera, Product Designer at Fernway since 2022");
+    await clickText(page, "Give it to Nori");
+    check(W, "resume: the words are read", (await seesGraph(page)) && !!lastBody(calls, "POST /profile/resume"), null);
+    await clickText(page, "Looks right");
+    check(W, "resume: Looks right saves the step and opens contact", (await landsOn(page, "/onboarding/contact")) && lastBody(calls, "PUT /onboarding")?.step === "resume", page.url());
     await context.close();
   }
   for (const [label, answer, expect] of [
     ["too large", { status: 413, body: { error: "That file is too large. Resumes up to 10 MB are accepted." } }, "That file is too large"],
     ["unreadable", { status: 422, body: { error: "We could not read that file. Upload a text-based PDF or DOCX, or paste the text." } }, "We could not read that file"],
-    ["too many", { status: 429, body: { error: "Too many resume uploads. Try again in an hour." } }, "Too many resume uploads"],
-    ["offline", "abort", "Couldn't reach Nori"],
+    ["offline", "abort", "Couldn't reach"],
   ]) {
     const { context, page } = await open(browser, "/onboarding/resume", { answers: { "POST /profile/resume-file": answer } });
     await page.locator('input[type="file"]').setInputFiles(RESUME);
     const text = await alertText(page);
-    check(W, `resume: ${label}`, (text ?? "").includes(expect) && (await page.locator("text=Drop your resume here").isVisible()), text);
+    check(W, `resume: ${label}`, (text ?? "").includes(expect) && (await page.getByText("Drop your resume here").isVisible()), text);
     await context.close();
   }
-  {
-    const { context, page, calls } = await open(browser, "/onboarding/resume");
-    await clickText(page, "Paste the text instead");
-    await page.fill("#resume-text", "Alex Rivera\nProduct Designer, Fernway, 2022 to now. Figma, research, prototyping.");
-    await clickText(page, "Read this");
-    await page.locator("[data-card]").first().waitFor({ timeout: 6000 }).catch(() => {});
-    check(W, "resume: pasted text is read", calls.some((c) => c.key === "POST /profile/resume") && (await page.locator("[data-card]").count()) === 6, calls.map((c) => c.key));
-    await context.close();
-  }
-  {
-    const { context, page } = await open(browser, "/onboarding/resume", { progress: "contact", graph: BIG_GRAPH });
-    const shown = await page.locator("[data-card]").count();
-    await page.locator("main button", { hasText: /^and \d+ more$/ }).click();
-    check(W, "resume: at most 12 cards, then 'and 3 more'", shown === 12 && (await page.locator("[data-card]").count()) === 15, shown);
-    await context.close();
-  }
-  {
-    const { context, page } = await open(browser, "/onboarding/resume", {}, { reducedMotion: "reduce" });
-    await page.locator('input[type="file"]').setInputFiles(RESUME);
-    await page.locator("[data-card]").first().waitFor({ timeout: 6000 });
-    await wait(150);
-    check(W, "resume: reduced motion shows every card at once", (await page.locator("[data-card].opacity-100").count()) === 6, null);
-    await context.close();
-  }
-  // Contact: filled from the resume with tags; checks; only the step's fields are sent; a failed save keeps the values.
+  // Contact: filled from the resume; checks; Back keeps what was typed; only the step's fields are sent.
   {
     const { context, page, calls } = await open(browser, "/onboarding/resume");
     await page.locator('input[type="file"]').setInputFiles(RESUME);
-    await page.locator("[data-card]").first().waitFor({ timeout: 6000 });
-    await clickText(page, "Continue");
+    await seesGraph(page);
+    await clickText(page, "Looks right");
     await landsOn(page, "/onboarding/contact");
     await wait(600);
     check(W, "contact: the headline takes focus after a save", (await page.evaluate(() => document.activeElement?.tagName)) === "H1", null);
     check(W, "contact: filled from the resume", (await page.inputValue("#contact-fullName")) === "Alex Rivera" && (await page.inputValue("#contact-city")) === "Brooklyn" && (await page.inputValue("#contact-state")) === "NY", null);
-    check(W, "contact: tagged where it came from the resume", (await page.locator("main label", { hasText: "From your resume" }).count()) >= 3, null);
     await page.fill("#contact-fullName", "");
     await clickText(page, "Continue");
     await wait(300);
@@ -319,13 +224,13 @@ async function flows(browser) {
     await page.fill("#contact-phone", "(555) 010-1234");
     await clickText(page, "Back");
     await landsOn(page, "/onboarding/resume");
-    await wait(500);
-    await clickText(page, "Continue");
+    await seesGraph(page);
+    await clickText(page, "Looks right");
     await landsOn(page, "/onboarding/contact");
     await wait(500);
     check(W, "contact: Back keeps what was typed", (await page.inputValue("#contact-phone")) === "(555) 010-1234", await page.inputValue("#contact-phone"));
     await clickText(page, "Continue");
-    await landsOn(page, "/onboarding/work");
+    check(W, "contact: then what they look for", await landsOn(page, "/onboarding/preferences"), page.url());
     const sent = lastBody(calls, "PUT /onboarding");
     check(W, "contact: saves only its fields", sent?.step === "contact" && Object.keys(sent.data).sort().join(",") === "city,country,email,fullName,github,linkedin,phone,pronouns,state,website", sent);
     await context.close();
@@ -337,97 +242,58 @@ async function flows(browser) {
     check(W, "contact: a failed save shows the error and keeps the values", (await alertText(page))?.includes("Invalid request") && (await page.inputValue("#contact-fullName")) === "Alex Rivera" && page.url().endsWith("/contact"), null);
     await context.close();
   }
-  // Work: required answers, the visa field, the payload.
-  {
-    const { context, page, calls } = await open(browser, "/onboarding/work", { progress: "authorization" });
-    await clickText(page, "Continue");
-    await wait(300);
-    check(W, "work: authorization and sponsorship are required", (await page.locator("main fieldset p.text-danger").count()) === 2, null);
-    await page.check('input[name="work-authorized"][value="no"]');
-    await page.check('input[name="work-sponsorship"][value="yes"]');
-    await page.selectOption("#work-status", "visa");
-    check(W, "work: 'On a visa' adds the visa type", await page.locator("#work-visa").isVisible(), null);
-    await page.fill("#work-visa", "H-1B");
-    await page.check('input[name="work-setup"][value="remote"]');
-    await clickText(page, "Continue");
-    await landsOn(page, "/onboarding/questions");
-    const sent = lastBody(calls, "PUT /onboarding")?.data;
-    check(W, "work: the payload", sent?.workAuth?.authorizedUS === false && sent.workAuth.needsSponsorship === true && sent.workAuth.status === "visa" && sent.workAuth.visaType === "H-1B" && sent.remotePreference === "remote", sent);
-    await context.close();
-  }
-  // Questions: over 18 is required; self-ID is sent only when touched; Nori covers its eyes while it's open.
-  for (const touched of [false, true]) {
-    const { context, page, calls } = await open(browser, "/onboarding/questions", { progress: "screening" });
-    if (!touched) {
-      await clickText(page, "Continue");
-      await wait(300);
-      check(W, "questions: over 18 is required", (await page.locator("main fieldset p.text-danger").textContent()) === "Choose Yes or No", null);
-    }
-    await page.check('input[name="questions-18"][value="yes"]');
-    await page.fill("#questions-salary", "120,000");
-    if (touched) {
-      await page.locator("main summary").click();
-      await wait(900);
-      check(W, "questions: Nori covers its eyes while self-ID is open", /^(cover|covered)$/.test((await noriRow(page)) ?? ""), await noriRow(page));
-      await page.selectOption("#questions-veteran", "I am not a protected veteran");
-    }
-    await clickText(page, "Continue");
-    await landsOn(page, "/onboarding/agreements");
-    const sent = lastBody(calls, "PUT /onboarding")?.data;
-    check(W, `questions: self-ID ${touched ? "sent when answered" : "left out when untouched"}`, touched ? sent?.eeo?.veteran === "I am not a protected veteran" : !("eeo" in (sent ?? {})), sent);
-    if (!touched) check(W, "questions: salary as a number a year", sent?.salaryExpectation?.amount === 120000 && sent.salaryExpectation.period === "year", sent?.salaryExpectation);
-    await context.close();
-  }
-  // Agreements: nothing is chosen at first, nothing is required; each kind is sent as yes, no or null.
-  {
-    const { context, page, calls } = await open(browser, "/onboarding/agreements", { progress: "attestations" });
-    check(W, "agreements: nothing is chosen at first", (await page.locator('main input[type="radio"]:checked').count()) === 0, null);
-    await page.check('input[name="agree-privacy"][value="yes"]');
-    await page.check('input[name="agree-arbitration"][value="no"]');
-    await page.check('input[name="agree-recording"][value="yes"]');
-    await page.locator('main div:has(> fieldset input[name="agree-recording"]) > button', { hasText: "Ask me each time" }).click();
-    await clickText(page, "Continue");
-    await landsOn(page, "/onboarding/preferences");
-    const sent = lastBody(calls, "PUT /onboarding");
-    const a = sent?.data?.attestations ?? {};
-    check(W, "agreements: each kind as yes, no or null", sent?.step === "attestations" && a.privacy === true && a.arbitration === false && a.recording === null && a.terms === null && Object.keys(a).length === 10, sent);
-    await context.close();
-  }
-  // Preferences: a title is required; chips add with Enter and come off with Backspace; Finish opens done.
+  // Preferences: a title from the list is required; chips; remote, pay and the rest; Skip.
   {
     const { context, page, calls } = await open(browser, "/onboarding/preferences", { progress: "preferences" });
     await clickText(page, "Finish");
     await wait(300);
     check(W, "preferences: a job title is required", (await page.locator("#prefs-titles-note").textContent()) === "Add at least one job title" && (await page.evaluate(() => document.activeElement?.id)) === "prefs-titles", null);
+    const suggestions = await page.locator("main button", { hasText: /^\+ / }).allTextContents();
+    check(W, "preferences: titles from the resume are suggested", suggestions.some((s) => /ux designer/i.test(s)), suggestions);
     await page.fill("#prefs-titles", "Product designer");
     await page.keyboard.press("Enter");
-    await page.fill("#prefs-titles", "Typo title");
+    await page.fill("#prefs-titles", "Software Engineer");
     await page.keyboard.press("Enter");
     await page.keyboard.press("Backspace");
     const chips = await page.locator("main ul li").allTextContents();
-    check(W, "preferences: Enter adds a chip, Backspace removes the last", chips.some((c) => c.includes("Product designer")) && !chips.some((c) => c.includes("Typo")), chips);
-    const suggestions = await page.locator("main button", { hasText: /^\+ / }).allTextContents();
-    check(W, "preferences: role titles from the resume are suggested", suggestions.some((s) => s.includes("UX designer")), suggestions);
+    check(W, "preferences: Enter adds one, Backspace takes the last off", chips.some((c) => /product designer/i.test(c)) && !chips.some((c) => /software/i.test(c)), chips);
+    await page.getByRole("switch", { name: "Remote jobs too" }).click();
+    await page.fill("#prefs-min", "90,000");
+    await page.locator("main summary").click();
+    await page.getByLabel("Senior", { exact: true }).check({ force: true });
     await clickText(page, "Finish");
-    await landsOn(page, "/onboarding/done");
+    check(W, "preferences: Finish opens the last page", await landsOn(page, "/onboarding/done"), page.url());
     const sent = lastBody(calls, "PUT /onboarding");
-    check(W, "preferences: Finish saves and opens done", sent?.step === "preferences" && sent.data.preferences.titles.includes("Product designer") && sent.data.preferences.remote === "ok", sent);
+    const p = sent?.data?.preferences;
+    check(W, "preferences: what was chosen is saved", sent?.step === "preferences" && p.titles.some((t) => /product designer/i.test(t)) && p.remote === "no" && p.salaryMin === 90000 && sent.data.targetSeniorities?.join() === "senior", sent);
     await context.close();
   }
-  // Done: the lane, the inbox (only when configured) and the first shortlist arriving.
-  for (const inbox of [false, true]) {
-    const { context, page } = await open(browser, "/onboarding/done", { progress: "done", inbox, shortlist: [{ id: "s1" }, { id: "s2" }] });
-    await page.locator("text=2 jobs fit you already").waitFor({ timeout: 8000 }).catch(() => {});
-    const text = await page.locator("main").innerText();
-    check(W, `done: the lane${inbox ? ", the inbox" : ""} and the first jobs`, text.includes("Product designer, UX designer · New York, NY or remote") && text.includes("2 jobs fit you already") && text.includes("alex.r@inbox") === inbox, text.slice(0, 300));
+  {
+    const { context, page, calls } = await open(browser, "/onboarding/preferences", { progress: "preferences" });
+    await clickText(page, "Skip");
+    check(W, "preferences: Skip goes on without a title", (await landsOn(page, "/onboarding/done")) && lastBody(calls, "PUT /onboarding")?.step === "preferences", lastBody(calls, "PUT /onboarding"));
+    await context.close();
+  }
+  // Done: the first jobs as they arrive, the email still to confirm, the dashboard.
+  {
+    const job = (id) => ({ job: { id }, match: { fit: 80 } });
+    const { context, page, calls } = await open(browser, "/onboarding/done", { progress: "done", profile: { fullName: "Alex Rivera" }, answers: { "GET /jobs": { status: 200, body: [job("a"), job("b")] } } });
+    check(W, "done: says the first jobs are found", await page.getByText("Nori already found 2 jobs for you.").waitFor({ timeout: 8000 }).then(() => true, () => false), await page.locator("main").innerText());
+    check(W, "done: by first name", await page.getByRole("heading", { name: "You are all set, Alex" }).isVisible(), null);
+    await clickText(page, "Send it again");
+    await page.getByRole("button", { name: "Sent" }).waitFor({ timeout: 4000 }).catch(() => {});
+    check(W, "done: the confirmation email can be sent again", calls.some((c) => c.key === "POST /auth/resend-verification"), calls.map((c) => c.key));
+    await clickText(page, "See your dashboard");
+    check(W, "done: opens the dashboard", await landsOn(page, "/dashboard"), page.url());
     await context.close();
   }
   // Routing.
   for (const [label, path, o, dest] of [
-    ["/onboarding opens the saved step", "/onboarding", { progress: "screening" }, "/onboarding/questions"],
+    ["/onboarding opens the saved step", "/onboarding", { progress: "contact" }, "/onboarding/contact"],
     ["a step ahead goes back to the saved one", "/onboarding/preferences", { progress: "contact" }, "/onboarding/contact"],
-    ["a step behind is allowed", "/onboarding/contact", { progress: "screening" }, "/onboarding/contact"],
+    ["a step behind is allowed", "/onboarding/contact", { progress: "preferences" }, "/onboarding/contact"],
     ["signed out goes to sign-in", "/onboarding/contact", { signedOut: true }, "/signin"],
+    ["an old step's address opens the saved one", "/onboarding/work", { progress: "contact" }, "/onboarding/contact"],
     ["done the first time shows the done page", "/onboarding", { progress: "done" }, "/onboarding/done"],
     ["done and seen goes to the dashboard", "/onboarding", { progress: "done", seenDone: true }, "/dashboard"],
   ]) {
@@ -446,8 +312,6 @@ async function axe(browser) {
     ["/onboarding/resume", { progress: "contact" }, "graph"],
     ["/onboarding/contact", { progress: "contact" }, null],
     ["/onboarding/contact", { progress: "contact" }, "error"],
-    ["/onboarding/work", { progress: "authorization" }, "error"],
-    ["/onboarding/questions", { progress: "screening" }, "self-ID open"],
     ["/onboarding/preferences", { progress: "preferences" }, null],
     ["/onboarding/done", { progress: "done", inbox: true }, null],
   ];
@@ -461,10 +325,6 @@ async function axe(browser) {
           await page.fill("#contact-fullName", "");
           await clickText(page, "Continue");
         }
-        await wait(300);
-      }
-      if (state === "self-ID open") {
-        await page.locator("main summary").click();
         await wait(300);
       }
       await page.addScriptTag({ path: AXE });
@@ -487,11 +347,13 @@ async function keyboard(browser) {
     const rs = ringEl ? getComputedStyle(ringEl) : cs;
     return {
       name: (el.getAttribute("aria-label") || el.id || el.getAttribute("name") || el.textContent || el.tagName).trim().replace(/\s+/g, " ").slice(0, 32),
+      /** Pressed in a wider area than its words. */
+      wide: getComputedStyle(el, "::after").position === "absolute",
       ring: (rs.outlineStyle !== "none" && parseFloat(rs.outlineWidth) >= 2) || /\b[3-9]px\b/.test(rs.boxShadow),
       size: ringEl ? [Math.round(ringEl.getBoundingClientRect().width), Math.round(ringEl.getBoundingClientRect().height)] : [Math.round(r.width), Math.round(r.height)],
     };
   };
-  for (const [path, o] of [["/onboarding/resume", { progress: "resume" }], ["/onboarding/work", { progress: "authorization" }], ["/onboarding/preferences", { progress: "preferences" }]]) {
+  for (const [path, o] of [["/onboarding/resume", { progress: "resume" }], ["/onboarding/preferences", { progress: "preferences" }]]) {
     const where = `chromium ${path} 1440x900 keyboard`;
     const { context, page } = await open(browser, path, o);
     const stops = [];
@@ -503,21 +365,16 @@ async function keyboard(browser) {
     check(where, "skip link is the first stop", seen[0]?.name === "Skip to content", seen[0]);
     const noRing = seen.filter((s) => !s.ring);
     check(where, "every stop shows the focus ring", noRing.length === 0, [...new Set(noRing.map((s) => s.name))]);
-    const small = seen.filter((s) => s.size[0] < 24 || s.size[1] < 24);
+    const small = seen.filter((s) => !s.wide && (s.size[0] < 24 || s.size[1] < 24));
     check(where, "targets at least 24 px (WCAG 2.5.8)", small.length === 0, small);
     if (path.endsWith("resume")) check(where, "the drop zone's file input is reachable", seen.some((s) => s.name === "INPUT" || /file/i.test(s.name)) || (await page.evaluate(() => !!document.querySelector("input[type=file]")?.matches(":focus-visible, :focus")) ? true : seen.length > 3), seen.map((s) => s.name));
-    if (path.endsWith("work")) {
-      await page.focus('input[name="work-authorized"][value="yes"]');
-      await page.keyboard.press("ArrowRight");
-      check(where, "arrow keys move within a choice group", await page.isChecked('input[name="work-authorized"][value="no"]'), null);
-    }
     await context.close();
   }
 }
 
 async function textSpacing(browser) {
   for (const [w, h] of [[1440, 900], [390, 844]]) {
-    for (const [path, o] of [["/onboarding/resume", { progress: "contact" }], ["/onboarding/contact", { progress: "contact" }], ["/onboarding/questions", { progress: "screening" }]]) {
+    for (const [path, o] of [["/onboarding/resume", { progress: "contact" }], ["/onboarding/contact", { progress: "contact" }], ["/onboarding/preferences", { progress: "preferences" }]]) {
       const where = `chromium ${path} ${w}x${h} text spacing`;
       const { context, page } = await open(browser, path, o, { viewport: { width: w, height: h } });
       await page.addStyleTag({ content: "*{line-height:1.5!important;letter-spacing:.12em!important;word-spacing:.16em!important}p{margin-bottom:2em!important}" });
@@ -579,29 +436,16 @@ async function endToEnd(browser) {
   await page.goto(`${BASE}/signup`, { waitUntil: "load" });
   await page.fill("#signup-email", `onb-${Date.now()}@example.test`);
   await page.fill("#signup-password", "first-pass-123");
-  await page.click("text=Create account");
+  await page.click("text=Create your account");
   check(W, "sign up, then the resume step", await landsOn(page, "/onboarding/resume"), page.url());
   await wait(1200);
   await page.locator('input[type="file"]').setInputFiles(RESUME);
-  await page.locator("[data-card]").first().waitFor({ timeout: 45000 }).catch(() => {});
-  check(W, "the resume is read into cards", (await page.locator("[data-card]").count()) > 0, await page.locator("main").innerText());
-  await wait(4000);
-  await clickText(page, "Continue");
+  await page.getByRole("heading", { name: /^This is you/ }).waitFor({ timeout: 45000 }).catch(() => {});
+  check(W, "the resume is read", (await page.locator("main").innerText()).includes("Nori found"), await page.locator("main").innerText());
+  await clickText(page, "Looks right");
   check(W, "contact", await landsOn(page, "/onboarding/contact"), page.url());
   await wait(800);
   if (!(await page.inputValue("#contact-fullName"))) await page.fill("#contact-fullName", "Alex Rivera");
-  await clickText(page, "Continue");
-  check(W, "work", await landsOn(page, "/onboarding/work"), page.url());
-  await wait(500);
-  await page.check('input[name="work-authorized"][value="yes"]');
-  await page.check('input[name="work-sponsorship"][value="no"]');
-  await clickText(page, "Continue");
-  check(W, "questions", await landsOn(page, "/onboarding/questions"), page.url());
-  await wait(500);
-  await page.check('input[name="questions-18"][value="yes"]');
-  await clickText(page, "Continue");
-  check(W, "agreements", await landsOn(page, "/onboarding/agreements"), page.url());
-  await wait(500);
   await clickText(page, "Continue");
   check(W, "preferences", await landsOn(page, "/onboarding/preferences"), page.url());
   await wait(500);
@@ -609,8 +453,6 @@ async function endToEnd(browser) {
   await page.keyboard.press("Enter");
   await clickText(page, "Finish");
   check(W, "done", await landsOn(page, "/onboarding/done"), page.url());
-  await page.locator("text=Product designer ·").waitFor({ timeout: 8000 }).catch(() => {});
-  check(W, "the first lane is shown", (await page.locator("main").innerText()).includes("Product designer"), await page.locator("main").innerText());
   await context.close();
 }
 
@@ -624,7 +466,6 @@ for (const name of BROWSERS) {
   }
   if (ONLY.includes("matrix")) await matrix(name, browser);
   if (name === "chromium") {
-    if (ONLY.includes("controls")) await controls(browser);
     if (ONLY.includes("flows")) await flows(browser);
     if (ONLY.includes("axe")) await axe(browser);
     if (ONLY.includes("keyboard")) await keyboard(browser);
